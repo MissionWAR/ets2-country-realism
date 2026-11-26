@@ -20,10 +20,18 @@ One public, open-source, reproducible pipeline generating bug-free **Summer** an
 - **Operational Readiness:** Codebase, `README.md`, `LICENSE`, and all 3 GitHub Actions workflows (`ci.yml`, `phase-a-release.yml`, `osm-speed-audit.yml`) are ready for GitHub push, first live `workflow_dispatch` fuel/FX run, and initial manual Steam Workshop upload via **SCS Workshop Uploader (`AppID 421800`)**.
 - **Archive:** [MILESTONES.md](MILESTONES.md), [v1.0-ROADMAP.md](milestones/v1.0-ROADMAP.md), [v1.0-REQUIREMENTS.md](milestones/v1.0-REQUIREMENTS.md), [v1.0-MILESTONE-AUDIT.md](v1.0-MILESTONE-AUDIT.md).
 
-## Next Milestone Goals
+## Current Milestone: v1.1 — Standalone Distribution, Live-Feed Reliability, Concurrency & Hardening
 
-- **Operational Launch (Post-v1.0):** Push repository to `MissionWAR/ets2-country-realism`, run the first live Friday / manual `Phase A Weekly Release` workflow to populate live `state/prices.lock.json` and `snapshots-latest`, verify in ETS2 `1.62.3.3s` `game.log.txt`, and publish initial Core & ProMods Workshop items via `AppID 421800`.
-- **v1.1 Candidates:** Non-editable wheel packaging (`importlib.resources` for `pip`/`uv tool install`), SHA-pinned GitHub Actions, and concurrent Tier 2 HTTP fetching / modular CLI refactor.
+**Goal:** Make `ets2-country-realism` effortless to install and run anywhere (`pip` / `uv tool install`), fix every live-network feed & FX bug surfaced by the first real GitHub Actions run (PR `#1`), eliminate Friday CI timeout risk via bounded concurrency, harden CI supply-chain security (SHA-pinned actions & CLI summary helpers), and pay down v1.0 architectural/test-coverage debt ahead of v2.0.
+
+**Target features:**
+- Standalone non-editable wheel packaging (`importlib.resources` bundling of clean-room `data/` & `assets/`), cross-platform ETS2/Steam path auto-discovery, version sync (`1.1.0`), dynamic `anchor_year`, and updated end-user install docs.
+- Real-world live-feed & FX reliability fixes from PR `#1` (`NL` CBS latest-period sort, `NO` SSB v2 query, `CH` BFS PxWeb query, `fuel-prices.eu`, `IT` MIMIT, Global Tier 1/Tier 2 fixes or clean Tier 3 reclassification, and 6 live FX sanity bands), bounded concurrent HTTP fetching, and opt-in `@pytest.mark.live_network` canary tests.
+- Architectural refactor of oversized v1.0 functions (`cli.py`, `fetch/pipeline.py`, `merge/compose.py`, `validate/workshop.py`), deduplicated SII formatters, VFS/SII performance improvements (`VfsStack` prefix/lazy indexing, batched `speed_limits.py` edits, `ZipArchive` duplicate diagnostics), shared fast test fixtures, and enforced CI `--cov` gate.
+- Supply-chain & workflow polish: 40-char SHA-pinned GitHub Actions across all 3 workflows, tested CLI workflow-summary helpers replacing inline YAML Python heredocs, and minor config/scaffold cleanup.
+
+## Future Milestone Goals (v2.0+)
+
 - **v2.0 Candidates:** Phase B full-auto SteamCMD Workshop publishing (`PUB-V2-01`, `PUB-V2-02`) after Phase A semi-auto publishing is proven across consecutive weekly cycles.
 
 ## Locked Architecture & Scope Decisions
@@ -50,4 +58,4 @@ One public, open-source, reproducible pipeline generating bug-free **Summer** an
 - **Clean Provenance & Public License:** Public GitHub repo stays strictly free of ProMods `.scs`/def dumps, `CC BY-NC-ND` scrapers, `CC BY-SA` redistributed blobs, and GPL archive extractors.
 
 ---
-*Updated: 2026-11-26 — v1.0 milestone shipped and archived.*
+*Updated: 2026-11-27 — v1.1 milestone initialized (Standalone Distribution, Live-Feed Reliability, Concurrency & Hardening).*

@@ -32,10 +32,18 @@ from ets2_realism.package.synthesize import (
     synthesize_speed_limits_sii,
 )
 from ets2_realism.package.totems import compile_totem_payloads
+from ets2_realism.paths import (
+    DEFAULT_BASELINE_REL,
+    DEFAULT_ICONS_REL,
+    DEFAULT_LAWS_REL,
+    DEFAULT_MAPPINGS_REL,
+    DEFAULT_PRICES_LOCK_REL,
+    resolve_bundled_path,
+)
 from ets2_realism.registry.loader import load_law_registry
 from ets2_realism.registry.models import Season
 from ets2_realism.registry.snapshot import build_realism_snapshot
-from ets2_realism.registry.timezone import DEFAULT_ANCHOR_YEAR, resolve_season_anchor_date
+from ets2_realism.registry.timezone import default_anchor_year, resolve_season_anchor_date
 from ets2_realism.vfs.types import normalize_vfs_path
 
 ZIP_FIXED_TIMESTAMP: Final[tuple[int, int, int, int, int, int]] = (1980, 1, 1, 0, 0, 0)
@@ -141,41 +149,50 @@ def build_core_edition(
     edition: Season,
     out_dir: Path,
     *,
-    laws_dir: Path = Path("data/laws"),
-    mappings_path: Path = Path("data/mappings/ets2_countries.json"),
-    baseline_dir: Path = Path("data/baselines/ets2_1.62_def"),
-    icons_dir: Path = Path("assets/icons"),
-    prices_lock_path: Path = Path("state/prices.lock.json"),
+    laws_dir: Path | None = None,
+    mappings_path: Path | None = None,
+    baseline_dir: Path | None = None,
+    icons_dir: Path | None = None,
+    prices_lock_path: Path | None = None,
     prices_lock: PricesLockfile | None = None,
     package_version: str | None = None,
     author: str = DEFAULT_AUTHOR,
-    anchor_year: int = DEFAULT_ANCHOR_YEAR,
+    anchor_year: int | None = None,
     override_date: date | None = None,
 ) -> BuiltEditionPaths:
     """Build unpacked Workshop root and deterministic local ZIP for one seasonal Core edition."""
-    icon_src = icons_dir / f"{edition}.jpg"
+    resolved_laws_dir = resolve_bundled_path(DEFAULT_LAWS_REL, explicit=laws_dir)
+    resolved_mappings_path = resolve_bundled_path(DEFAULT_MAPPINGS_REL, explicit=mappings_path)
+    resolved_baseline_dir = resolve_bundled_path(DEFAULT_BASELINE_REL, explicit=baseline_dir)
+    resolved_icons_dir = resolve_bundled_path(DEFAULT_ICONS_REL, explicit=icons_dir)
+
+    icon_src = resolved_icons_dir / f"{edition}.jpg"
     if not icon_src.is_file():
         raise FileNotFoundError(f"Missing checked-in clean-room icon for {edition!r}: {icon_src}")
     icon_bytes = icon_src.read_bytes()
 
-    registry = load_law_registry(laws_dir, mappings_path)
+    registry = load_law_registry(resolved_laws_dir, resolved_mappings_path)
     bl_countries = CountriesBaseline.model_validate_json(
-        (baseline_dir / "countries.json").read_text("utf-8")
+        (resolved_baseline_dir / "countries.json").read_text("utf-8")
     )
     bl_speeds = SpeedLimitsBaseline.model_validate_json(
-        (baseline_dir / "speed_limits.json").read_text("utf-8")
+        (resolved_baseline_dir / "speed_limits.json").read_text("utf-8")
     )
     bl_fuel_boards = FuelBoardsBaseline.model_validate_json(
-        (baseline_dir / "fuel_boards.json").read_text("utf-8")
+        (resolved_baseline_dir / "fuel_boards.json").read_text("utf-8")
     )
     bl_locales = LocalesBaseline.model_validate_json(
-        (baseline_dir / "locales.json").read_text("utf-8")
+        (resolved_baseline_dir / "locales.json").read_text("utf-8")
     )
     resolved_lock = (
-        prices_lock if prices_lock is not None else load_prices_lockfile(prices_lock_path)
+        prices_lock
+        if prices_lock is not None
+        else load_prices_lockfile(
+            resolve_bundled_path(DEFAULT_PRICES_LOCK_REL, explicit=prices_lock_path)
+        )
     )
 
-    manifest_json_path = baseline_dir / "manifest.json"
+    manifest_json_path = resolved_baseline_dir / "manifest.json"
     if manifest_json_path.is_file():
         bl_manifest = BaselineManifest.model_validate_json(manifest_json_path.read_text("utf-8"))
         game_version = bl_manifest.game_version
@@ -198,8 +215,8 @@ def build_core_edition(
         bl_countries,
         bl_locales,
         edition,
-        anchor_year=anchor_year,
-        override_date=override_date,
+        anchor_year=ref_date.year,
+        override_date=ref_date,
         baseline_game_version=game_version,
         prices_lock=resolved_lock,
     )
@@ -283,19 +300,24 @@ def build_core_editions(
     out_dir: Path,
     *,
     editions: Sequence[Season] = ("summer", "winter"),
-    laws_dir: Path = Path("data/laws"),
-    mappings_path: Path = Path("data/mappings/ets2_countries.json"),
-    baseline_dir: Path = Path("data/baselines/ets2_1.62_def"),
-    icons_dir: Path = Path("assets/icons"),
-    prices_lock_path: Path = Path("state/prices.lock.json"),
+    laws_dir: Path | None = None,
+    mappings_path: Path | None = None,
+    baseline_dir: Path | None = None,
+    icons_dir: Path | None = None,
+    prices_lock_path: Path | None = None,
     prices_lock: PricesLockfile | None = None,
     package_version: str | None = None,
     package_versions: Mapping[Season, str] | None = None,
     author: str = DEFAULT_AUTHOR,
-    anchor_year: int = DEFAULT_ANCHOR_YEAR,
+    anchor_year: int | None = None,
     override_date: date | None = None,
 ) -> dict[Season, BuiltEditionPaths]:
     """Build one or both seasonal Core editions (Workshop unpacked + deterministic local ZIP)."""
+    effective_anchor_year = (
+        anchor_year
+        if anchor_year is not None or override_date is not None
+        else default_anchor_year()
+    )
     results: dict[Season, BuiltEditionPaths] = {}
     for edition in editions:
         edition_version = (
@@ -314,7 +336,7 @@ def build_core_editions(
             prices_lock=prices_lock,
             package_version=edition_version,
             author=author,
-            anchor_year=anchor_year,
+            anchor_year=effective_anchor_year,
             override_date=override_date,
         )
     return results

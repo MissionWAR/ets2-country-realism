@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ets2-country-realism"
-version = "0.1.0"
+version = "1.1.0"
 description = "Clean-room ETS2 1.62+ country realism generator and VFS/SII toolkit."
 authors = [{ name = "MissionWAR" }]
 requires-python = ">=3.12"
@@ -28,6 +28,7 @@ ets2-realism = "ets2_realism.cli:main"
 [dependency-groups]
 dev = [
     "basedpyright>=1.40,<2",
+    "hatchling>=1.27,<2",
     "pytest>=9.2,<9.3",
     "pytest-cov>=6,<8",
     "ruff>=0.16",
@@ -36,6 +37,28 @@ dev = [
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/ets2_realism"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"data/laws" = "_ets2_realism_data/data/laws"
+"data/mappings" = "_ets2_realism_data/data/mappings"
+"data/curated" = "_ets2_realism_data/data/curated"
+"data/baselines/ets2_1.62_def" = "_ets2_realism_data/data/baselines/ets2_1.62_def"
+"assets/icons" = "_ets2_realism_data/assets/icons"
+"state/prices.lock.json" = "_ets2_realism_data/state/prices.lock.json"
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "src/ets2_realism/**",
+    "data/laws/**",
+    "data/mappings/**",
+    "data/curated/**",
+    "data/baselines/ets2_1.62_def/**",
+    "assets/icons/**",
+    "state/prices.lock.json",
+    "pyproject.toml",
+    "README.md",
+    "LICENSE",
+]
 
 [tool.ruff]
 target-version = "py312"

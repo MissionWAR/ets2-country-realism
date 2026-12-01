@@ -1627,3 +1627,59 @@ def test_cli_fetch_human_output_includes_global_tier1_and_tier2_counts_in02(
     assert rc == 0, cap.err
     assert "global_tier1=" in cap.out
     assert "tier2=" in cap.out
+
+
+def test_run_price_fetch_external_cwd_reads_bundled_baseline_and_writes_cwd_lockfile(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """D-03 / T-07-07: Default baseline resolves bundled; lock_path stays strictly CWD-relative."""
+    monkeypatch.chdir(tmp_path)
+    expected_lock = tmp_path / "state" / "prices.lock.json"
+    assert not expected_lock.exists()
+
+    report = run_price_fetch(seed_offline=True)
+    assert report.ok is True
+    assert report.lock_path == pathlib.Path("state/prices.lock.json")
+    assert expected_lock.is_file()
+
+    loaded = load_prices_lockfile(expected_lock)
+    assert set(loaded.countries.keys()) == ALL_LOCKFILE_TERRITORY_ISO2S
+
+
+def test_review_lo01_cli_fetch_fx_only_does_not_eagerly_resolve_baseline(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """LO-01: `fetch --fx-only` must not eagerly resolve bundled baseline_dir in CLI handler."""
+    import ets2_realism.cli as cli_mod
+    import ets2_realism.fetch.fx as fx_mod
+    import ets2_realism.fetch.pipeline as pipeline_mod
+
+    def _fail_if_called(rel_posix: str, *, explicit: pathlib.Path | str | None = None) -> object:
+        raise FileNotFoundError(f"unexpected eager resolution of {rel_posix!r} ({explicit!r})")
+
+    orig_create = fx_mod.create_http_client
+
+    def _patched_create(
+        *, timeout: float = 20.0, transport: httpx.BaseTransport | None = None
+    ) -> httpx.Client:
+        return orig_create(timeout=timeout, transport=transport or _pipeline_transport())
+
+    monkeypatch.setattr(cli_mod, "resolve_bundled_path", _fail_if_called)
+    monkeypatch.setattr(pipeline_mod, "resolve_bundled_path", _fail_if_called)
+    monkeypatch.setattr(fx_mod, "create_http_client", _patched_create)
+
+    rc = main(
+        [
+            "fetch",
+            "--fx-only",
+            "--dry-run",
+            "--lock-path",
+            str(tmp_path / "prices.lock.json"),
+        ]
+    )
+    cap = capsys.readouterr()
+    assert rc == 0, cap.err
+    assert "FX fetch OK" in cap.out

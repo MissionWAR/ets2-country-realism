@@ -5,7 +5,6 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
-import os
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -23,6 +22,11 @@ from ets2_realism.baseline.models import (
     FuelBoardSlot,
     LocalesBaseline,
     SpeedLimitsBaseline,
+)
+from ets2_realism.paths import (
+    find_repo_root,
+    format_missing_dir_hint,
+    resolve_game_dir,
 )
 from ets2_realism.sii import (
     SiiDocument,
@@ -43,8 +47,15 @@ from ets2_realism.vfs import (
 )
 from ets2_realism.vfs.hashfs import DEFAULT_SEEDED_PREFIXES
 
-DEFAULT_ETS2_GAME_DIR = Path(r"D:\SteamLibrary\steamapps\common\Euro Truck Simulator 2")
 EXTRACTOR_SCHEMA_VERSION = 1
+
+__all__ = [
+    "EXTRACTOR_SCHEMA_VERSION",
+    "extract_baseline",
+    "resolve_game_dir",
+    "verify_baseline_bundle",
+    "write_baseline_bundle",
+]
 
 _FUEL_BOARD_PREFIXES: tuple[str, ...] = (
     "gas_",
@@ -60,16 +71,6 @@ _PAYLOAD_FILENAMES: tuple[str, ...] = (
     "fuel_boards.json",
     "locales.json",
 )
-
-
-def resolve_game_dir(game_dir: Path | str | None = None) -> Path:
-    """Resolve ETS2 install path: explicit argument > ``ETS2_GAME_DIR`` > default Steam path."""
-    if game_dir is not None:
-        return Path(game_dir)
-    env_dir = os.environ.get("ETS2_GAME_DIR", "").strip()
-    if env_dir:
-        return Path(env_dir)
-    return DEFAULT_ETS2_GAME_DIR
 
 
 def _is_fuel_keyword_name(board_name: str) -> bool:
@@ -203,7 +204,7 @@ def extract_baseline(
     """Extract clean-room ETS2 metadata from ``version.scs``, ``def.scs``, and ``locale.scs``."""
     resolved_game_dir = resolve_game_dir(game_dir)
     if not resolved_game_dir.is_dir():
-        raise FileNotFoundError(f"ETS2 game directory does not exist: {resolved_game_dir}")
+        raise FileNotFoundError(format_missing_dir_hint("game", resolved_game_dir))
 
     version_path = resolved_game_dir / "version.scs"
     def_path = resolved_game_dir / "def.scs"
@@ -214,9 +215,13 @@ def extract_baseline(
 
     cache_root: Path | None = Path(raw_cache_dir) if raw_cache_dir is not None else None
     if cache_root is not None:
-        repo_data_dir = (Path(__file__).resolve().parents[3] / "data").resolve()
-        if cache_root.resolve().is_relative_to(repo_data_dir):
-            raise ValueError(f"raw_cache_dir must not be inside repo data directory: {cache_root}")
+        repo_root = find_repo_root()
+        if repo_root is not None:
+            repo_data_dir = (repo_root / "data").resolve()
+            if cache_root.resolve().is_relative_to(repo_data_dir):
+                raise ValueError(
+                    f"raw_cache_dir must not be inside repo data directory: {cache_root}"
+                )
 
     with (
         _open_archive_ctx(version_path) as ver_arc,

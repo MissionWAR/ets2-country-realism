@@ -6,6 +6,7 @@ import argparse
 import ast
 import importlib.metadata
 import pathlib
+import sys
 import tomllib
 from typing import cast
 
@@ -33,15 +34,30 @@ def _as_str_list(value: object) -> list[str]:
     return result
 
 
+def _pyproject_version() -> str:
+    raw: dict[str, object] = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text("utf-8"))
+    project = _as_table(raw["project"])
+    version_value = project["version"]
+    assert isinstance(version_value, str)
+    return version_value
+
+
 def test_package_version() -> None:
-    assert ets2_realism.__version__ == "0.1.0"
+    pyproject_version = _pyproject_version()
+    assert pyproject_version == "1.1.0"
+    assert ets2_realism.__version__ == pyproject_version
+    assert importlib.metadata.version("ets2-country-realism") == ets2_realism.__version__
 
 
 def test_cli_version(capsys: pytest.CaptureFixture[str]) -> None:
+    pyproject_version = _pyproject_version()
+    assert pyproject_version == "1.1.0"
+    assert ets2_realism.__version__ == pyproject_version
+    assert importlib.metadata.version("ets2-country-realism") == ets2_realism.__version__
     exit_code = main(["--version"])
     captured = capsys.readouterr()
     assert exit_code == 0
-    assert captured.out.strip() == "ets2-realism 0.1.0"
+    assert captured.out.strip() == f"ets2-realism {ets2_realism.__version__}"
 
 
 def test_cli_help(capsys: pytest.CaptureFixture[str]) -> None:
@@ -71,6 +87,7 @@ def test_active_phase_only_package_layout() -> None:
         "__init__.py",
         "py.typed",
         "cli.py",
+        "paths.py",
         "vfs",
         "sii",
         "baseline",
@@ -86,7 +103,7 @@ def test_active_phase_only_package_layout() -> None:
 
     assert entries.isdisjoint(deferred_phase_dirs)
     assert entries <= allowed_phase5_entries
-    assert {"__init__.py", "py.typed", "cli.py", "merge", "audit"} <= entries
+    assert {"__init__.py", "py.typed", "cli.py", "paths.py", "merge", "audit"} <= entries
 
 
 def test_pyproject_metadata_and_quality_gates() -> None:
@@ -98,7 +115,7 @@ def test_pyproject_metadata_and_quality_gates() -> None:
 
     project = _as_table(raw["project"])
     assert project["name"] == "ets2-country-realism"
-    assert project["version"] == "0.1.0"
+    assert project["version"] == "1.1.0"
     assert project["requires-python"] == ">=3.12"
     assert project["license"] == "MIT"
     assert sorted(_as_str_list(project["dependencies"])) == [
@@ -116,6 +133,7 @@ def test_pyproject_metadata_and_quality_gates() -> None:
     dev_deps = _as_str_list(dep_groups["dev"])
     for expected_dep in (
         "basedpyright>=1.40,<2",
+        "hatchling>=1.27,<2",
         "pytest>=9.2,<9.3",
         "pytest-cov>=6,<8",
         "ruff>=0.16",
@@ -160,6 +178,7 @@ def test_uv_lock_contains_verified_packages() -> None:
         "tzdata",
         "pillow",
         "basedpyright",
+        "hatchling",
         "pytest",
         "pytest-cov",
         "ruff",
@@ -334,3 +353,30 @@ def test_phase5_ast_dag_isolation_walls() -> None:
     assert audit_outbound_violations == [], (
         f"Forbidden outbound import in audit/: {audit_outbound_violations}"
     )
+
+
+def test_paths_module_is_stdlib_only_leaf() -> None:
+    """Enforce stdlib-only imports and zero relative imports on ``paths.py`` (D-02, D-05)."""
+    paths_file = REPO_ROOT / "src" / "ets2_realism" / "paths.py"
+    assert paths_file.is_file(), f"Expected leaf module {paths_file}"
+
+    allowed_roots = sys.stdlib_module_names | {"__future__"}
+    tree = ast.parse(paths_file.read_text("utf-8"), filename=str(paths_file))
+    violations: list[str] = []
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                root = alias.name.split(".", 1)[0]
+                if root not in allowed_roots:
+                    violations.append(f"import {alias.name}")
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if node.level > 0:
+                violations.append(f"from {'.' * node.level}{module} import ...")
+                continue
+            root = module.split(".", 1)[0]
+            if root not in allowed_roots:
+                violations.append(f"from {module} import ...")
+
+    assert violations == [], f"Non-stdlib or relative import in paths.py: {violations}"

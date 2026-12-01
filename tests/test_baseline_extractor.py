@@ -11,8 +11,11 @@ import zlib
 
 import pytest
 
+import ets2_realism.baseline as baseline_pkg
+import ets2_realism.baseline.extractor as baseline_extractor
+import ets2_realism.normalize.currencies as currencies_mod
+import ets2_realism.paths as paths_mod
 from ets2_realism.baseline import (
-    DEFAULT_ETS2_GAME_DIR,
     BaselineBundle,
     BaselineManifest,
     CountriesBaseline,
@@ -475,8 +478,17 @@ def test_resolve_game_dir_precedence(
     tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    assert not hasattr(baseline_pkg, "DEFAULT_ETS2_GAME_DIR")
+    assert not hasattr(baseline_extractor, "DEFAULT_ETS2_GAME_DIR")
+    assert not hasattr(currencies_mod, "_REPO_DATA_DIR")
+    assert baseline_pkg.resolve_game_dir is paths_mod.resolve_game_dir
+    assert baseline_extractor.resolve_game_dir is paths_mod.resolve_game_dir
+    assert currencies_mod.DEFAULT_CURRENCIES_JSON_PATH.is_file()
+    assert currencies_mod.DEFAULT_TIER3_BASELINES_JSON_PATH.is_file()
+
     monkeypatch.delenv("ETS2_GAME_DIR", raising=False)
-    assert resolve_game_dir() == DEFAULT_ETS2_GAME_DIR
+    discovered = resolve_game_dir()
+    assert discovered.name == "Euro Truck Simulator 2"
 
     env_dir = tmp_path / "env_ets2"
     monkeypatch.setenv("ETS2_GAME_DIR", str(env_dir))
@@ -484,6 +496,31 @@ def test_resolve_game_dir_precedence(
 
     explicit_dir = tmp_path / "explicit_ets2"
     assert resolve_game_dir(explicit_dir) == explicit_dir
+
+
+def test_extract_baseline_missing_game_dir_includes_actionable_hint(
+    tmp_path: pathlib.Path,
+) -> None:
+    missing_dir = tmp_path / "missing_ets2_install"
+    with pytest.raises(FileNotFoundError) as exc_info:
+        extract_baseline(missing_dir)
+    message = str(exc_info.value)
+    assert str(missing_dir) in message
+    assert "ETS2_GAME_DIR" in message
+    assert "--game-dir" in message
+
+
+def test_extract_baseline_raw_cache_allows_external_path_when_no_repo_root(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    install_dir = _create_synthetic_ets2_install(tmp_path / "ets2_ext")
+    ext_cache = tmp_path / "data" / "raw_cache"
+    monkeypatch.setattr(baseline_extractor, "find_repo_root", lambda: None)
+
+    bundle = extract_baseline(install_dir, raw_cache_dir=ext_cache)
+    assert bundle.manifest.country_count == 3
+    assert (ext_cache / "def" / "country.sii").is_file()
 
 
 def test_extract_baseline_synthetic_hashfs_v2_filters_and_verifies(

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from ets2_realism.baseline.extractor import (
-    DEFAULT_ETS2_GAME_DIR,
     EXTRACTOR_SCHEMA_VERSION,
     extract_baseline,
     resolve_game_dir,
@@ -25,7 +24,6 @@ from ets2_realism.baseline.models import (
 )
 
 __all__ = [
-    "DEFAULT_ETS2_GAME_DIR",
     "EXTRACTOR_SCHEMA_VERSION",
     "BaselineBundle",
     "BaselineCountry",

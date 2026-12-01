@@ -296,3 +296,35 @@ def test_cli_package_icons_and_build(
     captured_err = capsys.readouterr()
     assert exit_bad_date == 1
     assert "invalid --date" in captured_err.err.lower()
+
+
+def test_review_lo03_build_core_editions_pins_anchor_year_once_across_editions(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """LO-03: multi-edition Core build resolves default_anchor_year once before iterating."""
+    from datetime import date
+
+    import ets2_realism.package.builder as builder_mod
+    from ets2_realism.package.builder import default_package_version
+
+    years = iter((2026, 2027))
+    calls = 0
+
+    def _rolling_year() -> int:
+        nonlocal calls
+        calls += 1
+        return next(years)
+
+    monkeypatch.setattr(builder_mod, "default_anchor_year", _rolling_year)
+    built = build_core_editions(
+        tmp_path / "out_rollover",
+        editions=("summer", "winter"),
+        laws_dir=LAWS_DIR,
+        mappings_path=MAPPINGS_PATH,
+        baseline_dir=BASELINE_DIR,
+        icons_dir=ICONS_DIR,
+    )
+    assert calls == 1
+    assert built["summer"].package_version == default_package_version(date(2026, 7, 15), "1.62.3.3")
+    assert built["winter"].package_version == default_package_version(date(2026, 1, 15), "1.62.3.3")

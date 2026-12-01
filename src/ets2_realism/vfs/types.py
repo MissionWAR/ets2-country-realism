@@ -19,6 +19,7 @@ DiagnosticKind = Literal[
     "unsupported_metadata",
     "corrupt_archive",
     "path_traversal",
+    "duplicate_entry",
 ]
 
 CompressionKind = Literal["none", "zlib", "unknown"]

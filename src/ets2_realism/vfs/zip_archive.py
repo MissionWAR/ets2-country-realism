@@ -119,6 +119,14 @@ class ZipArchive:
             if not norm:
                 continue
 
+            if norm in self._entries:
+                prev_info = self._entries[norm]
+                self._diag.add(
+                    "duplicate_entry",
+                    norm,
+                    f"Duplicate normalized ZIP entry {norm!r} "
+                    f"(previous {prev_info.filename!r} overwritten by {info.filename!r})",
+                )
             self._entries[norm] = info
 
         for norm, info in self._entries.items():

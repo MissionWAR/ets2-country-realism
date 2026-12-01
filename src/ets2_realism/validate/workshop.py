@@ -522,7 +522,7 @@ def _map_archive_diagnostics(
         entry_loc = (
             f"{rel_prefix}{diag.entry_path}" if diag.entry_path else (prefix or str(archive.path))
         )
-        if diag.kind == "path_traversal":
+        if diag.kind in {"path_traversal", "duplicate_entry"}:
             collector.error("00003", entry_loc, diag.detail)
         elif diag.kind == "three_nk_obfuscated":
             collector.error("00004", entry_loc, diag.detail)

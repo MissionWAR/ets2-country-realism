@@ -826,8 +826,15 @@ def test_zip_archive_strong_encryption_0x40_and_duplicate_path_diagnostics(
     dup_arc = ZipArchive(dup_zip)
     assert dup_arc.read_bytes("def/enc_then_plain.sui") == b"new-plain"
     assert dup_arc.read_bytes("def/badcomp_then_plain.sui") == b"new-plain-2"
-    assert [d.entry_path for d in dup_arc.diagnostics] == ["def/plain_then_enc.sui"]
-    assert dup_arc.diagnostics[0].kind == "encrypted_zip"
+    non_dup = [d for d in dup_arc.diagnostics if d.kind != "duplicate_entry"]
+    assert [d.entry_path for d in non_dup] == ["def/plain_then_enc.sui"]
+    assert non_dup[0].kind == "encrypted_zip"
+    dup_paths = {d.entry_path for d in dup_arc.diagnostics if d.kind == "duplicate_entry"}
+    assert dup_paths == {
+        "def/enc_then_plain.sui",
+        "def/badcomp_then_plain.sui",
+        "def/plain_then_enc.sui",
+    }
     with pytest.raises(ProtectedPayloadError):
         dup_arc.read_bytes("def/plain_then_enc.sui")
 
@@ -1155,3 +1162,19 @@ def test_perf01_directory_archive_streams_in_64kib_chunks_and_enforces_inflight_
             match=r"Entry 'def/growing\.sii' exceeded maximum directory entry size \(64 bytes\)",
         ):
             arc.read_bytes("def/growing.sii")
+
+
+def test_zip_archive_duplicate_entry_diagnostic_and_last_wins(tmp_path: pathlib.Path) -> None:
+    dup_zip = tmp_path / "dup_diag.zip"
+    with zipfile.ZipFile(dup_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("def/country/poland.sui", b"first-payload")
+        zf.writestr("./def/country/poland.sui", b"second-payload")
+
+    with ZipArchive(dup_zip) as arc:
+        assert arc.read_bytes("def/country/poland.sui") == b"second-payload"
+        dup_diags = [d for d in arc.diagnostics if d.kind == "duplicate_entry"]
+        assert len(dup_diags) == 1
+        diag = dup_diags[0]
+        assert diag.entry_path == "def/country/poland.sui"
+        assert "def/country/poland.sui" in diag.detail
+        assert "./def/country/poland.sui" in diag.detail

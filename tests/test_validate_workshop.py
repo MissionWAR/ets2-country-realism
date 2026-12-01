@@ -854,6 +854,7 @@ def test_hi03_pkg_zip_mount_errors_root_links_and_duplicate_noncanonical_zip_ent
     r_dup = validate_local_zip(dup_zip)
     assert r_dup.ok is False
     assert "00003" in _issue_codes(r_dup)
+    assert "00007" not in _issue_codes(r_dup)
 
     dot_zip = _rebuild_zip_with_mutations(
         built_editions["summer"].local_zip_path,

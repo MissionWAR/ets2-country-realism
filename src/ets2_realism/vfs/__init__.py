@@ -19,6 +19,7 @@ from ets2_realism.vfs.stack import (
     is_empty_sii_stub,
 )
 from ets2_realism.vfs.types import (
+    DEFAULT_STREAM_CHUNK_BYTES,
     ArchiveDiagnostic,
     CompressionKind,
     DiagnosticKind,
@@ -27,10 +28,12 @@ from ets2_realism.vfs.types import (
     VfsArchive,
     VfsEntryMeta,
     normalize_vfs_path,
+    read_stream_bounded,
 )
 from ets2_realism.vfs.zip_archive import ZipArchive
 
 __all__ = [
+    "DEFAULT_STREAM_CHUNK_BYTES",
     "ArchiveDiagnostic",
     "CompressionKind",
     "DiagnosticKind",
@@ -53,4 +56,5 @@ __all__ = [
     "is_empty_sii_stub",
     "normalize_vfs_path",
     "open_archive",
+    "read_stream_bounded",
 ]

@@ -18,11 +18,11 @@ from ets2_realism.vfs.types import (
     decode_vfs_text,
     filter_paths_by_prefixes,
     normalize_vfs_path,
+    read_stream_bounded,
     record_3nk_if_present,
 )
 
 MAX_ZIP_ENTRY_BYTES = 128 * 1024 * 1024
-_ZIP_READ_CHUNK_BYTES = 65536
 
 
 def _is_encrypted_zip_info(info: zipfile.ZipInfo) -> bool:
@@ -35,18 +35,15 @@ def _read_zip_bounded(zf: zipfile.ZipFile, info: zipfile.ZipInfo) -> bytes:
             f"ZIP entry {info.filename!r} exceeds size cap "
             f"({info.file_size} > {MAX_ZIP_ENTRY_BYTES} bytes)"
         )
-    chunks: list[bytes] = []
-    total = 0
     with zf.open(info, "r") as member:
-        while chunk := member.read(_ZIP_READ_CHUNK_BYTES):
-            total += len(chunk)
-            if total > MAX_ZIP_ENTRY_BYTES:
-                raise ValueError(
-                    f"ZIP entry {info.filename!r} exceeded decompression cap "
-                    f"({MAX_ZIP_ENTRY_BYTES} bytes)"
-                )
-            chunks.append(chunk)
-    return b"".join(chunks)
+        return read_stream_bounded(
+            member,
+            MAX_ZIP_ENTRY_BYTES,
+            error_message=(
+                f"ZIP entry {info.filename!r} exceeded decompression cap "
+                f"({MAX_ZIP_ENTRY_BYTES} bytes)"
+            ),
+        )
 
 
 class ZipArchive:

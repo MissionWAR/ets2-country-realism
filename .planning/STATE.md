@@ -10,10 +10,10 @@ See: [.planning/PROJECT.md](PROJECT.md), [.planning/REQUIREMENTS.md](REQUIREMENT
 ## Current Position
 
 Milestone: v1.1 — Standalone Distribution, Live-Feed Reliability, Concurrency & Hardening (In Progress; `v1.0` shipped & tagged `2026-11-26`)
-Phase: 7 of 10 Complete (Standalone Wheel Packaging, Platform Discovery & Dynamic `anchor_year` — Verified, Deep-Reviewed & Merged)
-Plan: 4 of 4 in Phase 7 (`7/20` v1.1 requirements complete: `PERF-01`..`PERF-03`, `PKG-01`..`PKG-04`)
-Status: Phase 7 Complete (`07-VERIFICATION.md` passed `18/18`, `07-REVIEW.md` resolved `8/8` findings in `3329378`, `07-VALIDATION.md` signed off; ready for Phase 8 pre-plan checks & `/gsd-discuss-phase 8`)
-Last activity: 2026-12-02 — Completed, verified, deep-reviewed, hardened, and merged Phase 7 (`07-01`..`07-04`)
+Phase: 8 of 10 Planned (Live-Feed & FX Reliability, Bounded Concurrency & Live Canaries — 6 Plans across 5 Waves Verified & Ready)
+Plan: 0 of 6 in Phase 8 (`7/20` v1.1 requirements complete: `PERF-01`..`PERF-03`, `PKG-01`..`PKG-04`)
+Status: Phase 8 Planned (`08-RESEARCH.md`, `08-PATTERNS.md`, `08-01`..`08-06-PLAN.md`, `08-VALIDATION.md` verified with 0 blockers/0 warnings; live BFS DAM `su-d-05.02.91` `.xlsx` & `fuel-prices.eu` D2 `.csv.gz` verified; ready for `/gsd-execute-phase 8`)
+Last activity: 2026-12-02 — Planned & verified Phase 8 (`08-01`..`08-06`, 5 waves, 18 tasks) including live pre-plan BFS DAM `.xlsx` & `fuel-prices.eu` D2 `.csv.gz` checks
 
 Progress (v1.1): [████░░░░░░] 35%
 
@@ -28,7 +28,7 @@ Progress (v1.1): [████░░░░░░] 35%
 |-------|-------|-------|----------|
 | 6. VFS/SII Performance Foundation & Shared Formatters | 3/3 | ~55m | ~18m |
 | 7. Standalone Wheel Packaging, Platform Discovery & Dynamic `anchor_year` | 4/4 | ~108m | ~27m |
-| 8. Live-Feed & FX Reliability, Bounded Concurrency & Live Canaries | 0/TBD | - | - |
+| 8. Live-Feed & FX Reliability, Bounded Concurrency & Live Canaries | 0/6 | - | - |
 | 9. Core Module Decomposition, Shared Fast Fixtures & Coverage Architecture | 0/TBD | - | - |
 | 10. CI Supply-Chain Hardening, Workflow CLI Summary Helpers & Release Docs | 0/TBD | - | - |
 
@@ -58,12 +58,12 @@ Progress (v1.1): [████░░░░░░] 35%
 
 ### Pending Pre-Plan Checks & Backlog
 
-- **Phase 8 Pre-Plan Check:** Download and inspect one live copy of BFS DAM `su-d-05.02.91` `.xlsx` (sheet names and column layout) before writing `fetch_ch_bfs_lik()`, and run live `ubuntu-latest` triage for `ar_energia`, `it_mimit`, `br_anp`, and `jp_meti`.
+- **Phase 8 Live Pre-Plan Checks (Completed 2026-12-02):** Verified live BFS DAM `su-d-05.02.91` `.xlsx` (`Monat - Mois`, cols 21–23, trailing future-month `None` rows + footer) and discovered `fuel-prices.eu` `/live/api.php?action=summary` now returns HTTP 403 (`internal site use only`), migrating `fuel_prices_eu` cleanly to the official open `CC BY 4.0` daily D2 dataset (`fp-d2-national-daily.csv.gz`). Remaining live `ubuntu-latest` triage for `ar_energia`, `it_mimit`, `br_anp`, and `jp_meti` is scheduled as Task 2 (`checkpoint:decision`) of Plan `08-06`.
 - **Deferred v2.0 Backlog:** `PUB-V2-01` & `PUB-V2-02` (full-auto GitHub Actions `steamcmd` Steam Workshop publishing after Phase A semi-auto publishing is proven across consecutive live weekly cycles).
 
 ## Session Continuity
 
 Last session: 2026-12-02
-Stopped at: Phase 7 Complete (`07-01`..`07-04` executed, verified `18/18`, deep-reviewed & hardened `8/8`, merged to `master`, tagged `phase-07`)
-Resume file: .planning/ROADMAP.md
-Next action: Run Phase 8 pre-plan checks (BFS DAM `su-d-05.02.91` `.xlsx` & live `ubuntu-latest` triage) and `/gsd-discuss-phase 8`
+Stopped at: Phase 8 Planned (`08-01`..`08-06` verified by `gsd-plan-checker` with 0 blockers/0 warnings)
+Resume file: .planning/phases/08-live-feed-fx-reliability-bounded-concurrency-live-canaries/08-01-PLAN.md
+Next action: Run `/gsd-execute-phase 8`

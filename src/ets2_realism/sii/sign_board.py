@@ -146,9 +146,9 @@ def _parse_text_slot(slot_index: int, unit: SiiUnitBlock) -> SignTemplateTextSlo
     )
 
 
-def parse_sign_board(source: str | bytes) -> SignBoardTemplate:
+def parse_sign_board(source: str | bytes | SiiDocument) -> SignBoardTemplate:
     """Parse a ``sign_board_template`` ``.sii`` file and resolve ``sign_template_text`` slots."""
-    doc = SiiDocument.parse(source)
+    doc = source if isinstance(source, SiiDocument) else SiiDocument.parse(source)
     board_unit = doc.get_unit(class_name="sign_board_template")
     if board_unit is None:
         raise ValueError("No sign_board_template unit found in SII source")

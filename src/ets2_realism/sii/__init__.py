@@ -15,6 +15,11 @@ from ets2_realism.sii.document import (
     SiiIncludeSpan,
     SiiUnitBlock,
 )
+from ets2_realism.sii.format import (
+    format_fuel_price,
+    format_sii_bool,
+    format_sii_string,
+)
 from ets2_realism.sii.hygiene import (
     SiiDiagnostic,
     SiiEncodingError,
@@ -53,6 +58,9 @@ __all__ = [
     "SiiUnitBlock",
     "SpeedLimitsFile",
     "VehicleSpeedLimitBlock",
+    "format_fuel_price",
+    "format_sii_bool",
+    "format_sii_string",
     "normalize_sii_bytes",
     "parse_country_data",
     "parse_country_includes",

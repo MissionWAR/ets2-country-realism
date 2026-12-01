@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pydantic import BaseModel, ConfigDict, Field
 
 from ets2_realism.sii.document import SiiDocument
+from ets2_realism.sii.format import format_sii_bool
 from ets2_realism.sii.lexer import (
     SiiAttributeSpan,
     SiiUnitBlock,
@@ -131,7 +132,7 @@ def _format_lane_rule_lines(rule: LaneSpeedRule, indent: str) -> list[str]:
     if rule.max_limit is not None:
         lines.append(f"{indent}max_limit[]: {rule.max_limit}")
     if rule.uncommon is not None:
-        lines.append(f"{indent}uncommon[]: {'true' if rule.uncommon else 'false'}")
+        lines.append(f"{indent}uncommon[]: {format_sii_bool(rule.uncommon)}")
     return lines
 
 
@@ -145,36 +146,48 @@ def _desired_field_str(rule: LaneSpeedRule, field_name: str) -> str | None:
     if field_name == "uncommon":
         if rule.uncommon is None:
             return None
-        return "true" if rule.uncommon else "false"
+        return format_sii_bool(rule.uncommon)
     raise KeyError(field_name)
 
 
-def _patch_unit_lanes_in_place(
+def _collect_unit_in_place_edits(
     doc: SiiDocument,
-    unit_index: int,
+    unit: SiiUnitBlock,
+    groups: Sequence[_LaneSpanGroup],
     new_lanes: Sequence[LaneSpeedRule],
-) -> None:
-    for lane_idx, rule in enumerate(new_lanes):
+) -> list[tuple[int, int, str]]:
+    edits: list[tuple[int, int, str]] = []
+    pending_inserts_by_anchor: dict[int, tuple[SiiAttributeSpan, list[str]]] = {}
+
+    for group, rule in zip(groups, new_lanes, strict=True):
+        last_kept_attr = group.lane_attr
         for field_name in _LANE_FIELDS:
-            current_unit = doc.units[unit_index]
-            groups = _extract_lane_groups(current_unit)
-            group = groups[lane_idx]
             existing_attr = group.fields.get(field_name)
             desired = _desired_field_str(rule, field_name)
 
             if existing_attr is not None and desired is not None:
-                doc.update_attribute_value(existing_attr, desired)
+                if existing_attr.raw_value != desired:
+                    edits.append(
+                        (existing_attr.value_span.start, existing_attr.value_span.end, desired)
+                    )
+                last_kept_attr = existing_attr
             elif existing_attr is not None and desired is None:
-                doc.remove_attribute_line(existing_attr)
+                r_start, r_end = doc.compute_attribute_removal_bounds(existing_attr)
+                edits.append((r_start, r_end, ""))
+                # Intentionally do NOT advance last_kept_attr onto a removed line.
             elif existing_attr is None and desired is not None:
-                anchor = group.lane_attr
-                field_pos = _LANE_FIELDS.index(field_name)
-                for prev_name in _LANE_FIELDS[:field_pos]:
-                    prev_attr = group.fields.get(prev_name)
-                    if prev_attr is not None:
-                        anchor = prev_attr
-                indent = anchor.indent or current_unit.indent
-                doc.insert_lines_after_attribute(anchor, [f"{indent}{field_name}[]: {desired}"])
+                indent = last_kept_attr.indent or unit.indent
+                line = f"{indent}{field_name}[]: {desired}"
+                anchor_key = last_kept_attr.span.end
+                bucket = pending_inserts_by_anchor.get(anchor_key)
+                if bucket is None:
+                    pending_inserts_by_anchor[anchor_key] = (last_kept_attr, [line])
+                else:
+                    bucket[1].append(line)
+
+    for anchor, lines in pending_inserts_by_anchor.values():
+        edits.append(doc.compute_insert_after_attribute_edit(anchor, lines))
+    return edits
 
 
 def _replace_unit_lane_region(
@@ -247,9 +260,9 @@ def _replace_unit_lane_region(
     doc.replace_span(region_start, region_end, f"{prefix}{replacement_body}{suffix}")
 
 
-def parse_speed_limits(source: str | bytes) -> SpeedLimitsFile:
+def parse_speed_limits(source: str | bytes | SiiDocument) -> SpeedLimitsFile:
     """Parse all ``country_speed_limit`` units into interleaved ``LaneSpeedRule`` blocks."""
-    doc = SiiDocument.parse(source)
+    doc = source if isinstance(source, SiiDocument) else SiiDocument.parse(source)
     blocks: list[VehicleSpeedLimitBlock] = []
     for unit in doc.find_units(class_name="country_speed_limit"):
         vehicle_class = _extract_vehicle_class(unit)
@@ -275,11 +288,16 @@ def patch_speed_limits(
         vehicle_class = _extract_vehicle_class(unit)
         unit_index_by_class[vehicle_class] = unit.index
 
-    for vehicle_class, new_lanes in updates.items():
+    for vehicle_class in updates:
         if vehicle_class not in unit_index_by_class:
             raise ValueError(
                 f"Vehicle speed class {vehicle_class!r} not found in speed_limits file"
             )
+
+    in_place_edits: list[tuple[int, int, str]] = []
+    region_replacements: list[tuple[int, Sequence[LaneSpeedRule]]] = []
+
+    for vehicle_class, new_lanes in updates.items():
         unit_index = unit_index_by_class[vehicle_class]
         current_unit = doc.units[unit_index]
         existing_groups = _extract_lane_groups(current_unit)
@@ -287,8 +305,16 @@ def patch_speed_limits(
         target_names = [r.lane_speed_class for r in new_lanes]
 
         if existing_names == target_names:
-            _patch_unit_lanes_in_place(doc, unit_index, new_lanes)
+            in_place_edits.extend(
+                _collect_unit_in_place_edits(doc, current_unit, existing_groups, new_lanes)
+            )
         else:
-            _replace_unit_lane_region(doc, unit_index, new_lanes)
+            region_replacements.append((unit_index, new_lanes))
+
+    if in_place_edits:
+        doc.apply_edits(in_place_edits)
+
+    for unit_index, new_lanes in region_replacements:
+        _replace_unit_lane_region(doc, unit_index, new_lanes)
 
     return doc.render()

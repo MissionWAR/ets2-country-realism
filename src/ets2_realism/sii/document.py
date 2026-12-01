@@ -6,9 +6,9 @@ from collections.abc import Sequence
 
 from ets2_realism.sii.hygiene import (
     SiiDiagnostic,
-    normalize_sii_bytes,
+    _extract_input_hygiene,  # pyright: ignore[reportPrivateUsage]
+    _validate_scan_hygiene,  # pyright: ignore[reportPrivateUsage]
     serialize_sii_text,
-    validate_sii_hygiene,
 )
 from ets2_realism.sii.lexer import (
     SiiAttributeSpan,
@@ -29,9 +29,16 @@ __all__ = [
 class SiiDocument:
     """Span-preserving SII/SUI document supporting surgical field and array mutations."""
 
-    def __init__(self, text: str, *, require_siinunit: bool = False) -> None:
+    def __init__(
+        self,
+        text: str,
+        *,
+        require_siinunit: bool = False,
+        input_diagnostics: Sequence[SiiDiagnostic] = (),
+    ) -> None:
         self._text = text
         self._require_siinunit = require_siinunit
+        self._input_diagnostics: tuple[SiiDiagnostic, ...] = tuple(input_diagnostics)
         self._scan: SiiScanResult = scan_sii_structure(text, require_siinunit=require_siinunit)
 
     @classmethod
@@ -42,12 +49,9 @@ class SiiDocument:
         require_siinunit: bool = False,
     ) -> SiiDocument:
         """Parse raw bytes or text into a normalized, span-indexed ``SiiDocument``."""
-        if isinstance(source, bytes):
-            text = normalize_sii_bytes(source)
-        else:
-            cleaned = source[1:] if source.startswith("\ufeff") else source
-            text = cleaned.replace("\r\n", "\n").replace("\r", "\n")
-        return cls(text, require_siinunit=require_siinunit)
+        text, input_diags = _extract_input_hygiene(source, strict_utf8=True)
+        assert text is not None
+        return cls(text, require_siinunit=require_siinunit, input_diagnostics=input_diags)
 
     @property
     def text(self) -> str:
@@ -70,8 +74,19 @@ class SiiDocument:
         return list(self._scan.root_attributes)
 
     @property
+    def input_diagnostics(self) -> tuple[SiiDiagnostic, ...]:
+        """Pre-normalization BOM/CRLF diagnostics captured when parsing raw input."""
+        return self._input_diagnostics
+
+    @property
     def diagnostics(self) -> list[SiiDiagnostic]:
-        return validate_sii_hygiene(self._text, require_siinunit=self._require_siinunit)
+        """Structural and path-hygiene diagnostics for the current normalized buffer."""
+        return _validate_scan_hygiene(self._text, self._scan)
+
+    @property
+    def all_diagnostics(self) -> list[SiiDiagnostic]:
+        """Combined pre-normalization input diagnostics and current buffer diagnostics."""
+        return [*self._input_diagnostics, *self.diagnostics]
 
     def find_units(
         self,
@@ -135,6 +150,40 @@ class SiiDocument:
             return
         self.replace_span(attr.value_span.start, attr.value_span.end, value)
 
+    def compute_attribute_removal_bounds(self, attr: SiiAttributeSpan) -> tuple[int, int]:
+        """Compute character span ``(start, end)`` to delete ``attr`` without harming braces."""
+        return self._attribute_removal_bounds(attr)
+
+    def compute_insert_after_attribute_edit(
+        self,
+        attr: SiiAttributeSpan,
+        lines: Sequence[str],
+    ) -> tuple[int, int, str]:
+        """Compute edit inserting ``lines`` after ``attr``'s line (or before same-line ``}``)."""
+        if not lines:
+            return (attr.line_span.end, attr.line_span.end, "")
+        unit = self._owning_unit(attr)
+        if unit is not None and attr.line_span.start <= unit.close_brace_pos < attr.line_span.end:
+            ins_pos = unit.close_brace_pos
+            while ins_pos > attr.span.end and self._text[ins_pos - 1] in " \t":
+                ins_pos -= 1
+            return (ins_pos, ins_pos, "\n" + "\n".join(lines))
+
+        end = attr.line_span.end
+        if end < len(self._text) and self._text[end] == "\n":
+            return (end + 1, end + 1, "".join(f"{line}\n" for line in lines))
+        return (end, end, "\n" + "\n".join(lines))
+
+    def apply_edits(self, edits: Sequence[tuple[int, int, str]]) -> None:
+        """Apply non-overlapping ``(start, end, replacement)`` span edits in one re-scan."""
+        if not edits:
+            return
+        text_len = len(self._text)
+        for start, end, _ in edits:
+            if start < 0 or end < start or end > text_len:
+                raise ValueError(f"Invalid span [{start}, {end}) for length {text_len}")
+        self._apply_reverse_edits(list(edits))
+
     def remove_attribute_line(self, attr: SiiAttributeSpan) -> None:
         """Remove an attribute cleanly without deleting shared ``{`` or ``}`` braces."""
         start, end = self._attribute_removal_bounds(attr)
@@ -148,23 +197,8 @@ class SiiDocument:
         """Insert ``lines`` immediately after ``attr``'s line (or before same-line ``}``)."""
         if not lines:
             return
-        unit = self._owning_unit(attr)
-        if unit is not None and attr.line_span.start <= unit.close_brace_pos < attr.line_span.end:
-            ins_pos = unit.close_brace_pos
-            while ins_pos > attr.span.end and self._text[ins_pos - 1] in " \t":
-                ins_pos -= 1
-            payload = "\n" + "\n".join(lines)
-            self.replace_span(ins_pos, ins_pos, payload)
-            return
-
-        end = attr.line_span.end
-        if end < len(self._text) and self._text[end] == "\n":
-            insert_pos = end + 1
-            payload = "".join(f"{line}\n" for line in lines)
-        else:
-            insert_pos = end
-            payload = "\n" + "\n".join(lines)
-        self.replace_span(insert_pos, insert_pos, payload)
+        start, end, payload = self.compute_insert_after_attribute_edit(attr, lines)
+        self.replace_span(start, end, payload)
 
     def insert_lines(self, unit: SiiUnitBlock | int, lines: Sequence[str]) -> None:
         """Insert ``lines`` cleanly into ``unit`` before its closing ``}`` or trailing @include."""
@@ -250,6 +284,13 @@ class SiiDocument:
         if not edits:
             return
         edits.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        prev_start: int | None = None
+        for start, end, _ in edits:
+            if prev_start is not None and end > prev_start:
+                raise ValueError(
+                    f"Overlapping edit span [{start}, {end}) crosses later edit at {prev_start}"
+                )
+            prev_start = start
         updated = self._text
         for start, end, replacement in edits:
             updated = updated[:start] + replacement + updated[end:]

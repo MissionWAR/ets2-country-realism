@@ -6,13 +6,16 @@ import struct
 
 import pytest
 
+import ets2_realism.sii.document as doc_mod
+import ets2_realism.sii.hygiene as hygiene_mod
 from ets2_realism.sii.document import (
     SiiAttributeSpan,
     SiiDocument,
     SiiIncludeSpan,
     SiiUnitBlock,
 )
-from ets2_realism.sii.lexer import SiiSpan, parse_sii_float, scan_sii_structure
+from ets2_realism.sii.hygiene import SiiEncodingError
+from ets2_realism.sii.lexer import SiiScanResult, SiiSpan, parse_sii_float, scan_sii_structure
 
 
 def test_parse_sii_float_decimal_and_ieee754_hex() -> None:
@@ -341,3 +344,136 @@ def test_document_duplicate_scalar_last_wins() -> None:
     assert scalar.raw_value == "2.2"
     doc.set_scalar(doc.units[0], "fuel_price", "3.3")
     assert doc.render() == "country_data : .dup {\n\tfuel_price: 1.1\n\tfuel_price: 3.3\n}\n"
+
+
+def test_document_input_diagnostics_zero_rescan_and_post_mutation_diagnostics(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    raw_bytes = (
+        b'\xef\xbb\xbfSiiNunit\r\n{\r\ncountry_data : .de {\r\n\ticon: "a/b.mat"\r\n}\r\n}\r\n'
+    )
+    doc = SiiDocument.parse(raw_bytes, require_siinunit=True)
+    assert isinstance(doc.input_diagnostics, tuple)
+    assert [(d.code, d.line, d.column) for d in doc.input_diagnostics] == [
+        ("utf8_bom", 1, 1),
+        ("non_lf_line_ending", 1, 1),
+    ]
+    assert "0xEF 0xBB 0xBF" in doc.input_diagnostics[0].message
+
+    # Spy on both modules to ensure doc.diagnostics and doc.all_diagnostics do 0 extra scans
+    scan_calls = 0
+    real_scan = scan_sii_structure
+
+    def _counting_scan(text: str, *, require_siinunit: bool = False) -> SiiScanResult:
+        nonlocal scan_calls
+        scan_calls += 1
+        return real_scan(text, require_siinunit=require_siinunit)
+
+    monkeypatch.setattr(doc_mod, "scan_sii_structure", _counting_scan)
+    monkeypatch.setattr(hygiene_mod, "scan_sii_structure", _counting_scan)
+
+    assert doc.diagnostics == []
+    assert doc.all_diagnostics == list(doc.input_diagnostics)
+    assert scan_calls == 0
+
+    # Mutate to introduce a path_backslash error -> 1 refresh scan, 0 scans inside .diagnostics
+    doc.set_scalar(doc.units[0], "icon", '"a\\b.mat"')
+    assert scan_calls == 1
+    assert [d.code for d in doc.diagnostics] == ["path_backslash"]
+    assert scan_calls == 1
+    assert [d.code for d in doc.all_diagnostics] == [
+        "utf8_bom",
+        "non_lf_line_ending",
+        "path_backslash",
+    ]
+    assert scan_calls == 1
+
+    # Fix mutation -> .diagnostics clears cleanly while .input_diagnostics stays preserved
+    doc.set_scalar(doc.units[0], "icon", '"a/b.mat"')
+    assert scan_calls == 2
+    assert doc.diagnostics == []
+    assert len(doc.input_diagnostics) == 2
+    assert scan_calls == 2
+
+    # Str BOM + bare CR on line 2
+    str_doc = SiiDocument.parse("\ufeffSiiNunit\n{\r}\n", require_siinunit=True)
+    assert [(d.code, d.line, d.column) for d in str_doc.input_diagnostics] == [
+        ("utf8_bom", 1, 1),
+        ("non_lf_line_ending", 2, 1),
+    ]
+    assert "U+FEFF" in str_doc.input_diagnostics[0].message
+
+    # Invalid UTF-8 bytes still raise SiiEncodingError in SiiDocument.parse()
+    with pytest.raises(SiiEncodingError):
+        SiiDocument.parse(b"\xc3\x28")
+
+
+def test_document_batch_edit_helpers_and_apply_edits_overlap_guards(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    text = "country_data : .de {\n\tcountry_id: 2\n\tfuel_price: 1.85\n\ttime_zone: 60\n}\n"
+    doc = SiiDocument.parse(text)
+
+    scan_calls = 0
+    real_scan = scan_sii_structure
+
+    def _counting_scan(src: str, *, require_siinunit: bool = False) -> SiiScanResult:
+        nonlocal scan_calls
+        scan_calls += 1
+        return real_scan(src, require_siinunit=require_siinunit)
+
+    monkeypatch.setattr(doc_mod, "scan_sii_structure", _counting_scan)
+
+    # Empty apply_edits([]) is a 0-scan no-op
+    doc.apply_edits([])
+    assert scan_calls == 0
+
+    # No-op compute_insert_after_attribute_edit when lines is empty
+    unit = doc.units[0]
+    cid_attr = unit.get_scalar("country_id")
+    fuel_attr = unit.get_scalar("fuel_price")
+    tz_attr = unit.get_scalar("time_zone")
+    assert cid_attr is not None and fuel_attr is not None and tz_attr is not None
+    assert doc.compute_insert_after_attribute_edit(cid_attr, []) == (
+        cid_attr.line_span.end,
+        cid_attr.line_span.end,
+        "",
+    )
+
+    # Out-of-bounds edits raise ValueError without mutating or scanning
+    for bad_edit in [(-1, 2, "x"), (5, 3, "x"), (0, len(doc.text) + 1, "x")]:
+        with pytest.raises(ValueError):
+            doc.apply_edits([bad_edit])
+    assert scan_calls == 0
+
+    # Overlapping spans raise ValueError without mutating or scanning
+    for bad_batch in [
+        [(2, 8, "x"), (5, 10, "y")],
+        [(2, 10, "x"), (4, 6, "y")],
+        [(2, 10, "x"), (5, 5, "y")],
+        [(2, 5, "a"), (2, 5, "b")],
+    ]:
+        with pytest.raises(ValueError, match="Overlapping edit span"):
+            doc.apply_edits(bad_batch)
+    assert scan_calls == 0
+    assert doc.render() == text
+
+    # Multi-edit batch (boundary delete + insert at same line boundary + value update) -> 1 scan
+    r_start, r_end = doc.compute_attribute_removal_bounds(fuel_attr)
+    ins_edit = doc.compute_insert_after_attribute_edit(
+        cid_attr,
+        ["\tlights_mandatory: false"],
+    )
+    assert ins_edit[0] == r_start and ins_edit[1] == r_start
+    doc.apply_edits(
+        [
+            (r_start, r_end, ""),
+            ins_edit,
+            (tz_attr.value_span.start, tz_attr.value_span.end, "120"),
+        ]
+    )
+    assert scan_calls == 1
+    assert doc.render() == (
+        "country_data : .de {\n\tcountry_id: 2\n\tlights_mandatory: false\n\ttime_zone: 120\n}\n"
+    )
+    assert doc.diagnostics == []

@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import pytest
 
+from ets2_realism.sii.document import SiiDocument
 from ets2_realism.sii.hygiene import (
     SiiDiagnostic,
     SiiEncodingError,
+    _validate_scan_hygiene,  # pyright: ignore[reportPrivateUsage]
     normalize_sii_bytes,
     serialize_sii_text,
     validate_sii_hygiene,
 )
+from ets2_realism.sii.lexer import scan_sii_structure
 
 
 def test_normalize_sii_bytes_strips_bom_and_normalizes_crlf_and_cr() -> None:
@@ -211,3 +214,49 @@ def test_validate_sii_hygiene_allows_valid_escapes_before_asset_ext_and_reports_
     assert validate_sii_hygiene(mid_zwnbsp) == []
     leading_bom = "\ufeff" + mid_zwnbsp
     assert any(d.code == "utf8_bom" for d in validate_sii_hygiene(leading_bom))
+
+
+@pytest.mark.parametrize(
+    ("raw_source", "require_siinunit"),
+    [
+        (b"\xef\xbb\xbfSiiNunit\r\n{\r\n}\r\n", True),
+        ("\ufeffSiiNunit\n{\r}\n", True),
+        (
+            b"\xef\xbb\xbfSiiNunit\n"
+            b"{\r\n"
+            b'  @include "country\\germany.sui"\n'
+            b"country_data : country.data.bosnia_herzegovina\n"
+            b"{\n"
+            b'\ticon: "/material/../secret.mat"\n'
+            b"}\n"
+            b"}\n",
+            True,
+        ),
+        (
+            '\ufeffcountry_data : Country.Bad-Name\n{\n\ticon: "def\\new\\test.sui"\r}\n',
+            False,
+        ),
+        (
+            "country_data : .ok\n{\n\tcountry_id: 1\n}\n",
+            True,
+        ),
+    ],
+)
+def test_sii_document_all_diagnostics_matches_validate_sii_hygiene_exact_parity(
+    raw_source: str | bytes,
+    require_siinunit: bool,
+) -> None:
+    expected = validate_sii_hygiene(raw_source, require_siinunit=require_siinunit)
+    doc = SiiDocument.parse(raw_source, require_siinunit=require_siinunit)
+    assert doc.all_diagnostics == expected
+
+
+def test_validate_scan_hygiene_direct_and_invalid_utf8_behavior() -> None:
+    text = 'SiiNunit\n{\n  @include "country\\germany.sui"\n}\n'
+    scan = scan_sii_structure(text, require_siinunit=True)
+    diags = _validate_scan_hygiene(text, scan)
+    assert [d.code for d in diags] == ["include_not_column_0", "path_backslash"]
+
+    bad_diags = validate_sii_hygiene(b"\xc3\x28", require_siinunit=True)
+    assert len(bad_diags) == 1
+    assert bad_diags[0].code == "invalid_utf8"

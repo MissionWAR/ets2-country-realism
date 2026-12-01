@@ -8,6 +8,7 @@ from typing import Literal
 
 from ets2_realism.sii.lexer import (
     SiiAttributeSpan,
+    SiiScanResult,
     scan_sii_structure,
     unquote_sii_string,
 )
@@ -232,12 +233,12 @@ def _validate_attribute_hygiene(attr: SiiAttributeSpan, text: str) -> list[SiiDi
     )
 
 
-def validate_sii_hygiene(
+def _extract_input_hygiene(
     source: str | bytes,
     *,
-    require_siinunit: bool = False,
-) -> list[SiiDiagnostic]:
-    """Run full SCS SII/SUI hygiene checks (encoding, LF, @include col-0, paths, units, braces)."""
+    strict_utf8: bool,
+) -> tuple[str | None, list[SiiDiagnostic]]:
+    """Capture pre-normalization BOM/CRLF diagnostics and normalize ``source`` to LF text."""
     diagnostics: list[SiiDiagnostic] = []
 
     if isinstance(source, bytes):
@@ -255,6 +256,10 @@ def validate_sii_hygiene(
         try:
             text = payload.decode("utf-8")
         except UnicodeDecodeError as exc:
+            if strict_utf8:
+                raise SiiEncodingError(
+                    f"Invalid UTF-8 byte sequence in SII/SUI payload: {exc}"
+                ) from exc
             diagnostics.append(
                 SiiDiagnostic(
                     code="invalid_utf8",
@@ -263,7 +268,7 @@ def validate_sii_hygiene(
                     column=1,
                 )
             )
-            return diagnostics
+            return None, diagnostics
     else:
         text = source
         if text.startswith("\ufeff"):
@@ -290,7 +295,12 @@ def validate_sii_hygiene(
         )
         text = text.replace("\r\n", "\n").replace("\r", "\n")
 
-    scan = scan_sii_structure(text, require_siinunit=require_siinunit)
+    return text, diagnostics
+
+
+def _validate_scan_hygiene(text: str, scan: SiiScanResult) -> list[SiiDiagnostic]:
+    """Run structural, @include, unit-segment, and path-hygiene checks on a pre-scanned buffer."""
+    diagnostics: list[SiiDiagnostic] = []
     for lex_diag in scan.diagnostics:
         diagnostics.append(
             SiiDiagnostic(
@@ -335,3 +345,16 @@ def validate_sii_hygiene(
         diagnostics.extend(_validate_attribute_hygiene(attr, text))
 
     return diagnostics
+
+
+def validate_sii_hygiene(
+    source: str | bytes,
+    *,
+    require_siinunit: bool = False,
+) -> list[SiiDiagnostic]:
+    """Run full SCS SII/SUI hygiene checks (encoding, LF, @include col-0, paths, units, braces)."""
+    text, input_diags = _extract_input_hygiene(source, strict_utf8=False)
+    if text is None:
+        return input_diags
+    scan = scan_sii_structure(text, require_siinunit=require_siinunit)
+    return [*input_diags, *_validate_scan_hygiene(text, scan)]

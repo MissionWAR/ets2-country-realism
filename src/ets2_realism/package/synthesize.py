@@ -9,25 +9,19 @@ from typing import Final
 from ets2_realism.baseline.models import BaselineCountry, BaselineSpeedLimit
 from ets2_realism.registry.models import RoadVehicleClass
 from ets2_realism.registry.snapshot import RealismSnapshotCountry
+from ets2_realism.sii.format import (
+    format_fuel_price,
+    format_sii_bool,
+)
+from ets2_realism.sii.format import (
+    format_sii_string as format_sii_string,
+)
 from ets2_realism.sii.hygiene import serialize_sii_text, validate_sii_hygiene
 from ets2_realism.sii.speed_limits import LaneSpeedRule
 
 _TOKEN_RE: Final[re.Pattern[str]] = re.compile(r"^[a-z0-9_]+$")
 _UNIT_NAME_RE: Final[re.Pattern[str]] = re.compile(r"^\.?[a-z0-9_]+(\.[a-z0-9_]+)*$")
 _ROAD_CLASSES: Final[frozenset[RoadVehicleClass]] = frozenset({"car", "truck", "bus"})
-
-
-def format_sii_string(value: str) -> str:
-    """Format a safe SII string literal, rejecting backslashes and NUL bytes."""
-    if "\\" in value or "\x00" in value:
-        raise ValueError(f"Disallowed backslash or NUL in SII string literal: {value!r}")
-    escaped = (
-        value.replace('"', '\\"').replace("\r", "\\r").replace("\n", "\\n").replace("\t", "\\t")
-    )
-    return f'"{escaped}"'
-
-
-_format_sii_string = format_sii_string
 
 
 def _format_token(value: str, *, field_name: str) -> str:
@@ -42,19 +36,6 @@ def _format_unit_name(unit_name: str) -> str:
     if _UNIT_NAME_RE.fullmatch(unit_name) is None:
         raise ValueError(f"Invalid SII unit name: {unit_name!r}")
     return unit_name
-
-
-def _format_bool(value: bool) -> str:
-    return "true" if value else "false"
-
-
-def _format_fuel_price(value: float) -> str:
-    if not math.isfinite(value) or value < 0:
-        raise ValueError(f"Invalid fuel_price: {value!r}")
-    formatted = f"{value:.6f}".rstrip("0")
-    if formatted.endswith("."):
-        formatted += "0"
-    return formatted
 
 
 def _format_float(value: float) -> str:
@@ -90,7 +71,7 @@ def _format_lane_rule_lines(rule: LaneSpeedRule, indent: str) -> list[str]:
     if rule.max_limit is not None:
         lines.append(f"{indent}max_limit[]: {rule.max_limit}")
     if rule.uncommon is not None:
-        lines.append(f"{indent}uncommon[]: {_format_bool(rule.uncommon)}")
+        lines.append(f"{indent}uncommon[]: {format_sii_bool(rule.uncommon)}")
     return lines
 
 
@@ -115,30 +96,30 @@ def synthesize_country_sui(
     lines: list[str] = [f"country_data : {unit_name}", "{"]
 
     lines.append(f"\tcountry_id: {baseline.country_id}")
-    lines.append(f"\tname: {_format_sii_string(baseline.name)}")
+    lines.append(f"\tname: {format_sii_string(baseline.name)}")
     if baseline.name_localized is not None:
-        lines.append(f"\tname_localized: {_format_sii_string(baseline.name_localized)}")
-    lines.append(f"\tcountry_code: {_format_sii_string(baseline.country_code)}")
+        lines.append(f"\tname_localized: {format_sii_string(baseline.name_localized)}")
+    lines.append(f"\tcountry_code: {format_sii_string(baseline.country_code)}")
     if baseline.iso_country_code_quoted:
-        iso_literal = _format_sii_string(baseline.iso_country_code)
+        iso_literal = format_sii_string(baseline.iso_country_code)
     else:
         iso_literal = _format_token(baseline.iso_country_code, field_name="iso_country_code")
     lines.append(f"\tiso_country_code: {iso_literal}")
     if baseline.pos is not None:
         lines.append(f"\tpos: {_format_tuple3(baseline.pos)}")
-    lines.append(f"\tfuel_price: {_format_fuel_price(resolved.fuel.eur_per_liter)}")
+    lines.append(f"\tfuel_price: {format_fuel_price(resolved.fuel.eur_per_liter)}")
 
-    lines.append(f"\tlights_mandatory: {_format_bool(resolved.lights_mandatory)}")
-    lines.append(f"\tdriving_tired_offence: {_format_bool(resolved.driving_tired_offence)}")
+    lines.append(f"\tlights_mandatory: {format_sii_bool(resolved.lights_mandatory)}")
+    lines.append(f"\tdriving_tired_offence: {format_sii_bool(resolved.driving_tired_offence)}")
     if baseline.imperial_units is not None:
-        lines.append(f"\timperial_units: {_format_bool(baseline.imperial_units)}")
+        lines.append(f"\timperial_units: {format_sii_bool(baseline.imperial_units)}")
     if baseline.leftside_traffic is not None:
-        lines.append(f"\tleftside_traffic: {_format_bool(baseline.leftside_traffic)}")
+        lines.append(f"\tleftside_traffic: {format_sii_bool(baseline.leftside_traffic)}")
     if baseline.trailer_standalone is not None:
-        lines.append(f"\ttrailer_standalone: {_format_bool(baseline.trailer_standalone)}")
+        lines.append(f"\ttrailer_standalone: {format_sii_bool(baseline.trailer_standalone)}")
 
     lines.append(f"\ttime_zone: {resolved.time_zone}")
-    lines.append(f"\ttime_zone_name: {_format_sii_string(resolved.time_zone_name)}")
+    lines.append(f"\ttime_zone_name: {format_sii_string(resolved.time_zone_name)}")
 
     if (
         baseline.secondary_time_zone_area
@@ -151,7 +132,7 @@ def synthesize_country_sui(
         for sec_tz in baseline.secondary_time_zone:
             lines.append(f"\tsecondary_time_zone[]: {sec_tz}")
         for sec_name in baseline.secondary_time_zone_name:
-            lines.append(f"\tsecondary_time_zone_name[]: {_format_sii_string(sec_name)}")
+            lines.append(f"\tsecondary_time_zone_name[]: {format_sii_string(sec_name)}")
 
     if resolved.mass_limit_per_axle_count:
         lines.append("")
@@ -161,7 +142,7 @@ def synthesize_country_sui(
     if baseline.regions or baseline.region_areas:
         lines.append("")
         for region_name in baseline.regions:
-            lines.append(f"\tregions[]: {_format_sii_string(region_name)}")
+            lines.append(f"\tregions[]: {format_sii_string(region_name)}")
         for region_area in baseline.region_areas:
             lines.append(f"\tregion_areas[]: {_format_tuple4(region_area)}")
 

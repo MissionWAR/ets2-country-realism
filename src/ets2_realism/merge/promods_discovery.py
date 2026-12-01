@@ -2,17 +2,16 @@
 
 from __future__ import annotations
 
-import os
 import re
 from pathlib import Path
 from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ets2_realism.paths import format_missing_dir_hint, resolve_mod_dir
+
 ProModsPackId = Literal["eu", "tgs", "me", "ma"]
 ProModsPackRole = Literal["def", "defmap", "assets"]
-
-_DEFAULT_WINDOWS_DATA_MOD_DIR: Final[Path] = Path(r"D:\ETS2Data\Euro Truck Simulator 2\mod")
 
 # Version-agnostic regexes verified against ProMods 2.85 / ME 2.85 / MA 1.05 / TGS 1.71
 _EU_DEF_RE: Final[re.Pattern[str]] = re.compile(
@@ -118,20 +117,6 @@ class ProModsPackSet(BaseModel):
             self.ma_def,
         )
         return [spec for spec in candidates if spec is not None]
-
-
-def resolve_mod_dir(explicit: Path | str | None = None) -> Path:
-    """Resolve ETS2 ``mod/`` directory: explicit arg > ``ETS2_MOD_DIR`` > platform default."""
-    if explicit is not None:
-        return Path(explicit)
-    env_dir = os.environ.get("ETS2_MOD_DIR", "").strip()
-    if env_dir:
-        return Path(env_dir)
-    if os.name == "nt":
-        if _DEFAULT_WINDOWS_DATA_MOD_DIR.is_dir():
-            return _DEFAULT_WINDOWS_DATA_MOD_DIR
-        return Path.home() / "Documents" / "Euro Truck Simulator 2" / "mod"
-    return Path.home() / ".local" / "share" / "Euro Truck Simulator 2" / "mod"
 
 
 def _parse_version_tuple(version_str: str) -> tuple[int, ...]:
@@ -315,14 +300,24 @@ def discover_promods_packs(
                 missing_slots.append(label)
         if missing_slots:
             joined = ", ".join(missing_slots)
+            hint_suffix = (
+                f"; {format_missing_dir_hint('mod', mod_dir)}"
+                if mod_dir is not None and not mod_dir.is_dir()
+                else "; set ETS2_MOD_DIR or pass --mod-dir <path>"
+            )
             raise FileNotFoundError(
                 f"Missing required ProMods packs under --require-all-packs "
-                f"(mod_dir={mod_dir}): {joined}"
+                f"(mod_dir={mod_dir}): {joined}{hint_suffix}"
             )
     elif require_eu_def and pack_set.eu_def is None:
+        if mod_dir is not None and not mod_dir.is_dir():
+            raise FileNotFoundError(
+                f"Required ProMods EU def archive not found — "
+                f"{format_missing_dir_hint('mod', mod_dir)} or pass --promods-eu <path>"
+            )
         raise FileNotFoundError(
             f"Required ProMods EU def archive not found in {mod_dir}; "
-            "pass --mod-dir or --promods-eu <path>"
+            "set ETS2_MOD_DIR or pass --mod-dir / --promods-eu <path>"
         )
 
     return pack_set

@@ -62,6 +62,7 @@ from ets2_realism.normalize.models import (
     LockAlert,
     PricesLockfile,
 )
+from ets2_realism.paths import DEFAULT_BASELINE_REL, resolve_bundled_path
 
 _NON_EU_VANILLA_ISO2S: Final[frozenset[str]] = frozenset(
     {"AL", "BA", "CH", "IS", "ME", "MK", "RS", "RU", "TR", "XK"}
@@ -235,7 +236,7 @@ def _build_baseline_entry(
 def run_price_fetch(
     *,
     lock_path: Path = Path("state/prices.lock.json"),
-    baseline_dir: Path = Path("data/baselines/ets2_1.62_def"),
+    baseline_dir: Path | None = None,
     allow_jump_iso2: frozenset[str] = frozenset(),
     fx_only: bool = False,
     seed_offline: bool = False,
@@ -253,7 +254,8 @@ def run_price_fetch(
 ) -> FetchRunReport:
     """Orchestrate online FX + Tier 1 fuel fetching, circuit breakers, and lockfile persistence."""
     if seed_offline:
-        bl_countries = _load_baseline_countries(baseline_dir)
+        resolved_baseline_dir = resolve_bundled_path(DEFAULT_BASELINE_REL, explicit=baseline_dir)
+        bl_countries = _load_baseline_countries(resolved_baseline_dir)
         seeded = seed_initial_lockfile(bl_countries)
         if write_lock:
             write_prices_lockfile(seeded, lock_path)
@@ -288,7 +290,8 @@ def run_price_fetch(
     existing_lock: PricesLockfile | None = (
         load_prices_lockfile(lock_path) if lock_path.is_file() else None
     )
-    bl_countries = _load_baseline_countries(baseline_dir)
+    resolved_baseline_dir = resolve_bundled_path(DEFAULT_BASELINE_REL, explicit=baseline_dir)
+    bl_countries = _load_baseline_countries(resolved_baseline_dir)
     baseline_seed = seed_initial_lockfile(
         bl_countries,
         seed_date=now_date_str,

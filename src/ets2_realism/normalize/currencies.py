@@ -10,11 +10,14 @@ from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-_REPO_DATA_DIR: Final[Path] = Path(__file__).resolve().parents[3] / "data"
-DEFAULT_CURRENCIES_JSON_PATH: Final[Path] = _REPO_DATA_DIR / "mappings" / "currencies.json"
-DEFAULT_TIER3_BASELINES_JSON_PATH: Final[Path] = (
-    _REPO_DATA_DIR / "curated" / "tier3_fuel_baselines.json"
+from ets2_realism.paths import (
+    DEFAULT_CURRENCIES_REL,
+    DEFAULT_TIER3_BASELINES_REL,
+    resolve_bundled_path,
 )
+
+DEFAULT_CURRENCIES_JSON_PATH: Final[Path] = resolve_bundled_path(DEFAULT_CURRENCIES_REL)
+DEFAULT_TIER3_BASELINES_JSON_PATH: Final[Path] = resolve_bundled_path(DEFAULT_TIER3_BASELINES_REL)
 TIER3_CURATED_BASELINE_SOURCE: Final[str] = "tier3_curated_baseline"
 TIER3_CURATED_BASELINE_LICENSE: Final[str] = "CC BY 4.0"
 

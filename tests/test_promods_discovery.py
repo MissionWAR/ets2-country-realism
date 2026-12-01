@@ -6,6 +6,9 @@ import pathlib
 
 import pytest
 
+import ets2_realism.merge as merge_pkg
+import ets2_realism.merge.promods_discovery as promods_discovery_mod
+import ets2_realism.paths as paths_mod
 from ets2_realism.merge.promods_discovery import (
     ProModsPackSet,
     ProModsPackSpec,
@@ -24,6 +27,10 @@ def _touch(directory: pathlib.Path, name: str) -> pathlib.Path:
 def test_resolve_mod_dir_prefers_explicit_then_env(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    assert not hasattr(promods_discovery_mod, "_DEFAULT_WINDOWS_DATA_MOD_DIR")
+    assert promods_discovery_mod.resolve_mod_dir is paths_mod.resolve_mod_dir
+    assert merge_pkg.resolve_mod_dir is paths_mod.resolve_mod_dir
+
     explicit = tmp_path / "explicit_mod"
     env_dir = tmp_path / "env_mod"
     monkeypatch.setenv("ETS2_MOD_DIR", str(env_dir))
@@ -34,6 +41,26 @@ def test_resolve_mod_dir_prefers_explicit_then_env(
     monkeypatch.delenv("ETS2_MOD_DIR", raising=False)
     resolved_default = resolve_mod_dir()
     assert resolved_default.name.lower() == "mod"
+
+
+def test_discover_promods_missing_mod_dir_includes_actionable_ets2_mod_dir_hint(
+    tmp_path: pathlib.Path,
+) -> None:
+    missing_mod_dir = tmp_path / "nonexistent_mod"
+    with pytest.raises(FileNotFoundError) as exc_info:
+        discover_promods_packs(missing_mod_dir)
+    message = str(exc_info.value)
+    assert "ProMods EU def" in message
+    assert "ETS2_MOD_DIR" in message
+    assert "--mod-dir" in message
+    assert str(missing_mod_dir) in message
+
+    with pytest.raises(FileNotFoundError) as all_exc_info:
+        discover_promods_packs(missing_mod_dir, require_all_packs=True)
+    all_message = str(all_exc_info.value)
+    assert "require-all-packs" in all_message
+    assert "ETS2_MOD_DIR" in all_message
+    assert "--mod-dir" in all_message
 
 
 def test_discover_promods_version_agnostic_selection_and_st_preference(

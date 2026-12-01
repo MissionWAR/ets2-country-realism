@@ -33,6 +33,12 @@ from ets2_realism.fetch.http import (
     create_http_client,
     fetch_bytes_with_retry,
 )
+from ets2_realism.paths import (
+    DEFAULT_ALLOWLIST_REL,
+    DEFAULT_LAWS_REL,
+    DEFAULT_MAPPINGS_REL,
+    resolve_bundled_path,
+)
 from ets2_realism.registry.loader import load_law_registry
 from ets2_realism.registry.models import CountryLawRecord
 
@@ -42,7 +48,7 @@ DEFAULT_WESTNORDOST_RULES_URL: Final[str] = (
 WESTNORDOST_ALLOWED_HOSTS: Final[frozenset[str]] = frozenset(
     {"westnordost.github.io", "raw.githubusercontent.com", "github.com"}
 )
-DEFAULT_ALLOWLIST_PATH: Final[Path] = Path("data/laws/speed_audit_allowlist.json")
+DEFAULT_ALLOWLIST_PATH: Final[Path] = resolve_bundled_path(DEFAULT_ALLOWLIST_REL)
 DEFAULT_GITHUB_ISSUE_MAX_CHARS: Final[int] = 58_000
 
 _KMH_PER_MPH: Final[float] = 1.609344
@@ -127,11 +133,12 @@ def serialize_audit_report_bytes(model: BaseModel) -> bytes:
     )
 
 
-def load_speed_audit_allowlist(path: Path = DEFAULT_ALLOWLIST_PATH) -> SpeedAuditAllowlist:
+def load_speed_audit_allowlist(path: Path | None = None) -> SpeedAuditAllowlist:
     """Strictly load clean-room UTF-8 no-BOM LF ``data/laws/speed_audit_allowlist.json`` (D-15)."""
-    raw = path.read_bytes()
+    resolved_path = resolve_bundled_path(DEFAULT_ALLOWLIST_REL, explicit=path)
+    raw = resolved_path.read_bytes()
     if raw.startswith(b"\xef\xbb\xbf") or b"\r" in raw:
-        raise ValueError(f"speed_audit_allowlist.json must be UTF-8 no-BOM LF: {path}")
+        raise ValueError(f"speed_audit_allowlist.json must be UTF-8 no-BOM LF: {resolved_path}")
     return SpeedAuditAllowlist.model_validate_json(raw.decode("utf-8"))
 
 
@@ -446,8 +453,8 @@ def _load_rules_payload(
 
 def run_osm_speed_audit(
     *,
-    laws_dir: Path = Path("data/laws"),
-    mappings_path: Path = Path("data/mappings/ets2_countries.json"),
+    laws_dir: Path | None = None,
+    mappings_path: Path | None = None,
     allowlist_path: Path | None = DEFAULT_ALLOWLIST_PATH,
     rules_file: Path | None = None,
     rules_url: str = DEFAULT_WESTNORDOST_RULES_URL,
@@ -459,7 +466,9 @@ def run_osm_speed_audit(
     sleep_fn: Callable[[float], None] | None = None,
 ) -> OsmSpeedAuditReport:
     """Compare data/laws/ statutory baselines against westnordost rules & opt-in spot-checks."""
-    registry = load_law_registry(laws_dir, mappings_path)
+    resolved_laws_dir = resolve_bundled_path(DEFAULT_LAWS_REL, explicit=laws_dir)
+    resolved_mappings_path = resolve_bundled_path(DEFAULT_MAPPINGS_REL, explicit=mappings_path)
+    registry = load_law_registry(resolved_laws_dir, resolved_mappings_path)
     mappings_by_iso2 = {entry.iso2: entry for entry in registry.mappings.countries}
 
     allowlist_entries: dict[

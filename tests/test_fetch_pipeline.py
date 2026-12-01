@@ -1627,3 +1627,21 @@ def test_cli_fetch_human_output_includes_global_tier1_and_tier2_counts_in02(
     assert rc == 0, cap.err
     assert "global_tier1=" in cap.out
     assert "tier2=" in cap.out
+
+
+def test_run_price_fetch_external_cwd_reads_bundled_baseline_and_writes_cwd_lockfile(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """D-03 / T-07-07: Default baseline resolves bundled; lock_path stays strictly CWD-relative."""
+    monkeypatch.chdir(tmp_path)
+    expected_lock = tmp_path / "state" / "prices.lock.json"
+    assert not expected_lock.exists()
+
+    report = run_price_fetch(seed_offline=True)
+    assert report.ok is True
+    assert report.lock_path == pathlib.Path("state/prices.lock.json")
+    assert expected_lock.is_file()
+
+    loaded = load_prices_lockfile(expected_lock)
+    assert set(loaded.countries.keys()) == ALL_LOCKFILE_TERRITORY_ISO2S

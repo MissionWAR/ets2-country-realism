@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import fnmatch
-import os
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -20,6 +19,7 @@ from ets2_realism.baseline.models import (
 )
 from ets2_realism.package.metadata import MANAGED_MANIFEST_MARKER
 from ets2_realism.package.synthesize import synthesize_country_sui, synthesize_speed_limits_sii
+from ets2_realism.paths import DEFAULT_BASELINE_REL, resolve_bundled_path, resolve_workshop_dir
 from ets2_realism.registry.models import LaneClass, LaneSpeedOverride, RoadVehicleClass
 from ets2_realism.registry.snapshot import (
     RealismSnapshot,
@@ -301,13 +301,14 @@ class BaselineVirtualArchive:
     @classmethod
     def from_baseline_dir(
         cls,
-        baseline_dir: Path = Path("data/baselines/ets2_1.62_def"),
+        baseline_dir: Path | None = None,
         *,
         snapshot: RealismSnapshot | None = None,
     ) -> BaselineVirtualArchive:
         """Load clean-room baseline JSONs from ``baseline_dir`` into an in-memory VFS layer."""
-        countries_json = baseline_dir / "countries.json"
-        speeds_json = baseline_dir / "speed_limits.json"
+        resolved_baseline_dir = resolve_bundled_path(DEFAULT_BASELINE_REL, explicit=baseline_dir)
+        countries_json = resolved_baseline_dir / "countries.json"
+        speeds_json = resolved_baseline_dir / "speed_limits.json"
         if not countries_json.is_file():
             raise FileNotFoundError(f"Missing baseline countries.json: {countries_json}")
         if not speeds_json.is_file():
@@ -365,42 +366,6 @@ class BaselineVirtualArchive:
 
     def close(self) -> None:
         return None
-
-
-def resolve_workshop_dir(
-    explicit: Path | str | None = None,
-    *,
-    game_dir: Path | None = None,
-) -> Path:
-    """Resolve Steam Workshop ETS2 ``227300`` directory cross-platform."""
-    if explicit is not None:
-        return Path(explicit)
-
-    env_dir = os.environ.get("ETS2_WORKSHOP_DIR", "").strip()
-    if env_dir:
-        return Path(env_dir)
-
-    if game_dir is not None:
-        steamapps_candidate = game_dir.resolve().parent.parent / "workshop" / "content" / "227300"
-        if steamapps_candidate.is_dir():
-            return steamapps_candidate
-
-    if os.name == "nt":
-        candidates = (
-            Path(r"C:\Program Files (x86)\Steam\steamapps\workshop\content\227300"),
-            Path(r"D:\SteamLibrary\steamapps\workshop\content\227300"),
-        )
-    else:
-        home = Path.home()
-        candidates = (
-            home / ".local" / "share" / "Steam" / "steamapps" / "workshop" / "content" / "227300",
-            home / ".steam" / "steam" / "steamapps" / "workshop" / "content" / "227300",
-        )
-
-    for candidate in candidates:
-        if candidate.is_dir():
-            return candidate
-    return candidates[0]
 
 
 def _entry_from_package_token(
@@ -1017,7 +982,7 @@ def build_combo_vfs_stack(
     mod_dir: Path | None = None,
     workshop_dir: Path | None = None,
     game_dir: Path | None = None,
-    baseline_dir: Path = Path("data/baselines/ets2_1.62_def"),
+    baseline_dir: Path | None = None,
     snapshot: RealismSnapshot | None = None,
     unpacked_defs: Sequence[Path] = (),
     exclude_self: bool = True,

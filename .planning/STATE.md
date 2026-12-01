@@ -5,29 +5,29 @@
 See: [.planning/PROJECT.md](PROJECT.md), [.planning/REQUIREMENTS.md](REQUIREMENTS.md), [.planning/ROADMAP.md](ROADMAP.md), and [.planning/MILESTONES.md](MILESTONES.md) (updated 2026-11-27)
 
 **Core value:** One public, open-source (`MIT` / `CC BY 4.0`), reproducible pipeline generating bug-free **Summer** and **Winter** ETS2 `1.62+` country realism mods and Zero-DDS multi-currency gas-station totems — preserving map-mod geometry, zones, and regions cleanly across Vanilla+DLC, ProMods (`EU + ME + MA + TGS`), and arbitrary global map combos via `ets2-realism compose-local`.
-**Current focus:** Milestone `v1.1` — Standalone Distribution, Live-Feed Reliability, Concurrency & Hardening (Phase 7 of 10; Phases 7–10 remaining).
+**Current focus:** Milestone `v1.1` — Standalone Distribution, Live-Feed Reliability, Concurrency & Hardening (Phase 8 of 10 next; Phases 8–10 remaining).
 
 ## Current Position
 
 Milestone: v1.1 — Standalone Distribution, Live-Feed Reliability, Concurrency & Hardening (In Progress; `v1.0` shipped & tagged `2026-11-26`)
-Phase: 7 of 10 (Standalone Wheel Packaging, Platform Discovery & Dynamic `anchor_year` — Planned & Verified)
-Plan: 0 of 4 in current phase (`3/20` v1.1 requirements complete: `PERF-01`, `PERF-02`, `PERF-03`)
-Status: Phase 7 Planned (`07-01`..`07-04`, `07-PATTERNS.md`, `07-VALIDATION.md` verified with 0 blockers/warnings; ready for `/gsd-execute-phase 7`)
-Last activity: 2026-12-01 — Planned and verified Phase 7 (`07-PATTERNS.md`, `07-01-PLAN.md`..`07-04-PLAN.md`, `07-VALIDATION.md`)
+Phase: 7 of 10 Complete (Standalone Wheel Packaging, Platform Discovery & Dynamic `anchor_year` — Verified, Deep-Reviewed & Merged)
+Plan: 4 of 4 in Phase 7 (`7/20` v1.1 requirements complete: `PERF-01`..`PERF-03`, `PKG-01`..`PKG-04`)
+Status: Phase 7 Complete (`07-VERIFICATION.md` passed `18/18`, `07-REVIEW.md` resolved `8/8` findings in `3329378`, `07-VALIDATION.md` signed off; ready for Phase 8 pre-plan checks & `/gsd-discuss-phase 8`)
+Last activity: 2026-12-02 — Completed, verified, deep-reviewed, hardened, and merged Phase 7 (`07-01`..`07-04`)
 
-Progress (v1.1): [██░░░░░░░░] 15%
+Progress (v1.1): [████░░░░░░] 35%
 
 ## Performance Metrics
 
 ### v1.1 Active Milestone
-- Total plans completed: 3
-- Average duration: ~18 min
-- Total execution time: ~0.9 hours
+- Total plans completed: 7
+- Average duration: ~23 min
+- Total execution time: ~2.7 hours
 
 | Phase | Plans | Total | Avg/Plan |
 |-------|-------|-------|----------|
 | 6. VFS/SII Performance Foundation & Shared Formatters | 3/3 | ~55m | ~18m |
-| 7. Standalone Wheel Packaging, Platform Discovery & Dynamic `anchor_year` | 0/4 | - | - |
+| 7. Standalone Wheel Packaging, Platform Discovery & Dynamic `anchor_year` | 4/4 | ~108m | ~27m |
 | 8. Live-Feed & FX Reliability, Bounded Concurrency & Live Canaries | 0/TBD | - | - |
 | 9. Core Module Decomposition, Shared Fast Fixtures & Coverage Architecture | 0/TBD | - | - |
 | 10. CI Supply-Chain Hardening, Workflow CLI Summary Helpers & Release Docs | 0/TBD | - | - |
@@ -63,7 +63,7 @@ Progress (v1.1): [██░░░░░░░░] 15%
 
 ## Session Continuity
 
-Last session: 2026-12-01
-Stopped at: Phase 7 planned and verified (`07-01`..`07-04`, `07-PATTERNS.md`, `07-VALIDATION.md`; 0 blockers, 0 warnings)
-Resume file: .planning/phases/07-standalone-wheel-packaging-platform-discovery-dynamic-anchor-year/07-01-PLAN.md
-Next action: Run `/gsd-execute-phase 7`
+Last session: 2026-12-02
+Stopped at: Phase 7 Complete (`07-01`..`07-04` executed, verified `18/18`, deep-reviewed & hardened `8/8`, merged to `master`, tagged `phase-07`)
+Resume file: .planning/ROADMAP.md
+Next action: Run Phase 8 pre-plan checks (BFS DAM `su-d-05.02.91` `.xlsx` & live `ubuntu-latest` triage) and `/gsd-discuss-phase 8`

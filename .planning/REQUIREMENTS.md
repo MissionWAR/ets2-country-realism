@@ -16,10 +16,10 @@ Requirements for the **v1.1** milestone. Every requirement maps to exactly one p
 
 ### Standalone Packaging, Platform Discovery & Ergonomics
 
-- [ ] **PKG-01**: Bundle clean-room static registries (`data/laws`, `data/mappings`, `data/curated`, `data/baselines/ets2_1.62_def`, `assets/icons`, and read-only fallback `state/prices.lock.json`) into a Hatchling sibling data package `_ets2_realism_data` without shadowing editable installs (`uv sync`), backed by a stdlib-only leaf `src/ets2_realism/paths.py` resolving `explicit > repo checkout > wheel resources` while keeping all write targets strictly CWD-relative.
-- [ ] **PKG-02**: Single-source package version `1.1.0` in `pyproject.toml` and `src/ets2_realism/__init__.py` (via `importlib.metadata`), add `hatchling>=1.27,<2` to dev dependencies for offline wheel builds (`uv build --wheel --no-build-isolation --offline`), and verify standalone built-wheel installation and CLI execution (`compose-local`, `package promods`, `validate`, `registry`) from an arbitrary external non-repo working directory.
-- [ ] **PKG-03**: Replace hardcoded `D:\` workstation path defaults with cross-platform Windows/Linux/macOS Steam (`winreg`, bounded UNC-rejecting `libraryfolders.vdf`, Flatpak/Snap/Proton) and ETS2 Documents/`mod/` auto-discovery in `paths.py` (re-exported by existing modules), preserving `explicit > ETS2_*_DIR env > auto-discovery > canonical default` precedence.
-- [ ] **PKG-04**: Remove hardcoded `DEFAULT_ANCHOR_YEAR = 2026` across `registry/timezone.py`, `registry/snapshot.py`, `package/builder.py`, `merge/{promods_builder,compose}.py`, and `cli.py` via `default_anchor_year(ref_date)`, and expose `--anchor-year` on `package promods` and `compose-local`.
+- [x] **PKG-01**: Bundle clean-room static registries (`data/laws`, `data/mappings`, `data/curated`, `data/baselines/ets2_1.62_def`, `assets/icons`, and read-only fallback `state/prices.lock.json`) into a Hatchling sibling data package `_ets2_realism_data` without shadowing editable installs (`uv sync`), backed by a stdlib-only leaf `src/ets2_realism/paths.py` resolving `explicit > repo checkout > wheel resources` while keeping all write targets strictly CWD-relative.
+- [x] **PKG-02**: Single-source package version `1.1.0` in `pyproject.toml` and `src/ets2_realism/__init__.py` (via `importlib.metadata`), add `hatchling>=1.27,<2` to dev dependencies for offline wheel builds (`uv build --wheel --no-build-isolation --offline`), and verify standalone built-wheel installation and CLI execution (`compose-local`, `package promods`, `validate`, `registry`) from an arbitrary external non-repo working directory.
+- [x] **PKG-03**: Replace hardcoded `D:\` workstation path defaults with cross-platform Windows/Linux/macOS Steam (`winreg`, bounded UNC-rejecting `libraryfolders.vdf`, Flatpak/Snap/Proton) and ETS2 Documents/`mod/` auto-discovery in `paths.py` (re-exported by existing modules), preserving `explicit > ETS2_*_DIR env > auto-discovery > canonical default` precedence.
+- [x] **PKG-04**: Remove hardcoded `DEFAULT_ANCHOR_YEAR = 2026` across `registry/timezone.py`, `registry/snapshot.py`, `package/builder.py`, `merge/{promods_builder,compose}.py`, and `cli.py` via `default_anchor_year(ref_date)`, and expose `--anchor-year` on `package promods` and `compose-local`.
 
 ### Live-Feed Reliability, Bounded Concurrency & Canaries
 
@@ -73,10 +73,10 @@ Which phases cover which requirements. Updated during roadmap creation.
 | PERF-01 | Phase 6 | Complete |
 | PERF-02 | Phase 6 | Complete |
 | PERF-03 | Phase 6 | Complete |
-| PKG-01 | Phase 7 | Pending |
-| PKG-02 | Phase 7 | Pending |
-| PKG-03 | Phase 7 | Pending |
-| PKG-04 | Phase 7 | Pending |
+| PKG-01 | Phase 7 | Complete |
+| PKG-02 | Phase 7 | Complete |
+| PKG-03 | Phase 7 | Complete |
+| PKG-04 | Phase 7 | Complete |
 | FEED-01 | Phase 8 | Pending |
 | FEED-02 | Phase 8 | Pending |
 | FEED-03 | Phase 8 | Pending |
@@ -98,4 +98,4 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 ---
 *Requirements defined: 2026-11-27*
-*Last updated: 2026-11-27 after v1.1 milestone research synthesis*
+*Last updated: 2026-12-02 after Phase 7 completion (`PKG-01`..`PKG-04` complete)*

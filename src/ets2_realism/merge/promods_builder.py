@@ -42,10 +42,19 @@ from ets2_realism.package.metadata import (
     render_versions_sii,
 )
 from ets2_realism.package.totems import compile_totem_payloads, snapshot_to_totem_lockfile
+from ets2_realism.paths import (
+    DEFAULT_ALIASES_REL,
+    DEFAULT_BASELINE_REL,
+    DEFAULT_ICONS_REL,
+    DEFAULT_LAWS_REL,
+    DEFAULT_MAPPINGS_REL,
+    DEFAULT_PRICES_LOCK_REL,
+    find_repo_root,
+    resolve_bundled_path,
+)
 from ets2_realism.registry.loader import load_country_aliases
 from ets2_realism.registry.models import Season
 from ets2_realism.registry.snapshot import load_or_build_snapshot
-from ets2_realism.registry.timezone import DEFAULT_ANCHOR_YEAR
 from ets2_realism.validate.workshop import validate_local_zip, validate_workshop_package
 from ets2_realism.vfs.hashfs import open_archive
 from ets2_realism.vfs.stack import VfsStack
@@ -89,10 +98,11 @@ def _candidate_repo_roots(explicit_root: Path | None) -> list[Path]:
         roots.append(explicit_root.resolve())
         return roots
 
-    package_root = Path(__file__).resolve().parents[3]
-    roots.append(package_root)
+    package_repo = find_repo_root(Path(__file__).resolve().parent)
+    if package_repo is not None:
+        roots.append(package_repo)
     cwd = Path.cwd().resolve()
-    if cwd != package_root and _is_repo_root(cwd):
+    if cwd != package_repo and _is_repo_root(cwd):
         roots.append(cwd)
     return roots
 
@@ -146,21 +156,46 @@ def build_promods_edition(
     ma_assets: Path | None = None,
     tgs_def: Path | None = None,
     tgs_assets: Path | None = None,
-    laws_dir: Path = Path("data/laws"),
-    mappings_path: Path = Path("data/mappings/ets2_countries.json"),
-    aliases_path: Path = Path("data/mappings/country_aliases.json"),
-    baseline_dir: Path = Path("data/baselines/ets2_1.62_def"),
-    icons_dir: Path = Path("assets/icons"),
-    prices_lock_path: Path = Path("state/prices.lock.json"),
+    laws_dir: Path | None = None,
+    mappings_path: Path | None = None,
+    aliases_path: Path | None = None,
+    baseline_dir: Path | None = None,
+    icons_dir: Path | None = None,
+    prices_lock_path: Path | None = None,
     package_version: str | None = None,
     author: str = DEFAULT_AUTHOR,
-    anchor_year: int = DEFAULT_ANCHOR_YEAR,
+    anchor_year: int | None = None,
     repo_root: Path | None = None,
 ) -> ProModsBuildReport:
     """Build & offline-validate one standalone all-in-one ProMods Edition (Workshop + local ZIP)."""
+    if snapshot_path is not None and anchor_year is not None:
+        raise ValueError(
+            "Cannot combine --snapshot with --anchor-year: a prebuilt snapshot already "
+            "embeds its seasonal anchor_date and DST offsets."
+        )
+
     assert_out_dir_not_tracked(out_dir, repo_root=repo_root)
 
-    icon_src = icons_dir / f"promods_{edition}.jpg"
+    resolved_icons_dir = resolve_bundled_path(DEFAULT_ICONS_REL, explicit=icons_dir)
+    resolved_baseline_dir = resolve_bundled_path(DEFAULT_BASELINE_REL, explicit=baseline_dir)
+    resolved_aliases_path = resolve_bundled_path(DEFAULT_ALIASES_REL, explicit=aliases_path)
+    resolved_laws_dir = (
+        resolve_bundled_path(DEFAULT_LAWS_REL, explicit=laws_dir)
+        if snapshot_path is None
+        else laws_dir
+    )
+    resolved_mappings_path = (
+        resolve_bundled_path(DEFAULT_MAPPINGS_REL, explicit=mappings_path)
+        if snapshot_path is None
+        else mappings_path
+    )
+    resolved_prices_lock_path = (
+        resolve_bundled_path(DEFAULT_PRICES_LOCK_REL, explicit=prices_lock_path)
+        if snapshot_path is None
+        else prices_lock_path
+    )
+
+    icon_src = resolved_icons_dir / f"promods_{edition}.jpg"
     if not icon_src.is_file():
         raise FileNotFoundError(
             f"Missing checked-in clean-room ProMods icon for {edition!r}: {icon_src}"
@@ -168,31 +203,31 @@ def build_promods_edition(
     icon_bytes = icon_src.read_bytes()
 
     bl_countries = CountriesBaseline.model_validate_json(
-        (baseline_dir / "countries.json").read_text("utf-8")
+        (resolved_baseline_dir / "countries.json").read_text("utf-8")
     )
     bl_speeds = SpeedLimitsBaseline.model_validate_json(
-        (baseline_dir / "speed_limits.json").read_text("utf-8")
+        (resolved_baseline_dir / "speed_limits.json").read_text("utf-8")
     )
     bl_fuel_boards = FuelBoardsBaseline.model_validate_json(
-        (baseline_dir / "fuel_boards.json").read_text("utf-8")
+        (resolved_baseline_dir / "fuel_boards.json").read_text("utf-8")
     )
     bl_locales = LocalesBaseline.model_validate_json(
-        (baseline_dir / "locales.json").read_text("utf-8")
+        (resolved_baseline_dir / "locales.json").read_text("utf-8")
     )
-    aliases = load_country_aliases(aliases_path)
+    aliases = load_country_aliases(resolved_aliases_path)
 
     snapshot = load_or_build_snapshot(
         edition,
         snapshot_path=snapshot_path,
         checksums_path=checksums_path,
-        laws_dir=laws_dir,
-        mappings_path=mappings_path,
-        baseline_dir=baseline_dir,
-        prices_lock_path=prices_lock_path,
+        laws_dir=resolved_laws_dir,
+        mappings_path=resolved_mappings_path,
+        baseline_dir=resolved_baseline_dir,
+        prices_lock_path=resolved_prices_lock_path,
         anchor_year=anchor_year,
     )
 
-    manifest_json_path = baseline_dir / "manifest.json"
+    manifest_json_path = resolved_baseline_dir / "manifest.json"
     if manifest_json_path.is_file():
         bl_manifest = BaselineManifest.model_validate_json(manifest_json_path.read_text("utf-8"))
         game_version = bl_manifest.game_version
@@ -362,7 +397,7 @@ def build_promods_edition(
         # Mandatory Offline SCS Validator hard gate on BOTH staged targets BEFORE promotion (HI-05)
         ws_report = validate_workshop_package(
             staged_ws,
-            baseline_dir=baseline_dir,
+            baseline_dir=resolved_baseline_dir,
             profile="promods",
         )
         if not ws_report.ok:
@@ -371,7 +406,7 @@ def build_promods_edition(
 
         zip_report = validate_local_zip(
             staged_zip,
-            baseline_dir=baseline_dir,
+            baseline_dir=resolved_baseline_dir,
             profile="promods",
         )
         if not zip_report.ok:
@@ -435,18 +470,23 @@ def build_promods_editions(
     ma_assets: Path | None = None,
     tgs_def: Path | None = None,
     tgs_assets: Path | None = None,
-    laws_dir: Path = Path("data/laws"),
-    mappings_path: Path = Path("data/mappings/ets2_countries.json"),
-    aliases_path: Path = Path("data/mappings/country_aliases.json"),
-    baseline_dir: Path = Path("data/baselines/ets2_1.62_def"),
-    icons_dir: Path = Path("assets/icons"),
-    prices_lock_path: Path = Path("state/prices.lock.json"),
+    laws_dir: Path | None = None,
+    mappings_path: Path | None = None,
+    aliases_path: Path | None = None,
+    baseline_dir: Path | None = None,
+    icons_dir: Path | None = None,
+    prices_lock_path: Path | None = None,
     package_version: str | None = None,
     author: str = DEFAULT_AUTHOR,
-    anchor_year: int = DEFAULT_ANCHOR_YEAR,
+    anchor_year: int | None = None,
     repo_root: Path | None = None,
 ) -> dict[Season, ProModsBuildReport]:
     """Build one or both standalone seasonal ProMods Editions."""
+    if snapshot_path is not None and anchor_year is not None:
+        raise ValueError(
+            "Cannot combine --snapshot with --anchor-year: a prebuilt snapshot already "
+            "embeds its seasonal anchor_date and DST offsets."
+        )
     if snapshot_path is not None and len(editions) > 1:
         raise ValueError(
             "--snapshot targets a single season; pass --edition summer or --edition winter"

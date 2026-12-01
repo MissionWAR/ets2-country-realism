@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Collection
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import Final
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -11,9 +11,23 @@ from pydantic import BaseModel, ConfigDict
 
 from ets2_realism.registry.models import Season
 
-DEFAULT_ANCHOR_YEAR: Final[int] = 2026
+MIN_ANCHOR_YEAR: Final[int] = 1970
+MAX_ANCHOR_YEAR: Final[int] = 2100
 SUMMER_ANCHOR_MONTH_DAY: Final[tuple[int, int]] = (7, 15)
 WINTER_ANCHOR_MONTH_DAY: Final[tuple[int, int]] = (1, 15)
+
+__all__ = [
+    "IANA_NUMERIC_ABBR_OVERRIDES",
+    "MAX_ANCHOR_YEAR",
+    "MIN_ANCHOR_YEAR",
+    "SUMMER_ANCHOR_MONTH_DAY",
+    "WINTER_ANCHOR_MONTH_DAY",
+    "ResolvedTimezone",
+    "assert_leftside_traffic_immutable",
+    "default_anchor_year",
+    "resolve_ets2_timezone",
+    "resolve_season_anchor_date",
+]
 
 # Explicit ETS2/human abbreviation overrides for IANA zones whose tzname() is numeric ("+03").
 # Tuple entries map (standard_abbr, dst_abbr) for seasonal numeric zones such as America/Nuuk.
@@ -110,17 +124,28 @@ class ResolvedTimezone(BaseModel):
     observes_dst: bool
 
 
+def default_anchor_year(ref_date: date | None = None) -> int:
+    """Return the active anchor year from ``ref_date`` or the current UTC date."""
+    return ref_date.year if ref_date is not None else datetime.now(UTC).date().year
+
+
 def resolve_season_anchor_date(
     season: Season,
     *,
-    anchor_year: int = DEFAULT_ANCHOR_YEAR,
+    anchor_year: int | None = None,
     override_date: date | None = None,
 ) -> date:
     """Return the seasonal peak anchor date (Jul 15 or Jan 15) or an explicit override date."""
     if override_date is not None:
         return override_date
+    resolved_year = anchor_year if anchor_year is not None else default_anchor_year()
+    if isinstance(resolved_year, bool) or not (MIN_ANCHOR_YEAR <= resolved_year <= MAX_ANCHOR_YEAR):
+        raise ValueError(
+            f"anchor_year must be between {MIN_ANCHOR_YEAR} and {MAX_ANCHOR_YEAR}, "
+            f"got {resolved_year!r}"
+        )
     month, day = SUMMER_ANCHOR_MONTH_DAY if season == "summer" else WINTER_ANCHOR_MONTH_DAY
-    return date(anchor_year, month, day)
+    return date(resolved_year, month, day)
 
 
 def _format_utc_offset_fallback(offset_minutes: int) -> str:

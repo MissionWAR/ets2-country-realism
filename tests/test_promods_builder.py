@@ -5,10 +5,12 @@ from __future__ import annotations
 import json
 import pathlib
 import zipfile
+from datetime import UTC, date, datetime
 from typing import cast
 
 import pytest
 
+import ets2_realism.merge.promods_builder as promods_builder_mod
 from ets2_realism.baseline.models import CountriesBaseline, LocalesBaseline
 from ets2_realism.cli import main
 from ets2_realism.merge.promods_builder import (
@@ -18,6 +20,7 @@ from ets2_realism.merge.promods_builder import (
     build_promods_editions,
 )
 from ets2_realism.merge.promods_discovery import discover_promods_packs, resolve_mod_dir
+from ets2_realism.package.builder import default_package_version
 from ets2_realism.package.totems import snapshot_to_totem_lockfile
 from ets2_realism.registry.loader import load_law_registry
 from ets2_realism.registry.snapshot import (
@@ -440,6 +443,142 @@ def test_assert_out_dir_not_tracked_allows_non_repo_external_cwd(
     with pytest.raises(ValueError, match="tracked"):
         assert_out_dir_not_tracked(pathlib.Path("mod"))
     assert_out_dir_not_tracked(pathlib.Path("dist/promods"))
+
+
+def test_candidate_repo_roots_wheel_safe_while_guarding_git_cwd(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Wheel installs ignore site-packages while still protecting arbitrary .git CWDs (Trap #3)."""
+
+    def _no_repo_root(_start: pathlib.Path | None = None) -> pathlib.Path | None:
+        return None
+
+    monkeypatch.setattr(promods_builder_mod, "find_repo_root", _no_repo_root)
+
+    non_repo = tmp_path / "wheel_workdir"
+    non_repo.mkdir()
+    monkeypatch.chdir(non_repo)
+    # Neither non_repo nor package install ancestors are treated as tracked repo roots
+    assert_out_dir_not_tracked(non_repo / "mod")
+    assert_out_dir_not_tracked(REPO_ROOT / "src")
+
+    alt_git_repo = tmp_path / "alt_git_checkout"
+    (alt_git_repo / ".git").mkdir(parents=True)
+    monkeypatch.chdir(alt_git_repo)
+    with pytest.raises(ValueError, match="tracked"):
+        assert_out_dir_not_tracked(pathlib.Path("mod"))
+    assert_out_dir_not_tracked(pathlib.Path("dist/promods"))
+
+
+def test_promods_builder_anchor_year_and_snapshot_mutual_exclusion(
+    tmp_path: pathlib.Path,
+) -> None:
+    full_mod = _create_synthetic_promods_mod_dir(tmp_path / "full_mod")
+    eu_only_mod = tmp_path / "eu_only_mod"
+    eu_only_mod.mkdir()
+    (eu_only_mod / "promods-eu-def-v285.scs").write_bytes(
+        (full_mod / "promods-eu-def-v285.scs").read_bytes()
+    )
+
+    snap_path = tmp_path / "realism-snapshot-summer.json"
+    write_realism_snapshot(load_or_build_snapshot("summer", anchor_year=2026), snap_path)
+
+    with pytest.raises(ValueError, match=r"--snapshot.*--anchor-year"):
+        build_promods_edition(
+            "summer",
+            tmp_path / "err_single",
+            mod_dir=eu_only_mod,
+            snapshot_path=snap_path,
+            anchor_year=2028,
+        )
+
+    with pytest.raises(ValueError, match=r"--snapshot.*--anchor-year"):
+        build_promods_editions(
+            tmp_path / "err_multi",
+            editions=("summer",),
+            mod_dir=eu_only_mod,
+            snapshot_path=snap_path,
+            anchor_year=2028,
+        )
+
+    report_2028 = build_promods_edition(
+        "summer",
+        tmp_path / "out_2028",
+        mod_dir=eu_only_mod,
+        anchor_year=2028,
+    )
+    assert report_2028.validation_ok is True
+    assert report_2028.package_version == default_package_version(date(2028, 7, 15), "1.62.3.3")
+
+    current_year = datetime.now(UTC).date().year
+    report_dynamic = build_promods_edition(
+        "summer",
+        tmp_path / "out_dynamic",
+        mod_dir=eu_only_mod,
+    )
+    assert report_dynamic.validation_ok is True
+    assert report_dynamic.package_version == default_package_version(
+        date(current_year, 7, 15), "1.62.3.3"
+    )
+
+
+def test_cli_package_promods_anchor_year_and_snapshot_mutual_exclusion(
+    tmp_path: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    full_mod = _create_synthetic_promods_mod_dir(tmp_path / "full_mod")
+    eu_only_mod = tmp_path / "eu_only_mod"
+    eu_only_mod.mkdir()
+    (eu_only_mod / "promods-eu-def-v285.scs").write_bytes(
+        (full_mod / "promods-eu-def-v285.scs").read_bytes()
+    )
+
+    out_2028 = tmp_path / "cli_out_2028"
+    rc_ok = main(
+        [
+            "package",
+            "promods",
+            "--edition",
+            "summer",
+            "--mod-dir",
+            str(eu_only_mod),
+            "--out-dir",
+            str(out_2028),
+            "--anchor-year",
+            "2028",
+            "--json",
+        ]
+    )
+    out_ok = capsys.readouterr()
+    assert rc_ok == 0, out_ok.err
+    parsed = cast(dict[str, dict[str, object]], json.loads(out_ok.out))
+    assert parsed["summer"]["package_version"] == default_package_version(
+        date(2028, 7, 15), "1.62.3.3"
+    )
+
+    snap_path = tmp_path / "realism-snapshot-summer.json"
+    write_realism_snapshot(load_or_build_snapshot("summer", anchor_year=2026), snap_path)
+    rc_err = main(
+        [
+            "package",
+            "promods",
+            "--edition",
+            "summer",
+            "--mod-dir",
+            str(eu_only_mod),
+            "--out-dir",
+            str(tmp_path / "cli_out_err"),
+            "--snapshot",
+            str(snap_path),
+            "--anchor-year",
+            "2028",
+        ]
+    )
+    out_err = capsys.readouterr()
+    assert rc_err == 1
+    assert "--snapshot" in out_err.err
+    assert "--anchor-year" in out_err.err
 
 
 def test_promods_builder_synthetic_full_summer_and_winter_repo_fallback(

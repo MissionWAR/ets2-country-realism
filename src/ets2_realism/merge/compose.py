@@ -62,9 +62,17 @@ from ets2_realism.package.totems import (
     snapshot_to_totem_lockfile,
     synthesize_fuel_locale_module_sii,
 )
+from ets2_realism.paths import (
+    DEFAULT_ALIASES_REL,
+    DEFAULT_BASELINE_REL,
+    DEFAULT_LAWS_REL,
+    DEFAULT_MAPPINGS_REL,
+    DEFAULT_PRICES_LOCK_REL,
+    format_missing_dir_hint,
+    resolve_bundled_path,
+)
 from ets2_realism.registry.models import Season
 from ets2_realism.registry.snapshot import load_or_build_snapshot
-from ets2_realism.registry.timezone import DEFAULT_ANCHOR_YEAR
 from ets2_realism.sii.country import CountryDataModel
 from ets2_realism.validate.workshop import validate_local_zip
 
@@ -213,7 +221,7 @@ def compose_local(
     game_dir: Path | None = None,
     snapshot_path: Path | None = None,
     checksums_path: Path | None = None,
-    aliases_path: Path = Path("data/mappings/country_aliases.json"),
+    aliases_path: Path | None = None,
     user_aliases_path: Path | None = None,
     unpacked_defs: Sequence[Path] = (),
     strict_protected: bool = False,
@@ -223,16 +231,22 @@ def compose_local(
     dry_run: bool = False,
     report_json_path: Path | None = None,
     policy: FieldOwnershipPolicy | None = None,
-    laws_dir: Path = Path("data/laws"),
-    mappings_path: Path = Path("data/mappings/ets2_countries.json"),
-    baseline_dir: Path = Path("data/baselines/ets2_1.62_def"),
-    prices_lock_path: Path = Path("state/prices.lock.json"),
+    laws_dir: Path | None = None,
+    mappings_path: Path | None = None,
+    baseline_dir: Path | None = None,
+    prices_lock_path: Path | None = None,
     package_version: str | None = None,
     author: str = DEFAULT_AUTHOR,
-    anchor_year: int = DEFAULT_ANCHOR_YEAR,
+    anchor_year: int | None = None,
     repo_root: Path | None = None,
 ) -> ComposeReport:
     """Compose and offline-validate ``zz_ETS2_Realism_ComboPatch_{Summer|Winter}.scs``."""
+    if snapshot_path is not None and anchor_year is not None:
+        raise ValueError(
+            "Cannot combine --snapshot with --anchor-year: a prebuilt snapshot already "
+            "embeds its seasonal anchor_date and DST offsets."
+        )
+
     source_kind, entries = _resolve_load_order(
         game_log=game_log,
         profile=profile,
@@ -244,25 +258,43 @@ def compose_local(
     if not dry_run:
         assert_out_dir_not_tracked(effective_out_dir, repo_root=repo_root)
 
+    resolved_aliases_path = resolve_bundled_path(DEFAULT_ALIASES_REL, explicit=aliases_path)
+    resolved_baseline_dir = resolve_bundled_path(DEFAULT_BASELINE_REL, explicit=baseline_dir)
+    resolved_laws_dir = (
+        resolve_bundled_path(DEFAULT_LAWS_REL, explicit=laws_dir)
+        if snapshot_path is None
+        else laws_dir
+    )
+    resolved_mappings_path = (
+        resolve_bundled_path(DEFAULT_MAPPINGS_REL, explicit=mappings_path)
+        if snapshot_path is None
+        else mappings_path
+    )
+    resolved_prices_lock_path = (
+        resolve_bundled_path(DEFAULT_PRICES_LOCK_REL, explicit=prices_lock_path)
+        if snapshot_path is None
+        else prices_lock_path
+    )
+
     bl_fuel_boards = FuelBoardsBaseline.model_validate_json(
-        (baseline_dir / "fuel_boards.json").read_text("utf-8")
+        (resolved_baseline_dir / "fuel_boards.json").read_text("utf-8")
     )
     bl_locales = LocalesBaseline.model_validate_json(
-        (baseline_dir / "locales.json").read_text("utf-8")
+        (resolved_baseline_dir / "locales.json").read_text("utf-8")
     )
 
     snapshot = load_or_build_snapshot(
         edition,
         snapshot_path=snapshot_path,
         checksums_path=checksums_path,
-        laws_dir=laws_dir,
-        mappings_path=mappings_path,
-        baseline_dir=baseline_dir,
-        prices_lock_path=prices_lock_path,
+        laws_dir=resolved_laws_dir,
+        mappings_path=resolved_mappings_path,
+        baseline_dir=resolved_baseline_dir,
+        prices_lock_path=resolved_prices_lock_path,
         anchor_year=anchor_year,
     )
 
-    manifest_json_path = baseline_dir / "manifest.json"
+    manifest_json_path = resolved_baseline_dir / "manifest.json"
     if manifest_json_path.is_file():
         bl_manifest = BaselineManifest.model_validate_json(manifest_json_path.read_text("utf-8"))
         game_version = bl_manifest.game_version
@@ -278,7 +310,7 @@ def compose_local(
 
     resolver = CountryResolver.from_paths(
         snapshot,
-        bundled_aliases_path=aliases_path,
+        bundled_aliases_path=resolved_aliases_path,
         user_aliases_path=user_aliases_path,
     )
 
@@ -287,13 +319,15 @@ def compose_local(
 
     warnings: list[str] = []
     errors: list[str] = []
+    if not effective_mod_dir.is_dir():
+        warnings.append(format_missing_dir_hint("mod", effective_mod_dir))
 
     with build_combo_vfs_stack(
         entries,
         mod_dir=effective_mod_dir,
         workshop_dir=effective_workshop_dir,
         game_dir=game_dir,
-        baseline_dir=baseline_dir,
+        baseline_dir=resolved_baseline_dir,
         snapshot=snapshot,
         unpacked_defs=unpacked_defs,
         exclude_self=exclude_self,
@@ -546,7 +580,7 @@ def compose_local(
                 output_sha256 = write_deterministic_zip(staged_path, payloads)
                 val_report = validate_local_zip(
                     staged_path,
-                    baseline_dir=baseline_dir,
+                    baseline_dir=resolved_baseline_dir,
                     profile="combo",
                 )
                 if not val_report.ok:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import importlib.metadata
 import pathlib
-from datetime import date
+from datetime import UTC, date, datetime
 from zoneinfo import ZoneInfoNotFoundError
 
 import pytest
@@ -12,12 +12,14 @@ import pytest
 from ets2_realism.baseline.models import CountriesBaseline, LocalesBaseline
 from ets2_realism.registry import load_law_registry
 from ets2_realism.registry.timezone import (
-    DEFAULT_ANCHOR_YEAR,
     IANA_NUMERIC_ABBR_OVERRIDES,
+    MAX_ANCHOR_YEAR,
+    MIN_ANCHOR_YEAR,
     SUMMER_ANCHOR_MONTH_DAY,
     WINTER_ANCHOR_MONTH_DAY,
     ResolvedTimezone,
     assert_leftside_traffic_immutable,
+    default_anchor_year,
     resolve_ets2_timezone,
     resolve_season_anchor_date,
 )
@@ -93,19 +95,30 @@ def test_tzdata_package_is_installed() -> None:
 
 
 def test_resolve_season_anchor_date_defaults_custom_year_and_override() -> None:
-    assert DEFAULT_ANCHOR_YEAR == 2026
+    assert MIN_ANCHOR_YEAR == 1970
+    assert MAX_ANCHOR_YEAR == 2100
     assert SUMMER_ANCHOR_MONTH_DAY == (7, 15)
     assert WINTER_ANCHOR_MONTH_DAY == (1, 15)
 
-    assert resolve_season_anchor_date("summer") == date(DEFAULT_ANCHOR_YEAR, 7, 15)
-    assert resolve_season_anchor_date("winter") == date(DEFAULT_ANCHOR_YEAR, 1, 15)
+    current_utc_year = datetime.now(UTC).date().year
+    assert default_anchor_year(date(2028, 3, 1)) == 2028
+    assert default_anchor_year() == current_utc_year
+
+    assert resolve_season_anchor_date("summer") == date(current_utc_year, 7, 15)
+    assert resolve_season_anchor_date("winter") == date(current_utc_year, 1, 15)
     assert resolve_season_anchor_date("summer", anchor_year=2028) == date(2028, 7, 15)
     assert resolve_season_anchor_date("winter", anchor_year=2028) == date(2028, 1, 15)
+    assert resolve_season_anchor_date("summer", anchor_year=MIN_ANCHOR_YEAR) == date(1970, 7, 15)
+    assert resolve_season_anchor_date("winter", anchor_year=MAX_ANCHOR_YEAR) == date(2100, 1, 15)
 
     dst_boundary = date(2026, 3, 29)
     equinox = date(2026, 9, 22)
     assert resolve_season_anchor_date("summer", override_date=dst_boundary) == dst_boundary
     assert resolve_season_anchor_date("winter", anchor_year=2024, override_date=equinox) == equinox
+
+    for invalid_year in (1969, 2101, True, False):
+        with pytest.raises(ValueError, match="anchor_year"):
+            resolve_season_anchor_date("summer", anchor_year=invalid_year)
 
 
 def test_all_36_countries_summer_matches_1_62_baseline_and_kaliningrad_preserved() -> None:
@@ -355,3 +368,11 @@ def test_permanent_standard_offset_change_does_not_report_observes_dst() -> None
     assert resolved.offset_minutes == 300
     assert resolved.is_dst is False
     assert resolved.observes_dst is False
+
+
+def test_default_anchor_year_symbol_removed() -> None:
+    import ets2_realism.registry as registry_pkg
+    import ets2_realism.registry.timezone as tz_mod
+
+    assert not hasattr(registry_pkg, "DEFAULT_ANCHOR_YEAR")
+    assert not hasattr(tz_mod, "DEFAULT_ANCHOR_YEAR")

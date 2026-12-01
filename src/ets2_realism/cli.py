@@ -18,7 +18,6 @@ from pydantic import ValidationError
 
 from ets2_realism import __version__
 from ets2_realism.audit import (
-    DEFAULT_ALLOWLIST_PATH,
     DEFAULT_WESTNORDOST_RULES_URL,
     render_osm_speed_drift_markdown,
     run_osm_speed_audit,
@@ -47,9 +46,15 @@ from ets2_realism.package import (
     generate_all_icons,
     generate_promods_icons,
 )
+from ets2_realism.paths import (
+    DEFAULT_ALLOWLIST_REL,
+    DEFAULT_BASELINE_REL,
+    DEFAULT_LAWS_REL,
+    DEFAULT_MAPPINGS_REL,
+    resolve_bundled_path,
+)
 from ets2_realism.publish import run_phase_a_release
 from ets2_realism.registry import (
-    DEFAULT_ANCHOR_YEAR,
     RealismSnapshot,
     Season,
     build_realism_snapshot,
@@ -205,16 +210,23 @@ def _handle_baseline_extract(args: argparse.Namespace) -> int:
 
 
 def _handle_registry_validate(args: argparse.Namespace) -> int:
-    laws_dir = cast(Path, args.laws_dir)
-    mappings_path = cast(Path, args.mappings)
-    baseline_dir = cast(Path, args.baseline_dir)
+    laws_dir = cast(Path | None, args.laws_dir)
+    mappings_path = cast(Path | None, args.mappings)
+    baseline_dir = cast(Path | None, args.baseline_dir)
     as_json = cast(bool, args.json)
 
     try:
-        issues = validate_law_registry(laws_dir, mappings_path, baseline_dir)
+        resolved_laws_dir = resolve_bundled_path(DEFAULT_LAWS_REL, explicit=laws_dir)
+        resolved_mappings_path = resolve_bundled_path(DEFAULT_MAPPINGS_REL, explicit=mappings_path)
+        resolved_baseline_dir = resolve_bundled_path(DEFAULT_BASELINE_REL, explicit=baseline_dir)
+        issues = validate_law_registry(
+            resolved_laws_dir,
+            resolved_mappings_path,
+            resolved_baseline_dir,
+        )
         country_count = 0
         if not issues:
-            bundle = load_law_registry(laws_dir, mappings_path)
+            bundle = load_law_registry(resolved_laws_dir, resolved_mappings_path)
             country_count = len(bundle.laws_by_iso2)
     except (FileNotFoundError, OSError, ValueError, ValidationError) as exc:
         if as_json:
@@ -263,10 +275,10 @@ def _parse_iso_date_arg(raw_date: str | None, *, flag_name: str = "--date") -> d
 def _handle_registry_snapshot(args: argparse.Namespace) -> int:
     season = cast(Season, args.season)
     raw_date = cast(str | None, args.date)
-    anchor_year = cast(int, args.anchor_year)
-    laws_dir = cast(Path, args.laws_dir)
-    mappings_path = cast(Path, args.mappings)
-    baseline_dir = cast(Path, args.baseline_dir)
+    anchor_year = cast(int | None, args.anchor_year)
+    laws_dir = cast(Path | None, args.laws_dir)
+    mappings_path = cast(Path | None, args.mappings)
+    baseline_dir = cast(Path | None, args.baseline_dir)
     prices_lock_path = cast(Path | None, args.prices_lock)
     out_path = cast(Path, args.out)
 
@@ -277,14 +289,17 @@ def _handle_registry_snapshot(args: argparse.Namespace) -> int:
         return 1
 
     try:
-        registry = load_law_registry(laws_dir, mappings_path)
+        resolved_laws_dir = resolve_bundled_path(DEFAULT_LAWS_REL, explicit=laws_dir)
+        resolved_mappings_path = resolve_bundled_path(DEFAULT_MAPPINGS_REL, explicit=mappings_path)
+        resolved_baseline_dir = resolve_bundled_path(DEFAULT_BASELINE_REL, explicit=baseline_dir)
+        registry = load_law_registry(resolved_laws_dir, resolved_mappings_path)
         bl_countries = CountriesBaseline.model_validate_json(
-            (baseline_dir / "countries.json").read_text("utf-8")
+            (resolved_baseline_dir / "countries.json").read_text("utf-8")
         )
         bl_locales = LocalesBaseline.model_validate_json(
-            (baseline_dir / "locales.json").read_text("utf-8")
+            (resolved_baseline_dir / "locales.json").read_text("utf-8")
         )
-        manifest_path = baseline_dir / "manifest.json"
+        manifest_path = resolved_baseline_dir / "manifest.json"
         if manifest_path.is_file():
             bl_manifest = BaselineManifest.model_validate_json(manifest_path.read_text("utf-8"))
             game_version = bl_manifest.game_version
@@ -395,14 +410,15 @@ def _handle_package_promods(args: argparse.Namespace) -> int:
     ma_assets = cast(Path | None, args.promods_ma_assets)
     tgs_def = cast(Path | None, args.promods_tgs)
     tgs_assets = cast(Path | None, args.promods_tgs_assets)
-    laws_dir = cast(Path, args.laws_dir)
-    mappings_path = cast(Path, args.mappings)
-    aliases_path = cast(Path, args.aliases)
-    baseline_dir = cast(Path, args.baseline_dir)
-    icons_dir = cast(Path, args.icons_dir)
-    prices_lock_path = cast(Path, args.prices_lock)
+    laws_dir = cast(Path | None, args.laws_dir)
+    mappings_path = cast(Path | None, args.mappings)
+    aliases_path = cast(Path | None, args.aliases)
+    baseline_dir = cast(Path | None, args.baseline_dir)
+    icons_dir = cast(Path | None, args.icons_dir)
+    prices_lock_path = cast(Path | None, args.prices_lock)
     package_version = cast(str | None, args.package_version)
     author = cast(str, args.author)
+    anchor_year = cast(int | None, args.anchor_year)
     as_json = cast(bool, args.json)
 
     editions: tuple[Season, ...] = (
@@ -438,6 +454,7 @@ def _handle_package_promods(args: argparse.Namespace) -> int:
             prices_lock_path=prices_lock_path,
             package_version=package_version,
             author=author,
+            anchor_year=anchor_year,
         )
     except (
         FileNotFoundError,
@@ -472,15 +489,15 @@ def _handle_package_promods(args: argparse.Namespace) -> int:
 def _handle_package_build(args: argparse.Namespace) -> int:
     edition_choice = cast(str, args.edition)
     out_dir = cast(Path, args.out_dir)
-    laws_dir = cast(Path, args.laws_dir)
-    mappings_path = cast(Path, args.mappings)
-    baseline_dir = cast(Path, args.baseline_dir)
-    icons_dir = cast(Path, args.icons_dir)
-    prices_lock_path = cast(Path, args.prices_lock)
+    laws_dir = cast(Path | None, args.laws_dir)
+    mappings_path = cast(Path | None, args.mappings)
+    baseline_dir = cast(Path | None, args.baseline_dir)
+    icons_dir = cast(Path | None, args.icons_dir)
+    prices_lock_path = cast(Path | None, args.prices_lock)
     package_version = cast(str | None, args.package_version)
     author = cast(str, args.author)
     raw_date = cast(str | None, args.date)
-    anchor_year = cast(int, args.anchor_year)
+    anchor_year = cast(int | None, args.anchor_year)
 
     try:
         override_date = _parse_iso_date_arg(raw_date)
@@ -546,7 +563,12 @@ def _handle_validate_workshop(args: argparse.Namespace) -> int:
     profile = cast(PackageProfile, args.profile)
     as_json = cast(bool, args.json)
     try:
-        report = validate_workshop_package(target, baseline_dir=baseline_dir, profile=profile)
+        resolved_baseline_dir = resolve_bundled_path(DEFAULT_BASELINE_REL, explicit=baseline_dir)
+        report = validate_workshop_package(
+            target,
+            baseline_dir=resolved_baseline_dir,
+            profile=profile,
+        )
     except (FileNotFoundError, OSError, ValueError, ValidationError) as exc:
         print(f"error: workshop validation failed: {exc}", file=sys.stderr)
         return 1
@@ -559,7 +581,8 @@ def _handle_validate_local(args: argparse.Namespace) -> int:
     profile = cast(PackageProfile, args.profile)
     as_json = cast(bool, args.json)
     try:
-        report = validate_local_zip(target, baseline_dir=baseline_dir, profile=profile)
+        resolved_baseline_dir = resolve_bundled_path(DEFAULT_BASELINE_REL, explicit=baseline_dir)
+        report = validate_local_zip(target, baseline_dir=resolved_baseline_dir, profile=profile)
     except (FileNotFoundError, OSError, ValueError, ValidationError) as exc:
         print(f"error: local ZIP validation failed: {exc}", file=sys.stderr)
         return 1
@@ -568,13 +591,13 @@ def _handle_validate_local(args: argparse.Namespace) -> int:
 
 def _handle_publish_release(args: argparse.Namespace) -> int:
     state_path = cast(Path, args.state)
-    prices_lock_path = cast(Path, args.prices_lock)
+    prices_lock_path = cast(Path | None, args.prices_lock)
     out_dir = cast(Path, args.out_dir)
     changelogs_dir = cast(Path, args.changelogs_dir)
-    laws_dir = cast(Path, args.laws_dir)
-    mappings_path = cast(Path, args.mappings)
-    baseline_dir = cast(Path, args.baseline_dir)
-    icons_dir = cast(Path, args.icons_dir)
+    laws_dir = cast(Path | None, args.laws_dir)
+    mappings_path = cast(Path | None, args.mappings)
+    baseline_dir = cast(Path | None, args.baseline_dir)
+    icons_dir = cast(Path | None, args.icons_dir)
     raw_build_date = cast(str | None, args.build_date)
     author = cast(str, args.author)
     anchor_year = cast(int | None, args.anchor_year)
@@ -651,7 +674,7 @@ def _handle_publish_release(args: argparse.Namespace) -> int:
 
 def _handle_fetch(args: argparse.Namespace) -> int:
     lock_path = cast(Path, args.lock_path)
-    baseline_dir = cast(Path, args.baseline_dir)
+    baseline_dir = cast(Path | None, args.baseline_dir)
     allow_jumps = cast(list[str] | None, args.allow_jump) or []
     fx_only = cast(bool, args.fx_only)
     seed_offline = cast(bool, args.seed_offline)
@@ -669,9 +692,10 @@ def _handle_fetch(args: argparse.Namespace) -> int:
         return 1
 
     try:
+        resolved_baseline_dir = resolve_bundled_path(DEFAULT_BASELINE_REL, explicit=baseline_dir)
         report = run_price_fetch(
             lock_path=lock_path,
-            baseline_dir=baseline_dir,
+            baseline_dir=resolved_baseline_dir,
             allow_jump_iso2=frozenset(code.strip().upper() for code in allow_jumps if code.strip()),
             fx_only=fx_only,
             seed_offline=seed_offline,
@@ -735,12 +759,13 @@ def _handle_compose_local(args: argparse.Namespace) -> int:
     no_self_exclude = cast(bool, args.no_self_exclude)
     dry_run = cast(bool, args.dry_run)
     report_json_path = cast(Path | None, args.report_json)
-    laws_dir = cast(Path, args.laws_dir)
-    mappings_path = cast(Path, args.mappings)
-    baseline_dir = cast(Path, args.baseline_dir)
-    prices_lock_path = cast(Path, args.prices_lock)
+    laws_dir = cast(Path | None, args.laws_dir)
+    mappings_path = cast(Path | None, args.mappings)
+    baseline_dir = cast(Path | None, args.baseline_dir)
+    prices_lock_path = cast(Path | None, args.prices_lock)
     package_version = cast(str | None, args.package_version)
     author = cast(str, args.author)
+    anchor_year = cast(int | None, args.anchor_year)
     as_json = cast(bool, args.json)
 
     try:
@@ -770,6 +795,7 @@ def _handle_compose_local(args: argparse.Namespace) -> int:
             prices_lock_path=prices_lock_path,
             package_version=package_version,
             author=author,
+            anchor_year=anchor_year,
         )
     except (
         FileNotFoundError,
@@ -834,8 +860,8 @@ def _handle_audit_osm_speeds(args: argparse.Namespace) -> int:
     rules_url = cast(str, args.rules_url)
     rules_file = cast(Path | None, args.rules_file)
     allowlist_path = cast(Path | None, args.allowlist)
-    laws_dir = cast(Path, args.laws_dir)
-    mappings_path = cast(Path, args.mappings)
+    laws_dir = cast(Path | None, args.laws_dir)
+    mappings_path = cast(Path | None, args.mappings)
     out_md = cast(Path | None, args.out_md)
     out_json = cast(Path | None, args.out_json)
     timeout = cast(float, args.timeout)
@@ -851,10 +877,13 @@ def _handle_audit_osm_speeds(args: argparse.Namespace) -> int:
         iso2_filter = [part.strip().upper() for part in iso2_raw.split(",") if part.strip()]
 
     try:
+        resolved_allowlist = resolve_bundled_path(DEFAULT_ALLOWLIST_REL, explicit=allowlist_path)
+        resolved_laws_dir = resolve_bundled_path(DEFAULT_LAWS_REL, explicit=laws_dir)
+        resolved_mappings_path = resolve_bundled_path(DEFAULT_MAPPINGS_REL, explicit=mappings_path)
         report = run_osm_speed_audit(
-            laws_dir=laws_dir,
-            mappings_path=mappings_path,
-            allowlist_path=allowlist_path,
+            laws_dir=resolved_laws_dir,
+            mappings_path=resolved_mappings_path,
+            allowlist_path=resolved_allowlist,
             rules_file=rules_file,
             rules_url=rules_url,
             iso2_filter=iso2_filter,
@@ -1039,20 +1068,20 @@ def build_parser() -> argparse.ArgumentParser:
     registry_validate.add_argument(
         "--laws-dir",
         type=Path,
-        default=Path("data/laws"),
-        help="Directory containing countries/<iso2>.json law records (default: data/laws).",
+        default=None,
+        help="Directory containing countries/<iso2>.json law records (default: bundled data/laws).",
     )
     registry_validate.add_argument(
         "--mappings",
         type=Path,
-        default=Path("data/mappings/ets2_countries.json"),
-        help="Path to ets2_countries.json mapping file.",
+        default=None,
+        help="Path to ets2_countries.json mapping file (default: bundled).",
     )
     registry_validate.add_argument(
         "--baseline-dir",
         type=Path,
-        default=Path("data/baselines/ets2_1.62_def"),
-        help="Directory containing clean-room ETS2 baseline JSON files.",
+        default=None,
+        help="Directory containing clean-room ETS2 baseline JSON files (default: bundled).",
     )
     registry_validate.add_argument(
         "--json",
@@ -1080,26 +1109,26 @@ def build_parser() -> argparse.ArgumentParser:
     registry_snapshot.add_argument(
         "--anchor-year",
         type=int,
-        default=DEFAULT_ANCHOR_YEAR,
-        help=f"Anchor year when --date is omitted (default: {DEFAULT_ANCHOR_YEAR}).",
+        default=None,
+        help="Anchor year when --date is omitted (default: current UTC year).",
     )
     registry_snapshot.add_argument(
         "--laws-dir",
         type=Path,
-        default=Path("data/laws"),
-        help="Directory containing countries/<iso2>.json law records (default: data/laws).",
+        default=None,
+        help="Directory containing countries/<iso2>.json law records (default: bundled data/laws).",
     )
     registry_snapshot.add_argument(
         "--mappings",
         type=Path,
-        default=Path("data/mappings/ets2_countries.json"),
-        help="Path to ets2_countries.json mapping file.",
+        default=None,
+        help="Path to ets2_countries.json mapping file (default: bundled).",
     )
     registry_snapshot.add_argument(
         "--baseline-dir",
         type=Path,
-        default=Path("data/baselines/ets2_1.62_def"),
-        help="Directory containing clean-room ETS2 baseline JSON files.",
+        default=None,
+        help="Directory containing clean-room ETS2 baseline JSON files (default: bundled).",
     )
     registry_snapshot.add_argument(
         "--prices-lock",
@@ -1252,38 +1281,43 @@ def build_parser() -> argparse.ArgumentParser:
     package_promods.add_argument(
         "--laws-dir",
         type=Path,
-        default=Path("data/laws"),
-        help="Directory containing countries/<iso2>.json law records (default: data/laws).",
+        default=None,
+        help="Directory containing countries/<iso2>.json law records (default: bundled data/laws).",
     )
     package_promods.add_argument(
         "--mappings",
         type=Path,
-        default=Path("data/mappings/ets2_countries.json"),
-        help="Path to ets2_countries.json mapping file.",
+        default=None,
+        help="Path to ets2_countries.json mapping file (default: bundled).",
     )
     package_promods.add_argument(
         "--aliases",
         type=Path,
-        default=Path("data/mappings/country_aliases.json"),
-        help="Path to bundled country_aliases.json mapping file.",
+        default=None,
+        help="Path to bundled country_aliases.json mapping file (default: bundled).",
     )
     package_promods.add_argument(
         "--baseline-dir",
         type=Path,
-        default=Path("data/baselines/ets2_1.62_def"),
-        help="Directory containing clean-room ETS2 baseline JSON files.",
+        default=None,
+        help="Directory containing clean-room ETS2 baseline JSON files (default: bundled).",
     )
     package_promods.add_argument(
         "--icons-dir",
         type=Path,
-        default=Path("assets/icons"),
-        help="Directory containing checked-in promods_{summer,winter}.jpg icons.",
+        default=None,
+        help=(
+            "Directory containing checked-in promods_{summer,winter}.jpg icons (default: bundled)."
+        ),
     )
     package_promods.add_argument(
         "--prices-lock",
         type=Path,
-        default=Path("state/prices.lock.json"),
-        help="Path to canonical state/prices.lock.json lockfile (used when --snapshot is omitted).",
+        default=None,
+        help=(
+            "Path to canonical state/prices.lock.json lockfile "
+            "(default: bundled; used when --snapshot is omitted)."
+        ),
     )
     package_promods.add_argument(
         "--package-version",
@@ -1296,6 +1330,15 @@ def build_parser() -> argparse.ArgumentParser:
         type=str,
         default=DEFAULT_AUTHOR,
         help=f"Mod author string for manifest.sii (default: {DEFAULT_AUTHOR!r}).",
+    )
+    package_promods.add_argument(
+        "--anchor-year",
+        type=int,
+        default=None,
+        help=(
+            "Anchor year for seasonal DST resolution when --snapshot is omitted "
+            "(default: current UTC year)."
+        ),
     )
     package_promods.add_argument(
         "--json",
@@ -1323,32 +1366,32 @@ def build_parser() -> argparse.ArgumentParser:
     package_build.add_argument(
         "--laws-dir",
         type=Path,
-        default=Path("data/laws"),
-        help="Directory containing countries/<iso2>.json law records (default: data/laws).",
+        default=None,
+        help="Directory containing countries/<iso2>.json law records (default: bundled data/laws).",
     )
     package_build.add_argument(
         "--mappings",
         type=Path,
-        default=Path("data/mappings/ets2_countries.json"),
-        help="Path to ets2_countries.json mapping file.",
+        default=None,
+        help="Path to ets2_countries.json mapping file (default: bundled).",
     )
     package_build.add_argument(
         "--baseline-dir",
         type=Path,
-        default=Path("data/baselines/ets2_1.62_def"),
-        help="Directory containing clean-room ETS2 baseline JSON files.",
+        default=None,
+        help="Directory containing clean-room ETS2 baseline JSON files (default: bundled).",
     )
     package_build.add_argument(
         "--icons-dir",
         type=Path,
-        default=Path("assets/icons"),
-        help="Directory containing checked-in summer.jpg and winter.jpg icons.",
+        default=None,
+        help="Directory containing checked-in summer.jpg and winter.jpg icons (default: bundled).",
     )
     package_build.add_argument(
         "--prices-lock",
         type=Path,
-        default=Path("state/prices.lock.json"),
-        help="Path to canonical state/prices.lock.json lockfile (default: state/prices.lock.json).",
+        default=None,
+        help="Path to canonical state/prices.lock.json lockfile (default: bundled).",
     )
     package_build.add_argument(
         "--package-version",
@@ -1371,8 +1414,8 @@ def build_parser() -> argparse.ArgumentParser:
     package_build.add_argument(
         "--anchor-year",
         type=int,
-        default=DEFAULT_ANCHOR_YEAR,
-        help=f"Anchor year when --date is omitted (default: {DEFAULT_ANCHOR_YEAR}).",
+        default=None,
+        help="Anchor year when --date is omitted (default: current UTC year).",
     )
     package_build.set_defaults(handler=_handle_package_build)
 
@@ -1398,8 +1441,8 @@ def build_parser() -> argparse.ArgumentParser:
     validate_workshop.add_argument(
         "--baseline-dir",
         type=Path,
-        default=Path("data/baselines/ets2_1.62_def"),
-        help="Directory containing clean-room ETS2 baseline JSON files.",
+        default=None,
+        help="Directory containing clean-room ETS2 baseline JSON files (default: bundled).",
     )
     validate_workshop.add_argument(
         "--profile",
@@ -1426,8 +1469,8 @@ def build_parser() -> argparse.ArgumentParser:
     validate_local.add_argument(
         "--baseline-dir",
         type=Path,
-        default=Path("data/baselines/ets2_1.62_def"),
-        help="Directory containing clean-room ETS2 baseline JSON files.",
+        default=None,
+        help="Directory containing clean-room ETS2 baseline JSON files (default: bundled).",
     )
     validate_local.add_argument(
         "--profile",
@@ -1465,8 +1508,8 @@ def build_parser() -> argparse.ArgumentParser:
     publish_release.add_argument(
         "--prices-lock",
         type=Path,
-        default=Path("state/prices.lock.json"),
-        help="Path to canonical state/prices.lock.json lockfile (default: state/prices.lock.json).",
+        default=None,
+        help="Path to canonical state/prices.lock.json lockfile (default: bundled).",
     )
     publish_release.add_argument(
         "--out-dir",
@@ -1483,26 +1526,26 @@ def build_parser() -> argparse.ArgumentParser:
     publish_release.add_argument(
         "--laws-dir",
         type=Path,
-        default=Path("data/laws"),
-        help="Directory containing countries/<iso2>.json law records (default: data/laws).",
+        default=None,
+        help="Directory containing countries/<iso2>.json law records (default: bundled data/laws).",
     )
     publish_release.add_argument(
         "--mappings",
         type=Path,
-        default=Path("data/mappings/ets2_countries.json"),
-        help="Path to ets2_countries.json mapping file.",
+        default=None,
+        help="Path to ets2_countries.json mapping file (default: bundled).",
     )
     publish_release.add_argument(
         "--baseline-dir",
         type=Path,
-        default=Path("data/baselines/ets2_1.62_def"),
-        help="Directory containing clean-room ETS2 baseline JSON files.",
+        default=None,
+        help="Directory containing clean-room ETS2 baseline JSON files (default: bundled).",
     )
     publish_release.add_argument(
         "--icons-dir",
         type=Path,
-        default=Path("assets/icons"),
-        help="Directory containing checked-in summer.jpg and winter.jpg icons.",
+        default=None,
+        help="Directory containing checked-in summer.jpg and winter.jpg icons (default: bundled).",
     )
     publish_release.add_argument(
         "--build-date",
@@ -1561,8 +1604,8 @@ def build_parser() -> argparse.ArgumentParser:
     fetch_parser.add_argument(
         "--baseline-dir",
         type=Path,
-        default=Path("data/baselines/ets2_1.62_def"),
-        help="Directory containing clean-room ETS2 baseline JSON files.",
+        default=None,
+        help="Directory containing clean-room ETS2 baseline JSON files (default: bundled).",
     )
     fetch_parser.add_argument(
         "--allow-jump",
@@ -1732,26 +1775,29 @@ def build_parser() -> argparse.ArgumentParser:
     compose_parser.add_argument(
         "--laws-dir",
         type=Path,
-        default=Path("data/laws"),
-        help="Directory containing countries/<iso2>.json law records (default: data/laws).",
+        default=None,
+        help="Directory containing countries/<iso2>.json law records (default: bundled data/laws).",
     )
     compose_parser.add_argument(
         "--mappings",
         type=Path,
-        default=Path("data/mappings/ets2_countries.json"),
-        help="Path to ets2_countries.json mapping file.",
+        default=None,
+        help="Path to ets2_countries.json mapping file (default: bundled).",
     )
     compose_parser.add_argument(
         "--baseline-dir",
         type=Path,
-        default=Path("data/baselines/ets2_1.62_def"),
-        help="Directory containing clean-room ETS2 baseline JSON files.",
+        default=None,
+        help="Directory containing clean-room ETS2 baseline JSON files (default: bundled).",
     )
     compose_parser.add_argument(
         "--prices-lock",
         type=Path,
-        default=Path("state/prices.lock.json"),
-        help="Path to canonical state/prices.lock.json (used only when --snapshot is omitted).",
+        default=None,
+        help=(
+            "Path to canonical state/prices.lock.json "
+            "(default: bundled; used only when --snapshot is omitted)."
+        ),
     )
     compose_parser.add_argument(
         "--package-version",
@@ -1764,6 +1810,15 @@ def build_parser() -> argparse.ArgumentParser:
         type=str,
         default=DEFAULT_AUTHOR,
         help=f"Mod author string for manifest.sii (default: {DEFAULT_AUTHOR!r}).",
+    )
+    compose_parser.add_argument(
+        "--anchor-year",
+        type=int,
+        default=None,
+        help=(
+            "Anchor year for seasonal DST resolution when --snapshot is omitted "
+            "(default: current UTC year)."
+        ),
     )
     compose_parser.add_argument(
         "--json",
@@ -1820,20 +1875,20 @@ def build_parser() -> argparse.ArgumentParser:
     audit_osm_parser.add_argument(
         "--allowlist",
         type=Path,
-        default=DEFAULT_ALLOWLIST_PATH,
-        help=f"Clean-room statutory deviation allowlist JSON (default: {DEFAULT_ALLOWLIST_PATH}).",
+        default=None,
+        help="Clean-room statutory deviation allowlist JSON (default: bundled).",
     )
     audit_osm_parser.add_argument(
         "--laws-dir",
         type=Path,
-        default=Path("data/laws"),
-        help="Directory containing countries/<iso2>.json law records (default: data/laws).",
+        default=None,
+        help="Directory containing countries/<iso2>.json law records (default: bundled data/laws).",
     )
     audit_osm_parser.add_argument(
         "--mappings",
         type=Path,
-        default=Path("data/mappings/ets2_countries.json"),
-        help="Path to ets2_countries.json mapping file.",
+        default=None,
+        help="Path to ets2_countries.json mapping file (default: bundled).",
     )
     audit_osm_parser.add_argument(
         "--out-md",

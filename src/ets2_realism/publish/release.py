@@ -21,6 +21,14 @@ from ets2_realism.normalize.lockfile import load_prices_lockfile
 from ets2_realism.normalize.models import PricesLockfile
 from ets2_realism.package.builder import BuiltEditionPaths, build_core_edition
 from ets2_realism.package.metadata import DEFAULT_AUTHOR
+from ets2_realism.paths import (
+    DEFAULT_BASELINE_REL,
+    DEFAULT_ICONS_REL,
+    DEFAULT_LAWS_REL,
+    DEFAULT_MAPPINGS_REL,
+    DEFAULT_PRICES_LOCK_REL,
+    resolve_bundled_path,
+)
 from ets2_realism.publish.changelog import render_edition_changelog
 from ets2_realism.publish.ledger import (
     PublishedEditionState,
@@ -123,14 +131,14 @@ def _serialize_summary_bytes(summary: PhaseAReleaseSummary) -> bytes:
 def run_phase_a_release(
     *,
     state_path: Path = Path("state/published.json"),
-    prices_lock_path: Path = Path("state/prices.lock.json"),
+    prices_lock_path: Path | None = None,
     prices_lock: PricesLockfile | None = None,
     out_dir: Path = Path("dist"),
     changelogs_dir: Path = Path("."),
-    laws_dir: Path = Path("data/laws"),
-    mappings_path: Path = Path("data/mappings/ets2_countries.json"),
-    baseline_dir: Path = Path("data/baselines/ets2_1.62_def"),
-    icons_dir: Path = Path("assets/icons"),
+    laws_dir: Path | None = None,
+    mappings_path: Path | None = None,
+    baseline_dir: Path | None = None,
+    icons_dir: Path | None = None,
     build_date: date | None = None,
     author: str = DEFAULT_AUTHOR,
     anchor_year: int | None = None,
@@ -141,18 +149,26 @@ def run_phase_a_release(
     """Run the full Phase A build -> validate -> diff-gate -> snapshot -> changelog pipeline."""
     effective_build_date = build_date if build_date is not None else datetime.now(UTC).date()
     effective_anchor_year = anchor_year if anchor_year is not None else effective_build_date.year
+    resolved_laws_dir = resolve_bundled_path(DEFAULT_LAWS_REL, explicit=laws_dir)
+    resolved_mappings_path = resolve_bundled_path(DEFAULT_MAPPINGS_REL, explicit=mappings_path)
+    resolved_baseline_dir = resolve_bundled_path(DEFAULT_BASELINE_REL, explicit=baseline_dir)
+    resolved_icons_dir = resolve_bundled_path(DEFAULT_ICONS_REL, explicit=icons_dir)
     resolved_lock = (
-        prices_lock if prices_lock is not None else load_prices_lockfile(prices_lock_path)
+        prices_lock
+        if prices_lock is not None
+        else load_prices_lockfile(
+            resolve_bundled_path(DEFAULT_PRICES_LOCK_REL, explicit=prices_lock_path)
+        )
     )
 
-    registry = load_law_registry(laws_dir, mappings_path)
+    registry = load_law_registry(resolved_laws_dir, resolved_mappings_path)
     bl_countries = CountriesBaseline.model_validate_json(
-        (baseline_dir / "countries.json").read_text("utf-8")
+        (resolved_baseline_dir / "countries.json").read_text("utf-8")
     )
     bl_locales = LocalesBaseline.model_validate_json(
-        (baseline_dir / "locales.json").read_text("utf-8")
+        (resolved_baseline_dir / "locales.json").read_text("utf-8")
     )
-    manifest_json = baseline_dir / "manifest.json"
+    manifest_json = resolved_baseline_dir / "manifest.json"
     if manifest_json.is_file():
         bl_manifest = BaselineManifest.model_validate_json(manifest_json.read_text("utf-8"))
         game_version = bl_manifest.game_version
@@ -191,10 +207,10 @@ def run_phase_a_release(
         built = build_core_edition(
             edition,
             out_dir,
-            laws_dir=laws_dir,
-            mappings_path=mappings_path,
-            baseline_dir=baseline_dir,
-            icons_dir=icons_dir,
+            laws_dir=resolved_laws_dir,
+            mappings_path=resolved_mappings_path,
+            baseline_dir=resolved_baseline_dir,
+            icons_dir=resolved_icons_dir,
             prices_lock=resolved_lock,
             package_version=initial_version,
             author=author,
@@ -212,10 +228,10 @@ def run_phase_a_release(
             built = build_core_edition(
                 edition,
                 out_dir,
-                laws_dir=laws_dir,
-                mappings_path=mappings_path,
-                baseline_dir=baseline_dir,
-                icons_dir=icons_dir,
+                laws_dir=resolved_laws_dir,
+                mappings_path=resolved_mappings_path,
+                baseline_dir=resolved_baseline_dir,
+                icons_dir=resolved_icons_dir,
                 prices_lock=resolved_lock,
                 package_version=final_version,
                 author=author,
@@ -228,13 +244,15 @@ def run_phase_a_release(
                     f"({canonical_sha256} != {restamped_sha256})"
                 )
 
-        workshop_report = validate_workshop_package(built.workshop_dir, baseline_dir=baseline_dir)
+        workshop_report = validate_workshop_package(
+            built.workshop_dir, baseline_dir=resolved_baseline_dir
+        )
         if not workshop_report.ok:
             validation_errors.extend(
                 _format_validation_failures(edition, "workshop", workshop_report)
             )
 
-        local_report = validate_local_zip(built.local_zip_path, baseline_dir=baseline_dir)
+        local_report = validate_local_zip(built.local_zip_path, baseline_dir=resolved_baseline_dir)
         if not local_report.ok:
             validation_errors.extend(_format_validation_failures(edition, "local", local_report))
 

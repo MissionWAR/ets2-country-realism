@@ -4,15 +4,19 @@ from __future__ import annotations
 
 import json
 import struct
+from datetime import date
 from pathlib import Path
 from zipfile import ZipFile
 
 import pytest
 
 from ets2_realism.baseline.models import CountriesBaseline, LocalesBaseline
+from ets2_realism.cli import build_parser
 from ets2_realism.cli import main as cli_main
 from ets2_realism.merge.compose import COMBO_SCS_FILENAMES, ComposeReport, compose_local
+from ets2_realism.package.builder import default_package_version
 from ets2_realism.package.metadata import MANAGED_MANIFEST_MARKER
+from ets2_realism.paths import resolve_mod_dir
 from ets2_realism.registry.loader import load_law_registry
 from ets2_realism.registry.snapshot import (
     build_realism_snapshot,
@@ -28,7 +32,6 @@ from ets2_realism.sii.speed_limits import parse_speed_limits
 from ets2_realism.validate.workshop import validate_local_zip
 
 _BASELINE_DIR = Path("data/baselines/ets2_1.62_def")
-_LOCAL_ETS2_DATA_DIR = Path(r"D:\ETS2Data\Euro Truck Simulator 2")
 
 
 def _write_encrypted_flag_zip(zip_path: Path, entries: dict[str, bytes]) -> None:
@@ -1046,30 +1049,199 @@ def test_md02_md07_in03_compose_fault_isolation_malformed_fragments_and_atomic_r
     assert list(report_path.parent.glob(".tmp_*")) == []
 
 
+def test_compose_local_anchor_year_mutual_exclusion_and_missing_mod_dir_hint(
+    tmp_path: Path,
+) -> None:
+    modlist = tmp_path / "modlist.txt"
+    modlist.write_text("# empty synthetic combo\n", encoding="utf-8")
+    empty_mod = tmp_path / "empty_mod"
+    empty_mod.mkdir()
+
+    snap_path = tmp_path / "realism-snapshot-summer.json"
+    write_realism_snapshot(load_or_build_snapshot("summer", anchor_year=2026), snap_path)
+
+    with pytest.raises(ValueError, match=r"--snapshot.*--anchor-year"):
+        compose_local(
+            "summer",
+            modlist=modlist,
+            mod_dir=empty_mod,
+            snapshot_path=snap_path,
+            anchor_year=2028,
+            dry_run=True,
+        )
+
+    report_2028 = compose_local(
+        "summer",
+        modlist=modlist,
+        mod_dir=empty_mod,
+        anchor_year=2028,
+        dry_run=True,
+    )
+    assert report_2028.ok is True
+    assert report_2028.package_version == default_package_version(date(2028, 7, 15), "1.62.3.3")
+
+    missing_mod = tmp_path / "missing_mod_dir"
+    report_missing = compose_local(
+        "summer",
+        modlist=modlist,
+        mod_dir=missing_mod,
+        dry_run=True,
+    )
+    assert report_missing.ok is True
+    assert any("ETS2_MOD_DIR" in w and "--mod-dir" in w for w in report_missing.warnings)
+
+
+def test_cli_compose_local_anchor_year_snapshot_exclusion_and_parser_defaults(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    modlist = tmp_path / "modlist.txt"
+    modlist.write_text("# empty synthetic combo\n", encoding="utf-8")
+    empty_mod = tmp_path / "empty_mod"
+    empty_mod.mkdir()
+
+    rc_ok = cli_main(
+        [
+            "compose-local",
+            "--season",
+            "summer",
+            "--modlist",
+            str(modlist),
+            "--mod-dir",
+            str(empty_mod),
+            "--anchor-year",
+            "2028",
+            "--dry-run",
+            "--json",
+        ]
+    )
+    out_ok = capsys.readouterr()
+    assert rc_ok == 0, out_ok.err
+    parsed = json.loads(out_ok.out)
+    assert parsed["package_version"] == default_package_version(date(2028, 7, 15), "1.62.3.3")
+
+    snap_path = tmp_path / "realism-snapshot-summer.json"
+    write_realism_snapshot(load_or_build_snapshot("summer", anchor_year=2026), snap_path)
+    rc_err = cli_main(
+        [
+            "compose-local",
+            "--season",
+            "summer",
+            "--modlist",
+            str(modlist),
+            "--mod-dir",
+            str(empty_mod),
+            "--snapshot",
+            str(snap_path),
+            "--anchor-year",
+            "2028",
+            "--dry-run",
+        ]
+    )
+    out_err = capsys.readouterr()
+    assert rc_err == 1
+    assert "--snapshot" in out_err.err
+    assert "--anchor-year" in out_err.err
+
+    # Verify D-03 CLI parser boundary: read-only defaults are None; write defaults are CWD-relative
+    parser = build_parser()
+
+    ns_bl = parser.parse_args(["baseline", "extract"])
+    assert ns_bl.out_dir == Path("data/baselines/ets2_1.62_def")
+
+    ns_reg_val = parser.parse_args(["registry", "validate"])
+    assert ns_reg_val.laws_dir is None
+    assert ns_reg_val.mappings is None
+    assert ns_reg_val.baseline_dir is None
+
+    ns_reg_snap = parser.parse_args(
+        ["registry", "snapshot", "--season", "summer", "--out", "snap.json"]
+    )
+    assert ns_reg_snap.anchor_year is None
+    assert ns_reg_snap.laws_dir is None
+    assert ns_reg_snap.mappings is None
+    assert ns_reg_snap.baseline_dir is None
+    assert ns_reg_snap.prices_lock is None
+
+    assert parser.parse_args(["package", "icons"]).out_dir == Path("assets/icons")
+    assert parser.parse_args(["package", "promods-icons"]).out_dir == Path("assets/icons")
+
+    ns_pkg_build = parser.parse_args(["package", "build"])
+    assert ns_pkg_build.out_dir == Path("dist")
+    assert ns_pkg_build.laws_dir is None
+    assert ns_pkg_build.mappings is None
+    assert ns_pkg_build.baseline_dir is None
+    assert ns_pkg_build.icons_dir is None
+    assert ns_pkg_build.prices_lock is None
+    assert ns_pkg_build.anchor_year is None
+
+    ns_pkg_pm = parser.parse_args(["package", "promods"])
+    assert ns_pkg_pm.out_dir == Path("dist")
+    assert ns_pkg_pm.laws_dir is None
+    assert ns_pkg_pm.mappings is None
+    assert ns_pkg_pm.aliases is None
+    assert ns_pkg_pm.baseline_dir is None
+    assert ns_pkg_pm.icons_dir is None
+    assert ns_pkg_pm.prices_lock is None
+    assert ns_pkg_pm.anchor_year is None
+
+    assert parser.parse_args(["validate", "workshop", "target"]).baseline_dir is None
+    assert parser.parse_args(["validate", "local", "target.zip"]).baseline_dir is None
+
+    ns_pub = parser.parse_args(["publish", "release"])
+    assert ns_pub.state == Path("state/published.json")
+    assert ns_pub.out_dir == Path("dist")
+    assert ns_pub.changelogs_dir == Path(".")
+    assert ns_pub.prices_lock is None
+    assert ns_pub.laws_dir is None
+    assert ns_pub.mappings is None
+    assert ns_pub.baseline_dir is None
+    assert ns_pub.icons_dir is None
+    assert ns_pub.anchor_year is None
+
+    ns_fetch = parser.parse_args(["fetch"])
+    assert ns_fetch.lock_path == Path("state/prices.lock.json")
+    assert ns_fetch.baseline_dir is None
+
+    ns_compose = parser.parse_args(
+        ["compose-local", "--season", "summer", "--modlist", "modlist.txt"]
+    )
+    assert ns_compose.out_dir == Path("dist/local")
+    assert ns_compose.aliases is None
+    assert ns_compose.laws_dir is None
+    assert ns_compose.mappings is None
+    assert ns_compose.baseline_dir is None
+    assert ns_compose.prices_lock is None
+    assert ns_compose.anchor_year is None
+
+    ns_audit = parser.parse_args(["audit", "osm-speeds"])
+    assert ns_audit.allowlist is None
+    assert ns_audit.laws_dir is None
+    assert ns_audit.mappings is None
+
+
 def _find_local_combo_inputs() -> tuple[Path, Path, Path] | None:
-    mod_dir = _LOCAL_ETS2_DATA_DIR / "mod"
+    mod_dir = resolve_mod_dir()
     if not mod_dir.is_dir():
         return None
-    profiles_dir = _LOCAL_ETS2_DATA_DIR / "profiles"
+    data_dir = mod_dir.parent
+    profiles_dir = data_dir / "profiles"
     if profiles_dir.is_dir():
         for prof_dir in sorted(profiles_dir.iterdir()):
             prof_sii = prof_dir / "profile.sii"
             if prof_sii.is_file() and not prof_sii.read_bytes()[:4].startswith(b"ScsC"):
                 return mod_dir, prof_sii, Path("profile")
-    game_log = _LOCAL_ETS2_DATA_DIR / "game.log.txt"
+    game_log = data_dir / "game.log.txt"
     if game_log.is_file():
         return mod_dir, game_log, Path("game_log")
     return None
 
 
 @pytest.mark.local_promods
-@pytest.mark.skipif(
-    _find_local_combo_inputs() is None,
-    reason="Local ETS2 profile/mod directory not present",
-)
 def test_local_combo_dry_run_audit(tmp_path: Path) -> None:
     found = _find_local_combo_inputs()
-    assert found is not None
+    if found is None:
+        pytest.skip("Local ETS2 profile/mod directory not present (set ETS2_MOD_DIR)")
     mod_dir, source_path, kind = found
     report_path = tmp_path / "local_combo_report.json"
 

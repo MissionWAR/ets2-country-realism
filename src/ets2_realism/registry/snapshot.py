@@ -16,6 +16,13 @@ from ets2_realism.baseline.models import BaselineManifest, CountriesBaseline, Lo
 from ets2_realism.normalize.fx import round_eur_per_liter
 from ets2_realism.normalize.lockfile import load_prices_lockfile
 from ets2_realism.normalize.models import PricesLockfile
+from ets2_realism.paths import (
+    DEFAULT_BASELINE_REL,
+    DEFAULT_LAWS_REL,
+    DEFAULT_MAPPINGS_REL,
+    DEFAULT_PRICES_LOCK_REL,
+    resolve_bundled_path,
+)
 from ets2_realism.registry.loader import load_law_registry, serialize_registry_json_bytes
 from ets2_realism.registry.models import (
     LaneSpeedOverride,
@@ -24,7 +31,6 @@ from ets2_realism.registry.models import (
     Season,
 )
 from ets2_realism.registry.timezone import (
-    DEFAULT_ANCHOR_YEAR,
     resolve_ets2_timezone,
     resolve_season_anchor_date,
 )
@@ -111,7 +117,7 @@ def build_realism_snapshot(
     baseline_locales: LocalesBaseline,
     edition: Season,
     *,
-    anchor_year: int = DEFAULT_ANCHOR_YEAR,
+    anchor_year: int | None = None,
     override_date: date | None = None,
     baseline_game_version: str = "1.62.3.3",
     prices_lock: PricesLockfile | None = None,
@@ -425,13 +431,19 @@ def load_or_build_snapshot(
     *,
     snapshot_path: Path | None = None,
     checksums_path: Path | None = None,
-    laws_dir: Path = Path("data/laws"),
-    mappings_path: Path = Path("data/mappings/ets2_countries.json"),
-    baseline_dir: Path = Path("data/baselines/ets2_1.62_def"),
-    prices_lock_path: Path = Path("state/prices.lock.json"),
-    anchor_year: int = DEFAULT_ANCHOR_YEAR,
+    laws_dir: Path | None = None,
+    mappings_path: Path | None = None,
+    baseline_dir: Path | None = None,
+    prices_lock_path: Path | None = None,
+    anchor_year: int | None = None,
 ) -> RealismSnapshot:
     """Load & verify an explicit v1 snapshot (incl. sibling SHA256SUMS.txt) or build offline."""
+    if snapshot_path is not None and anchor_year is not None:
+        raise ValueError(
+            "Cannot combine --snapshot with --anchor-year: a prebuilt snapshot already "
+            "embeds its seasonal anchor_date and DST offsets."
+        )
+
     if snapshot_path is not None:
         verification, parsed_snapshot = _verify_and_parse_snapshot(
             snapshot_path,
@@ -443,21 +455,28 @@ def load_or_build_snapshot(
             raise ValueError(f"Snapshot verification failed for {snapshot_path}: {joined}")
         return parsed_snapshot
 
-    registry = load_law_registry(laws_dir, mappings_path)
+    resolved_laws_dir = resolve_bundled_path(DEFAULT_LAWS_REL, explicit=laws_dir)
+    resolved_mappings_path = resolve_bundled_path(DEFAULT_MAPPINGS_REL, explicit=mappings_path)
+    resolved_baseline_dir = resolve_bundled_path(DEFAULT_BASELINE_REL, explicit=baseline_dir)
+    resolved_prices_lock_path = resolve_bundled_path(
+        DEFAULT_PRICES_LOCK_REL, explicit=prices_lock_path
+    )
+
+    registry = load_law_registry(resolved_laws_dir, resolved_mappings_path)
     bl_countries = CountriesBaseline.model_validate_json(
-        (baseline_dir / "countries.json").read_text("utf-8")
+        (resolved_baseline_dir / "countries.json").read_text("utf-8")
     )
     bl_locales = LocalesBaseline.model_validate_json(
-        (baseline_dir / "locales.json").read_text("utf-8")
+        (resolved_baseline_dir / "locales.json").read_text("utf-8")
     )
-    manifest_path = baseline_dir / "manifest.json"
+    manifest_path = resolved_baseline_dir / "manifest.json"
     if manifest_path.is_file():
         bl_manifest = BaselineManifest.model_validate_json(manifest_path.read_text("utf-8"))
         game_version = bl_manifest.game_version
     else:
         game_version = registry.mappings.baseline_game_version
 
-    prices_lock = load_prices_lockfile(prices_lock_path)
+    prices_lock = load_prices_lockfile(resolved_prices_lock_path)
     return build_realism_snapshot(
         registry,
         bl_countries,

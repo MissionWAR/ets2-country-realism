@@ -47,6 +47,7 @@ from ets2_realism.fetch.http import (
 )
 from ets2_realism.fetch.models import FetchRunReport, RawFuelFeedResult
 from ets2_realism.fetch.national import fetch_de_tankerkoenig
+from ets2_realism.vfs import DEFAULT_STREAM_CHUNK_BYTES
 
 
 def _build_minimal_xlsx_bytes() -> bytes:
@@ -151,6 +152,75 @@ def test_validate_ooxml_zip_safety_guards_encryption_xxe_and_bombs() -> None:
     raw_enc[cd_idx + 8] |= 0x01
     with pytest.raises(ValueError, match="Encrypted"):
         validate_ooxml_zip_safety(bytes(raw_enc))
+
+
+def test_perf01_validate_ooxml_zip_safety_streams_64kib_and_cumulative_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PERF-01: validate_ooxml_zip_safety streams <= 64 KiB chunks and handles zero budget."""
+    # 1. Spy on ZipExtFile.read() to prove no single read() exceeds DEFAULT_STREAM_CHUNK_BYTES
+    recorded_sizes: list[int] = []
+    real_read = zipfile.ZipExtFile.read
+
+    def _spy_read(self: zipfile.ZipExtFile, n: int = -1) -> bytes:
+        recorded_sizes.append(n)
+        return real_read(self, n)
+
+    multi_chunk_buf = io.BytesIO()
+    with zipfile.ZipFile(multi_chunk_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("xl/sheet1.xml", b"X" * (DEFAULT_STREAM_CHUNK_BYTES + 512))
+
+    with monkeypatch.context() as mp:
+        mp.setattr(zipfile.ZipExtFile, "read", _spy_read)
+        validate_ooxml_zip_safety(multi_chunk_buf.getvalue())
+
+    assert recorded_sizes, "Expected ZipExtFile.read() to be invoked"
+    assert all(0 < size <= DEFAULT_STREAM_CHUNK_BYTES for size in recorded_sizes)
+
+    # 2. Exact budget exhaustion (remaining_budget == 0) allows empty trailing member
+    exact_with_empty = io.BytesIO()
+    with zipfile.ZipFile(exact_with_empty, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("xl/part1.xml", b"a" * 600)
+        zf.writestr("xl/part2.xml", b"b" * 400)
+        zf.writestr("xl/empty.xml", b"")
+    validate_ooxml_zip_safety(exact_with_empty.getvalue(), max_uncompressed_bytes=1000)
+
+    # 3. Exact budget exhaustion (remaining_budget == 0) rejects a 1-byte trailing member
+    exact_plus_one = io.BytesIO()
+    with zipfile.ZipFile(exact_plus_one, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("xl/part1.xml", b"a" * 600)
+        zf.writestr("xl/part2.xml", b"b" * 400)
+        zf.writestr("xl/extra.xml", b"c")
+    with pytest.raises(
+        ValueError,
+        match=r"OOXML total uncompressed payload exceeds safety cap \(1000 bytes\)",
+    ):
+        validate_ooxml_zip_safety(exact_plus_one.getvalue(), max_uncompressed_bytes=1000)
+
+    # 4. Spoofed ZipInfo.file_size == 0 with actual decompressed payload > cap is still caught
+    spoof_buf = io.BytesIO()
+    with zipfile.ZipFile(spoof_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("xl/spoofed.xml", b"S" * 64)
+
+    real_infolist = zipfile.ZipFile.infolist
+
+    def _spoofed_infolist(self: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
+        infos = real_infolist(self)
+        for info in infos:
+            info.file_size = 0
+        return infos
+
+    def _bomb_open(*_args: object, **_kwargs: object) -> io.BytesIO:
+        return io.BytesIO(b"S" * 2048)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(zipfile.ZipFile, "infolist", _spoofed_infolist)
+        mp.setattr(zipfile.ZipFile, "open", _bomb_open)
+        with pytest.raises(
+            ValueError,
+            match=r"OOXML total uncompressed payload exceeds safety cap \(1024 bytes\)",
+        ):
+            validate_ooxml_zip_safety(spoof_buf.getvalue(), max_uncompressed_bytes=1024)
 
 
 def test_fetch_models_additive_fields_and_tankerkoenig_skip_reason(

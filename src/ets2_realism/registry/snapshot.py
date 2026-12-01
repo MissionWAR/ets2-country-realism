@@ -28,6 +28,7 @@ from ets2_realism.registry.timezone import (
     resolve_ets2_timezone,
     resolve_season_anchor_date,
 )
+from ets2_realism.vfs.types import read_stream_bounded
 
 _ROAD_VEHICLE_CLASSES: Final[tuple[RoadVehicleClass, ...]] = ("car", "truck", "bus")
 _BASELINE_FUEL_SOURCE: Final[str] = "baseline_1.62"
@@ -229,10 +230,11 @@ def _read_bounded_bytes(path: Path, *, max_bytes: int, label: str) -> bytes:
             f"{label} {path} exceeds maximum allowed size ({size} > {max_bytes} bytes)"
         )
     with path.open("rb") as fh:
-        data = fh.read(max_bytes + 1)
-    if len(data) > max_bytes:
-        raise ValueError(f"{label} {path} exceeded maximum allowed size ({max_bytes} bytes)")
-    return data
+        return read_stream_bounded(
+            fh,
+            max_bytes,
+            error_message=f"{label} {path} exceeded maximum allowed size ({max_bytes} bytes)",
+        )
 
 
 def load_realism_snapshot(path: Path) -> RealismSnapshot:

@@ -46,6 +46,7 @@ from ets2_realism.vfs.types import (
     decode_vfs_text,
     filter_paths_by_prefixes,
     normalize_vfs_path,
+    read_stream_bounded,
 )
 from ets2_realism.vfs.zip_archive import ZipArchive
 
@@ -179,10 +180,11 @@ def _read_bounded_bytes(path: Path, *, max_bytes: int = MAX_TEXT_INPUT_BYTES) ->
             f"Input file {path} exceeds maximum allowed size ({size} > {max_bytes} bytes)"
         )
     with path.open("rb") as fh:
-        data = fh.read(max_bytes + 1)
-    if len(data) > max_bytes:
-        raise ValueError(f"Input file {path} exceeded maximum allowed size ({max_bytes} bytes)")
-    return data
+        return read_stream_bounded(
+            fh,
+            max_bytes,
+            error_message=f"Input file {path} exceeded maximum allowed size ({max_bytes} bytes)",
+        )
 
 
 def _decode_text_permissive(raw: bytes) -> str:

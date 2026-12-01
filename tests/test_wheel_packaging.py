@@ -410,7 +410,8 @@ def test_isolated_wheel_external_cwd_cli_smoke_matrix(
     )
 
     clean_env = dict(os.environ)
-    clean_env.pop("PYTHONPATH", None)
+    for env_key in ("PYTHONPATH", "ETS2_GAME_DIR", "ETS2_MOD_DIR", "ETS2_WORKSHOP_DIR"):
+        clean_env.pop(env_key, None)
     clean_env["PYTHONDONTWRITEBYTECODE"] = "1"
     clean_env["PYTHONUTF8"] = "1"
     clean_env["ETS2R_WHEEL_SMOKE_CFG"] = json.dumps(config_payload)

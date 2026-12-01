@@ -471,6 +471,75 @@ def test_candidate_repo_roots_wheel_safe_while_guarding_git_cwd(
     assert_out_dir_not_tracked(pathlib.Path("dist/promods"))
 
 
+def test_review_md03_wheel_from_checkout_subdirectory_protects_repo(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """MD-03: wheel install invoked from a checkout subdirectory still protects tracked dirs."""
+    real_find_repo_root = promods_builder_mod.find_repo_root
+    pkg_dir = pathlib.Path(promods_builder_mod.__file__).resolve().parent
+
+    def _wheel_find_repo_root(start: pathlib.Path | None = None) -> pathlib.Path | None:
+        if start is not None and start.resolve() == pkg_dir:
+            return None
+        return real_find_repo_root(start)
+
+    monkeypatch.setattr(promods_builder_mod, "find_repo_root", _wheel_find_repo_root)
+    monkeypatch.chdir(REPO_ROOT / "src")
+
+    with pytest.raises(ValueError, match="tracked"):
+        assert_out_dir_not_tracked(pathlib.Path("."))
+    with pytest.raises(ValueError, match="tracked"):
+        assert_out_dir_not_tracked(pathlib.Path("../data"))
+    assert_out_dir_not_tracked(pathlib.Path("../dist/promods_out"))
+
+
+def test_review_lo03_build_promods_editions_pins_anchor_year_once_across_editions(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """LO-03: multi-edition ProMods build resolves default_anchor_year once before iterating."""
+    full_mod = _create_synthetic_promods_mod_dir(tmp_path / "full_mod")
+    eu_only_mod = tmp_path / "eu_only_mod"
+    eu_only_mod.mkdir()
+    (eu_only_mod / "promods-eu-def-v285.scs").write_bytes(
+        (full_mod / "promods-eu-def-v285.scs").read_bytes()
+    )
+
+    years = iter((2026, 2027))
+    calls = 0
+
+    def _rolling_year() -> int:
+        nonlocal calls
+        calls += 1
+        return next(years)
+
+    monkeypatch.setattr(promods_builder_mod, "default_anchor_year", _rolling_year)
+    reports = build_promods_editions(
+        tmp_path / "out_rollover",
+        editions=("summer", "winter"),
+        mod_dir=eu_only_mod,
+    )
+    assert calls == 1
+    assert reports["summer"].package_version == default_package_version(
+        date(2026, 7, 15), "1.62.3.3"
+    )
+    assert reports["winter"].package_version == default_package_version(
+        date(2026, 1, 15), "1.62.3.3"
+    )
+
+    # Prebuilt --snapshot still works cleanly without triggering D-10 mutual exclusion.
+    snap_path = tmp_path / "realism-snapshot-summer.json"
+    write_realism_snapshot(load_or_build_snapshot("summer", anchor_year=2026), snap_path)
+    snap_reports = build_promods_editions(
+        tmp_path / "out_snap",
+        editions=("summer",),
+        mod_dir=eu_only_mod,
+        snapshot_path=snap_path,
+    )
+    assert snap_reports["summer"].validation_ok is True
+    assert calls == 1
+
+
 def test_promods_builder_anchor_year_and_snapshot_mutual_exclusion(
     tmp_path: pathlib.Path,
 ) -> None:

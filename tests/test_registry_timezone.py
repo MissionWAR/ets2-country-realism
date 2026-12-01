@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.metadata
 import pathlib
 from datetime import UTC, date, datetime
+from typing import cast
 from zoneinfo import ZoneInfoNotFoundError
 
 import pytest
@@ -119,6 +120,11 @@ def test_resolve_season_anchor_date_defaults_custom_year_and_override() -> None:
     for invalid_year in (1969, 2101, True, False):
         with pytest.raises(ValueError, match="anchor_year"):
             resolve_season_anchor_date("summer", anchor_year=invalid_year)
+
+    # IN-02: non-int numeric or string values fail cleanly with ValueError (not TypeError).
+    for non_int_year in (2026.5, "2026"):
+        with pytest.raises(ValueError, match="anchor_year"):
+            resolve_season_anchor_date("summer", anchor_year=cast(int, non_int_year))
 
 
 def test_all_36_countries_summer_matches_1_62_baseline_and_kaliningrad_preserved() -> None:

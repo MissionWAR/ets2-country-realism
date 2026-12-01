@@ -9,6 +9,7 @@ import importlib.resources
 import os
 import re
 import sys
+import threading
 import tomllib
 from collections.abc import Callable, Iterable
 from pathlib import Path
@@ -40,7 +41,15 @@ _MISSING_DIR_HINTS: Final[dict[Literal["game", "mod", "workshop"], tuple[str, st
 }
 
 _RESOURCE_EXIT_STACK: Final[contextlib.ExitStack] = contextlib.ExitStack()
+_RESOURCE_LOCK: Final = threading.Lock()
+_MATERIALIZED_RESOURCES: Final[dict[tuple[int, tuple[str, ...]], Path]] = {}
 atexit.register(_RESOURCE_EXIT_STACK.close)
+
+
+def _evict_materialized_resource(cache_key: tuple[int, tuple[str, ...]]) -> None:
+    with _RESOURCE_LOCK:
+        _MATERIALIZED_RESOURCES.pop(cache_key, None)
+
 
 __all__ = [
     "DEFAULT_ALIASES_REL",
@@ -105,7 +114,7 @@ def find_repo_root(start: Path | None = None) -> Path | None:
 
 def _split_bundled_rel(rel_posix: str) -> tuple[str, ...]:
     """Validate and split a clean relative POSIX resource path."""
-    if "\x00" in rel_posix or "\\" in rel_posix or rel_posix.startswith("/"):
+    if "\x00" in rel_posix or "\\" in rel_posix or ":" in rel_posix or rel_posix.startswith("/"):
         raise ValueError(f"Invalid bundled resource relative path: {rel_posix!r}")
     parts = tuple(segment for segment in rel_posix.split("/") if segment)
     if not parts or any(part in {".", ".."} for part in parts):
@@ -122,8 +131,14 @@ def resolve_bundled_path(rel_posix: str, *, explicit: Path | str | None = None) 
 
     repo_root = find_repo_root()
     if repo_root is not None:
-        repo_candidate = repo_root.joinpath(*parts)
+        resolved_repo_root = repo_root.resolve()
+        repo_candidate = resolved_repo_root.joinpath(*parts)
         if repo_candidate.exists():
+            if not repo_candidate.resolve().is_relative_to(resolved_repo_root):
+                raise ValueError(
+                    f"Bundled resource path {rel_posix!r} escapes checkout root "
+                    f"{resolved_repo_root}"
+                )
             return repo_candidate
 
     try:
@@ -136,6 +151,12 @@ def resolve_bundled_path(rel_posix: str, *, explicit: Path | str | None = None) 
 
     target = data_root.joinpath(*parts)
     if isinstance(target, Path):
+        if isinstance(data_root, Path):
+            resolved_data_root = data_root.resolve()
+            if not target.resolve().is_relative_to(resolved_data_root):
+                raise ValueError(
+                    f"Bundled resource path {rel_posix!r} escapes package root {resolved_data_root}"
+                )
         if not target.exists():
             raise FileNotFoundError(
                 f"Bundled clean-room resource {rel_posix!r} not found in "
@@ -147,7 +168,17 @@ def resolve_bundled_path(rel_posix: str, *, explicit: Path | str | None = None) 
         raise FileNotFoundError(
             f"Bundled clean-room resource {rel_posix!r} not found in {_BUNDLED_DATA_PACKAGE!r}."
         )
-    return _RESOURCE_EXIT_STACK.enter_context(importlib.resources.as_file(target))
+
+    stack = _RESOURCE_EXIT_STACK
+    cache_key = (id(stack), parts)
+    with _RESOURCE_LOCK:
+        cached = _MATERIALIZED_RESOURCES.get(cache_key)
+        if cached is not None and cached.exists():
+            return cached
+        materialized = stack.enter_context(importlib.resources.as_file(target))
+        _MATERIALIZED_RESOURCES[cache_key] = materialized
+        stack.callback(_evict_materialized_resource, cache_key)
+        return materialized
 
 
 # ---------------------------------------------------------------------------
@@ -182,6 +213,11 @@ def _unescape_vdf_string(raw: str) -> str:
     return _VDF_UNESCAPE_RE.sub(r"\1", raw)
 
 
+def _is_ascii_digits(value: str) -> bool:
+    """Return True iff ``value`` consists solely of ASCII decimal digits ``0``-``9``."""
+    return value.isascii() and value.isdigit()
+
+
 def _is_safe_local_vdf_path(raw_path: str) -> bool:
     """Reject empty, NUL-byte, and UNC paths to prevent SMB/NTLMv2 credential leaks."""
     if "\x00" in raw_path:
@@ -189,7 +225,7 @@ def _is_safe_local_vdf_path(raw_path: str) -> bool:
     stripped = raw_path.strip()
     if not stripped:
         return False
-    if stripped.startswith(("\\\\", "//")):
+    if len(stripped) >= 2 and stripped[0] in {"/", "\\"} and stripped[1] in {"/", "\\"}:
         return False
     return not Path(stripped).drive.startswith("\\\\")
 
@@ -233,16 +269,16 @@ def _parse_library_folders_vdf(vdf_path: Path) -> tuple[list[Path], list[Path]]:
 
             if len(stack) == 1 and stack[0] == "libraryfolders":
                 # Legacy flat format: "1" "E:\\SteamLib"
-                if key.isdigit() and _is_safe_local_vdf_path(token):
+                if _is_ascii_digits(key) and _is_safe_local_vdf_path(token):
                     other_libs.append(Path(token.strip()))
-            elif len(stack) == 2 and stack[0] == "libraryfolders" and stack[1].isdigit():
+            elif len(stack) == 2 and stack[0] == "libraryfolders" and _is_ascii_digits(stack[1]):
                 # Modern nested slot entry: "path" "..."
                 if key_lower == "path" and _is_safe_local_vdf_path(token):
                     current_slot_path = token.strip()
             elif (
                 len(stack) == 3
                 and stack[0] == "libraryfolders"
-                and stack[1].isdigit()
+                and _is_ascii_digits(stack[1])
                 and stack[2] == "apps"
                 and key == ETS2_STEAM_APP_ID
             ):
@@ -251,12 +287,12 @@ def _parse_library_folders_vdf(vdf_path: Path) -> tuple[list[Path], list[Path]]:
             block_name = pending_key.lower() if pending_key is not None else ""
             pending_key = None
             stack.append(block_name)
-            if len(stack) == 2 and stack[0] == "libraryfolders" and stack[1].isdigit():
+            if len(stack) == 2 and stack[0] == "libraryfolders" and _is_ascii_digits(stack[1]):
                 current_slot_path = None
                 current_slot_has_ets2 = False
         elif close_brace is not None:
             pending_key = None
-            if len(stack) == 2 and stack[0] == "libraryfolders" and stack[1].isdigit():
+            if len(stack) == 2 and stack[0] == "libraryfolders" and _is_ascii_digits(stack[1]):
                 if current_slot_path is not None:
                     lib_path = Path(current_slot_path)
                     if current_slot_has_ets2:

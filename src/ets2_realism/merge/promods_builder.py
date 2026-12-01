@@ -55,6 +55,7 @@ from ets2_realism.paths import (
 from ets2_realism.registry.loader import load_country_aliases
 from ets2_realism.registry.models import Season
 from ets2_realism.registry.snapshot import load_or_build_snapshot
+from ets2_realism.registry.timezone import default_anchor_year
 from ets2_realism.validate.workshop import validate_local_zip, validate_workshop_package
 from ets2_realism.vfs.hashfs import open_archive
 from ets2_realism.vfs.stack import VfsStack
@@ -102,7 +103,10 @@ def _candidate_repo_roots(explicit_root: Path | None) -> list[Path]:
     if package_repo is not None:
         roots.append(package_repo)
     cwd = Path.cwd().resolve()
-    if cwd != package_repo and _is_repo_root(cwd):
+    cwd_repo = find_repo_root(cwd)
+    if cwd_repo is not None and cwd_repo not in roots:
+        roots.append(cwd_repo)
+    if cwd not in roots and _is_repo_root(cwd):
         roots.append(cwd)
     return roots
 
@@ -492,6 +496,12 @@ def build_promods_editions(
             "--snapshot targets a single season; pass --edition summer or --edition winter"
         )
 
+    effective_anchor_year = (
+        anchor_year
+        if anchor_year is not None or snapshot_path is not None
+        else default_anchor_year()
+    )
+
     results: dict[Season, ProModsBuildReport] = {}
     for edition in editions:
         results[edition] = build_promods_edition(
@@ -518,7 +528,7 @@ def build_promods_editions(
             prices_lock_path=prices_lock_path,
             package_version=package_version,
             author=author,
-            anchor_year=anchor_year,
+            anchor_year=effective_anchor_year,
             repo_root=repo_root,
         )
     return results

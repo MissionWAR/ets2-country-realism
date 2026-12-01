@@ -692,10 +692,9 @@ def _handle_fetch(args: argparse.Namespace) -> int:
         return 1
 
     try:
-        resolved_baseline_dir = resolve_bundled_path(DEFAULT_BASELINE_REL, explicit=baseline_dir)
         report = run_price_fetch(
             lock_path=lock_path,
-            baseline_dir=resolved_baseline_dir,
+            baseline_dir=baseline_dir,
             allow_jump_iso2=frozenset(code.strip().upper() for code in allow_jumps if code.strip()),
             fx_only=fx_only,
             seed_offline=seed_offline,
@@ -878,11 +877,9 @@ def _handle_audit_osm_speeds(args: argparse.Namespace) -> int:
 
     try:
         resolved_allowlist = resolve_bundled_path(DEFAULT_ALLOWLIST_REL, explicit=allowlist_path)
-        resolved_laws_dir = resolve_bundled_path(DEFAULT_LAWS_REL, explicit=laws_dir)
-        resolved_mappings_path = resolve_bundled_path(DEFAULT_MAPPINGS_REL, explicit=mappings_path)
         report = run_osm_speed_audit(
-            laws_dir=resolved_laws_dir,
-            mappings_path=resolved_mappings_path,
+            laws_dir=laws_dir,
+            mappings_path=mappings_path,
             allowlist_path=resolved_allowlist,
             rules_file=rules_file,
             rules_url=rules_url,

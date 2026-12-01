@@ -129,6 +129,19 @@ def default_anchor_year(ref_date: date | None = None) -> int:
     return ref_date.year if ref_date is not None else datetime.now(UTC).date().year
 
 
+def _validate_anchor_year(value: object) -> int:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int)
+        or not (MIN_ANCHOR_YEAR <= value <= MAX_ANCHOR_YEAR)
+    ):
+        raise ValueError(
+            f"anchor_year must be an integer between {MIN_ANCHOR_YEAR} and {MAX_ANCHOR_YEAR}, "
+            f"got {value!r}"
+        )
+    return value
+
+
 def resolve_season_anchor_date(
     season: Season,
     *,
@@ -138,12 +151,9 @@ def resolve_season_anchor_date(
     """Return the seasonal peak anchor date (Jul 15 or Jan 15) or an explicit override date."""
     if override_date is not None:
         return override_date
-    resolved_year = anchor_year if anchor_year is not None else default_anchor_year()
-    if isinstance(resolved_year, bool) or not (MIN_ANCHOR_YEAR <= resolved_year <= MAX_ANCHOR_YEAR):
-        raise ValueError(
-            f"anchor_year must be between {MIN_ANCHOR_YEAR} and {MAX_ANCHOR_YEAR}, "
-            f"got {resolved_year!r}"
-        )
+    resolved_year = _validate_anchor_year(
+        anchor_year if anchor_year is not None else default_anchor_year()
+    )
     month, day = SUMMER_ANCHOR_MONTH_DAY if season == "summer" else WINTER_ANCHOR_MONTH_DAY
     return date(resolved_year, month, day)
 

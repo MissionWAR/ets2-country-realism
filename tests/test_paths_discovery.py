@@ -213,7 +213,12 @@ def test_resolve_bundled_path_materializes_non_path_traversable_via_exit_stack(
 
     try:
         resolved = resolve_bundled_path(DEFAULT_CURRENCIES_REL)
+        resolved_again = resolve_bundled_path(DEFAULT_CURRENCIES_REL)
+        resolved_third = resolve_bundled_path(DEFAULT_CURRENCIES_REL)
         assert resolved == backing_file
+        assert resolved_again == backing_file
+        assert resolved_third == backing_file
+        # MD-02: materialized strictly once per ExitStack (cached under lock).
         assert entered == [backing_file]
         # Must remain alive in the process ExitStack until stack closes.
         assert exited == []
@@ -232,11 +237,66 @@ def test_resolve_bundled_path_materializes_non_path_traversable_via_exit_stack(
         "../secret.json",
         "data/../laws/countries",
         "data/mappings/currencies\x00.json",
+        "C:/Windows/win.ini",
+        "C:secret.json",
+        "data/mappings/currencies.json:stream",
     ],
 )
 def test_resolve_bundled_path_rejects_invalid_relative_paths(bad_rel: str) -> None:
     with pytest.raises(ValueError):
         resolve_bundled_path(bad_rel)
+
+
+def test_review_md01_resolve_bundled_path_enforces_root_containment(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """MD-01: resolve_bundled_path rejects resolved paths escaping repo_root or data_root."""
+    outside_file = tmp_path / "outside.json"
+    outside_file.write_text("{}", encoding="utf-8")
+
+    # 1. Repo checkout branch containment check
+    fake_repo = _make_fake_checkout(tmp_path / "repo_checkout")
+    repo_currencies = (fake_repo / "data" / "mappings" / "currencies.json").resolve()
+    real_resolve = Path.resolve
+
+    def _escaping_repo_resolve(self: Path, strict: bool = False) -> Path:
+        resolved = real_resolve(self, strict=strict)
+        if resolved == repo_currencies:
+            return outside_file.resolve()
+        return resolved
+
+    def _fake_repo_root(start: Path | None = None) -> Path | None:
+        _ = start
+        return fake_repo
+
+    monkeypatch.setattr(paths_mod, "find_repo_root", _fake_repo_root)
+    monkeypatch.setattr(Path, "resolve", _escaping_repo_resolve)
+    with pytest.raises(ValueError, match="escapes checkout root"):
+        resolve_bundled_path(DEFAULT_CURRENCIES_REL)
+
+    # 2. Path-backed _ets2_realism_data branch containment check
+    wheel_root = tmp_path / "wheel_data"
+    wheel_currencies = wheel_root / "data" / "mappings" / "currencies.json"
+    wheel_currencies.parent.mkdir(parents=True)
+    wheel_currencies.write_text("{}", encoding="utf-8")
+    resolved_wheel_currencies = real_resolve(wheel_currencies)
+
+    def _escaping_wheel_resolve(self: Path, strict: bool = False) -> Path:
+        resolved = real_resolve(self, strict=strict)
+        if resolved == resolved_wheel_currencies:
+            return outside_file.resolve()
+        return resolved
+
+    def _fake_wheel_files(pkg: str) -> Path:
+        assert pkg == "_ets2_realism_data"
+        return wheel_root
+
+    monkeypatch.setattr(paths_mod, "find_repo_root", _no_repo_root)
+    monkeypatch.setattr(importlib.resources, "files", _fake_wheel_files)
+    monkeypatch.setattr(Path, "resolve", _escaping_wheel_resolve)
+    with pytest.raises(ValueError, match="escapes package root"):
+        resolve_bundled_path(DEFAULT_CURRENCIES_REL)
 
 
 def test_resolve_bundled_path_missing_resource_raises_clear_file_not_found(
@@ -349,13 +409,73 @@ def test_parse_library_folders_vdf_nested_priority_unescape_and_unc_nul_rejectio
     assert unescape(r"C:\\Steam\\Lib") == r"C:\Steam\Lib"
     assert unescape(r'A\\"B') == r"A\"B"
 
-    # Verify UNC and NUL rejection directly as well.
+    # Verify UNC and NUL rejection directly as well (including mixed slashes for POSIX parity).
     is_safe = cast(Callable[[str], bool], vars(paths_mod)["_is_safe_local_vdf_path"])
     assert not is_safe(r"\\evil-server\share\Steam")
     assert not is_safe("//evil-server/share/Steam")
+    assert not is_safe(r"\/evil-server\share\Steam")
+    assert not is_safe(r"/\evil-server\share\Steam")
+    assert not is_safe(r"\/?\UNC\evil-server\share")
     assert not is_safe("C:\\Bad\x00Path\\Steam")
     assert not is_safe("   ")
     assert is_safe(str(lib_ets2))
+
+
+def test_review_lo02_vdf_mixed_slash_unc_posix_and_unicode_digit_slot_rejection(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """LO-02: mixed-slash UNC rejected even with empty POSIX drive; non-ASCII digit keys ignored."""
+    from pathlib import PurePosixPath
+
+    is_safe = cast(Callable[[str], bool], vars(paths_mod)["_is_safe_local_vdf_path"])
+    parse_vdf = cast(
+        Callable[[Path], tuple[list[Path], list[Path]]],
+        vars(paths_mod)["_parse_library_folders_vdf"],
+    )
+
+    # Simulate POSIX where Path(...).drive is always "".
+    monkeypatch.setattr(paths_mod, "Path", PurePosixPath)
+    for bad_unc in (
+        r"\\evil\share",
+        "//evil/share",
+        r"\/evil\share",
+        r"/\evil\share",
+        r"\/?\UNC\evil\share",
+    ):
+        assert not is_safe(bad_unc), f"Expected UNC path to be rejected on POSIX: {bad_unc!r}"
+    monkeypatch.undo()
+
+    vdf_path = tmp_path / "libraryfolders.vdf"
+    valid_lib = tmp_path / "ValidLib"
+    ignored_flat_lib = tmp_path / "UnicodeFlatLib"
+    ignored_nested_lib = tmp_path / "UnicodeNestedLib"
+    vdf_path.write_text(
+        '"libraryfolders"\n'
+        "{\n"
+        f'    "²" "{str(ignored_flat_lib).replace("\\", "\\\\")}"\n'
+        '    "٢"\n'
+        "    {\n"
+        f'        "path" "{str(ignored_nested_lib).replace("\\", "\\\\")}"\n'
+        '        "apps"\n'
+        "        {\n"
+        f'            "{ETS2_STEAM_APP_ID}" "1"\n'
+        "        }\n"
+        "    }\n"
+        '    "0"\n'
+        "    {\n"
+        f'        "path" "{str(valid_lib).replace("\\", "\\\\")}"\n'
+        '        "apps"\n'
+        "        {\n"
+        f'            "{ETS2_STEAM_APP_ID}" "1"\n'
+        "        }\n"
+        "    }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    priority_libs, other_libs = parse_vdf(vdf_path)
+    assert priority_libs == [valid_lib]
+    assert other_libs == []
 
 
 def test_parse_library_folders_vdf_legacy_flat_syntax(

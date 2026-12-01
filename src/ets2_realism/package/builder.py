@@ -43,7 +43,7 @@ from ets2_realism.paths import (
 from ets2_realism.registry.loader import load_law_registry
 from ets2_realism.registry.models import Season
 from ets2_realism.registry.snapshot import build_realism_snapshot
-from ets2_realism.registry.timezone import resolve_season_anchor_date
+from ets2_realism.registry.timezone import default_anchor_year, resolve_season_anchor_date
 from ets2_realism.vfs.types import normalize_vfs_path
 
 ZIP_FIXED_TIMESTAMP: Final[tuple[int, int, int, int, int, int]] = (1980, 1, 1, 0, 0, 0)
@@ -313,6 +313,11 @@ def build_core_editions(
     override_date: date | None = None,
 ) -> dict[Season, BuiltEditionPaths]:
     """Build one or both seasonal Core editions (Workshop unpacked + deterministic local ZIP)."""
+    effective_anchor_year = (
+        anchor_year
+        if anchor_year is not None or override_date is not None
+        else default_anchor_year()
+    )
     results: dict[Season, BuiltEditionPaths] = {}
     for edition in editions:
         edition_version = (
@@ -331,7 +336,7 @@ def build_core_editions(
             prices_lock=prices_lock,
             package_version=edition_version,
             author=author,
-            anchor_year=anchor_year,
+            anchor_year=effective_anchor_year,
             override_date=override_date,
         )
     return results

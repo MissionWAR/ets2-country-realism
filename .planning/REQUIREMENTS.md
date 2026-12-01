@@ -10,9 +10,9 @@ Requirements for the **v1.1** milestone. Every requirement maps to exactly one p
 
 ### VFS & SII Performance & Shared Engine
 
-- [ ] **PERF-01**: Replace unchunked `read(MAX + 1)` calls with a shared 64 KiB `read_stream_bounded()` helper across all 5 affected call sites (`vfs/dir_archive.py`, `audit/taint.py`, `merge/load_order.py`, `registry/snapshot.py`, `fetch/_parsing.py`), preserving exact DoS byte limits while eliminating Windows `128 MiB` per-file buffer allocation overhead.
-- [ ] **PERF-02**: Add optional `index_prefixes` filtering and lazy `get_meta()` caching directly to `VfsStack` (preserving `not hasattr(stack, "_seeded_prefixes")` ergonomics), and emit structured `ArchiveDiagnostic("duplicate_entry")` on duplicate normalized paths in `ZipArchive` mapped to SCS error `"00003"` in `validate/workshop.py`.
-- [ ] **PERF-03**: Batch `speed_limits.py` lane edits via `SiiDocument.apply_edits()` (≤2 lex scans per file with safe multi-insert anchor ordering), expose `SiiDocument.input_diagnostics` + `_validate_scan_hygiene()` for raw BOM/CRLF visibility and single-pass SII parsing, and consolidate duplicated SII formatters into `src/ets2_realism/sii/format.py`.
+- [x] **PERF-01**: Replace unchunked `read(MAX + 1)` calls with a shared 64 KiB `read_stream_bounded()` helper across all 5 affected call sites (`vfs/dir_archive.py`, `audit/taint.py`, `merge/load_order.py`, `registry/snapshot.py`, `fetch/_parsing.py`), preserving exact DoS byte limits while eliminating Windows `128 MiB` per-file buffer allocation overhead.
+- [x] **PERF-02**: Add optional `index_prefixes` filtering and lazy `get_meta()` caching directly to `VfsStack` (preserving `not hasattr(stack, "_seeded_prefixes")` ergonomics), and emit structured `ArchiveDiagnostic("duplicate_entry")` on duplicate normalized paths in `ZipArchive` mapped to SCS error `"00003"` in `validate/workshop.py`.
+- [x] **PERF-03**: Batch `speed_limits.py` lane edits via `SiiDocument.apply_edits()` (≤2 lex scans per file with safe multi-insert anchor ordering), expose `SiiDocument.input_diagnostics` + `_validate_scan_hygiene()` for raw BOM/CRLF visibility and single-pass SII parsing, and consolidate duplicated SII formatters into `src/ets2_realism/sii/format.py`.
 
 ### Standalone Packaging, Platform Discovery & Ergonomics
 
@@ -70,9 +70,9 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| PERF-01 | Phase 6 | Pending |
-| PERF-02 | Phase 6 | Pending |
-| PERF-03 | Phase 6 | Pending |
+| PERF-01 | Phase 6 | Complete |
+| PERF-02 | Phase 6 | Complete |
+| PERF-03 | Phase 6 | Complete |
 | PKG-01 | Phase 7 | Pending |
 | PKG-02 | Phase 7 | Pending |
 | PKG-03 | Phase 7 | Pending |

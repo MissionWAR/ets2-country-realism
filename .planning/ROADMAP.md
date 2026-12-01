@@ -55,7 +55,11 @@ Full phase details archived in [milestones/v1.0-ROADMAP.md](milestones/v1.0-ROAD
   2. Package version `1.1.0` is single-sourced in `pyproject.toml` and `ets2_realism.__version__` (via `importlib.metadata`), and `src/ets2_realism/paths.py` is a stdlib-only leaf module resolving bundled read-only data via `explicit > repo checkout > wheel resources`.
   3. ETS2 game, Steam Workshop, and Documents/`mod/` paths auto-discover cleanly on Windows (`winreg`, `SHGetKnownFolderPath`, bounded UNC-rejecting `libraryfolders.vdf`), Linux (`$XDG_DATA_HOME`, native/Flatpak/Snap Steam, Proton), and macOS (`~/Library/Application Support`) with zero hardcoded `D:\` defaults and uniform `explicit > ETS2_*_DIR env > auto-discovery > canonical default` precedence.
   4. No module hardcodes `DEFAULT_ANCHOR_YEAR = 2026`; seasonal timezone offsets default dynamically via `default_anchor_year(ref_date)`, and both `ets2-realism package promods` and `ets2-realism compose-local` accept an explicit `--anchor-year` CLI flag.
-**Plans**: TBD
+**Plans**: 4 plans (3 waves — Planned & Verified 2026-12-01)
+- [ ] `07-01-PLAN.md` (Wave 1, `PKG-01`, `PKG-02`, `PKG-03`) — Hatchling `_ets2_realism_data` wheel bundling & unmapped `sdist`, single-sourced version `1.1.0` + offline `uv.lock`/`hatchling` sync, stdlib-only leaf `src/ets2_realism/paths.py` (bundled resource resolution + cross-platform Steam/ETS2 discovery + bounded UNC-rejecting VDF parser), mocked cross-platform tests (`tests/test_paths_discovery.py`), and targeted `tests/test_cli_scaffold.py` lockstep updates.
+- [ ] `07-02-PLAN.md` (Wave 2, `PKG-01`, `PKG-03`, depends on `07-01`) — Migrate non-`anchor_year` consumers (`normalize/currencies.py`, `baseline/{extractor,__init__}.py`, `merge/{promods_discovery,load_order,aliases}.py`, `fetch/pipeline.py`, `audit/osm_speeds.py`) to `paths.py`, purge `DEFAULT_ETS2_GAME_DIR` and hardcoded `D:\` defaults, and add external-CWD / discovery tests.
+- [ ] `07-03-PLAN.md` (Wave 2, `PKG-01`, `PKG-03`, `PKG-04`, depends on `07-01`) — Add `default_anchor_year()` (`1970..2100` bounds), propagate `anchor_year: int | None = None` & bundled read-only path defaults across `registry/`, `package/builder.py`, `publish/release.py`, `merge/{promods_builder,compose}.py`, and `cli.py`, expose `--anchor-year` on `package promods` & `compose-local` with strict `--snapshot` mutual exclusion, atomically remove `DEFAULT_ANCHOR_YEAR`, and purge `D:\ETS2Data` from `tests/test_compose_local.py`.
+- [ ] `07-04-PLAN.md` (Wave 3, `PKG-01`, `PKG-02`, depends on `07-01`, `07-02`, `07-03`) — Standalone offline Hatchling wheel packaging & isolated external-CWD 6-command CLI smoke test suite (`tests/test_wheel_packaging.py`) plus live `uv build --wheel --no-build-isolation --offline` and workspace clean-sweep audit.
 
 ### Phase 8: Live-Feed & FX Reliability, Bounded Concurrency & Live Canaries
 **Goal**: Weekly live fuel and FX collection runs reliably, deterministically, and well inside CI budgets with zero PR `#1` alert noise, strict TLS hygiene, bounded concurrent HTTP fetching, and opt-in live-network canary verification.
@@ -104,7 +108,7 @@ Full phase details archived in [milestones/v1.0-ROADMAP.md](milestones/v1.0-ROAD
 | 4. ProMods Companion Builder & Local Map Combo Composer | v1.0 | 4/4 | Complete | 2026-11-25 |
 | 5. Global Tier 1/2/3 Coverage & Internal OSM Audit | v1.0 | 4/4 | Complete | 2026-11-26 |
 | 6. VFS/SII Performance Foundation & Shared Formatters | v1.1 | 3/3 | Complete | 2026-12-01 |
-| 7. Standalone Wheel Packaging, Platform Discovery & Dynamic `anchor_year` | v1.1 | 0/TBD | Not started | - |
+| 7. Standalone Wheel Packaging, Platform Discovery & Dynamic `anchor_year` | v1.1 | 0/4 | Planned | - |
 | 8. Live-Feed & FX Reliability, Bounded Concurrency & Live Canaries | v1.1 | 0/TBD | Not started | - |
 | 9. Core Module Decomposition, Shared Fast Fixtures & Coverage Architecture | v1.1 | 0/TBD | Not started | - |
 | 10. CI Supply-Chain Hardening, Workflow CLI Summary Helpers & Release Docs | v1.1 | 0/TBD | Not started | - |

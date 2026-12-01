@@ -5,15 +5,15 @@
 See: [.planning/PROJECT.md](PROJECT.md), [.planning/REQUIREMENTS.md](REQUIREMENTS.md), [.planning/ROADMAP.md](ROADMAP.md), and [.planning/MILESTONES.md](MILESTONES.md) (updated 2026-11-27)
 
 **Core value:** One public, open-source (`MIT` / `CC BY 4.0`), reproducible pipeline generating bug-free **Summer** and **Winter** ETS2 `1.62+` country realism mods and Zero-DDS multi-currency gas-station totems — preserving map-mod geometry, zones, and regions cleanly across Vanilla+DLC, ProMods (`EU + ME + MA + TGS`), and arbitrary global map combos via `ets2-realism compose-local`.
-**Current focus:** Milestone `v1.1` — Standalone Distribution, Live-Feed Reliability, Concurrency & Hardening (Phase 6 of 10; Phases 6–10 active).
+**Current focus:** Milestone `v1.1` — Standalone Distribution, Live-Feed Reliability, Concurrency & Hardening (Phase 7 of 10; Phases 7–10 remaining).
 
 ## Current Position
 
 Milestone: v1.1 — Standalone Distribution, Live-Feed Reliability, Concurrency & Hardening (In Progress; `v1.0` shipped & tagged `2026-11-26`)
-Phase: 6 of 10 (VFS/SII Performance Foundation & Shared Formatters — Complete; next: Phase 7)
-Plan: 3 of 3 in current phase (`3/20` v1.1 requirements complete: `PERF-01`, `PERF-02`, `PERF-03`)
-Status: Phase 6 Complete (verified `10/10` must-haves, deep review resolved, `1.887s` Windows `validate_workshop_package()`, `4/4` local ETS2/ProMods tests passing)
-Last activity: 2026-12-01 — Completed, reviewed, and verified Phase 6 (`06-01`..`06-03`, `06-REVIEW.md`, `06-VERIFICATION.md`, `06-VALIDATION.md`)
+Phase: 7 of 10 (Standalone Wheel Packaging, Platform Discovery & Dynamic `anchor_year` — Planned & Verified)
+Plan: 0 of 4 in current phase (`3/20` v1.1 requirements complete: `PERF-01`, `PERF-02`, `PERF-03`)
+Status: Phase 7 Planned (`07-01`..`07-04`, `07-PATTERNS.md`, `07-VALIDATION.md` verified with 0 blockers/warnings; ready for `/gsd-execute-phase 7`)
+Last activity: 2026-12-01 — Planned and verified Phase 7 (`07-PATTERNS.md`, `07-01-PLAN.md`..`07-04-PLAN.md`, `07-VALIDATION.md`)
 
 Progress (v1.1): [██░░░░░░░░] 15%
 
@@ -27,7 +27,7 @@ Progress (v1.1): [██░░░░░░░░] 15%
 | Phase | Plans | Total | Avg/Plan |
 |-------|-------|-------|----------|
 | 6. VFS/SII Performance Foundation & Shared Formatters | 3/3 | ~55m | ~18m |
-| 7. Standalone Wheel Packaging, Platform Discovery & Dynamic `anchor_year` | 0/TBD | - | - |
+| 7. Standalone Wheel Packaging, Platform Discovery & Dynamic `anchor_year` | 0/4 | - | - |
 | 8. Live-Feed & FX Reliability, Bounded Concurrency & Live Canaries | 0/TBD | - | - |
 | 9. Core Module Decomposition, Shared Fast Fixtures & Coverage Architecture | 0/TBD | - | - |
 | 10. CI Supply-Chain Hardening, Workflow CLI Summary Helpers & Release Docs | 0/TBD | - | - |
@@ -64,6 +64,6 @@ Progress (v1.1): [██░░░░░░░░] 15%
 ## Session Continuity
 
 Last session: 2026-12-01
-Stopped at: Phase 6 complete, reviewed, verified, merged to `master`, and tagged `phase-06`
-Resume file: .planning/ROADMAP.md
-Next action: Run `/gsd-discuss-phase 7` or `/gsd-plan-phase 7`
+Stopped at: Phase 7 planned and verified (`07-01`..`07-04`, `07-PATTERNS.md`, `07-VALIDATION.md`; 0 blockers, 0 warnings)
+Resume file: .planning/phases/07-standalone-wheel-packaging-platform-discovery-dynamic-anchor-year/07-01-PLAN.md
+Next action: Run `/gsd-execute-phase 7`

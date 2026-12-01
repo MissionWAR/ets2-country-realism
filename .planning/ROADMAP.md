@@ -22,7 +22,7 @@ Full phase details archived in [milestones/v1.0-ROADMAP.md](milestones/v1.0-ROAD
 
 ### 🚧 v1.1 — Standalone Distribution, Live-Feed Reliability, Concurrency & Hardening
 
-- [ ] **Phase 6: VFS/SII Performance Foundation & Shared Formatters** - Chunked 64 KiB bounded I/O across 5 call sites, `VfsStack` prefix/lazy indexing, `ZipArchive` duplicate diagnostics, batched `speed_limits.py` edits, single-pass SII hygiene diagnostics, and consolidated `sii/format.py`.
+- [x] **Phase 6: VFS/SII Performance Foundation & Shared Formatters** (3/3 plans) — completed 2026-12-01. Chunked 64 KiB bounded I/O across 6 call sites, `VfsStack` prefix/lazy indexing, `ZipArchive` duplicate diagnostics, batched `speed_limits.py` edits, single-pass SII hygiene diagnostics, and consolidated `sii/format.py`.
 - [ ] **Phase 7: Standalone Wheel Packaging, Platform Discovery & Dynamic `anchor_year`** - Hatchling `_ets2_realism_data` wheel bundling, stdlib leaf `paths.py`, unified version `1.1.0`, cross-platform Steam/ETS2 discovery, and dynamic `default_anchor_year()`.
 - [ ] **Phase 8: Live-Feed & FX Reliability, Bounded Concurrency & Live Canaries** - All PR `#1` feed & FX fixes (`excluded_providers` for `SYP`/`KPW`), clean Tier 3 reclassifications & `ubuntu-latest` triage, 6-stage `fetch/pipeline.py` with `_HostLimitedTransport` bounded concurrency, and opt-in `live_network` canary tests.
 - [ ] **Phase 9: Core Module Decomposition, Shared Fast Fixtures & Coverage Architecture** - Split `validate/workshop.py` (single-pass SII parse), decompose `merge/compose.py` (5 stages), modularize `cli/` (`cli/audit_cmd.py` sole `audit/` importer), modernize AST/GPL-free contract tests, and add shared session fixtures + Python 3.12 `sysmon` coverage config.
@@ -40,10 +40,10 @@ Full phase details archived in [milestones/v1.0-ROADMAP.md](milestones/v1.0-ROAD
   2. `VfsStack` supports optional `index_prefixes` filtering and lazy `get_meta()` caching while preserving existing ergonomics (`not hasattr(stack, "_seeded_prefixes")`), and `ZipArchive` emits structured `ArchiveDiagnostic("duplicate_entry")` on duplicate normalized paths mapped to SCS validator error `"00003"`.
   3. `sii/speed_limits.py` batches all lane edits through `SiiDocument.apply_edits()` in at most 2 lex scans per file while preserving comments, regions, and safe multi-insert anchor ordering.
   4. `SiiDocument.input_diagnostics` and shared `_validate_scan_hygiene()` surface raw BOM/CRLF hygiene issues in a single parse pass, and all SII serialization/escaping helpers are consolidated into `src/ets2_realism/sii/format.py` with backwards-compatible `format_sii_string` re-exports intact.
-**Plans**: 3 plans
-- [ ] `06-01-PLAN.md` (Wave 1, `PERF-01`) — Shared `64 KiB` `read_stream_bounded()` in `vfs/types.py` wired across all 6 bounded read sites (`vfs/{zip_archive,dir_archive}.py`, `audit/taint.py`, `merge/load_order.py`, `registry/snapshot.py`, `fetch/_parsing.py`).
-- [ ] `06-03-PLAN.md` (Wave 1, `PERF-03`) — Consolidated `sii/format.py`, `_extract_input_hygiene()` / `_validate_scan_hygiene()` + `SiiDocument.{input_diagnostics,all_diagnostics}` + 5 `str | bytes | SiiDocument` parser overloads, and batched `SiiDocument.apply_edits()` in `sii/speed_limits.py` (`<= 2` scans/file).
-- [ ] `06-02-PLAN.md` (Wave 2, `PERF-02`, depends on `06-01`) — `VfsStack` `index_prefixes` + lazy `_IndexSlot`/`_resolved_cache`, `merge/` adoption, and `ZipArchive` `"duplicate_entry"` mapped to SCS `"00003"` in `validate/workshop.py`.
+**Plans**: 3 plans (Complete — 2026-12-01)
+- [x] `06-01-PLAN.md` (Wave 1, `PERF-01`) — Shared `64 KiB` `read_stream_bounded()` in `vfs/types.py` wired across all 6 bounded read sites (`vfs/{zip_archive,dir_archive}.py`, `audit/taint.py`, `merge/load_order.py`, `registry/snapshot.py`, `fetch/_parsing.py`).
+- [x] `06-03-PLAN.md` (Wave 1, `PERF-03`) — Consolidated `sii/format.py`, `_extract_input_hygiene()` / `_validate_scan_hygiene()` + `SiiDocument.{input_diagnostics,all_diagnostics}` + 5 `str | bytes | SiiDocument` parser overloads, and batched `SiiDocument.apply_edits()` in `sii/speed_limits.py` (`<= 2` scans/file).
+- [x] `06-02-PLAN.md` (Wave 2, `PERF-02`, depends on `06-01`) — `VfsStack` `index_prefixes` + lazy `_IndexSlot`/`_resolved_cache`, `merge/` adoption, and `ZipArchive` `"duplicate_entry"` mapped to SCS `"00003"` in `validate/workshop.py`.
 
 ### Phase 7: Standalone Wheel Packaging, Platform Discovery & Dynamic `anchor_year`
 **Goal**: Users can install `ets2-country-realism` `1.1.0` from a standalone wheel (`pip install` / `uv tool install`) and run every CLI workflow from any working directory on Windows, Linux, or macOS without hardcoded workstation paths or a hardcoded `2026` anchor year.
@@ -103,7 +103,7 @@ Full phase details archived in [milestones/v1.0-ROADMAP.md](milestones/v1.0-ROAD
 | 3. Open European Fuel/FX Pipeline & Zero-DDS Totem Engine | v1.0 | 4/4 | Complete | 2026-11-22 |
 | 4. ProMods Companion Builder & Local Map Combo Composer | v1.0 | 4/4 | Complete | 2026-11-25 |
 | 5. Global Tier 1/2/3 Coverage & Internal OSM Audit | v1.0 | 4/4 | Complete | 2026-11-26 |
-| 6. VFS/SII Performance Foundation & Shared Formatters | v1.1 | 0/3 | Planned | - |
+| 6. VFS/SII Performance Foundation & Shared Formatters | v1.1 | 3/3 | Complete | 2026-12-01 |
 | 7. Standalone Wheel Packaging, Platform Discovery & Dynamic `anchor_year` | v1.1 | 0/TBD | Not started | - |
 | 8. Live-Feed & FX Reliability, Bounded Concurrency & Live Canaries | v1.1 | 0/TBD | Not started | - |
 | 9. Core Module Decomposition, Shared Fast Fixtures & Coverage Architecture | v1.1 | 0/TBD | Not started | - |

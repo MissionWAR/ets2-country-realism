@@ -19,8 +19,8 @@ from ets2_realism.normalize.models import (
 )
 from ets2_realism.normalize.totem_catalog import TotemBoardClassification, classify_all_fuel_boards
 from ets2_realism.normalize.totem_format import resolve_totem_token_and_value
-from ets2_realism.package.synthesize import format_sii_string
 from ets2_realism.registry.snapshot import RealismSnapshot
+from ets2_realism.sii.format import format_sii_string
 from ets2_realism.sii.hygiene import serialize_sii_text, validate_sii_hygiene
 
 # SCS unit segment rule: <= 12 chars matching [a-z0-9_]{1,12} ("ets2r_fuel" = 10 chars).

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+import ets2_realism.sii.document as doc_mod
 from ets2_realism.sii.country import (
     CountryDataModel,
     CountryDataPatch,
@@ -11,7 +12,9 @@ from ets2_realism.sii.country import (
     parse_country_includes,
     patch_country_data,
 )
+from ets2_realism.sii.document import SiiDocument
 from ets2_realism.sii.hygiene import normalize_sii_bytes, serialize_sii_text
+from ets2_realism.sii.lexer import SiiScanResult, scan_sii_structure
 
 
 def test_parse_country_includes_handles_bom_comments_sui_and_sii_fragments() -> None:
@@ -306,3 +309,40 @@ def test_patch_country_data_duplicate_scalar_uses_last_wins() -> None:
     assert parse_country_data(patched).fuel_price == pytest.approx(3.33)
     assert "\tfuel_price: 1.11\n" in patched
     assert "\tfuel_price: 3.33\n" in patched
+
+
+def test_country_parsers_accept_sii_document_with_zero_extra_scans(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    includes_raw = (
+        'SiiNunit\n{\n@include "country/germany.sui"\n@include "country/iceland.sui"\n}\n'
+    )
+    country_raw = (
+        "country_data : country.data.estonia\n"
+        "{\n"
+        "\tcountry_id: 22\n"
+        '\tname: "Eesti"\n'
+        "\tiso_country_code: est\n"
+        "\tfuel_price: 1.799\n"
+        "\tlights_mandatory: true\n"
+        "}\n"
+    )
+    expected_includes = parse_country_includes(includes_raw)
+    expected_country = parse_country_data(country_raw)
+
+    inc_doc = SiiDocument.parse(includes_raw)
+    country_doc = SiiDocument.parse(country_raw)
+
+    scan_calls = 0
+    real_scan = scan_sii_structure
+
+    def _counting_scan(text: str, *, require_siinunit: bool = False) -> SiiScanResult:
+        nonlocal scan_calls
+        scan_calls += 1
+        return real_scan(text, require_siinunit=require_siinunit)
+
+    monkeypatch.setattr(doc_mod, "scan_sii_structure", _counting_scan)
+
+    assert parse_country_includes(inc_doc) == expected_includes
+    assert parse_country_data(country_doc) == expected_country
+    assert scan_calls == 0

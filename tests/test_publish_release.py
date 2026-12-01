@@ -465,6 +465,7 @@ def test_cli_publish_release_previous_snapshots_dir_and_registry_validate_error_
     (prev_snaps_dir / "realism-snapshot-summer.json").write_text(
         winter_snap.model_dump_json(indent=2) + "\n",
         encoding="utf-8",
+        newline="\n",
     )
 
     state_path = tmp_path / "state" / "published.json"

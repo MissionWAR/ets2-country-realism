@@ -14,9 +14,9 @@ from ets2_realism.normalize.totem_format import (
     EUROZONE_TENTH_CENT_ISO2S,
     format_national_pump_price,
 )
-from ets2_realism.package.synthesize import format_sii_string
 from ets2_realism.registry.snapshot import RealismSnapshot
 from ets2_realism.sii.document import SiiDocument
+from ets2_realism.sii.format import format_sii_string
 from ets2_realism.sii.hygiene import validate_sii_hygiene
 from ets2_realism.sii.sign_board import parse_sign_board
 from ets2_realism.vfs.stack import VfsStack

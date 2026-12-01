@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import pytest
 
+import ets2_realism.sii.document as doc_mod
+from ets2_realism.sii.document import SiiDocument
+from ets2_realism.sii.lexer import SiiScanResult, scan_sii_structure
 from ets2_realism.sii.localization import LocalizationEntry, parse_localization_db
 from ets2_realism.sii.sign_board import (
     SignBoardTemplate,
@@ -318,3 +321,44 @@ def test_public_sii_package_exports() -> None:
     assert expected <= set(sii.__all__)
     for name in expected:
         assert hasattr(sii, name)
+
+
+def test_sign_board_and_localization_parsers_accept_sii_document_with_zero_extra_scans(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    board_raw = (
+        "SiiNunit\n"
+        "{\n"
+        "sign_board_template : .board\n"
+        "{\n"
+        '\tmodel_name: ""\n'
+        "\titems: 1\n"
+        "\titems[0]: .text\n"
+        "}\n"
+        "sign_template_text : .text\n"
+        "{\n"
+        '\ttext: "@@fp_de_diesel@@"\n'
+        "}\n"
+        "}\n"
+    )
+    locale_raw = 'SiiNunit\n{\nlocalization_db : .loc\n{\n\tkey[]: "k"\n\tval[]: "v"\n}\n}\n'
+
+    expected_board = parse_sign_board(board_raw)
+    expected_locale = parse_localization_db(locale_raw)
+
+    board_doc = SiiDocument.parse(board_raw)
+    locale_doc = SiiDocument.parse(locale_raw)
+
+    scan_calls = 0
+    real_scan = scan_sii_structure
+
+    def _counting_scan(text: str, *, require_siinunit: bool = False) -> SiiScanResult:
+        nonlocal scan_calls
+        scan_calls += 1
+        return real_scan(text, require_siinunit=require_siinunit)
+
+    monkeypatch.setattr(doc_mod, "scan_sii_structure", _counting_scan)
+
+    assert parse_sign_board(board_doc) == expected_board
+    assert parse_localization_db(locale_doc) == expected_locale
+    assert scan_calls == 0

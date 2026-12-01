@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import Final
 
-from ets2_realism.package.synthesize import format_sii_string
 from ets2_realism.registry.models import Season
+from ets2_realism.sii.format import format_sii_string
 from ets2_realism.sii.hygiene import serialize_sii_text, validate_sii_hygiene
 
 DEFAULT_AUTHOR: Final[str] = "MissionWAR"

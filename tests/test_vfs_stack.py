@@ -6,14 +6,20 @@ import pathlib
 import struct
 import zipfile
 import zlib
+from collections.abc import Sequence
+from typing import Self
 
 import pytest
 
 import ets2_realism.vfs.stack as stack_mod
+from ets2_realism.merge.load_order import LoadOrderEntry, build_combo_vfs_stack
+from ets2_realism.package.metadata import MANAGED_MANIFEST_MARKER
 from ets2_realism.vfs import (
+    ArchiveDiagnostic,
     DirectoryArchive,
     EffectiveVfsEntry,
     ProtectedPayloadError,
+    VfsEntryMeta,
     VfsLayer,
     VfsStack,
     hash_vfs_path,
@@ -316,3 +322,321 @@ def test_vfs_stack_skips_stub_inspection_above_max_stub_inspect_bytes(
     assert stack.empty_stub_paths() == ["def/small.sii"]
     assert read_calls == ["def/small.sii"]
     assert stack.read_bytes("def/huge.sii") == big_payload
+
+
+class _NonFilteringMockArchive:
+    """Custom VfsArchive mock that ignores ``prefixes`` in ``list_paths``."""
+
+    def __init__(self, path: pathlib.Path, files: dict[str, bytes]) -> None:
+        self._path = path
+        self._files = dict(files)
+        self.list_calls: list[Sequence[str] | None] = []
+        self.meta_calls: list[str] = []
+
+    @property
+    def path(self) -> pathlib.Path:
+        return self._path
+
+    @property
+    def format_name(self) -> str:
+        return "mock"
+
+    @property
+    def diagnostics(self) -> list[ArchiveDiagnostic]:
+        return []
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        self.close()
+
+    def exists(self, vfs_path: str) -> bool:
+        return vfs_path in self._files
+
+    def get_meta(self, vfs_path: str) -> VfsEntryMeta | None:
+        self.meta_calls.append(vfs_path)
+        payload = self._files.get(vfs_path)
+        if payload is None:
+            return None
+        return VfsEntryMeta(path=vfs_path, size=len(payload))
+
+    def list_paths(self, prefixes: Sequence[str] | None = None) -> list[str]:
+        self.list_calls.append(prefixes)
+        return sorted(self._files)
+
+    def read_bytes(self, vfs_path: str) -> bytes:
+        return self._files[vfs_path]
+
+    def read_text(self, vfs_path: str, encoding: str = "utf-8") -> str:
+        return self._files[vfs_path].decode(encoding)
+
+    def close(self) -> None:
+        return None
+
+
+def test_vfs_stack_index_prefixes_scoping_root_base_dlc_empty_and_unscoped(
+    tmp_path: pathlib.Path,
+) -> None:
+    zip_path = tmp_path / "combo_layer.zip"
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("manifest.sii", b"SiiNunit\n{\n}\n")
+        zf.writestr("def/root_item.sii", b"SiiNunit\n{\nval: 1\n}\n")
+        zf.writestr("base/def/base_item.sii", b"SiiNunit\n{\nval: 2\n}\n")
+        zf.writestr("dlc_balt/def/balt_item.sii", b"SiiNunit\n{\nval: 3\n}\n")
+        zf.writestr("dlc_north/def/north_item.sii", b"SiiNunit\n{\nval: 4\n}\n")
+        zf.writestr("locale/en_gb/local_module.sii", b"SiiNunit\n{\n}\n")
+        zf.writestr("material/ui/logo.dds", b"DDS ")
+        zf.writestr("vehicle/truck/dummy.pmg", b"PMG ")
+
+    # Direct constructor with index_prefixes + seeded_prefixes compatibility kwarg
+    arc = open_archive(zip_path)
+    stack = VfsStack(
+        [VfsLayer(name="combo", priority=0, archive=arc)],
+        seeded_prefixes=("def",),
+        enabled_dlcs={"balt"},
+        index_prefixes=("def", "locale"),
+    )
+    assert not hasattr(stack, "_seeded_prefixes")
+    with stack:
+        assert stack.list_paths() == [
+            "def/balt_item.sii",
+            "def/base_item.sii",
+            "def/root_item.sii",
+            "locale/en_gb/local_module.sii",
+        ]
+        assert stack.exists("def/base_item.sii") is True
+        assert stack.exists("base/def/base_item.sii") is True
+        assert stack.exists("def/balt_item.sii") is True
+        assert stack.exists("manifest.sii") is False
+        assert stack.exists("material/ui/logo.dds") is False
+        assert stack.exists("vehicle/truck/dummy.pmg") is False
+        assert stack.exists("dlc_north/def/north_item.sii") is False
+
+    # from_paths() forwards index_prefixes and enabled_dlcs
+    with VfsStack.from_paths(
+        [zip_path],
+        seeded_prefixes=("def",),
+        enabled_dlcs={"dlc_balt"},
+        index_prefixes=("def", "locale"),
+    ) as from_paths_stack:
+        assert not hasattr(from_paths_stack, "_seeded_prefixes")
+        assert from_paths_stack.list_paths() == [
+            "def/balt_item.sii",
+            "def/base_item.sii",
+            "def/root_item.sii",
+            "locale/en_gb/local_module.sii",
+        ]
+
+    # Empty tuple () produces an empty stack
+    with VfsStack.from_paths([zip_path], index_prefixes=()) as empty_stack:
+        assert empty_stack.list_paths() == []
+        assert empty_stack.exists("def/root_item.sii") is False
+
+    # Unscoped ("",) behaves like index_prefixes=None
+    with VfsStack.from_paths([zip_path], index_prefixes=("",)) as unscoped_stack:
+        assert "material/ui/logo.dds" in unscoped_stack.list_paths()
+        assert "manifest.sii" in unscoped_stack.list_paths()
+
+    # Post-classify matches_prefixes guard filters custom non-filtering archives
+    mock_arc = _NonFilteringMockArchive(
+        tmp_path / "mock.scs",
+        {
+            "def/keep.sii": b"SiiNunit\n{\nval: 1\n}\n",
+            "base/locale/en_gb/local_module.sii": b"SiiNunit\n{\n}\n",
+            "vehicle/truck/skip.pmg": b"PMG",
+        },
+    )
+    mock_stack = VfsStack(
+        [VfsLayer(name="mock", priority=0, archive=mock_arc)],
+        index_prefixes=("def", "locale"),
+    )
+    assert mock_stack.list_paths() == ["def/keep.sii", "locale/en_gb/local_module.sii"]
+    assert mock_arc.meta_calls == []
+
+
+def test_vfs_stack_lazy_get_meta_zero_calls_on_list_and_exists_and_cache_coherence(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mod_dir = tmp_path / "lazy_mod"
+    (mod_dir / "base" / "def").mkdir(parents=True)
+    (mod_dir / "def").mkdir(parents=True)
+    (mod_dir / "base" / "def" / "a.sii").write_bytes(b"SiiNunit\n{\nval: 1\n}\n")
+    big_3nk = b"3nK\x01" + (b"\xaa" * 64)
+    (mod_dir / "def" / "big_3nk.sii").write_bytes(big_3nk)
+
+    monkeypatch.setattr(stack_mod, "MAX_STUB_INSPECT_BYTES", 32)
+    arc = DirectoryArchive(mod_dir)
+    meta_calls: list[str] = []
+    read_calls: list[str] = []
+    orig_get_meta = arc.get_meta
+    orig_read_bytes = arc.read_bytes
+
+    def spy_get_meta(vfs_path: str) -> VfsEntryMeta | None:
+        meta_calls.append(vfs_path)
+        return orig_get_meta(vfs_path)
+
+    def spy_read_bytes(vfs_path: str) -> bytes:
+        read_calls.append(vfs_path)
+        return orig_read_bytes(vfs_path)
+
+    monkeypatch.setattr(arc, "get_meta", spy_get_meta)
+    monkeypatch.setattr(arc, "read_bytes", spy_read_bytes)
+
+    stack = VfsStack([VfsLayer(name="low", priority=0, archive=arc)])
+
+    # list_paths() and exists() (including base/ alias) must do ZERO get_meta / read_bytes calls
+    assert stack.list_paths("def") == ["def/a.sii", "def/big_3nk.sii"]
+    assert stack.exists("def/a.sii") is True
+    assert stack.exists("base/def/a.sii") is True
+    assert stack.exists("def/missing.sii") is False
+    assert meta_calls == []
+    assert read_calls == []
+
+    # First resolve(): get_meta + stub-inspect read_bytes + post-read get_meta; second hits cache
+    first = stack.resolve("def/a.sii")
+    assert first is not None
+    assert first.is_empty_stub is False
+    assert meta_calls == ["base/def/a.sii", "base/def/a.sii"]
+    assert read_calls == ["base/def/a.sii"]
+
+    second = stack.resolve("base/def/a.sii")
+    assert second == first
+    assert meta_calls == ["base/def/a.sii", "base/def/a.sii"]
+    assert read_calls == ["base/def/a.sii"]
+
+    # Oversized 3nK .sii skips stub check on resolve(), then read_bytes() refreshes cache
+    big_before = stack.resolve("def/big_3nk.sii")
+    assert big_before is not None
+    assert big_before.meta.three_nk is False
+    assert stack.read_bytes("def/big_3nk.sii") == big_3nk
+    big_after = stack.resolve("def/big_3nk.sii")
+    assert big_after is not None
+    assert big_after.meta.three_nk is True
+
+    # Mounting a higher-priority layer invalidates both _slots and _resolved_cache
+    high_dir = tmp_path / "high_mod"
+    (high_dir / "def").mkdir(parents=True)
+    (high_dir / "def" / "a.sii").write_bytes(b"SiiNunit { }\n")
+    stack.mount(DirectoryArchive(high_dir), name="high", priority=10)
+    overridden = stack.resolve("def/a.sii")
+    assert overridden is not None
+    assert overridden.layer_name == "high"
+    assert overridden.is_empty_stub is True
+
+
+def test_build_combo_vfs_stack_scopes_index_prefixes_to_def_and_locale(
+    tmp_path: pathlib.Path,
+) -> None:
+    game_dir = tmp_path / "game"
+    game_dir.mkdir()
+    def_scs = game_dir / "def.scs"
+    with zipfile.ZipFile(def_scs, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("manifest.sii", b"SiiNunit\n{\n}\n")
+        zf.writestr("def/country.sii", b'SiiNunit\n{\n@include "country/germany.sui"\n}\n')
+        zf.writestr("vehicle/truck/vanilla_asset.pmg", b"PMG_VANILLA")
+
+    map_mod = tmp_path / "synthetic_map.scs"
+    with zipfile.ZipFile(map_mod, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("manifest.sii", b'SiiNunit\n{\nmod_package : .pkg {\n\tauthor: "Map"\n}\n}\n')
+        zf.writestr(
+            "def/country/germany.sui",
+            b"country_data : country.data.germany { fuel_price: 1.79 }\n",
+        )
+        zf.writestr("locale/en_gb/local_module.sii", b"SiiNunit\n{\n}\n")
+        zf.writestr("vehicle/truck/dummy.pmg", b"PMG_BINARY_ASSET")
+
+    self_mod = tmp_path / "renamed_managed_pkg.scs"
+    with zipfile.ZipFile(self_mod, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(
+            "manifest.sii",
+            (
+                f"SiiNunit\n{{\n# {MANAGED_MANIFEST_MARKER}\n"
+                'mod_package : .pkg {\n\tauthor: "ETS2R"\n}\n}\n'
+            ).encode(),
+        )
+        zf.writestr(
+            "def/country/germany.sui",
+            b"country_data : country.data.germany { fuel_price: 9.99 }\n",
+        )
+
+    entries = [
+        LoadOrderEntry(
+            package_name="synthetic_map",
+            source="explicit_path",
+            raw_spec=str(map_mod),
+            resolved_path=map_mod,
+        ),
+        LoadOrderEntry(
+            package_name="renamed_managed_pkg",
+            source="explicit_path",
+            raw_spec=str(self_mod),
+            resolved_path=self_mod,
+        ),
+    ]
+
+    with build_combo_vfs_stack(entries, game_dir=game_dir) as result:
+        # manifest.sii self-exclusion ran on the raw archive before VfsStack mounting
+        assert [e.package_name for e in result.excluded_self_packages] == ["renamed_managed_pkg"]
+        assert [e.package_name for e in result.resolved_entries] == ["synthetic_map"]
+
+        # def/ and locale/ resolve cleanly from the mounted ZIP layers
+        assert result.stack.exists("def/country.sii") is True
+        assert result.stack.exists("def/country/germany.sui") is True
+        assert b"fuel_price: 1.79" in result.stack.read_bytes("def/country/germany.sui")
+        assert result.stack.exists("locale/en_gb/local_module.sii") is True
+
+        # Non-def / non-locale entries are NOT indexed in the scoped VfsStack
+        indexed_paths = result.stack.list_paths()
+        assert "vehicle/truck/vanilla_asset.pmg" not in indexed_paths
+        assert "vehicle/truck/dummy.pmg" not in indexed_paths
+        assert "manifest.sii" not in indexed_paths
+        assert result.stack.exists("vehicle/truck/vanilla_asset.pmg") is False
+        assert result.stack.exists("vehicle/truck/dummy.pmg") is False
+        assert result.stack.exists("manifest.sii") is False
+
+
+def test_vfs_stack_and_combo_build_treat_zip_duplicate_entry_as_non_fatal(
+    tmp_path: pathlib.Path,
+) -> None:
+    dup_mod = tmp_path / "repacked_community_map.scs"
+    with zipfile.ZipFile(dup_mod, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(
+            "def/country/germany.sui",
+            b"country_data : country.data.germany { fuel_price: 1.50 }\n",
+        )
+        zf.writestr(
+            "/def/country/germany.sui",
+            b"country_data : country.data.germany { fuel_price: 1.88 }\n",
+        )
+
+    # Direct VfsStack: surfaces duplicate_entry diagnostic and resolves last-entry-wins payload
+    with VfsStack.from_paths([dup_mod], index_prefixes=("def", "locale")) as stack:
+        assert b"fuel_price: 1.88" in stack.read_bytes("def/country/germany.sui")
+        dup_diags = [d for d in stack.diagnostics() if d.kind == "duplicate_entry"]
+        assert len(dup_diags) == 1
+        assert dup_diags[0].entry_path == "def/country/germany.sui"
+
+    # merge/build_combo_vfs_stack(): non-fatal and never classified as protected
+    entry = LoadOrderEntry(
+        package_name="repacked_community_map",
+        source="explicit_path",
+        raw_spec=str(dup_mod),
+        resolved_path=dup_mod,
+    )
+    with build_combo_vfs_stack([entry]) as result:
+        assert result.protected_archives == []
+        assert [e.package_name for e in result.resolved_entries] == ["repacked_community_map"]
+        assert b"fuel_price: 1.88" in result.stack.read_bytes("def/country/germany.sui")
+        assert any(
+            d.kind == "duplicate_entry" and d.entry_path == "def/country/germany.sui"
+            for d in result.stack.diagnostics()
+        )
+
+
+def test_review_lo01_vfs_stack_rejects_bare_str_index_prefixes() -> None:
+    with pytest.raises(TypeError, match="not a bare str"):
+        VfsStack(index_prefixes="def")
+    with pytest.raises(TypeError, match="not a bare str"):
+        VfsStack.from_paths([], index_prefixes="def")

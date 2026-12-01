@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
-import math
-
 from pydantic import BaseModel, ConfigDict, Field
 
 from ets2_realism.sii.document import SiiDocument
+from ets2_realism.sii.format import (
+    format_fuel_price,
+    format_sii_bool,
+    format_sii_string,
+)
 from ets2_realism.sii.lexer import (
     SiiAttributeSpan,
     parse_sii_bool,
@@ -99,22 +102,8 @@ def _parse_float_4(raw: str) -> tuple[float, float, float, float]:
     )
 
 
-def _format_fuel_price(value: float) -> str:
-    if not math.isfinite(value) or value < 0:
-        raise ValueError(f"Invalid fuel_price: {value!r}")
-    formatted = f"{value:.6f}".rstrip("0")
-    if formatted.endswith("."):
-        formatted += "0"
-    return formatted
-
-
-def _format_sii_string(value: str) -> str:
-    if "\\" in value or "\x00" in value:
-        raise ValueError(f"Disallowed backslash or NUL in SII string literal: {value!r}")
-    escaped = (
-        value.replace('"', '\\"').replace("\r", "\\r").replace("\n", "\\n").replace("\t", "\\t")
-    )
-    return f'"{escaped}"'
+_format_fuel_price = format_fuel_price
+_format_sii_string = format_sii_string
 
 
 def _ordered_array_values(attrs: list[SiiAttributeSpan]) -> list[str]:
@@ -126,9 +115,9 @@ def _ordered_array_values(attrs: list[SiiAttributeSpan]) -> list[str]:
     return [attr.raw_value for attr in attrs if attr.is_append]
 
 
-def parse_country_includes(source: str | bytes) -> list[str]:
+def parse_country_includes(source: str | bytes | SiiDocument) -> list[str]:
     """Extract ordered ``@include`` paths from ``def/country*.sii``, rejecting col!=0/bad paths."""
-    doc = SiiDocument.parse(source)
+    doc = source if isinstance(source, SiiDocument) else SiiDocument.parse(source)
     blocking_codes = {
         "include_not_column_0",
         "malformed_include",
@@ -145,9 +134,9 @@ def parse_country_includes(source: str | bytes) -> list[str]:
     return [inc.path for inc in doc.includes]
 
 
-def parse_country_data(source: str | bytes) -> CountryDataModel:
+def parse_country_data(source: str | bytes | SiiDocument) -> CountryDataModel:
     """Parse the ``country_data`` unit from a ``.sui`` or ``.sii`` country fragment."""
-    doc = SiiDocument.parse(source)
+    doc = source if isinstance(source, SiiDocument) else SiiDocument.parse(source)
     unit = doc.get_unit(class_name="country_data")
     if unit is None:
         raise ValueError("No country_data unit found in SII/SUI source")
@@ -269,19 +258,19 @@ def patch_country_data(source: str | bytes, patch: CountryDataPatch) -> str:
         raise ValueError("No country_data unit found in SII/SUI source")
 
     if patch.fuel_price is not None:
-        doc.set_scalar(unit, "fuel_price", _format_fuel_price(patch.fuel_price))
+        doc.set_scalar(unit, "fuel_price", format_fuel_price(patch.fuel_price))
     if patch.lights_mandatory is not None:
-        doc.set_scalar(unit, "lights_mandatory", "true" if patch.lights_mandatory else "false")
+        doc.set_scalar(unit, "lights_mandatory", format_sii_bool(patch.lights_mandatory))
     if patch.driving_tired_offence is not None:
         doc.set_scalar(
             unit,
             "driving_tired_offence",
-            "true" if patch.driving_tired_offence else "false",
+            format_sii_bool(patch.driving_tired_offence),
         )
     if patch.time_zone is not None:
         doc.set_scalar(unit, "time_zone", str(patch.time_zone))
     if patch.time_zone_name is not None:
-        doc.set_scalar(unit, "time_zone_name", _format_sii_string(patch.time_zone_name))
+        doc.set_scalar(unit, "time_zone_name", format_sii_string(patch.time_zone_name))
     if patch.mass_limit_per_axle_count is not None:
         doc.replace_array_append(
             unit,

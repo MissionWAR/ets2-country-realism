@@ -13,8 +13,11 @@ from typing import IO
 
 import pytest
 
+import ets2_realism.vfs as vfs_mod
 import ets2_realism.vfs.hashfs as hashfs_mod
+import ets2_realism.vfs.types as vfs_types_mod
 import ets2_realism.vfs.zip_archive as zip_archive_mod
+from ets2_realism.vfs import DEFAULT_STREAM_CHUNK_BYTES, read_stream_bounded
 from ets2_realism.vfs.cityhash import hash_vfs_path
 from ets2_realism.vfs.dir_archive import DirectoryArchive
 from ets2_realism.vfs.hashfs import (
@@ -823,8 +826,15 @@ def test_zip_archive_strong_encryption_0x40_and_duplicate_path_diagnostics(
     dup_arc = ZipArchive(dup_zip)
     assert dup_arc.read_bytes("def/enc_then_plain.sui") == b"new-plain"
     assert dup_arc.read_bytes("def/badcomp_then_plain.sui") == b"new-plain-2"
-    assert [d.entry_path for d in dup_arc.diagnostics] == ["def/plain_then_enc.sui"]
-    assert dup_arc.diagnostics[0].kind == "encrypted_zip"
+    non_dup = [d for d in dup_arc.diagnostics if d.kind != "duplicate_entry"]
+    assert [d.entry_path for d in non_dup] == ["def/plain_then_enc.sui"]
+    assert non_dup[0].kind == "encrypted_zip"
+    dup_paths = {d.entry_path for d in dup_arc.diagnostics if d.kind == "duplicate_entry"}
+    assert dup_paths == {
+        "def/enc_then_plain.sui",
+        "def/badcomp_then_plain.sui",
+        "def/plain_then_enc.sui",
+    }
     with pytest.raises(ProtectedPayloadError):
         dup_arc.read_bytes("def/plain_then_enc.sui")
 
@@ -1017,3 +1027,154 @@ def test_lo04_directory_archive_enforces_max_entry_bytes_cap(
         assert arc.read_bytes("def/small.sii") == b"ok-bytes"
         with pytest.raises(ValueError, match="exceeds maximum directory entry size"):
             arc.read_bytes("def/oversized.sii")
+
+
+class _RecordingStream:
+    """Minimal binary stream recording every requested read(size) argument."""
+
+    def __init__(self, payload: bytes) -> None:
+        self._buf = io.BytesIO(payload)
+        self.read_sizes: list[int] = []
+
+    def read(self, size: int = -1, /) -> bytes:
+        self.read_sizes.append(size)
+        return self._buf.read(size)
+
+
+def test_perf01_read_stream_bounded_exports_and_boundaries() -> None:
+    """PERF-01: read_stream_bounded() exports, exact boundaries, zero-cap, and invalid args."""
+    assert DEFAULT_STREAM_CHUNK_BYTES == 65536
+    assert vfs_mod.DEFAULT_STREAM_CHUNK_BYTES == 65536
+    assert vfs_mod.read_stream_bounded is vfs_types_mod.read_stream_bounded
+
+    # Exact max_bytes boundary passes
+    exact = b"a" * 32
+    assert read_stream_bounded(io.BytesIO(exact), 32, chunk_size=16) == exact
+
+    # max_bytes + 1 fails with custom error_message
+    with pytest.raises(ValueError, match=r"^custom cap hit \(32\)$"):
+        read_stream_bounded(
+            io.BytesIO(b"a" * 33),
+            32,
+            chunk_size=16,
+            error_message="custom cap hit (32)",
+        )
+
+    # max_bytes + 1 fails with default message when error_message is None
+    with pytest.raises(ValueError, match=r"Stream exceeded maximum allowed size \(10 bytes\)"):
+        read_stream_bounded(io.BytesIO(b"x" * 11), 10, chunk_size=4)
+
+    # max_bytes == 0 allows empty stream and rejects 1-byte stream without over-reading
+    empty_spy = _RecordingStream(b"")
+    assert read_stream_bounded(empty_spy, 0) == b""
+    assert empty_spy.read_sizes == [1]
+
+    one_byte_spy = _RecordingStream(b"z")
+    with pytest.raises(ValueError, match=r"zero cap"):
+        read_stream_bounded(one_byte_spy, 0, error_message="zero cap")
+    assert one_byte_spy.read_sizes == [1]
+
+    # Multi-chunk streaming never requests > chunk_size bytes
+    multi_payload = bytes(range(75))
+    multi_spy = _RecordingStream(multi_payload)
+    assert read_stream_bounded(multi_spy, 100, chunk_size=16) == multi_payload
+    assert len(multi_spy.read_sizes) >= 5
+    assert all(0 < size <= 16 for size in multi_spy.read_sizes)
+
+    # Invalid argument guards
+    with pytest.raises(ValueError, match="max_bytes must be non-negative"):
+        read_stream_bounded(io.BytesIO(b""), -1)
+    with pytest.raises(ValueError, match="chunk_size must be positive"):
+        read_stream_bounded(io.BytesIO(b""), 10, chunk_size=0)
+    with pytest.raises(ValueError, match="chunk_size must be positive"):
+        read_stream_bounded(io.BytesIO(b""), 10, chunk_size=-4)
+
+
+def test_perf01_directory_archive_streams_in_64kib_chunks_and_enforces_inflight_cap(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PERF-01: DirectoryArchive.read_bytes() never calls fh.read(> 64 KiB) and catches growth."""
+    import ets2_realism.vfs.dir_archive as dir_mod
+
+    mod_root = tmp_path / "chunked_mod"
+    (mod_root / "def").mkdir(parents=True)
+    small_payload = b"SiiNunit\n{\n}\n"
+    large_payload = b"A" * (DEFAULT_STREAM_CHUNK_BYTES * 2 + 123)
+    (mod_root / "def" / "small.sii").write_bytes(small_payload)
+    (mod_root / "def" / "large.sii").write_bytes(large_payload)
+
+    recorded_sizes: list[int] = []
+    real_open = pathlib.Path.open
+
+    class _SpyBinaryHandle:
+        def __init__(self, inner: IO[bytes]) -> None:
+            self._inner = inner
+
+        def read(self, size: int = -1, /) -> bytes:
+            recorded_sizes.append(size)
+            return self._inner.read(size)
+
+        def __enter__(self) -> _SpyBinaryHandle:
+            self._inner.__enter__()
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            self._inner.close()
+
+    def _spy_open(self: pathlib.Path, mode: str = "r") -> IO[bytes] | _SpyBinaryHandle:
+        if mode == "rb":
+            return _SpyBinaryHandle(real_open(self, mode="rb"))
+        return real_open(self, mode="rb")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(pathlib.Path, "open", _spy_open)
+        with DirectoryArchive(mod_root) as arc:
+            assert arc.read_bytes("def/small.sii") == small_payload
+            assert arc.read_bytes("def/large.sii") == large_payload
+
+    assert recorded_sizes, "Expected at least one binary read() call"
+    assert all(0 < size <= DEFAULT_STREAM_CHUNK_BYTES for size in recorded_sizes)
+    assert any(size == DEFAULT_STREAM_CHUNK_BYTES for size in recorded_sizes)
+
+    # In-flight TOCTOU overflow: stat() reports small size, stream yields > MAX_DIR_ENTRY_BYTES
+    grow_root = tmp_path / "toctou_mod"
+    (grow_root / "def").mkdir(parents=True)
+    grow_file = grow_root / "def" / "growing.sii"
+    grow_file.write_bytes(b"G" * 100)
+
+    grow_resolved = grow_file.resolve()
+    monkeypatch.setattr(dir_mod, "MAX_DIR_ENTRY_BYTES", 64)
+    real_stat = pathlib.Path.stat
+
+    class _SmallStat:
+        st_size = 16
+
+    def _fake_stat(self: pathlib.Path, *, follow_symlinks: bool = True) -> object:
+        if self == grow_resolved:
+            return _SmallStat()
+        return real_stat(self, follow_symlinks=follow_symlinks)
+
+    with dir_mod.DirectoryArchive(grow_root) as arc:
+        monkeypatch.setattr(pathlib.Path, "stat", _fake_stat)
+        with pytest.raises(
+            ValueError,
+            match=r"Entry 'def/growing\.sii' exceeded maximum directory entry size \(64 bytes\)",
+        ):
+            arc.read_bytes("def/growing.sii")
+
+
+def test_zip_archive_duplicate_entry_diagnostic_and_last_wins(tmp_path: pathlib.Path) -> None:
+    dup_zip = tmp_path / "dup_diag.zip"
+    with zipfile.ZipFile(dup_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("def/country/poland.sui", b"first-payload")
+        zf.writestr("./def/country/poland.sui", b"second-payload")
+
+    with ZipArchive(dup_zip) as arc:
+        assert arc.read_bytes("def/country/poland.sui") == b"second-payload"
+        dup_diags = [d for d in arc.diagnostics if d.kind == "duplicate_entry"]
+        assert len(dup_diags) == 1
+        diag = dup_diags[0]
+        assert diag.entry_path == "def/country/poland.sui"
+        assert "def/country/poland.sui" in diag.detail
+        assert "./def/country/poland.sui" in diag.detail

@@ -1026,7 +1026,7 @@ def build_combo_vfs_stack(
     """Assemble priority-ordered combo ``VfsStack`` with D-10 self-exclusion & D-11 handling."""
     stem_substitutions, override_dirs = _classify_unpacked_defs(unpacked_defs)
 
-    stack = VfsStack()
+    stack = VfsStack(index_prefixes=("def", "locale"))
     resolved_entries: list[LoadOrderEntry] = []
     excluded_self_packages: list[ExcludedSelfPackage] = []
     missing_entries: list[LoadOrderEntry] = []

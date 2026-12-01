@@ -224,7 +224,7 @@ def build_promods_edition(
     )
 
     ordered_packs = pack_set.ordered_packs()
-    stack = VfsStack()
+    stack = VfsStack(index_prefixes=("def", "locale"))
     try:
         if game_dir is not None:
             def_scs = game_dir / "def.scs"

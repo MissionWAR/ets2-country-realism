@@ -299,8 +299,28 @@ def _extract_input_hygiene(
 
 
 def _validate_scan_hygiene(text: str, scan: SiiScanResult) -> list[SiiDiagnostic]:
-    """Run structural, @include, unit-segment, and path-hygiene checks on a pre-scanned buffer."""
+    """Run BOM/LF, structural, @include, unit-segment, and path checks on a pre-scanned buffer."""
     diagnostics: list[SiiDiagnostic] = []
+    if text.startswith("\ufeff"):
+        diagnostics.append(
+            SiiDiagnostic(
+                code="utf8_bom",
+                message="Unicode BOM U+FEFF is disallowed in normalized SII/SUI",
+                line=1,
+                column=1,
+            )
+        )
+    if "\r" in text:
+        cr_idx = text.find("\r")
+        cr_line = text[:cr_idx].count("\n") + 1
+        diagnostics.append(
+            SiiDiagnostic(
+                code="non_lf_line_ending",
+                message="CR/CRLF line endings must be normalized to LF ('\\n')",
+                line=cr_line,
+                column=1,
+            )
+        )
     for lex_diag in scan.diagnostics:
         diagnostics.append(
             SiiDiagnostic(

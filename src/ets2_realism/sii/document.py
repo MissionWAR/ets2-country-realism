@@ -283,16 +283,17 @@ class SiiDocument:
     def _apply_reverse_edits(self, edits: list[tuple[int, int, str]]) -> None:
         if not edits:
             return
-        edits.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        indexed_edits = list(enumerate(edits))
+        indexed_edits.sort(key=lambda item: (item[1][0], item[1][1], item[0]), reverse=True)
         prev_start: int | None = None
-        for start, end, _ in edits:
+        for _, (start, end, _) in indexed_edits:
             if prev_start is not None and end > prev_start:
                 raise ValueError(
                     f"Overlapping edit span [{start}, {end}) crosses later edit at {prev_start}"
                 )
             prev_start = start
         updated = self._text
-        for start, end, replacement in edits:
+        for _, (start, end, replacement) in indexed_edits:
             updated = updated[:start] + replacement + updated[end:]
         self._text = updated
         self._refresh()

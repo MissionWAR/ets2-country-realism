@@ -558,3 +558,25 @@ def test_patch_speed_limits_batched_scan_count_multi_insert_delete_and_shared_br
             },
         )
     assert scan_calls == 1
+
+
+def test_review_lo03_patch_speed_limits_truncated_eof_delete_and_insert() -> None:
+    truncated = "country_speed_limit : .car {\n\tlane_speed_class[]: local_road\n\tlimit[]: 90"
+    patched = patch_speed_limits(
+        truncated,
+        {
+            "car": [
+                LaneSpeedRule(
+                    lane_speed_class="local_road",
+                    limit=None,
+                    urban_limit=50,
+                )
+            ]
+        },
+    )
+    assert "limit[]: 90" not in patched
+    assert "\turban_limit[]: 50" in patched
+    assert (
+        patched
+        == "country_speed_limit : .car {\n\tlane_speed_class[]: local_road\n\turban_limit[]: 50"
+    )

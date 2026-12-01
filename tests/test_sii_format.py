@@ -72,6 +72,10 @@ def test_format_sii_bool() -> None:
     assert format_sii_bool(False) == "false"
 
 
+def test_format_fuel_price_normalizes_negative_zero() -> None:
+    assert format_fuel_price(-0.0) == "0.0"
+
+
 def test_format_reexports_and_aliases_preserve_identity() -> None:
     assert sii_pkg.format_sii_string is format_sii_string
     assert sii_pkg.format_fuel_price is format_fuel_price

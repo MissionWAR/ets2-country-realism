@@ -185,8 +185,13 @@ def _collect_unit_in_place_edits(
                 else:
                     bucket[1].append(line)
 
+    removal_starts = {start for start, end, repl in edits if repl == "" and end > start}
     for anchor, lines in pending_inserts_by_anchor.values():
-        edits.append(doc.compute_insert_after_attribute_edit(anchor, lines))
+        if anchor.line_span.end in removal_starts:
+            # Truncated EOF without trailing newline: removal ate the '\n' at anchor.line_span.end.
+            edits.append((anchor.line_span.end, anchor.line_span.end, "\n" + "\n".join(lines)))
+        else:
+            edits.append(doc.compute_insert_after_attribute_edit(anchor, lines))
     return edits
 
 

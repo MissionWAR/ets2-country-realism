@@ -633,3 +633,10 @@ def test_vfs_stack_and_combo_build_treat_zip_duplicate_entry_as_non_fatal(
             d.kind == "duplicate_entry" and d.entry_path == "def/country/germany.sui"
             for d in result.stack.diagnostics()
         )
+
+
+def test_review_lo01_vfs_stack_rejects_bare_str_index_prefixes() -> None:
+    with pytest.raises(TypeError, match="not a bare str"):
+        VfsStack(index_prefixes="def")
+    with pytest.raises(TypeError, match="not a bare str"):
+        VfsStack.from_paths([], index_prefixes="def")

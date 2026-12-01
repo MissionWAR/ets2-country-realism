@@ -25,6 +25,8 @@ def format_fuel_price(value: float) -> str:
     """Format a non-negative finite EUR/L fuel price with up to 6 decimals and ``.0`` floor."""
     if not math.isfinite(value) or value < 0:
         raise ValueError(f"Invalid fuel_price: {value!r}")
+    if value == 0.0:
+        return "0.0"
     formatted = f"{value:.6f}".rstrip("0")
     if formatted.endswith("."):
         formatted += "0"

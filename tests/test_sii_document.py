@@ -477,3 +477,43 @@ def test_document_batch_edit_helpers_and_apply_edits_overlap_guards(
         "country_data : .de {\n\tcountry_id: 2\n\tlights_mandatory: false\n\ttime_zone: 120\n}\n"
     )
     assert doc.diagnostics == []
+
+
+def test_review_md01_apply_edits_preserves_zero_length_insert_order() -> None:
+    doc = SiiDocument.parse("country_data : .de {\n\tcountry_id: 2\n}\n")
+    pos = doc.text.index("\tcountry_id: 2\n") + len("\tcountry_id: 2\n")
+    doc.apply_edits([(pos, pos, "\t# first\n"), (pos, pos, "\t# second\n")])
+    assert doc.render() == "country_data : .de {\n\tcountry_id: 2\n\t# first\n\t# second\n}\n"
+
+
+def test_review_md02_direct_and_post_mutation_bom_crlf_diagnostics(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import ets2_realism.sii.document as doc_mod
+
+    direct = SiiDocument("\ufeffcountry_data : .de {\r\n\tcountry_id: 2\r\n}\r\n")
+    scan_calls = 0
+    real_scan = doc_mod.scan_sii_structure
+
+    def _counting_scan(
+        source: str,
+        *,
+        require_siinunit: bool = False,
+    ) -> object:
+        nonlocal scan_calls
+        scan_calls += 1
+        return real_scan(source, require_siinunit=require_siinunit)
+
+    monkeypatch.setattr(doc_mod, "scan_sii_structure", _counting_scan)
+    direct_codes = [d.code for d in direct.diagnostics]
+    assert "utf8_bom" in direct_codes
+    assert "non_lf_line_ending" in direct_codes
+    assert scan_calls == 0
+
+    mutated = SiiDocument.parse("country_data : .de {\n\tcountry_id: 2\n}\n")
+    scan_calls = 0
+    pos = mutated.text.index("\n}")
+    mutated.replace_span(pos, pos + 1, "\r\n")
+    assert scan_calls == 1
+    assert [d.code for d in mutated.diagnostics] == ["non_lf_line_ending"]
+    assert scan_calls == 1

@@ -163,6 +163,11 @@ def validate_ooxml_zip_safety(
                         f"OOXML entry {info.filename!r} declared size exceeds uncompressed cap"
                     )
                 remaining_budget = max_uncompressed_bytes - total_uncompressed
+                if info.file_size > remaining_budget:
+                    raise ValueError(
+                        "OOXML total uncompressed payload exceeds safety cap "
+                        f"({max_uncompressed_bytes} bytes)"
+                    )
                 with zf.open(info, "r") as member:
                     # Stream-read with hard cap (do not trust ZipInfo.file_size header alone)
                     data = read_stream_bounded(

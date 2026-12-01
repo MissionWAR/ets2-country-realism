@@ -188,6 +188,11 @@ class VfsStack:
         )
         if index_prefixes is None:
             self._index_prefixes: tuple[str, ...] | None = None
+        elif isinstance(index_prefixes, str):
+            raise TypeError(
+                "index_prefixes must be a sequence of prefix strings (e.g. ('def', 'locale')), "
+                "not a bare str"
+            )
         else:
             norm_prefixes = [normalize_vfs_path(p, allow_empty=True) for p in index_prefixes]
             self._index_prefixes = (
@@ -268,14 +273,15 @@ class VfsStack:
 
         query_prefixes: list[str] | None = None
         if self._index_prefixes is not None and len(self._index_prefixes) > 0:
-            query_prefixes = []
+            raw_query_prefixes: list[str] = []
             for pref in self._index_prefixes:
-                query_prefixes.append(pref)
-                query_prefixes.append(f"base/{pref}")
+                raw_query_prefixes.append(pref)
+                raw_query_prefixes.append(f"base/{pref}")
                 if self._enabled_dlcs:
                     for dlc in sorted(self._enabled_dlcs):
                         dlc_root = dlc if dlc.startswith("dlc_") else f"dlc_{dlc}"
-                        query_prefixes.append(f"{dlc_root}/{pref}")
+                        raw_query_prefixes.append(f"{dlc_root}/{pref}")
+            query_prefixes = list(dict.fromkeys(raw_query_prefixes))
 
         if self._index_prefixes != ():
             for seq, layer in ordered:

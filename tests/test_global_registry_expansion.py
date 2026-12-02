@@ -134,14 +134,119 @@ def test_currencies_json_schema_hygiene_and_taint_free(tmp_path: pathlib.Path) -
         assert len(iso2) == 2 and iso2.isupper()
         assert code in registry.currencies
 
-    # Verified 2024-2026 ISO-4217 currency updates
+    # Verified 2024-2026 ISO-4217 currency updates & Phase 8 D-04 FX envelopes
     assert registry.territory_currencies["CW"] == "XCG"
     assert registry.territory_currencies["SX"] == "XCG"
     assert registry.territory_currencies["ZW"] == "ZWG"
     assert registry.territory_currencies["SL"] == "SLE"
     assert registry.territory_currencies["BG"] == "EUR"
-    assert registry.currencies["SYP"].sanity_min == pytest.approx(80.0)
-    assert registry.currencies["SYP"].sanity_max == pytest.approx(250.0)
+    assert registry.currencies["IRR"].reference_rate_per_eur == pytest.approx(2140000.0)
+    assert registry.currencies["IRR"].sanity_min == pytest.approx(400000.0)
+    assert registry.currencies["IRR"].sanity_max == pytest.approx(6000000.0)
+    assert registry.currencies["IRR"].excluded_providers == []
+    assert registry.currencies["IRR"].regime_note is not None
+    assert registry.currencies["VES"].reference_rate_per_eur == pytest.approx(1012.0)
+    assert registry.currencies["VES"].sanity_min == pytest.approx(200.0)
+    assert registry.currencies["VES"].sanity_max == pytest.approx(5000.0)
+    assert registry.currencies["VES"].excluded_providers == []
+    assert registry.currencies["VES"].regime_note is not None
+    assert registry.currencies["SYP"].reference_rate_per_eur == pytest.approx(135.0)
+    assert registry.currencies["SYP"].sanity_min == pytest.approx(70.0)
+    assert registry.currencies["SYP"].sanity_max == pytest.approx(350.0)
+    assert registry.currencies["SYP"].excluded_providers == ["fawazahmed0"]
+    assert registry.currencies["SYP"].regime_note is not None
+    assert registry.currencies["KPW"].reference_rate_per_eur == pytest.approx(985.0)
+    assert registry.currencies["KPW"].sanity_min == pytest.approx(500.0)
+    assert registry.currencies["KPW"].sanity_max == pytest.approx(2500.0)
+    assert registry.currencies["KPW"].excluded_providers == ["frankfurter_v2"]
+    assert registry.currencies["KPW"].regime_note is not None
+
+    from ets2_realism.normalize import CURRENCY_EXCLUDED_PROVIDERS, KNOWN_FX_PROVIDERS
+
+    assert frozenset({"frankfurter_v2", "ecb_xml", "fawazahmed0", "cbr_xml"}) == KNOWN_FX_PROVIDERS
+    assert {
+        "KPW": frozenset({"frankfurter_v2"}),
+        "SYP": frozenset({"fawazahmed0"}),
+    } == CURRENCY_EXCLUDED_PROVIDERS
+
+    # Valid excluded_providers & regime_note via dict model_validate() and model_validate_json()
+    valid_excluded = CurrencyMetadataEntry.model_validate(
+        {
+            "tier": "extended",
+            "ecb_covered": False,
+            "major_ecb": False,
+            "reference_rate_per_eur": 135.0,
+            "sanity_min": 70.0,
+            "sanity_max": 350.0,
+            "excluded_providers": ["fawazahmed0"],
+            "regime_note": "Dual-regime exclusion test.",
+        }
+    )
+    assert valid_excluded.excluded_providers == ["fawazahmed0"]
+    assert valid_excluded.regime_note == "Dual-regime exclusion test."
+    valid_excluded_json = CurrencyMetadataEntry.model_validate_json(
+        valid_excluded.model_dump_json()
+    )
+    assert valid_excluded_json == valid_excluded
+
+    # Reject unknown FX provider, duplicate/unsorted excluded_providers, empty regime_note,
+    # and any non-empty excluded_providers on pinned/core tiers (D-04, T-08-04)
+    for bad_payload in (
+        {
+            "tier": "extended",
+            "ecb_covered": False,
+            "major_ecb": False,
+            "reference_rate_per_eur": 135.0,
+            "sanity_min": 70.0,
+            "sanity_max": 350.0,
+            "excluded_providers": ["unknown_provider"],
+        },
+        {
+            "tier": "extended",
+            "ecb_covered": False,
+            "major_ecb": False,
+            "reference_rate_per_eur": 135.0,
+            "sanity_min": 70.0,
+            "sanity_max": 350.0,
+            "excluded_providers": ["fawazahmed0", "fawazahmed0"],
+        },
+        {
+            "tier": "extended",
+            "ecb_covered": False,
+            "major_ecb": False,
+            "reference_rate_per_eur": 135.0,
+            "sanity_min": 70.0,
+            "sanity_max": 350.0,
+            "excluded_providers": ["frankfurter_v2", "fawazahmed0"],
+        },
+        {
+            "tier": "extended",
+            "ecb_covered": False,
+            "major_ecb": False,
+            "reference_rate_per_eur": 135.0,
+            "sanity_min": 70.0,
+            "sanity_max": 350.0,
+            "regime_note": "",
+        },
+        {
+            "tier": "core",
+            "ecb_covered": True,
+            "major_ecb": True,
+            "reference_rate_per_eur": 4.3,
+            "sanity_min": 3.0,
+            "sanity_max": 6.0,
+            "excluded_providers": ["fawazahmed0"],
+        },
+        {
+            "tier": "pinned",
+            "ecb_covered": False,
+            "major_ecb": False,
+            "reference_rate_per_eur": 1.0,
+            "excluded_providers": ["fawazahmed0"],
+        },
+    ):
+        with pytest.raises(ValidationError):
+            CurrencyMetadataEntry.model_validate(bad_payload)
 
     # Negative schema & hygiene checks
     bom_file = tmp_path / "bom.json"

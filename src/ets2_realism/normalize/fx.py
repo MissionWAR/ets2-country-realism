@@ -14,6 +14,7 @@ from ets2_realism.normalize.currencies import (
     ALL_CURRENCY_SANITY_BANDS,
     ALL_REFERENCE_FX_RATES,
     BAM_FIXED_PEG_PER_EUR,
+    CURRENCY_EXCLUDED_PROVIDERS,
     CURRENCY_SANITY_BANDS,
     ECB_COVERED_CURRENCIES,
     EXTENDED_ECB_CURRENCIES,
@@ -251,22 +252,30 @@ def _validate_single_currency(
     alerts: list[LockAlert],
     missing: list[str],
 ) -> None:
-    primary_data, primary_err = _extract_provider_rate(
-        provider_quotes, PRIMARY_FX_PROVIDER, currency
-    )
-    if primary_err is not None:
-        alerts.append(
-            LockAlert(
-                severity="warning" if is_extended else "error",
-                code="fx_sanity_rejected",
-                scope=currency,
-                detail=f"Rejected primary FX quote for {currency}: {primary_err}.",
-            )
+    excluded = CURRENCY_EXCLUDED_PROVIDERS.get(currency, frozenset())
+    primary_excluded = PRIMARY_FX_PROVIDER in excluded
+
+    if primary_excluded:
+        primary_data, primary_err = None, None
+    else:
+        primary_data, primary_err = _extract_provider_rate(
+            provider_quotes, PRIMARY_FX_PROVIDER, currency
         )
-        primary_data = None
+        if primary_err is not None:
+            alerts.append(
+                LockAlert(
+                    severity="warning" if is_extended else "error",
+                    code="fx_sanity_rejected",
+                    scope=currency,
+                    detail=f"Rejected primary FX quote for {currency}: {primary_err}.",
+                )
+            )
+            primary_data = None
 
     validator_candidates: list[tuple[str, float, str]] = []
     for candidate_provider in _validator_chain_for(currency):
+        if candidate_provider in excluded:
+            continue
         cand_data, cand_err = _extract_provider_rate(provider_quotes, candidate_provider, currency)
         if cand_err is not None:
             alerts.append(
@@ -281,7 +290,7 @@ def _validate_single_currency(
         if cand_data is not None:
             validator_candidates.append((candidate_provider, cand_data[0], cand_data[1]))
 
-    is_single_source_extended = is_extended and currency not in _ALL_ECB_COVERED
+    is_single_source_extended = is_extended and (currency not in _ALL_ECB_COVERED or bool(excluded))
 
     if primary_data is not None:
         active_provider = PRIMARY_FX_PROVIDER
@@ -291,8 +300,8 @@ def _validate_single_currency(
     elif validator_candidates:
         active_provider, active_rate, active_date = validator_candidates[0]
         remaining_validators = validator_candidates[1:]
-        if is_single_source_extended and primary_err is None:
-            # Non-ECB extended global currencies use fawazahmed0 as their primary live source.
+        if (is_single_source_extended or primary_excluded) and primary_err is None:
+            # Non-ECB or excluded-primary extended currencies promote their live source cleanly.
             fallback_used = False
         else:
             fallback_used = True
@@ -387,7 +396,7 @@ def _validate_single_currency(
             fallback_used=fallback_used,
         )
     else:
-        if not is_single_source_extended:
+        if not is_single_source_extended and not excluded:
             alerts.append(
                 LockAlert(
                     severity="warning",

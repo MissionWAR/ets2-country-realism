@@ -23,11 +23,11 @@ Requirements for the **v1.1** milestone. Every requirement maps to exactly one p
 
 ### Live-Feed Reliability, Bounded Concurrency & Canaries
 
-- [ ] **FEED-01**: Fix all 6 deterministically broken live feeds surfaced by PR `#1`: `nl_cbs_80416ned` (`$filter=Perioden ge ...` with 90d fallback), `no_ssb_09654` (`valueCodes[PetroleumProd]=*&valueCodes[ContentsCode]=Priser`), `fuel_prices_eu` (`/live/api.php?action=summary` adding live `AU` and 4-grade `IT` with `CC BY 4.0` attribution), `ch_bfs_lik` (BFS DAM `su-d-05.02.91` `.xlsx` `OPEN-BY`), `sa_aramco` (heading card parser for Gasoline 91/95/98 & Diesel), and `ar_energia` (`precios-en-surtidor` slug + allowlisted `http://`→`https://` upgrade + 40s timeout).
-- [ ] **FEED-02**: Update live-verified extended FX sanity envelopes in `data/mappings/currencies.json` (`IRR`, `VES`) and add optional per-currency `excluded_providers` support in `normalize/fx.py` (`SYP` excluding legacy-scale `fawazahmed0` post-2026-01-01 100:1 redenomination; `KPW` excluding state-peg `frankfurter_v2`) without weakening the 10% cross-validation gate on convertible currencies.
-- [ ] **FEED-03**: Cleanly reclassify the 5 persistently non-public-CA/WAF/HTML-broken Tier 2 portals (`ru_rosstat`, `ae_moei`, `il_moe`, `ng_nbs`, `za_dmre_cef`) to Tier 3 without ever weakening TLS `verify=True`, refresh `data/curated/tier3_fuel_baselines.json`, and triage `ar_energia`, `it_mimit`, `br_anp`, and `jp_meti` against live `ubuntu-latest` (demoting any persistently Azure-IP-blocked feed cleanly for zero permanent weekly alert noise).
-- [ ] **FEED-04**: Decompose `fetch/pipeline.py` into 6 typed internal stages and implement bounded concurrent HTTP fetching via two-stage `ThreadPoolExecutor` sharing one hardened sync `httpx.Client` wrapped in `_HostLimitedTransport(max_per_host=2)`, configurable `--max-workers`, per-request `timeout` overrides (`float | httpx.Timeout`, with Tier 2 `10s`/1-retry caps), and strictly deterministic canonical output/alert ordering.
-- [ ] **FEED-05**: Register opt-in `@pytest.mark.live_network` (deselected by default via `pyproject.toml` `addopts`) and implement `tests/test_live_canaries.py` verifying live Core FX, active EU/Global Tier 1 & Tier 2 feeds, concurrent dry-run fetch (`< 90s`), and `westnordost` OSM speed rules.
+- [x] **FEED-01**: Fix all 6 deterministically broken live feeds surfaced by PR `#1`: `nl_cbs_80416ned` (`$filter=Perioden ge ...` with 90d fallback), `no_ssb_09654` (`valueCodes[PetroleumProd]=*&valueCodes[ContentsCode]=Priser`), `fuel_prices_eu` (migrated to official open `CC BY 4.0` D2 daily `fp-d2-national-daily.csv.gz` after `/live/api.php` returned HTTP 403, covering live 4-grade `IT` & `IS` with `"does not grant a licence"` filter), `ch_bfs_lik` (BFS DAM `su-d-05.02.91` `.xlsx` `OPEN-BY`), `sa_aramco` (heading card parser for Gasoline 91/95/98 & Diesel), and `ar_energia` (`precios-en-surtidor` slug + allowlisted `http://`→`https://` upgrade + 40s timeout).
+- [x] **FEED-02**: Update live-verified extended FX sanity envelopes in `data/mappings/currencies.json` (`IRR`, `VES`) and add optional per-currency `excluded_providers` support in `normalize/fx.py` (`SYP` excluding legacy-scale `fawazahmed0` post-2026-01-01 100:1 redenomination; `KPW` excluding state-peg `frankfurter_v2`) without weakening the 10% cross-validation gate on convertible currencies.
+- [x] **FEED-03**: Cleanly reclassify the 5 persistently non-public-CA/WAF/HTML-broken Tier 2 portals (`ru_rosstat`, `ae_moei`, `il_moe`, `ng_nbs`, `za_dmre_cef`) to Tier 3 without ever weakening TLS `verify=True`, refresh `data/curated/tier3_fuel_baselines.json`, and triage `ar_energia`, `it_mimit`, `br_anp`, and `jp_meti` against live `ubuntu-latest` (demoting any persistently Azure-IP-blocked feed cleanly for zero permanent weekly alert noise).
+- [x] **FEED-04**: Decompose `fetch/pipeline.py` into 6 typed internal stages and implement bounded concurrent HTTP fetching via two-stage `ThreadPoolExecutor` sharing one hardened sync `httpx.Client` wrapped in `_HostLimitedTransport(max_per_host=2)`, configurable `--max-workers`, per-request `timeout` overrides (`float | httpx.Timeout`, with Tier 2 `10s`/1-retry caps), and strictly deterministic canonical output/alert ordering.
+- [x] **FEED-05**: Register opt-in `@pytest.mark.live_network` (deselected by default via `pyproject.toml` `addopts`) and implement `tests/test_live_canaries.py` verifying live Core FX, active EU/Global Tier 1 & Tier 2 feeds, concurrent dry-run fetch (`< 90s`), and `westnordost` OSM speed rules.
 
 ### Modular Architecture & Fast Test Coverage
 
@@ -77,11 +77,11 @@ Which phases cover which requirements. Updated during roadmap creation.
 | PKG-02 | Phase 7 | Complete |
 | PKG-03 | Phase 7 | Complete |
 | PKG-04 | Phase 7 | Complete |
-| FEED-01 | Phase 8 | Pending |
-| FEED-02 | Phase 8 | Pending |
-| FEED-03 | Phase 8 | Pending |
-| FEED-04 | Phase 8 | Pending |
-| FEED-05 | Phase 8 | Pending |
+| FEED-01 | Phase 8 | Complete |
+| FEED-02 | Phase 8 | Complete |
+| FEED-03 | Phase 8 | Complete |
+| FEED-04 | Phase 8 | Complete |
+| FEED-05 | Phase 8 | Complete |
 | ARCH-01 | Phase 9 | Pending |
 | ARCH-02 | Phase 9 | Pending |
 | ARCH-03 | Phase 9 | Pending |
@@ -98,4 +98,4 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 ---
 *Requirements defined: 2026-11-27*
-*Last updated: 2026-12-02 after Phase 7 completion (`PKG-01`..`PKG-04` complete)*
+*Last updated: 2026-12-02 after Phase 8 completion (`FEED-01`..`FEED-05` complete; `12/20` v1.1 requirements complete)*

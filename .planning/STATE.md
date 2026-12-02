@@ -5,30 +5,30 @@
 See: [.planning/PROJECT.md](PROJECT.md), [.planning/REQUIREMENTS.md](REQUIREMENTS.md), [.planning/ROADMAP.md](ROADMAP.md), and [.planning/MILESTONES.md](MILESTONES.md) (updated 2026-11-27)
 
 **Core value:** One public, open-source (`MIT` / `CC BY 4.0`), reproducible pipeline generating bug-free **Summer** and **Winter** ETS2 `1.62+` country realism mods and Zero-DDS multi-currency gas-station totems — preserving map-mod geometry, zones, and regions cleanly across Vanilla+DLC, ProMods (`EU + ME + MA + TGS`), and arbitrary global map combos via `ets2-realism compose-local`.
-**Current focus:** Milestone `v1.1` — Standalone Distribution, Live-Feed Reliability, Concurrency & Hardening (Phase 8 of 10 next; Phases 8–10 remaining).
+**Current focus:** Milestone `v1.1` — Standalone Distribution, Live-Feed Reliability, Concurrency & Hardening (Phase 9 of 10 next; Phases 9–10 remaining).
 
 ## Current Position
 
 Milestone: v1.1 — Standalone Distribution, Live-Feed Reliability, Concurrency & Hardening (In Progress; `v1.0` shipped & tagged `2026-11-26`)
-Phase: 8 of 10 Planned (Live-Feed & FX Reliability, Bounded Concurrency & Live Canaries — 6 Plans across 5 Waves Verified & Ready)
-Plan: 0 of 6 in Phase 8 (`7/20` v1.1 requirements complete: `PERF-01`..`PERF-03`, `PKG-01`..`PKG-04`)
-Status: Phase 8 Planned (`08-RESEARCH.md`, `08-PATTERNS.md`, `08-01`..`08-06-PLAN.md`, `08-VALIDATION.md` verified with 0 blockers/0 warnings; live BFS DAM `su-d-05.02.91` `.xlsx` & `fuel-prices.eu` D2 `.csv.gz` verified; ready for `/gsd-execute-phase 8`)
-Last activity: 2026-12-02 — Planned & verified Phase 8 (`08-01`..`08-06`, 5 waves, 18 tasks) including live pre-plan BFS DAM `.xlsx` & `fuel-prices.eu` D2 `.csv.gz` checks
+Phase: 8 of 10 Complete (Live-Feed & FX Reliability, Bounded Concurrency & Live Canaries — 6/6 Plans Verified, Deep Review Resolved & Merged)
+Plan: 6 of 6 in Phase 8 (`12/20` v1.1 requirements complete: `PERF-01`..`PERF-03`, `PKG-01`..`PKG-04`, `FEED-01`..`FEED-05`)
+Status: Phase 8 Complete (`08-01`..`08-06` complete; `08-VERIFICATION.md` 26/26 must-haves verified; `08-REVIEW.md` all 8 findings `MD-01`..`MD-03`, `LO-01`..`LO-03`, `IN-01`..`IN-02` resolved at `24082d3`; `776/776` offline tests passing, `0` ruff/basedpyright errors on Windows & Linux; ready for Phase 9)
+Last activity: 2026-12-02 — Executed, triaged live on `ubuntu-latest` (`46903937109`), deep-reviewed, fixed, and verified Phase 8 (`08-01`..`08-06`, 5 waves, 18 tasks + 8 review fixes)
 
-Progress (v1.1): [████░░░░░░] 35%
+Progress (v1.1): [██████░░░░] 60%
 
 ## Performance Metrics
 
 ### v1.1 Active Milestone
-- Total plans completed: 7
-- Average duration: ~23 min
-- Total execution time: ~2.7 hours
+- Total plans completed: 13
+- Average duration: ~25 min
+- Total execution time: ~5.4 hours
 
 | Phase | Plans | Total | Avg/Plan |
 |-------|-------|-------|----------|
 | 6. VFS/SII Performance Foundation & Shared Formatters | 3/3 | ~55m | ~18m |
 | 7. Standalone Wheel Packaging, Platform Discovery & Dynamic `anchor_year` | 4/4 | ~108m | ~27m |
-| 8. Live-Feed & FX Reliability, Bounded Concurrency & Live Canaries | 0/6 | - | - |
+| 8. Live-Feed & FX Reliability, Bounded Concurrency & Live Canaries | 6/6 | ~160m | ~27m |
 | 9. Core Module Decomposition, Shared Fast Fixtures & Coverage Architecture | 0/TBD | - | - |
 | 10. CI Supply-Chain Hardening, Workflow CLI Summary Helpers & Release Docs | 0/TBD | - | - |
 
@@ -58,12 +58,12 @@ Progress (v1.1): [████░░░░░░] 35%
 
 ### Pending Pre-Plan Checks & Backlog
 
-- **Phase 8 Live Pre-Plan Checks (Completed 2026-12-02):** Verified live BFS DAM `su-d-05.02.91` `.xlsx` (`Monat - Mois`, cols 21–23, trailing future-month `None` rows + footer) and discovered `fuel-prices.eu` `/live/api.php?action=summary` now returns HTTP 403 (`internal site use only`), migrating `fuel_prices_eu` cleanly to the official open `CC BY 4.0` daily D2 dataset (`fp-d2-national-daily.csv.gz`). Remaining live `ubuntu-latest` triage for `ar_energia`, `it_mimit`, `br_anp`, and `jp_meti` is scheduled as Task 2 (`checkpoint:decision`) of Plan `08-06`.
+- **Phase 8 Live Triage & Completion (2026-12-02):** Executed live `ubuntu-latest` run `46903937109` (all 4 FX providers 151/151 zero-alert, 5/5 active Tier 2 portals incl. BFS DAM `ch_bfs_lik` & `sa_aramco`, `nl_cbs_80416ned`, `no_ssb_09654`, `fuel_prices_eu` D2 `.csv.gz`), cleanly demoted persistently failing `{ar_energia, it_mimit, br_anp, jp_meti}` from default `run_price_fetch()` per `D-07` while keeping standalone helpers intact, verified `< 90s` concurrent dry-run SLA, and resolved all 8 `08-REVIEW.md` findings (`24082d3`). Observed live canary note: `fionnhughes_ec_wob` upstream CSV shifted to long-format columns (`date, country, fuel_type, price_eur_per_litre`) — conditional Stage 2b fallback only, tracked for future follow-up.
 - **Deferred v2.0 Backlog:** `PUB-V2-01` & `PUB-V2-02` (full-auto GitHub Actions `steamcmd` Steam Workshop publishing after Phase A semi-auto publishing is proven across consecutive live weekly cycles).
 
 ## Session Continuity
 
 Last session: 2026-12-02
-Stopped at: Phase 8 Planned (`08-01`..`08-06` verified by `gsd-plan-checker` with 0 blockers/0 warnings)
-Resume file: .planning/phases/08-live-feed-fx-reliability-bounded-concurrency-live-canaries/08-01-PLAN.md
-Next action: Run `/gsd-execute-phase 8`
+Stopped at: Phase 8 Complete (`08-01`..`08-06` + deep code review fixes verified, merged & tagged `phase-08`)
+Resume file: .planning/ROADMAP.md
+Next action: Run `/gsd-discuss-phase 9` or `/gsd-plan-phase 9`

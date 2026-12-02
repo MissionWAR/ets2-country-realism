@@ -154,6 +154,11 @@ def test_pyproject_metadata_and_quality_gates() -> None:
     pytest_cfg = _as_table(_as_table(tool["pytest"])["ini_options"])
     assert _as_str_list(pytest_cfg["testpaths"]) == ["tests"]
     assert _as_str_list(pytest_cfg["pythonpath"]) == ["src"]
+    addopts = _as_str_list(pytest_cfg["addopts"])
+    assert "-m" in addopts
+    assert "not live_network" in addopts
+    markers = _as_str_list(pytest_cfg["markers"])
+    assert any(marker.startswith("live_network:") for marker in markers)
 
 
 def test_uv_lock_contains_verified_packages() -> None:

@@ -15,6 +15,7 @@ from ets2_realism.fetch._parsing import extract_iso_date, validate_ooxml_zip_saf
 from ets2_realism.fetch.global_tier1 import (
     AR_ENERGIA_CKAN_FALLBACK_URL,
     AR_ENERGIA_CKAN_PRIMARY_URL,
+    AR_ENERGIA_TIMEOUT_SECONDS,
     BR_ANP_DIESEL_GNV_URL,
     BR_ANP_GASOLINA_ETANOL_URL,
     CL_CNE_V3_URL,
@@ -626,8 +627,13 @@ def test_fetch_br_anp_latin1_median_outliers_and_excludes_glp_gnv() -> None:
         "SE;RJ;ETANOL;20/11/2026;4,20;R$ / litro\n"
     ).encode("latin-1")
 
+    seen_br_headers: list[tuple[str, str]] = []
+
     def _handler(request: httpx.Request) -> httpx.Response:
         url = str(request.url)
+        seen_br_headers.append(
+            (request.headers.get("accept", ""), request.headers.get("accept-language", ""))
+        )
         if url == BR_ANP_DIESEL_GNV_URL:
             return httpx.Response(200, content=diesel_csv)
         if url == BR_ANP_GASOLINA_ETANOL_URL:
@@ -636,6 +642,11 @@ def test_fetch_br_anp_latin1_median_outliers_and_excludes_glp_gnv() -> None:
 
     with create_http_client(transport=httpx.MockTransport(_handler)) as client:
         res = fetch_br_anp(client, sleep_fn=lambda _: None)
+
+    assert seen_br_headers == [
+        ("text/csv,*/*;q=0.8", "pt-BR,pt;q=0.9"),
+        ("text/csv,*/*;q=0.8", "pt-BR,pt;q=0.9"),
+    ]
 
     assert res.ok is True
     assert res.tier == "tier1"
@@ -654,7 +665,88 @@ def test_fetch_br_anp_latin1_median_outliers_and_excludes_glp_gnv() -> None:
 
 
 def test_fetch_ar_energia_rejects_historico_filters_stale_stations_and_ignores_gnc() -> None:
+    assert (
+        AR_ENERGIA_CKAN_PRIMARY_URL
+        == "https://datos.gob.ar/api/3/action/package_show?id=precios-en-surtidor"
+    )
+    assert (
+        AR_ENERGIA_CKAN_FALLBACK_URL
+        == "https://datos.energia.gob.ar/api/3/action/package_show?id=precios-en-surtidor"
+    )
+    assert AR_ENERGIA_TIMEOUT_SECONDS == 40.0
+
+    # Allowlisted http:// -> https:// upgrade succeeds cleanly; unsafe http:// variants are rejected
+    http_vigente_url = "http://datos.energia.gob.ar/dataset/abc/precios-en-surtidor-vigentes.csv"
     vigente_url = "https://datos.energia.gob.ar/dataset/abc/precios-en-surtidor-vigentes.csv"
+    for bad_url in (
+        "http://evil.example/precios-vigentes.csv",
+        "http://datos.energia.gob.ar:8080/precios-vigentes.csv",
+        "http://user:pass@datos.energia.gob.ar/precios-vigentes.csv",
+    ):
+        attempted_csv_urls: list[str] = []
+
+        def _reject_handler(
+            request: httpx.Request,
+            *,
+            _bad_url: str = bad_url,
+            _attempted: list[str] = attempted_csv_urls,
+        ) -> httpx.Response:
+            url = str(request.url)
+            if url == AR_ENERGIA_CKAN_PRIMARY_URL:
+                return httpx.Response(
+                    200,
+                    json={
+                        "result": {
+                            "resources": [
+                                {"name": "Precios vigentes", "format": "CSV", "url": _bad_url}
+                            ]
+                        }
+                    },
+                )
+            _attempted.append(url)
+            return httpx.Response(200, text="should never be fetched")
+
+        with create_http_client(transport=httpx.MockTransport(_reject_handler)) as client:
+            rejected = fetch_ar_energia(client, sleep_fn=lambda _: None)
+        assert rejected.ok is False
+        assert rejected.error is not None
+        assert "HTTPS" in rejected.error
+        assert attempted_csv_urls == []
+
+    # Port-80 allowlisted http:// URL also upgrades cleanly to standard https:// (no :80)
+    http_port80_url = "http://datos.energia.gob.ar:80/dataset/abc/precios-en-surtidor-vigentes.csv"
+    seen_port80_urls: list[str] = []
+
+    def _port80_handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        seen_port80_urls.append(url)
+        if url == AR_ENERGIA_CKAN_PRIMARY_URL:
+            return httpx.Response(
+                200,
+                json={
+                    "result": {
+                        "resources": [
+                            {"name": "Precios vigentes", "format": "CSV", "url": http_port80_url}
+                        ]
+                    }
+                },
+            )
+        if url == vigente_url:
+            return httpx.Response(
+                200,
+                text=(
+                    "producto,precio,tipohorario,fecha_vigencia\n"
+                    "Gas Oil Grado 2,1200.0,Diurno,2026-11-19 08:00:00\n"
+                    "Nafta (super),1140.0,Diurno,2026-11-19 08:00:00\n"
+                ),
+            )
+        return httpx.Response(404)
+
+    with create_http_client(transport=httpx.MockTransport(_port80_handler)) as client:
+        port80_res = fetch_ar_energia(client, sleep_fn=lambda _: None)
+    assert port80_res.ok is True
+    assert seen_port80_urls == [AR_ENERGIA_CKAN_PRIMARY_URL, vigente_url]
+
     historico_url = "https://datos.energia.gob.ar/dataset/abc/precios-en-surtidor-historico.csv"
     ckan_payload = {
         "success": True,
@@ -668,7 +760,7 @@ def test_fetch_ar_energia_rejects_historico_filters_stale_stations_and_ignores_g
                 {
                     "name": "Precios vigentes en surtidor (Res. 314)",
                     "format": "CSV",
-                    "url": vigente_url,
+                    "url": http_vigente_url,
                 },
             ]
         },
@@ -692,10 +784,12 @@ def test_fetch_ar_energia_rejects_historico_filters_stale_stations_and_ignores_g
     )
 
     seen_urls: list[str] = []
+    seen_timeouts: list[object] = []
 
     def _handler(request: httpx.Request) -> httpx.Response:
         url = str(request.url)
         seen_urls.append(url)
+        seen_timeouts.append(request.extensions.get("timeout"))
         if url == AR_ENERGIA_CKAN_PRIMARY_URL:
             return httpx.Response(503)  # Exercise fallback to datos.energia.gob.ar
         if url == AR_ENERGIA_CKAN_FALLBACK_URL:
@@ -708,6 +802,8 @@ def test_fetch_ar_energia_rejects_historico_filters_stale_stations_and_ignores_g
         res = fetch_ar_energia(client, sleep_fn=lambda _: None)
 
     assert historico_url not in seen_urls
+    expected_timeout = {"connect": 40.0, "read": 40.0, "write": 40.0, "pool": 40.0}
+    assert seen_timeouts and all(t == expected_timeout for t in seen_timeouts)
     assert res.ok is True
     assert res.tier == "tier1"
     assert res.region_scope == "global"
@@ -968,9 +1064,15 @@ def test_fetch_jp_meti_rejects_xls_ignores_kerosene_and_blocks_xxe() -> None:
         "diesel": pytest.approx(154.2),
     }
 
-    # End-to-end mocked HTTP fetch
+    # End-to-end mocked HTTP fetch verifying Japanese Accept/Accept-Language headers
+    seen_jp_headers: dict[str, tuple[str, str]] = {}
+
     def _handler(request: httpx.Request) -> httpx.Response:
         url = str(request.url)
+        seen_jp_headers[url] = (
+            request.headers.get("accept", ""),
+            request.headers.get("accept-language", ""),
+        )
         if url == JP_METI_LANDING_URL:
             return httpx.Response(200, text=html)
         if url == resolved:
@@ -981,6 +1083,12 @@ def test_fetch_jp_meti_rejects_xls_ignores_kerosene_and_blocks_xxe() -> None:
         res = fetch_jp_meti(client, sleep_fn=lambda _: None)
 
     assert res.ok is True
+    assert seen_jp_headers[JP_METI_LANDING_URL] == (
+        "text/html,application/xhtml+xml,*/*;q=0.8",
+        "ja,en;q=0.8",
+    )
+    assert seen_jp_headers[resolved][0] != ""
+    assert seen_jp_headers[resolved][1] == "ja,en;q=0.8"
     assert res.tier == "tier1"
     assert res.region_scope == "global"
     assert res.data_date == "2026-11-16"
@@ -1018,7 +1126,12 @@ def test_fetch_all_global_tier1_feeds_returns_8_isolated_results_in_order(
         return httpx.Response(500)
 
     with create_http_client(transport=httpx.MockTransport(_handler)) as client:
-        results = fetch_all_global_tier1_feeds(client, sleep_fn=lambda _: None)
+        for bad_workers in (0, 17, True):
+            with pytest.raises(ValueError, match="max_workers"):
+                fetch_all_global_tier1_feeds(
+                    client, max_workers=bad_workers, sleep_fn=lambda _: None
+                )
+        results = fetch_all_global_tier1_feeds(client, max_workers=4, sleep_fn=lambda _: None)
 
     assert [r.feed_name for r in results] == [
         "us_eia_v2",

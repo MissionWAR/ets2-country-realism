@@ -13,6 +13,7 @@ from typing import Final, cast
 import httpx
 
 from ets2_realism.fetch.http import (
+    DEFAULT_FETCH_MAX_WORKERS,
     DEFAULT_MAX_XML_BYTES,
     DEFAULT_TIMEOUT_SECONDS,
     HttpFetchError,
@@ -20,6 +21,8 @@ from ets2_realism.fetch.http import (
     fetch_bytes_with_retry,
     parse_xml_safe,
     redact_url_secrets,
+    run_bounded_tasks,
+    validate_max_workers,
 )
 from ets2_realism.fetch.models import (
     FetchRunReport,
@@ -274,12 +277,52 @@ def fetch_cbr_daily_xml(
     raise ValueError("CBR XML response did not contain a CharCode='EUR' Valute entry")
 
 
+def _fetch_single_fx_provider(
+    provider_name: str,
+    fetcher: Callable[[httpx.Client], RawFxProviderQuote],
+    client: httpx.Client,
+) -> tuple[str, RawFxProviderQuote | None, ProviderFetchStatus]:
+    try:
+        quote = fetcher(client)
+    except (
+        HttpFetchError,
+        httpx.HTTPError,
+        ValueError,
+        KeyError,
+        TypeError,
+        ET.ParseError,
+        json.JSONDecodeError,
+        OSError,
+    ) as exc:
+        return (
+            provider_name,
+            None,
+            ProviderFetchStatus(
+                provider=provider_name,
+                ok=False,
+                detail=redact_url_secrets(str(exc)),
+            ),
+        )
+
+    return (
+        provider_name,
+        quote,
+        ProviderFetchStatus(
+            provider=provider_name,
+            ok=True,
+            data_date=quote.data_date,
+        ),
+    )
+
+
 def fetch_all_fx_quotes(
     client: httpx.Client,
     *,
     sleep_fn: Callable[[float], None] | None = None,
+    max_workers: int = DEFAULT_FETCH_MAX_WORKERS,
 ) -> FxFetchBundle:
     """Invoke all 4 FX providers with isolated error handling so single outages never abort."""
+    workers = validate_max_workers(max_workers)
     fetchers: tuple[tuple[str, Callable[[httpx.Client], RawFxProviderQuote]], ...] = (
         (PRIMARY_FX_PROVIDER, lambda c: fetch_frankfurter_v2(c, sleep_fn=sleep_fn)),
         (ECB_FX_PROVIDER, lambda c: fetch_ecb_daily_xml(c, sleep_fn=sleep_fn)),
@@ -287,37 +330,18 @@ def fetch_all_fx_quotes(
         (CBR_FX_PROVIDER, lambda c: fetch_cbr_daily_xml(c, sleep_fn=sleep_fn)),
     )
 
+    tasks: list[Callable[[], tuple[str, RawFxProviderQuote | None, ProviderFetchStatus]]] = [
+        (lambda name=provider_name, fn=fn: _fetch_single_fx_provider(name, fn, client))
+        for provider_name, fn in fetchers
+    ]
+    outcomes = run_bounded_tasks(tasks, max_workers=min(workers, len(tasks)))
+
     quotes: dict[str, RawFxProviderQuote] = {}
     statuses: list[ProviderFetchStatus] = []
-    for provider_name, fn in fetchers:
-        try:
-            quote = fn(client)
-        except (
-            HttpFetchError,
-            httpx.HTTPError,
-            ValueError,
-            KeyError,
-            TypeError,
-            ET.ParseError,
-            json.JSONDecodeError,
-        ) as exc:
-            statuses.append(
-                ProviderFetchStatus(
-                    provider=provider_name,
-                    ok=False,
-                    detail=redact_url_secrets(str(exc)),
-                )
-            )
-            continue
-
-        quotes[provider_name] = quote
-        statuses.append(
-            ProviderFetchStatus(
-                provider=provider_name,
-                ok=True,
-                data_date=quote.data_date,
-            )
-        )
+    for provider_name, quote, status in outcomes:
+        if quote is not None:
+            quotes[provider_name] = quote
+        statuses.append(status)
 
     return FxFetchBundle(quotes=quotes, statuses=statuses)
 
@@ -330,8 +354,10 @@ def run_fx_only_fetch(
     transport: httpx.BaseTransport | None = None,
     fetched_at: str | None = None,
     sleep_fn: Callable[[float], None] | None = None,
+    max_workers: int = DEFAULT_FETCH_MAX_WORKERS,
 ) -> FetchRunReport:
     """Run online multi-provider FX fetch + D-07 cross-validation (``fetch --fx-only``)."""
+    workers = validate_max_workers(max_workers)
     existing_lock: PricesLockfile | None = None
     previous_fx: dict[str, FxRateLockEntry] | None = None
     if lock_path.is_file():
@@ -341,7 +367,7 @@ def run_fx_only_fetch(
     now_iso = fetched_at or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     with create_http_client(timeout=timeout, transport=transport) as client:
-        bundle = fetch_all_fx_quotes(client, sleep_fn=sleep_fn)
+        bundle = fetch_all_fx_quotes(client, sleep_fn=sleep_fn, max_workers=workers)
 
     provider_quotes: dict[str, FxProviderQuote] = {
         name: FxProviderQuote(

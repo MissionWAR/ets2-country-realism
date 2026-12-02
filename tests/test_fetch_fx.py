@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import threading
+import time
 from pathlib import Path
 
 import httpx
@@ -656,3 +658,89 @@ def test_http_retry_and_max_bytes_bounds_validation_lo02() -> None:
                 data={"k": "v"},
                 max_bytes=-10,
             )
+
+
+def test_fetch_all_fx_quotes_parallel_barrier_and_canonical_order_determinism() -> None:
+    barrier = threading.Barrier(4, timeout=5.0)
+    reversed_delays: dict[str, float] = {
+        "api.frankfurter.dev": 0.06,
+        "www.ecb.europa.eu": 0.04,
+        "cdn.jsdelivr.net": 0.02,
+        "www.cbr.ru": 0.0,
+    }
+    base_transport = _all_providers_transport()
+
+    def _barrier_handler(request: httpx.Request) -> httpx.Response:
+        barrier.wait()
+        time.sleep(reversed_delays.get(request.url.host.lower(), 0.0))
+        return base_transport.handle_request(request)
+
+    with create_http_client(transport=httpx.MockTransport(_barrier_handler)) as client:
+        parallel_bundle = fetch_all_fx_quotes(client, sleep_fn=lambda _: None, max_workers=4)
+
+    expected_order = ["frankfurter_v2", "ecb_xml", "fawazahmed0", "cbr_xml"]
+    assert [s.provider for s in parallel_bundle.statuses] == expected_order
+    assert list(parallel_bundle.quotes.keys()) == expected_order
+
+    # max_workers=1 executes inline on calling thread and yields byte-identical output
+    main_tid = threading.get_ident()
+    observed_tids: list[int] = []
+
+    def _inline_handler(request: httpx.Request) -> httpx.Response:
+        observed_tids.append(threading.get_ident())
+        return base_transport.handle_request(request)
+
+    with create_http_client(transport=httpx.MockTransport(_inline_handler)) as client:
+        inline_bundle = fetch_all_fx_quotes(client, sleep_fn=lambda _: None, max_workers=1)
+
+    assert len(observed_tids) == 4
+    assert all(tid == main_tid for tid in observed_tids)
+    assert inline_bundle.model_dump_json() == parallel_bundle.model_dump_json()
+
+
+def test_run_fx_only_fetch_max_workers_validation_and_two_kwarg_client_seam(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import ets2_realism.fetch.fx as fetch_fx_module
+
+    lock_path = tmp_path / "prices.lock.json"
+
+    for bad_workers in (0, -1, 17, True, False):
+        with pytest.raises(ValueError, match="max_workers"):
+            run_fx_only_fetch(
+                lock_path=lock_path,
+                write_lock=False,
+                transport=_all_providers_transport(),
+                max_workers=bad_workers,  # type: ignore[arg-type]
+                sleep_fn=lambda _: None,
+            )
+
+    # Preserve exact 2-kwarg create_http_client(timeout=..., transport=...) monkeypatch seam
+    orig_create = fetch_fx_module.create_http_client
+    seen_calls: list[tuple[float, httpx.BaseTransport | None]] = []
+
+    def _strict_two_kwarg_create(
+        *, timeout: float = 20.0, transport: httpx.BaseTransport | None = None
+    ) -> httpx.Client:
+        seen_calls.append((timeout, transport))
+        return orig_create(timeout=timeout, transport=transport or _all_providers_transport())
+
+    monkeypatch.setattr(fetch_fx_module, "create_http_client", _strict_two_kwarg_create)
+
+    report = run_fx_only_fetch(
+        lock_path=lock_path,
+        timeout=15.0,
+        write_lock=False,
+        max_workers=4,
+        fetched_at="2026-11-20T06:00:00Z",
+        sleep_fn=lambda _: None,
+    )
+    assert report.ok is True
+    assert seen_calls == [(15.0, None)]
+    assert [s.provider for s in report.provider_statuses] == [
+        "frankfurter_v2",
+        "ecb_xml",
+        "fawazahmed0",
+        "cbr_xml",
+    ]

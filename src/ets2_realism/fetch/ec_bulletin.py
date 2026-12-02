@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 import csv
+import gzip
 import io
-import json
-import math
 import re
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Final, cast
+from typing import Final
 from urllib.parse import urljoin
 
 import httpx
@@ -36,6 +36,7 @@ from ets2_realism.fetch.models import RawCountryFuelQuote, RawFuelFeedResult
 from ets2_realism.normalize.currencies import ALL_LOCKFILE_TERRITORY_ISO2S
 from ets2_realism.normalize.fuel import normalize_iso2_alias
 from ets2_realism.normalize.models import FuelGrade
+from ets2_realism.vfs.types import read_stream_bounded
 
 EC_WOB_LANDING_URL: Final[str] = (
     "https://energy.ec.europa.eu/data-and-analysis/weekly-oil-bulletin_en"
@@ -52,9 +53,6 @@ _EX_TAX_LINK_MARKERS: Final[tuple[str, ...]] = (
     "excl",
     "net price",
 )
-_MAX_UNIX_TIMESTAMP_SECONDS: Final[float] = 4_102_444_800.0  # 2100-01-01T00:00:00Z
-_MIN_UNIX_TIMESTAMP_MILLIS: Final[float] = 1_000_000_000_000.0
-_MAX_UNIX_TIMESTAMP_MILLIS: Final[float] = _MAX_UNIX_TIMESTAMP_SECONDS * 1000.0
 
 FIONNHUGHES_CSV_URL: Final[str] = (
     "https://huggingface.co/datasets/FionnHughes/eu-weekly-oil-bulletin/raw/main/eu_oil_bulletin.csv"
@@ -63,10 +61,28 @@ FIONNHUGHES_ALLOWED_HOSTS: Final[frozenset[str]] = frozenset(
     {"huggingface.co", "cdn-lfs.hf.co", "cdn-lfs.huggingface.co", "cdn-lfs-us-1.huggingface.co"}
 )
 
-FUEL_PRICES_EU_URL: Final[str] = "https://www.fuel-prices.eu/board_now.php"
+FUEL_PRICES_EU_URL: Final[str] = (
+    "https://www.fuel-prices.eu/research/data/d2-national-daily/fp-d2-national-daily.csv.gz"
+)
 FUEL_PRICES_EU_ALLOWED_HOSTS: Final[frozenset[str]] = frozenset({"www.fuel-prices.eu"})
+FUEL_PRICES_EU_LICENSE: Final[str] = "Data: fuel-prices.eu, CC BY 4.0"
+_FUEL_PRICES_EU_MAX_GZ_BYTES: Final[int] = 5 * 1024 * 1024  # 5 MiB compressed cap
+_FUEL_PRICES_EU_MAX_CSV_BYTES: Final[int] = 16 * 1024 * 1024  # 16 MiB uncompressed bomb cap
+_FUEL_PRICES_EU_NO_LICENCE_MARKER: Final[str] = "does not grant a licence"
+_FUEL_PRICES_EU_D2_GRADE_MAP: Final[dict[str, tuple[FuelGrade, int]]] = {
+    "diesel": ("diesel", 2),
+    "sp95": ("petrol_95", 2),
+    "petrol95": ("petrol_95", 2),
+    "e10": ("petrol_95", 1),
+    "sp98": ("petrol_98", 2),
+    "petrol_premium": ("petrol_98", 2),
+    "e5": ("petrol_98", 2),
+    "gpl": ("lpg", 2),
+    "lpg": ("lpg", 2),
+    "e85": ("e85", 2),
+}
 
-_EU27_ISO2S: Final[frozenset[str]] = frozenset(
+EU27_ISO2S: Final[frozenset[str]] = frozenset(
     {
         "AT",
         "BE",
@@ -97,6 +113,7 @@ _EU27_ISO2S: Final[frozenset[str]] = frozenset(
         "SK",
     }
 )
+_EU27_ISO2S: Final[frozenset[str]] = EU27_ISO2S
 
 _EU_COUNTRY_NAMES_TO_ISO2: Final[dict[str, str]] = {
     "austria": "AT",
@@ -476,72 +493,120 @@ def fetch_fuel_prices_eu(
     *,
     sleep_fn: Callable[[float], None] | None = None,
 ) -> RawFuelFeedResult:
-    """Fetch ``fuel-prices.eu/board_now.php`` CC BY 4.0 live EUR/L feed (covering IS & non-EU)."""
+    """Fetch ``fuel-prices.eu`` open CC BY 4.0 D2 national-daily CSV.GZ (bounded gzip guard)."""
     try:
         raw = fetch_bytes_with_retry(
             client,
             FUEL_PRICES_EU_URL,
             allowed_hosts=FUEL_PRICES_EU_ALLOWED_HOSTS,
+            max_bytes=_FUEL_PRICES_EU_MAX_GZ_BYTES,
             sleep_fn=sleep_fn,
         )
-        payload: object = json.loads(raw.decode("utf-8"))
-        if not isinstance(payload, dict):
-            raise ValueError("fuel-prices.eu payload is not a JSON object")
-        obj = cast(dict[object, object], payload)
-        if obj.get("ok") is not True:
-            raise ValueError(f"fuel-prices.eu returned ok={obj.get('ok')!r}")
-
-        ts_val = obj.get("ts")
-        if isinstance(ts_val, (int, float)) and not isinstance(ts_val, bool):
-            ts_float = float(ts_val)
-            if not math.isfinite(ts_float) or ts_float <= 0.0:
-                raise ValueError(f"fuel-prices.eu returned invalid timestamp {ts_val!r}")
-            if _MIN_UNIX_TIMESTAMP_MILLIS <= ts_float < _MAX_UNIX_TIMESTAMP_MILLIS:
-                ts_float /= 1000.0
-            if not (0.0 < ts_float < _MAX_UNIX_TIMESTAMP_SECONDS):
-                raise ValueError(f"fuel-prices.eu timestamp out of valid range: {ts_val!r}")
-            data_date = datetime.fromtimestamp(ts_float, tz=UTC).date().isoformat()
-        elif ts_val is None:
-            data_date = datetime.now(UTC).date().isoformat()
+        if raw[:2] == b"\x1f\x8b":
+            with gzip.GzipFile(fileobj=io.BytesIO(raw)) as gz_stream:
+                csv_bytes = read_stream_bounded(
+                    gz_stream,
+                    max_bytes=_FUEL_PRICES_EU_MAX_CSV_BYTES,
+                    error_message=(
+                        f"fuel_prices_eu D2 CSV exceeded {_FUEL_PRICES_EU_MAX_CSV_BYTES} bytes"
+                    ),
+                )
         else:
-            raise ValueError(f"fuel-prices.eu returned non-numeric timestamp {ts_val!r}")
+            if len(raw) > _FUEL_PRICES_EU_MAX_CSV_BYTES:
+                raise ValueError(
+                    f"fuel_prices_eu D2 CSV exceeded {_FUEL_PRICES_EU_MAX_CSV_BYTES} bytes"
+                )
+            csv_bytes = raw
 
-        by_iso2: dict[str, dict[FuelGrade, float]] = {}
-        grade_sections: tuple[tuple[str, FuelGrade], ...] = (
-            ("petrol", "petrol_95"),
-            ("diesel", "diesel"),
+        text = csv_bytes.decode("utf-8-sig")
+        data_lines = [
+            line for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")
+        ]
+        if not data_lines:
+            raise ValueError("fuel-prices.eu D2 CSV contained no data rows")
+
+        reader = csv.DictReader(io.StringIO("\n".join(data_lines)))
+        if not reader.fieldnames:
+            raise ValueError("fuel-prices.eu D2 CSV is missing header row")
+
+        field_map = {name.strip().lower(): name for name in reader.fieldnames if name}
+        date_col = field_map.get("date")
+        country_col = (
+            field_map.get("country_code") or field_map.get("country") or field_map.get("iso2")
         )
-        for json_key, grade in grade_sections:
-            section = obj.get(json_key)
-            if not isinstance(section, dict):
-                continue
-            section_map = cast(dict[object, object], section)
-            for raw_code, raw_val in section_map.items():
-                if not isinstance(raw_code, str):
-                    continue
-                iso2 = normalize_iso2_alias(raw_code)
-                if iso2 not in ALL_LOCKFILE_TERRITORY_ISO2S:
-                    continue
-                price = parse_positive_float(raw_val)
-                if price is None:
-                    continue
-                by_iso2.setdefault(iso2, {})[grade] = price
+        fuel_col = field_map.get("fuel")
+        mean_col = field_map.get("mean_eur")
+        median_col = field_map.get("median_eur")
+        flag_col = field_map.get("flag")
+        terms_col = field_map.get("source_terms")
+        if not (date_col and country_col and fuel_col and (mean_col or median_col)):
+            raise ValueError(
+                f"fuel-prices.eu D2 CSV missing required columns; got {list(reader.fieldnames)}"
+            )
 
-        if not by_iso2:
-            raise ValueError("fuel-prices.eu returned zero European territory fuel quotes")
+        best_by_key: dict[tuple[str, FuelGrade], tuple[tuple[bool, str, int], float]] = {}
+        for row in reader:
+            if terms_col is not None:
+                terms_lower = (row.get(terms_col) or "").lower()
+                if _FUEL_PRICES_EU_NO_LICENCE_MARKER in terms_lower:
+                    continue
+
+            raw_code = (row.get(country_col) or "").strip()
+            if not raw_code:
+                continue
+            iso2 = normalize_iso2_alias(raw_code)
+            if iso2 not in ALL_LOCKFILE_TERRITORY_ISO2S:
+                continue
+
+            fuel_key = (row.get(fuel_col) or "").strip().lower()
+            mapped = _FUEL_PRICES_EU_D2_GRADE_MAP.get(fuel_key)
+            if mapped is None:
+                continue
+            grade, priority = mapped
+
+            row_date = extract_iso_date(row.get(date_col))
+            if row_date is None:
+                continue
+
+            mean_val = parse_positive_float(row.get(mean_col)) if mean_col is not None else None
+            median_val = (
+                parse_positive_float(row.get(median_col)) if median_col is not None else None
+            )
+            price_eur = mean_val if mean_val is not None else median_val
+            if price_eur is None:
+                continue
+
+            is_full_coverage = (
+                (row.get(flag_col) or "").strip() == "" if flag_col is not None else True
+            )
+            rank = (is_full_coverage, row_date, priority)
+            key = (iso2, grade)
+            prev = best_by_key.get(key)
+            if prev is None or rank > prev[0]:
+                best_by_key[key] = (rank, price_eur)
+
+        if not best_by_key:
+            raise ValueError("fuel-prices.eu D2 CSV returned zero valid territory fuel quotes")
+
+        prices_by_iso2: dict[str, dict[FuelGrade, float]] = {}
+        dates_by_iso2: dict[str, list[str]] = {}
+        for (iso2, grade), (rank, price_eur) in sorted(best_by_key.items()):
+            prices_by_iso2.setdefault(iso2, {})[grade] = price_eur
+            dates_by_iso2.setdefault(iso2, []).append(rank[1])
 
         quotes = [
             RawCountryFuelQuote(
                 iso2=iso2,
                 currency="EUR",
-                prices_by_grade=by_iso2[iso2],
+                prices_by_grade=prices_by_iso2[iso2],
                 unit_basis="eur_per_liter",
                 source="fuel_prices_eu",
-                license="CC BY 4.0",
-                data_date=data_date,
+                license=FUEL_PRICES_EU_LICENSE,
+                data_date=max(dates_by_iso2[iso2]),
             )
-            for iso2 in sorted(by_iso2)
+            for iso2 in sorted(prices_by_iso2)
         ]
+        overall_date = max(q.data_date for q in quotes)
     except (
         HttpFetchError,
         httpx.HTTPError,
@@ -549,7 +614,9 @@ def fetch_fuel_prices_eu(
         KeyError,
         OverflowError,
         OSError,
-        json.JSONDecodeError,
+        EOFError,
+        zlib.error,
+        csv.Error,
     ) as exc:
         return RawFuelFeedResult(
             feed_name="fuel_prices_eu",
@@ -564,5 +631,5 @@ def fetch_fuel_prices_eu(
         tier="fallback",
         ok=True,
         quotes=quotes,
-        data_date=data_date,
+        data_date=overall_date,
     )

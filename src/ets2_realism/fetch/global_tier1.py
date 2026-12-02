@@ -16,7 +16,7 @@ from collections.abc import Callable
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Final, cast
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import httpx
 import openpyxl
@@ -30,11 +30,14 @@ from ets2_realism.fetch._parsing import (
     validate_ooxml_zip_safety,
 )
 from ets2_realism.fetch.http import (
+    DEFAULT_FETCH_MAX_WORKERS,
     DEFAULT_MAX_RESPONSE_BYTES,
     HttpFetchError,
     fetch_bytes_with_retry,
     redact_url_secrets,
+    run_bounded_tasks,
     validate_https_url,
+    validate_max_workers,
 )
 from ets2_realism.fetch.models import RawCountryFuelQuote, RawFuelFeedResult
 from ets2_realism.normalize.models import FuelGrade
@@ -60,17 +63,22 @@ BR_ANP_GASOLINA_ETANOL_URL: Final[str] = (
     "shpc/qus/ultimas-4-semanas-gasolina-etanol.csv"
 )
 BR_ANP_ALLOWED_HOSTS: Final[frozenset[str]] = frozenset({"www.gov.br"})
+_BR_ANP_HEADERS: Final[dict[str, str]] = {
+    "Accept": "text/csv,*/*;q=0.8",
+    "Accept-Language": "pt-BR,pt;q=0.9",
+}
 
 # --- AR Energia ---
 AR_ENERGIA_CKAN_PRIMARY_URL: Final[str] = (
-    "https://datos.gob.ar/api/3/action/package_show?id=precios-en-surtidor-resolucion-314"
+    "https://datos.gob.ar/api/3/action/package_show?id=precios-en-surtidor"
 )
 AR_ENERGIA_CKAN_FALLBACK_URL: Final[str] = (
-    "https://datos.energia.gob.ar/api/3/action/package_show?id=precios-en-surtidor-resolucion-314"
+    "https://datos.energia.gob.ar/api/3/action/package_show?id=precios-en-surtidor"
 )
 AR_ENERGIA_ALLOWED_HOSTS: Final[frozenset[str]] = frozenset(
     {"datos.gob.ar", "datos.energia.gob.ar"}
 )
+AR_ENERGIA_TIMEOUT_SECONDS: Final[float] = 40.0
 
 # --- CO SICOM / CREG ---
 CO_SICOM_CATALOG_URL: Final[str] = (
@@ -99,6 +107,14 @@ JP_METI_LANDING_URL: Final[str] = (
     "https://www.enecho.meti.go.jp/statistics/petroleum_and_lpgas/pl007/results.html"
 )
 JP_METI_ALLOWED_HOSTS: Final[frozenset[str]] = frozenset({"www.enecho.meti.go.jp"})
+_JP_METI_HTML_HEADERS: Final[dict[str, str]] = {
+    "Accept": "text/html,application/xhtml+xml,*/*;q=0.8",
+    "Accept-Language": "ja,en;q=0.8",
+}
+_JP_METI_XLSX_HEADERS: Final[dict[str, str]] = {
+    "Accept": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,*/*;q=0.8",
+    "Accept-Language": "ja,en;q=0.8",
+}
 JP_METI_MAX_XLSX_BYTES: Final[int] = 20_971_520  # 20 MiB
 JP_METI_MAX_ROWS: Final[int] = 5000
 _JP_KANJI_DATE_RE: Final[re.Pattern[str]] = re.compile(r"(\d{4})年\s*(\d{1,2})月\s*(\d{1,2})日")
@@ -351,6 +367,7 @@ def fetch_br_anp(
                 client,
                 url,
                 allowed_hosts=BR_ANP_ALLOWED_HOSTS,
+                headers=_BR_ANP_HEADERS,
                 max_bytes=DEFAULT_MAX_RESPONSE_BYTES,
                 sleep_fn=sleep_fn,
             )
@@ -485,7 +502,20 @@ def _discover_ar_energia_csv_url(ckan_payload: object) -> str:
         if "historico" in combined:
             continue
         if "vigente" in combined:
-            return validate_https_url(url, AR_ENERGIA_ALLOWED_HOSTS)
+            parsed = urlsplit(url)
+            candidate_url = url
+            if (
+                parsed.scheme.lower() == "http"
+                and parsed.hostname is not None
+                and parsed.hostname.lower() in AR_ENERGIA_ALLOWED_HOSTS
+                and parsed.username is None
+                and parsed.password is None
+                and parsed.port in (None, 80)
+            ):
+                candidate_url = urlunsplit(
+                    ("https", parsed.hostname, parsed.path, parsed.query, parsed.fragment)
+                )
+            return validate_https_url(candidate_url, AR_ENERGIA_ALLOWED_HOSTS)
 
     raise ValueError("AR Energia CKAN package contained no valid 'vigente' CSV resource")
 
@@ -520,6 +550,7 @@ def fetch_ar_energia(
                     client,
                     ckan_url,
                     allowed_hosts=AR_ENERGIA_ALLOWED_HOSTS,
+                    timeout=AR_ENERGIA_TIMEOUT_SECONDS,
                     sleep_fn=sleep_fn,
                 )
                 break
@@ -534,6 +565,7 @@ def fetch_ar_energia(
             client,
             csv_url,
             allowed_hosts=AR_ENERGIA_ALLOWED_HOSTS,
+            timeout=AR_ENERGIA_TIMEOUT_SECONDS,
             max_bytes=DEFAULT_MAX_RESPONSE_BYTES,
             sleep_fn=sleep_fn,
         )
@@ -1309,6 +1341,7 @@ def fetch_jp_meti(
             client,
             JP_METI_LANDING_URL,
             allowed_hosts=JP_METI_ALLOWED_HOSTS,
+            headers=_JP_METI_HTML_HEADERS,
             sleep_fn=sleep_fn,
         )
         landing_html = landing_raw.decode("utf-8", errors="replace")
@@ -1317,6 +1350,7 @@ def fetch_jp_meti(
             client,
             xlsx_url,
             allowed_hosts=JP_METI_ALLOWED_HOSTS,
+            headers=_JP_METI_XLSX_HEADERS,
             max_bytes=JP_METI_MAX_XLSX_BYTES,
             sleep_fn=sleep_fn,
         )
@@ -1457,16 +1491,19 @@ def fetch_all_global_tier1_feeds(
     eia_api_key: str | None = None,
     opinet_api_key: str | None = None,
     cne_api_token: str | None = None,
+    max_workers: int = DEFAULT_FETCH_MAX_WORKERS,
     sleep_fn: Callable[[float], None] | None = None,
 ) -> list[RawFuelFeedResult]:
     """Run all 8 non-EU Tier 1 open government fuel collectors in deterministic order."""
-    return [
-        fetch_us_eia_v2(client, api_key=eia_api_key, sleep_fn=sleep_fn),
-        fetch_br_anp(client, sleep_fn=sleep_fn),
-        fetch_ar_energia(client, sleep_fn=sleep_fn),
-        fetch_co_sicom(client, sleep_fn=sleep_fn),
-        fetch_cl_cne(client, api_token=cne_api_token, sleep_fn=sleep_fn),
-        fetch_my_opendosm(client, sleep_fn=sleep_fn),
-        fetch_jp_meti(client, sleep_fn=sleep_fn),
-        fetch_kr_opinet(client, api_key=opinet_api_key, sleep_fn=sleep_fn),
-    ]
+    workers = validate_max_workers(max_workers)
+    tasks: tuple[Callable[[], RawFuelFeedResult], ...] = (
+        lambda: fetch_us_eia_v2(client, api_key=eia_api_key, sleep_fn=sleep_fn),
+        lambda: fetch_br_anp(client, sleep_fn=sleep_fn),
+        lambda: fetch_ar_energia(client, sleep_fn=sleep_fn),
+        lambda: fetch_co_sicom(client, sleep_fn=sleep_fn),
+        lambda: fetch_cl_cne(client, api_token=cne_api_token, sleep_fn=sleep_fn),
+        lambda: fetch_my_opendosm(client, sleep_fn=sleep_fn),
+        lambda: fetch_jp_meti(client, sleep_fn=sleep_fn),
+        lambda: fetch_kr_opinet(client, api_key=opinet_api_key, sleep_fn=sleep_fn),
+    )
+    return run_bounded_tasks(tasks, max_workers=workers)

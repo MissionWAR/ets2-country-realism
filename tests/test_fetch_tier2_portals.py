@@ -5,11 +5,14 @@ from __future__ import annotations
 import io
 import json
 import zipfile
+from datetime import datetime
+from typing import cast
 
 import httpx
 import openpyxl
 import pytest
 
+import ets2_realism.fetch as fetch_pkg
 from ets2_realism.fetch._html import (
     TableExtractor,
     TextExtractor,
@@ -18,32 +21,29 @@ from ets2_realism.fetch._html import (
     extract_html_tables,
     extract_html_text,
 )
-from ets2_realism.fetch.http import create_http_client
+from ets2_realism.fetch.http import (
+    TIER2_DEFAULT_MAX_RETRIES,
+    TIER2_DEFAULT_TIMEOUT_SECONDS,
+    create_http_client,
+)
 from ets2_realism.fetch.tier2_portals import (
-    AE_MOEI_URL,
     CH_BFS_LIK_URL,
-    IL_MOE_URL,
     IS_GASVAKTIN_URL,
     MD_ANRE_URL,
     MK_ERC_URL,
-    NG_NBS_URL,
-    RU_ROSSTAT_URL,
     SA_ARAMCO_URL,
+    TIER2_MAX_XLSX_BYTES,
+    TIER2_MAX_XLSX_ROWS,
     TIER2_PORTAL_FEED_NAMES,
-    ZA_DMRE_CEF_URL,
     Tier2RateLimitedError,
     Tier2SelectorDriftError,
-    fetch_ae_moei,
     fetch_all_tier2_portals,
     fetch_ch_bfs_lik,
-    fetch_il_moe,
     fetch_is_gasvaktin,
     fetch_md_anre,
     fetch_mk_erc,
-    fetch_ng_nbs,
-    fetch_ru_rosstat,
     fetch_sa_aramco,
-    fetch_za_dmre_cef,
+    parse_ch_bfs_lik_xlsx,
 )
 
 
@@ -53,6 +53,75 @@ def _no_sleep(_seconds: float) -> None:
 
 def _mock_client(handler: httpx.MockTransport) -> httpx.Client:
     return create_http_client(transport=handler)
+
+
+def _build_bfs_lik_xlsx(
+    *,
+    include_monat_sheet: bool = True,
+    include_diesel_col: bool = True,
+    populated_rows: bool = True,
+) -> bytes:
+    """Build an in-memory workbook matching the live-verified BFS DAM su-d-05.02.91 layout."""
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    assert ws is not None
+    if include_monat_sheet:
+        ws.title = "Monat - Mois"
+        ws.append(["Landesindex der Konsumentenpreise (LIK)"])
+        ws.append(["Durchschnittspreise Energie / Prix moyens energie"])
+        ws.append([])
+        ws.append([None, "Heizöl / Mazout", "Treibstoff / Carburants", None, None])
+        headers = [
+            "Monat / Mois",
+            "Heizöl extraleicht / Mazout",
+            "Bleifrei 95 / sans plomb 95",
+            "Bleifrei 98 / sans plomb 98",
+        ]
+        if include_diesel_col:
+            headers.append("Diesel")
+        ws.append(headers)
+        units = [None, "100 l", "1 l", "1 l"]
+        if include_diesel_col:
+            units.append("1 l")
+        ws.append(units)
+        if populated_rows:
+            row_sep: list[object] = [datetime(2026, 9, 1, 0, 0), 99.5, 2.08, 2.19]
+            row_oct: list[object] = [datetime(2026, 10, 1, 0, 0), 101.2, 2.12, 2.23]
+            if include_diesel_col:
+                row_sep.append(2.35)
+                row_oct.append(2.41)
+            ws.append(row_sep)
+            ws.append(row_oct)
+        # Trailing future calendar months with None prices (live BFS DAM edge case)
+        ws.append([datetime(2026, 11, 1, 0, 0), None, None, None, None][: len(headers)])
+        ws.append([datetime(2026, 12, 1, 0, 0), None, None, None, None][: len(headers)])
+        ws.append([None, None, None, None, "Quelle: LIK / Source: IPC"][: len(headers)])
+    else:
+        ws.title = "Info"
+        ws.append(["No monthly sheet here"])
+
+    # Distractor sheets that must be ignored
+    ws_jahr = wb.create_sheet("Jahr - Année")
+    ws_jahr.append(["Jahr / Année", "Bleifrei 95", "Diesel"])
+    ws_jahr.append([datetime(2026, 1, 1, 0, 0), 9.99, 9.99])
+
+    if include_monat_sheet:
+        ws_info = wb.create_sheet("Info")
+        ws_info.append(["BFS / OFS OPEN-BY"])
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def _build_xxe_xlsx() -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(
+            "xl/workbook.xml",
+            '<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY xxe "boom">]><workbook/>',
+        )
+    return buf.getvalue()
 
 
 # ---------------------------------------------------------------------------
@@ -73,8 +142,8 @@ def test_extract_html_tables_strips_script_style_and_decodes_entities() -> None:
             <tr><th>Fuel&nbsp;Grade</th><th>Price &amp; Unit</th></tr>
           </thead>
           <tbody>
-            <tr><td>Special&nbsp;&nbsp;95</td><td>2.63<br/>AED/L</td></tr>
-            <tr><td>Diesel</td><td>2.74&nbsp;AED</td></tr>
+            <tr><td>Gasoline&nbsp;&nbsp;95</td><td>2.33<br/>SAR/L</td></tr>
+            <tr><td>Diesel</td><td>1.79&nbsp;SAR</td></tr>
           </tbody>
         </table>
         <table>
@@ -87,13 +156,12 @@ def test_extract_html_tables_strips_script_style_and_decodes_entities() -> None:
     assert len(tables) == 3
     assert tables[0] == [
         ["Fuel Grade", "Price & Unit"],
-        ["Special 95", "2.63 AED/L"],
-        ["Diesel", "2.74 AED"],
+        ["Gasoline 95", "2.33 SAR/L"],
+        ["Diesel", "1.79 SAR"],
     ]
     assert ["Inner Cell"] in tables[1]
     assert tables[2][0][0] == "Outer"
 
-    # Direct TableExtractor usage matches helper
     parser = TableExtractor()
     parser.feed("<table><tr><td>A</td><td>B</td></tr></table>")
     parser.close()
@@ -126,7 +194,7 @@ def test_extract_html_text_ignores_scripts_and_normalizes_blocks() -> None:
 
 
 def test_decode_with_fallbacks_utf8_cp1251_and_error() -> None:
-    cyrillic_line = "Дизельное топливо: 67,50"
+    cyrillic_line = "ЕУРОДИЗЕЛ: 76,50"
     utf8_bom = b"\xef\xbb\xbf" + cyrillic_line.encode("utf-8")
     assert decode_with_fallbacks(utf8_bom) == cyrillic_line
 
@@ -162,7 +230,7 @@ def test_tier2_circuit_breaker_http_status_mapping(
         return httpx.Response(status_code, request=request, text="blocked or unavailable")
 
     with _mock_client(httpx.MockTransport(handler)) as client:
-        res = fetch_ae_moei(client, sleep_fn=_no_sleep)
+        res = fetch_sa_aramco(client, sleep_fn=_no_sleep)
 
     assert res.ok is False
     assert res.tier == "tier2"
@@ -185,7 +253,7 @@ def test_tier2_circuit_breaker_timeout_encoding_and_selector_drift() -> None:
         return httpx.Response(200, request=request, content=b"\x98\xff\xfeinvalid")
 
     with _mock_client(httpx.MockTransport(bad_charset_handler)) as client:
-        enc_res = fetch_ae_moei(client, sleep_fn=_no_sleep)
+        enc_res = fetch_sa_aramco(client, sleep_fn=_no_sleep)
     assert enc_res.ok is False
     assert enc_res.tier == "tier2"
     assert enc_res.error_code == "tier2_encoding_error"
@@ -194,22 +262,21 @@ def test_tier2_circuit_breaker_timeout_encoding_and_selector_drift() -> None:
         return httpx.Response(
             200,
             request=request,
-            text="<html><body><p>Portal redesigned with no fuel table</p></body></html>",
+            text="<html><body><p>Portal redesigned with no fuel schedule</p></body></html>",
         )
 
     with _mock_client(httpx.MockTransport(drift_handler)) as client:
-        drift_res = fetch_ae_moei(client, sleep_fn=_no_sleep)
+        drift_res = fetch_sa_aramco(client, sleep_fn=_no_sleep)
     assert drift_res.ok is False
     assert drift_res.tier == "tier2"
     assert drift_res.error_code == "tier2_selector_drift"
 
-    # Typed exception classes exist and inherit cleanly
     assert issubclass(Tier2RateLimitedError, RuntimeError)
     assert issubclass(Tier2SelectorDriftError, ValueError)
 
 
 # ---------------------------------------------------------------------------
-# Tracer Tier 2 collectors: IS Gasvaktin, MD ANRE, MK ERC, AE MOEI
+# 5 Active Tier 2 collectors: IS, CH, MD, MK, SA
 # ---------------------------------------------------------------------------
 
 
@@ -219,7 +286,7 @@ def test_fetch_is_gasvaktin_median_and_drift() -> None:
         "stations": [
             {"key": "st1", "bensin95": 309.5, "diesel": 318.0},
             {"key": "st2", "bensin95": 312.0, "diesel": 321.5},
-            {"key": "st3", "bensin95": 999.0, "diesel": 320.0},  # outlier
+            {"key": "st3", "bensin95": 999.0, "diesel": 320.0},
             {"key": "st4", "bensin95": None, "diesel": -5.0},
         ],
     }
@@ -251,6 +318,66 @@ def test_fetch_is_gasvaktin_median_and_drift() -> None:
         drift = fetch_is_gasvaktin(client, sleep_fn=_no_sleep)
     assert drift.ok is False
     assert drift.error_code == "tier2_selector_drift"
+
+
+def test_fetch_ch_bfs_lik_dam_xlsx_live_layout_drift_and_security() -> None:
+    assert (
+        CH_BFS_LIK_URL
+        == "https://dam-api.bfs.admin.ch/hub/api/dam/assets/orderNr:su-d-05.02.91/master"
+    )
+    xlsx_bytes = _build_bfs_lik_xlsx()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.method == "GET"
+        assert str(request.url) == CH_BFS_LIK_URL
+        return httpx.Response(200, request=request, content=xlsx_bytes)
+
+    with _mock_client(httpx.MockTransport(handler)) as client:
+        res = fetch_ch_bfs_lik(client, sleep_fn=_no_sleep)
+
+    assert res.ok is True
+    assert res.tier == "tier2"
+    assert res.region_scope == "global"
+    assert res.data_date == "2026-10-01"
+    assert len(res.quotes) == 1
+    q = res.quotes[0]
+    assert q.iso2 == "CH"
+    assert q.currency == "CHF"
+    assert q.source == "ch_bfs_lik"
+    assert q.license == "Swiss Open Data (BFS/LIK, OPEN-BY)"
+    assert q.prices_by_grade["petrol_95"] == pytest.approx(2.12)
+    assert q.prices_by_grade["petrol_98"] == pytest.approx(2.23)
+    assert q.prices_by_grade["diesel"] == pytest.approx(2.41)
+
+    # Drift: missing 'Monat - Mois' sheet, missing Diesel column, all-None rows
+    for bad_xlsx in (
+        _build_bfs_lik_xlsx(include_monat_sheet=False),
+        _build_bfs_lik_xlsx(include_diesel_col=False),
+        _build_bfs_lik_xlsx(populated_rows=False),
+    ):
+
+        def _bad_handler(request: httpx.Request, payload: bytes = bad_xlsx) -> httpx.Response:
+            return httpx.Response(200, request=request, content=payload)
+
+        with _mock_client(httpx.MockTransport(_bad_handler)) as client:
+            drift_res = fetch_ch_bfs_lik(client, sleep_fn=_no_sleep)
+        assert drift_res.ok is False
+        assert drift_res.error_code == "tier2_selector_drift"
+
+    # OOXML XXE attack blocked via validate_ooxml_zip_safety()
+    xxe_bytes = _build_xxe_xlsx()
+
+    def xxe_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, request=request, content=xxe_bytes)
+
+    with _mock_client(httpx.MockTransport(xxe_handler)) as client:
+        res_xxe = fetch_ch_bfs_lik(client, sleep_fn=_no_sleep)
+    assert res_xxe.ok is False
+    assert res_xxe.error_code == "tier2_portal_outage"
+
+    # Oversized payload rejected directly by parse_ch_bfs_lik_xlsx()
+    with pytest.raises(ValueError, match="TIER2_MAX_XLSX_BYTES"):
+        parse_ch_bfs_lik_xlsx(b"x" * (TIER2_MAX_XLSX_BYTES + 1))
 
 
 def test_fetch_md_anre_html_and_drift() -> None:
@@ -325,302 +452,81 @@ def test_fetch_mk_erc_cyrillic_and_latin_html() -> None:
     assert q.prices_by_grade["diesel"] == pytest.approx(76.50)
 
 
-def test_fetch_ae_moei_html_table() -> None:
-    html = """
+def test_fetch_sa_aramco_card_blocks_kerosene_safe_label_fallback_table_and_waf() -> None:
+    # 1. Live Aramco price-before-label card layout (Diesel must be 1.79, NOT Kerosene 1.75!)
+    card_html = """
     <html><body>
-      <h2>UAE Fuel Prices - November 2026 (effective 2026-11-01)</h2>
-      <table>
-        <tr><th>Fuel Type</th><th>Price (AED/L)</th></tr>
-        <tr><td>Super 98</td><td>2.74</td></tr>
-        <tr><td>Special 95</td><td>2.63</td></tr>
-        <tr><td>E-Plus 91</td><td>2.55</td></tr>
-        <tr><td>Diesel</td><td>2.67</td></tr>
-      </table>
+      <h2>Prices for the month of November 2026 (﷼ /liter)</h2>
+      <div class="card"><h3>2.18</h3><p>Gasoline 91</p></div>
+      <div class="card"><h3>2.33</h3><p>Gasoline 95</p></div>
+      <div class="card"><h3>5.09</h3><p>Gasoline 98</p></div>
+      <div class="card"><h3>1.79</h3><p>Diesel</p></div>
+      <div class="card"><h3>1.75</h3><p>Kerosene</p></div>
     </body></html>
     """
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert str(request.url) == AE_MOEI_URL
-        return httpx.Response(200, request=request, text=html)
+    def card_handler(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == SA_ARAMCO_URL
+        return httpx.Response(200, request=request, text=card_html)
 
-    with _mock_client(httpx.MockTransport(handler)) as client:
-        res = fetch_ae_moei(client, sleep_fn=_no_sleep)
+    with _mock_client(httpx.MockTransport(card_handler)) as client:
+        res_card = fetch_sa_aramco(client, sleep_fn=_no_sleep)
 
-    assert res.ok is True
-    assert res.tier == "tier2"
-    assert res.data_date == "2026-11-01"
-    q = res.quotes[0]
-    assert q.iso2 == "AE"
-    assert q.currency == "AED"
-    assert q.source == "ae_moei"
-    assert q.prices_by_grade["petrol_98"] == pytest.approx(2.74)
-    assert q.prices_by_grade["petrol_95"] == pytest.approx(2.63)
-    assert q.prices_by_grade["petrol_92"] == pytest.approx(2.55)
-    assert q.prices_by_grade["diesel"] == pytest.approx(2.67)
+    assert res_card.ok is True
+    assert res_card.data_date == "2026-11-01"
+    q_card = res_card.quotes[0]
+    assert q_card.iso2 == "SA"
+    assert q_card.currency == "SAR"
+    assert q_card.source == "sa_aramco"
+    assert q_card.prices_by_grade["petrol_92"] == pytest.approx(2.18)
+    assert q_card.prices_by_grade["petrol_95"] == pytest.approx(2.33)
+    assert q_card.prices_by_grade["petrol_98"] == pytest.approx(5.09)
+    assert q_card.prices_by_grade["diesel"] == pytest.approx(1.79)
+    assert "kerosene" not in str(q_card.prices_by_grade).lower()
 
-
-# ---------------------------------------------------------------------------
-# Remaining 6 guarded Tier 2 collectors: CH, RU, IL, ZA, SA, NG
-# ---------------------------------------------------------------------------
-
-
-def _build_xlsx(rows: list[list[object]], *, title: str = "Sheet1") -> bytes:
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    assert ws is not None
-    ws.title = title
-    for row in rows:
-        ws.append(row)
-    buf = io.BytesIO()
-    wb.save(buf)
-    return buf.getvalue()
-
-
-def _build_xxe_xlsx() -> bytes:
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr(
-            "xl/workbook.xml",
-            '<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY xxe "boom">]><workbook/>',
-        )
-    return buf.getvalue()
-
-
-def test_fetch_ch_bfs_lik_json_stat2_and_csv() -> None:
-    json_stat2 = {
-        "id": ["Treibstoff", "Monat"],
-        "size": [3, 2],
-        "dimension": {
-            "Treibstoff": {
-                "category": {
-                    "index": {"b95": 0, "b98": 1, "dsl": 2},
-                    "label": {"b95": "Bleifrei 95", "b98": "Bleifrei 98", "dsl": "Diesel"},
-                }
-            },
-            "Monat": {
-                "category": {
-                    "index": {"2026M10": 0, "2026M11": 1},
-                    "label": {"2026M10": "2026M10", "2026M11": "2026M11"},
-                }
-            },
-        },
-        "value": [1.78, 1.81, 1.89, 1.92, 1.86, 1.89],
-    }
-
-    def json_handler(request: httpx.Request) -> httpx.Response:
-        assert request.method == "POST"
-        assert str(request.url) == CH_BFS_LIK_URL
-        body = json.loads(request.content.decode("utf-8"))
-        assert body == {"query": [], "response": {"format": "json-stat2"}}
-        return httpx.Response(200, request=request, text=json.dumps(json_stat2))
-
-    with _mock_client(httpx.MockTransport(json_handler)) as client:
-        res = fetch_ch_bfs_lik(client, sleep_fn=_no_sleep)
-
-    assert res.ok is True
-    assert res.tier == "tier2"
-    assert res.data_date == "2026-11-01"
-    q = res.quotes[0]
-    assert q.iso2 == "CH"
-    assert q.currency == "CHF"
-    assert q.source == "ch_bfs_lik"
-    assert q.prices_by_grade["petrol_95"] == pytest.approx(1.81)
-    assert q.prices_by_grade["petrol_98"] == pytest.approx(1.92)
-    assert q.prices_by_grade["diesel"] == pytest.approx(1.89)
-
-    csv_url = "https://dam-api.bfs.admin.ch/hub/api/dam/assets/12345/master"
-    csv_body = "Monat;Bleifrei 95;Diesel\n2026-10;1.77;1.85\n2026-11;1.82;1.91\n"
-
-    def csv_handler(request: httpx.Request) -> httpx.Response:
-        assert request.method == "GET"
-        assert str(request.url) == csv_url
-        return httpx.Response(200, request=request, text=csv_body)
-
-    with _mock_client(httpx.MockTransport(csv_handler)) as client:
-        res_csv = fetch_ch_bfs_lik(client, url=csv_url, sleep_fn=_no_sleep)
-
-    assert res_csv.ok is True
-    assert res_csv.data_date == "2026-11-01"
-    assert res_csv.quotes[0].prices_by_grade["petrol_95"] == pytest.approx(1.82)
-    assert res_csv.quotes[0].prices_by_grade["diesel"] == pytest.approx(1.91)
-
-
-def test_fetch_ru_rosstat_cp1251_html_xlsx_xxe_guard_and_403() -> None:
-    html_text = (
-        "<html><body>"
-        "<p>Средние потребительские цены на 18.11.2026</p>"
-        "<table>"
-        "<tr><th>Вид топлива</th><th>Цена, \u0440\u0443\u0431./л</th></tr>"
-        "<tr><td>Дизельное топливо</td><td>67,85</td></tr>"
-        "<tr><td>Бензин автомобильный марки АИ-92</td><td>54,20</td></tr>"
-        "<tr><td>Бензин автомобильный марки АИ-95</td><td>59,60</td></tr>"
-        "<tr><td>Бензин автомобильный марки АИ-98</td><td>78,40</td></tr>"
-        "</table></body></html>"
-    )
-    cp1251_bytes = html_text.encode("windows-1251")
-
-    def cp1251_handler(request: httpx.Request) -> httpx.Response:
-        assert str(request.url) == RU_ROSSTAT_URL
-        return httpx.Response(200, request=request, content=cp1251_bytes)
-
-    with _mock_client(httpx.MockTransport(cp1251_handler)) as client:
-        res = fetch_ru_rosstat(client, sleep_fn=_no_sleep)
-
-    assert res.ok is True
-    assert res.tier == "tier2"
-    assert res.data_date == "2026-11-18"
-    q = res.quotes[0]
-    assert q.iso2 == "RU"
-    assert q.currency == "RUB"
-    assert q.source == "ru_rosstat"
-    assert q.prices_by_grade["diesel"] == pytest.approx(67.85)
-    assert q.prices_by_grade["petrol_92"] == pytest.approx(54.20)
-    assert q.prices_by_grade["petrol_95"] == pytest.approx(59.60)
-    assert q.prices_by_grade["petrol_98"] == pytest.approx(78.40)
-
-    # XLSX fallback path with valid workbook
-    xlsx_url = "https://rosstat.gov.ru/storage/mediabank/fuel_weekly_20261118.xlsx"
-    xlsx_bytes = _build_xlsx(
-        [
-            ["Цены на нефтепродукты на 18.11.2026"],
-            ["Вид топлива", "Средняя по РФ (\u0440\u0443\u0431./л)"],
-            ["Дизельное топливо", 68.10],
-            ["Автомобильный бензин марки АИ-95", 60.05],
-        ]
-    )
-
-    def xlsx_handler(request: httpx.Request) -> httpx.Response:
-        if str(request.url) == RU_ROSSTAT_URL:
-            return httpx.Response(
-                200,
-                request=request,
-                text='<a href="/storage/mediabank/fuel_weekly_20261118.xlsx">XLSX</a>',
-            )
-        assert str(request.url) == xlsx_url
-        return httpx.Response(200, request=request, content=xlsx_bytes)
-
-    with _mock_client(httpx.MockTransport(xlsx_handler)) as client:
-        res_xlsx = fetch_ru_rosstat(client, sleep_fn=_no_sleep)
-
-    assert res_xlsx.ok is True
-    assert res_xlsx.quotes[0].prices_by_grade["diesel"] == pytest.approx(68.10)
-    assert res_xlsx.quotes[0].prices_by_grade["petrol_95"] == pytest.approx(60.05)
-
-    # OOXML XXE attack blocked cleanly via validate_ooxml_zip_safety()
-    xxe_bytes = _build_xxe_xlsx()
-
-    def xxe_handler(request: httpx.Request) -> httpx.Response:
-        if str(request.url) == RU_ROSSTAT_URL:
-            return httpx.Response(
-                200,
-                request=request,
-                text='<a href="/storage/mediabank/fuel_weekly_20261118.xlsx">XLSX</a>',
-            )
-        return httpx.Response(200, request=request, content=xxe_bytes)
-
-    with _mock_client(httpx.MockTransport(xxe_handler)) as client:
-        res_xxe = fetch_ru_rosstat(client, sleep_fn=_no_sleep)
-    assert res_xxe.ok is False
-    assert res_xxe.error_code == "tier2_portal_outage"
-
-    # Geo-block HTTP 403 -> tier2_rate_limited
-    def geo_403_handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(403, request=request, text="geo blocked")
-
-    with _mock_client(httpx.MockTransport(geo_403_handler)) as client:
-        res_403 = fetch_ru_rosstat(client, sleep_fn=_no_sleep)
-    assert res_403.ok is False
-    assert res_403.error_code == "tier2_rate_limited"
-
-
-def test_fetch_il_moe_regulated_95_ceiling_anchor() -> None:
-    html = """
+    # 2. Label-before-price fallback (only when Pass 2 yields zero grades) + Kerosene skipped
+    label_first_html = """
     <html><body>
-      <h1>Maximum Fuel Prices - November 2026</h1>
-      <table>
-        <tr><th>Fuel Type</th><th>Self-Service Ceiling (NIS/L)</th></tr>
-        <tr><td>Unleaded 95 Octane (Self-Service)</td><td>7.45</td></tr>
-      </table>
+      <h2>Prices for the month of November 2026</h2>
+      <div><p>Gasoline 91</p><p>2.18 SAR/L</p></div>
+      <div><p>Gasoline 95</p><p>2.33 SAR</p></div>
+      <div><p>Diesel</p><p>1.79 ﷼ /liter</p></div>
+      <div><p>Kerosene</p><p>1.75 SAR</p></div>
     </body></html>
     """
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert str(request.url) == IL_MOE_URL
-        return httpx.Response(200, request=request, text=html)
+    def label_first_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, request=request, text=label_first_html)
 
-    with _mock_client(httpx.MockTransport(handler)) as client:
-        res = fetch_il_moe(client, sleep_fn=_no_sleep)
+    with _mock_client(httpx.MockTransport(label_first_handler)) as client:
+        res_lf = fetch_sa_aramco(client, sleep_fn=_no_sleep)
+    assert res_lf.ok is True
+    assert res_lf.quotes[0].prices_by_grade["petrol_92"] == pytest.approx(2.18)
+    assert res_lf.quotes[0].prices_by_grade["petrol_95"] == pytest.approx(2.33)
+    assert res_lf.quotes[0].prices_by_grade["diesel"] == pytest.approx(1.79)
 
-    assert res.ok is True
-    assert res.tier == "tier2"
-    assert res.data_date == "2026-11-01"
-    q = res.quotes[0]
-    assert q.iso2 == "IL"
-    assert q.currency == "ILS"
-    assert q.source == "il_moe"
-    assert q.prices_by_grade == {"petrol_95": pytest.approx(7.45)}
-
-
-def test_fetch_za_dmre_cef_cents_conversion_html_and_xlsx() -> None:
-    html = """
+    # 3. Octane digits (91/95/98) and month-year headers are NEVER captured as prices
+    octane_only_html = """
     <html><body>
-      <h2>South Africa Monthly Fuel Price Schedule (effective 2026-11-04)</h2>
-      <table>
-        <tr><th>Grade</th><th>Coast (c/L)</th><th>Inland / Gauteng (c/L)</th></tr>
-        <tr><td>Petrol 95 ULP</td><td>2265.0</td><td>2345.0</td></tr>
-        <tr><td>Petrol 93 ULP</td><td>2230.0</td><td>2310.0</td></tr>
-        <tr><td>Diesel 0.005% (50ppm)</td><td>2025.0</td><td>2105.0</td></tr>
-      </table>
+      <h2>Prices for November 2026</h2>
+      <p>Gasoline 91</p>
+      <p>Gasoline 95</p>
+      <p>Gasoline 98</p>
+      <p>Diesel</p>
+      <p>Kerosene</p>
     </body></html>
     """
 
-    def html_handler(request: httpx.Request) -> httpx.Response:
-        assert str(request.url) == ZA_DMRE_CEF_URL
-        return httpx.Response(200, request=request, text=html)
+    def octane_only_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, request=request, text=octane_only_html)
 
-    with _mock_client(httpx.MockTransport(html_handler)) as client:
-        res = fetch_za_dmre_cef(client, sleep_fn=_no_sleep)
+    with _mock_client(httpx.MockTransport(octane_only_handler)) as client:
+        res_octane = fetch_sa_aramco(client, sleep_fn=_no_sleep)
+    assert res_octane.ok is False
+    assert res_octane.error_code == "tier2_selector_drift"
 
-    assert res.ok is True
-    assert res.data_date == "2026-11-04"
-    q = res.quotes[0]
-    assert q.iso2 == "ZA"
-    assert q.currency == "ZAR"
-    assert q.source == "za_dmre_cef"
-    assert q.prices_by_grade["petrol_95"] == pytest.approx(23.45)
-    assert q.prices_by_grade["petrol_92"] == pytest.approx(23.10)
-    assert q.prices_by_grade["diesel"] == pytest.approx(21.05)
-
-    # XLSX fallback path
-    xlsx_url = "https://www.dmre.gov.za/LinkClick/fuel_schedule_202611.xlsx"
-    xlsx_bytes = _build_xlsx(
-        [
-            ["DMRE Fuel Price Schedule", "2026-11-04"],
-            ["Product", "Coastal", "Gauteng Inland"],
-            ["Petrol 95 ULP", 2250.0, 2330.0],
-            ["Diesel 0.005%", 2010.0, 2090.0],
-        ]
-    )
-
-    def xlsx_handler(request: httpx.Request) -> httpx.Response:
-        if str(request.url) == ZA_DMRE_CEF_URL:
-            return httpx.Response(
-                200,
-                request=request,
-                text=f'<a href="{xlsx_url}">Download Fuel Schedule XLSX</a>',
-            )
-        assert str(request.url) == xlsx_url
-        return httpx.Response(200, request=request, content=xlsx_bytes)
-
-    with _mock_client(httpx.MockTransport(xlsx_handler)) as client:
-        res_xlsx = fetch_za_dmre_cef(client, sleep_fn=_no_sleep)
-    assert res_xlsx.ok is True
-    assert res_xlsx.quotes[0].prices_by_grade["petrol_95"] == pytest.approx(23.30)
-    assert res_xlsx.quotes[0].prices_by_grade["diesel"] == pytest.approx(20.90)
-
-
-def test_fetch_sa_aramco_html_and_waf_403() -> None:
-    html = """
+    # 4. Backwards-compatible HTML table layout
+    table_html = """
     <html><body>
       <h2>Retail Fuel Prices - November 2026</h2>
       <table>
@@ -629,28 +535,27 @@ def test_fetch_sa_aramco_html_and_waf_403() -> None:
         <tr><td>Gasoline 95</td><td>2.33</td></tr>
         <tr><td>Gasoline 98</td><td>2.88</td></tr>
         <tr><td>Diesel</td><td>1.15</td></tr>
+        <tr><td>Kerosene</td><td>1.75</td></tr>
       </table>
     </body></html>
     """
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def table_handler(request: httpx.Request) -> httpx.Response:
         assert str(request.url) == SA_ARAMCO_URL
-        return httpx.Response(200, request=request, text=html)
+        return httpx.Response(200, request=request, text=table_html)
 
-    with _mock_client(httpx.MockTransport(handler)) as client:
-        res = fetch_sa_aramco(client, sleep_fn=_no_sleep)
+    with _mock_client(httpx.MockTransport(table_handler)) as client:
+        res_tbl = fetch_sa_aramco(client, sleep_fn=_no_sleep)
 
-    assert res.ok is True
-    assert res.data_date == "2026-11-01"
-    q = res.quotes[0]
-    assert q.iso2 == "SA"
-    assert q.currency == "SAR"
-    assert q.source == "sa_aramco"
-    assert q.prices_by_grade["petrol_92"] == pytest.approx(2.18)
-    assert q.prices_by_grade["petrol_95"] == pytest.approx(2.33)
-    assert q.prices_by_grade["petrol_98"] == pytest.approx(2.88)
-    assert q.prices_by_grade["diesel"] == pytest.approx(1.15)
+    assert res_tbl.ok is True
+    assert res_tbl.data_date == "2026-11-01"
+    q_tbl = res_tbl.quotes[0]
+    assert q_tbl.prices_by_grade["petrol_92"] == pytest.approx(2.18)
+    assert q_tbl.prices_by_grade["petrol_95"] == pytest.approx(2.33)
+    assert q_tbl.prices_by_grade["petrol_98"] == pytest.approx(2.88)
+    assert q_tbl.prices_by_grade["diesel"] == pytest.approx(1.15)
 
+    # 5. Akamai WAF HTTP 403 -> tier2_rate_limited
     def waf_handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(403, request=request, text="Akamai WAF")
 
@@ -660,91 +565,80 @@ def test_fetch_sa_aramco_html_and_waf_403() -> None:
     assert res_403.error_code == "tier2_rate_limited"
 
 
-def test_fetch_ng_nbs_xlsx_discovery_and_national_average() -> None:
-    ago_url = "https://nigerianstat.gov.ng/downloads/ago_diesel_watch_nov2026.xlsx"
-    pms_url = "https://nigerianstat.gov.ng/downloads/pms_petrol_watch_nov2026.xlsx"
-    ago_xlsx = _build_xlsx(
-        [
-            ["Automotive Gas Oil (Diesel) Price Watch", "2026-11-01"],
-            ["State", "Oct-2026", "Nov-2026"],
-            ["Lagos", 1390.0, 1410.0],
-            ["National Average", 1405.0, 1425.5],
-        ]
-    )
-    pms_xlsx = _build_xlsx(
-        [
-            ["Premium Motor Spirit (Petrol) Price Watch", "2026-11-01"],
-            ["State", "Oct-2026", "Nov-2026"],
-            ["Lagos", 1010.0, 1030.0],
-            ["National Average", 1020.0, 1045.25],
-        ]
-    )
+def test_fetch_all_tier2_portals_exact_5_active_feeds_budget_concurrency_and_exports() -> None:
+    attempts_by_url: dict[str, int] = {}
+    recorded_timeouts: list[object] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        url = str(request.url)
-        if url == NG_NBS_URL:
-            return httpx.Response(
-                200,
-                request=request,
-                text=(
-                    '<a href="/downloads/ago_diesel_watch_nov2026.xlsx">AGO Diesel Watch</a>'
-                    '<a href="/downloads/pms_petrol_watch_nov2026.xlsx">PMS Petrol Watch</a>'
-                ),
-            )
-        if url == ago_url:
-            return httpx.Response(200, request=request, content=ago_xlsx)
-        if url == pms_url:
-            return httpx.Response(200, request=request, content=pms_xlsx)
-        return httpx.Response(404, request=request)
-
-    with _mock_client(httpx.MockTransport(handler)) as client:
-        res = fetch_ng_nbs(client, sleep_fn=_no_sleep)
-
-    assert res.ok is True
-    assert res.data_date == "2026-11-01"
-    q = res.quotes[0]
-    assert q.iso2 == "NG"
-    assert q.currency == "NGN"
-    assert q.source == "ng_nbs"
-    assert q.prices_by_grade["diesel"] == pytest.approx(1425.5)
-    assert q.prices_by_grade["petrol_95"] == pytest.approx(1045.25)
-
-
-def test_fetch_all_tier2_portals_exact_10_feeds_and_excludes_tier3_waf_portals() -> None:
     def fail_handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        attempts_by_url[url] = attempts_by_url.get(url, 0) + 1
+        recorded_timeouts.append(request.extensions.get("timeout"))
         return httpx.Response(503, request=request, text="down")
 
     with _mock_client(httpx.MockTransport(fail_handler)) as client:
-        results = fetch_all_tier2_portals(client, sleep_fn=_no_sleep)
+        results_seq = fetch_all_tier2_portals(client, max_workers=1, sleep_fn=_no_sleep)
 
-    assert len(results) == 10
-    feed_names = {r.feed_name for r in results}
-    expected_10 = {
-        "is_gasvaktin",
-        "ch_bfs_lik",
-        "md_anre",
-        "mk_erc",
+    expected_order = ["is_gasvaktin", "ch_bfs_lik", "md_anre", "mk_erc", "sa_aramco"]
+    assert [r.feed_name for r in results_seq] == expected_order
+    assert frozenset(expected_order) == TIER2_PORTAL_FEED_NAMES
+    assert TIER2_DEFAULT_TIMEOUT_SECONDS == 10.0
+    assert TIER2_DEFAULT_MAX_RETRIES == 1
+
+    # Default max_retries=1 => exactly 2 attempts per failing portal
+    assert len(attempts_by_url) == 5
+    assert all(count == TIER2_DEFAULT_MAX_RETRIES + 1 for count in attempts_by_url.values())
+    # Default per-request timeout=10.0s forwarded onto every Tier 2 request
+    assert recorded_timeouts
+    for ext_timeout in recorded_timeouts:
+        assert isinstance(ext_timeout, dict)
+        timeout_map = cast("dict[str, object]", ext_timeout)
+        assert timeout_map.get("read") == pytest.approx(TIER2_DEFAULT_TIMEOUT_SECONDS)
+
+    # Retired 5 Tier 2 portals and Tier 3 WAF portals are completely absent
+    for excluded in (
         "ru_rosstat",
-        "il_moe",
         "ae_moei",
-        "za_dmre_cef",
-        "sa_aramco",
+        "il_moe",
         "ng_nbs",
-    }
-    assert feed_names == expected_10
-    assert frozenset(expected_10) == TIER2_PORTAL_FEED_NAMES
-    # KE, ID, JO, EG are cleanly classified as Tier 3 per D-05 (zero scrapers!)
-    for excluded in ("ke_epra", "id_pertamina", "jo_memr", "eg_fapc"):
-        assert excluded not in feed_names
-    assert all(r.tier == "tier2" and r.region_scope == "global" and not r.ok for r in results)
+        "za_dmre_cef",
+        "ke_epra",
+        "id_pertamina",
+        "jo_memr",
+        "eg_fapc",
+    ):
+        assert excluded not in TIER2_PORTAL_FEED_NAMES
+        assert not hasattr(fetch_pkg, f"fetch_{excluded}")
+
+    for removed_symbol in (
+        "RU_ROSSTAT_URL",
+        "AE_MOEI_URL",
+        "IL_MOE_URL",
+        "NG_NBS_URL",
+        "ZA_DMRE_CEF_URL",
+    ):
+        assert not hasattr(fetch_pkg, removed_symbol)
+
+    for added_symbol in (
+        "DEFAULT_FETCH_MAX_WORKERS",
+        "DEFAULT_MAX_CONCURRENT_PER_HOST",
+        "EU27_ISO2S",
+        "MAX_FETCH_WORKERS",
+        "TIER2_DEFAULT_MAX_RETRIES",
+        "TIER2_DEFAULT_TIMEOUT_SECONDS",
+        "validate_max_workers",
+    ):
+        assert hasattr(fetch_pkg, added_symbol)
+        assert added_symbol in fetch_pkg.__all__
+
+    # Concurrent max_workers=4 preserves exact canonical ordering
+    with _mock_client(httpx.MockTransport(fail_handler)) as client:
+        results_par = fetch_all_tier2_portals(client, max_workers=4, sleep_fn=_no_sleep)
+    assert [r.feed_name for r in results_par] == expected_order
+    assert all(r.tier == "tier2" and r.region_scope == "global" and not r.ok for r in results_par)
 
 
 def test_tier2_corrupt_deflate_and_utf16_xxe_isolated_by_circuit_breaker_hi02() -> None:
-    """HI-02: Corrupt deflate stream (zlib.error) and UTF-16 XXE never crash Tier 2 guarded run."""
-    ago_url = "https://nigerianstat.gov.ng/downloads/ago_diesel_watch_nov2026.xlsx"
-    pms_url = "https://nigerianstat.gov.ng/downloads/pms_petrol_watch_nov2026.xlsx"
-
-    # Build corrupt deflate archive
+    """HI-02: Corrupt deflate stream (zlib.error) and UTF-16 XXE never crash CH BFS guarded run."""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("xl/workbook.xml", b"<workbook>" + b"Z" * 256 + b"</workbook>")
@@ -754,26 +648,15 @@ def test_tier2_corrupt_deflate_and_utf16_xxe_isolated_by_circuit_breaker_hi02() 
     corrupt_zip = bytes(raw)
 
     def _corrupt_handler(request: httpx.Request) -> httpx.Response:
-        url = str(request.url)
-        if url == NG_NBS_URL:
-            return httpx.Response(
-                200,
-                request=request,
-                text=(
-                    f'<a href="{ago_url}">AGO Diesel Watch</a>'
-                    f'<a href="{pms_url}">PMS Petrol Watch</a>'
-                ),
-            )
-        if url in {ago_url, pms_url}:
-            return httpx.Response(200, request=request, content=corrupt_zip)
-        return httpx.Response(404, request=request)
+        assert str(request.url) == CH_BFS_LIK_URL
+        return httpx.Response(200, request=request, content=corrupt_zip)
 
     with _mock_client(httpx.MockTransport(_corrupt_handler)) as client:
-        res_corrupt = fetch_ng_nbs(client, sleep_fn=_no_sleep)
+        res_corrupt = fetch_ch_bfs_lik(client, sleep_fn=_no_sleep)
     assert res_corrupt.ok is False
+    assert res_corrupt.error_code == "tier2_portal_outage"
     assert res_corrupt.error is not None
 
-    # Build UTF-16 XXE workbook
     xxe_buf = io.BytesIO()
     with zipfile.ZipFile(xxe_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr(
@@ -785,22 +668,11 @@ def test_tier2_corrupt_deflate_and_utf16_xxe_isolated_by_circuit_breaker_hi02() 
     utf16_xxe = xxe_buf.getvalue()
 
     def _xxe_handler(request: httpx.Request) -> httpx.Response:
-        url = str(request.url)
-        if url == NG_NBS_URL:
-            return httpx.Response(
-                200,
-                request=request,
-                text=(
-                    f'<a href="{ago_url}">AGO Diesel Watch</a>'
-                    f'<a href="{pms_url}">PMS Petrol Watch</a>'
-                ),
-            )
-        if url in {ago_url, pms_url}:
-            return httpx.Response(200, request=request, content=utf16_xxe)
-        return httpx.Response(404, request=request)
+        assert str(request.url) == CH_BFS_LIK_URL
+        return httpx.Response(200, request=request, content=utf16_xxe)
 
     with _mock_client(httpx.MockTransport(_xxe_handler)) as client:
-        res_xxe = fetch_ng_nbs(client, sleep_fn=_no_sleep)
+        res_xxe = fetch_ch_bfs_lik(client, sleep_fn=_no_sleep)
     assert res_xxe.ok is False
     assert res_xxe.error is not None
     assert "DOCTYPE" in res_xxe.error or "ENTITY" in res_xxe.error
@@ -808,116 +680,41 @@ def test_tier2_corrupt_deflate_and_utf16_xxe_isolated_by_circuit_breaker_hi02() 
 
 def test_table_extractor_flushes_unclosed_table_on_close_md07() -> None:
     """MD-07: TableExtractor.close() flushes unclosed <table>/<tr>/<td> frames."""
-    unclosed = "<table><tr><td>Diesel</td><td>2.67</td></tr>"
-    assert extract_html_tables(unclosed) == [[["Diesel", "2.67"]]]
+    unclosed = "<table><tr><td>Diesel</td><td>1.79</td></tr>"
+    assert extract_html_tables(unclosed) == [[["Diesel", "1.79"]]]
     nested_unclosed = "<table><tr><td>Outer</td></tr><table><tr><td>Inner</td><td>1.99</td></tr>"
     tables = extract_html_tables(nested_unclosed)
     assert [["Inner", "1.99"]] in tables
     assert [["Outer"]] in tables
 
 
-def test_tier2_empty_row_cap_ng_yoy_ago_boundary_ch_multidim_and_md_anre_md03_lo01() -> None:
-    """MD-03 & LO-01: Empty-row cap, NG YoY/AGO boundary, CH multi-dim reject, MD ANRE row[1:]."""
-    from ets2_realism.fetch.tier2_portals import TIER2_MAX_XLSX_ROWS
-
-    # 1. Empty-row XLSX cap: National Average past TIER2_MAX_XLSX_ROWS empty rows is NOT scanned
+def test_tier2_empty_row_cap_and_md_anre_intermediate_unit_column_md03_lo01() -> None:
+    """MD-03 & LO-01: Empty-row XLSX cap on CH BFS and MD ANRE row[1:] unit-column scanning."""
+    # 1. Empty-row XLSX cap: header/data past TIER2_MAX_XLSX_ROWS empty rows is NOT scanned
     wb = openpyxl.Workbook()
     ws = wb.active
     assert ws is not None
-    ws.cell(row=TIER2_MAX_XLSX_ROWS + 10, column=1, value="National Average")
-    ws.cell(row=TIER2_MAX_XLSX_ROWS + 10, column=2, value=1425.5)
+    ws.title = "Monat - Mois"
+    ws.cell(row=1, column=1, value="Monat / Mois")
+    ws.cell(row=1, column=2, value="Bleifrei 95 / sans plomb 95")
+    ws.cell(row=1, column=3, value="Diesel")
+    ws.cell(row=TIER2_MAX_XLSX_ROWS + 10, column=1, value=datetime(2026, 10, 1, 0, 0))
+    ws.cell(row=TIER2_MAX_XLSX_ROWS + 10, column=2, value=2.12)
+    ws.cell(row=TIER2_MAX_XLSX_ROWS + 10, column=3, value=2.41)
     buf = io.BytesIO()
     wb.save(buf)
     sparse_xlsx = buf.getvalue()
-    sparse_url = "https://nigerianstat.gov.ng/downloads/ago_sparse_watch.xlsx"
 
     def _sparse_handler(request: httpx.Request) -> httpx.Response:
-        if str(request.url) == NG_NBS_URL:
-            return httpx.Response(200, request=request, text=f'<a href="{sparse_url}">AGO</a>')
-        if str(request.url) == sparse_url:
-            return httpx.Response(200, request=request, content=sparse_xlsx)
-        return httpx.Response(404, request=request)
+        assert str(request.url) == CH_BFS_LIK_URL
+        return httpx.Response(200, request=request, content=sparse_xlsx)
 
     with _mock_client(httpx.MockTransport(_sparse_handler)) as client:
-        sparse_res = fetch_ng_nbs(client, sleep_fn=_no_sleep)
+        sparse_res = fetch_ch_bfs_lik(client, sleep_fn=_no_sleep)
     assert sparse_res.ok is False
     assert sparse_res.error_code == "tier2_selector_drift"
 
-    # 2. Nigeria NBS: skips MoM (%)/YoY (%) rightmost columns & rejects "lagos"/"pages" for AGO
-    ago_url = "https://nigerianstat.gov.ng/downloads/ago_watch_nov2026.xlsx"
-    pms_url = "https://nigerianstat.gov.ng/downloads/pms_watch_nov2026.xlsx"
-    ago_xlsx = _build_xlsx(
-        [
-            ["Automotive Gas Oil Watch", "2026-11-01"],
-            ["State", "Oct-2026", "Nov-2026", "MoM (%)", "YoY (%)"],
-            ["National Average", 1400.0, 1425.5, 1.82, 20.0],
-        ]
-    )
-    pms_xlsx = _build_xlsx(
-        [
-            ["Premium Motor Spirit Watch", "2026-11-01"],
-            ["State", "Oct-2026", "Nov-2026", "Month-on-Month Change", "Year-on-Year (%)"],
-            ["National Average", 1020.0, 1045.25, 2.47, 15.0],
-        ]
-    )
-
-    def _ng_handler(request: httpx.Request) -> httpx.Response:
-        url = str(request.url)
-        if url == NG_NBS_URL:
-            return httpx.Response(
-                200,
-                request=request,
-                text=(
-                    '<a href="/downloads/lagos_pages_category_report.xlsx">Lagos Report</a>'
-                    f'<a href="{ago_url}">Download</a>'
-                    f'<a href="{pms_url}">Download</a>'
-                ),
-            )
-        if url == ago_url:
-            return httpx.Response(200, request=request, content=ago_xlsx)
-        if url == pms_url:
-            return httpx.Response(200, request=request, content=pms_xlsx)
-        return httpx.Response(404, request=request)
-
-    with _mock_client(httpx.MockTransport(_ng_handler)) as client:
-        ng_res = fetch_ng_nbs(client, sleep_fn=_no_sleep)
-    assert ng_res.ok is True
-    assert ng_res.quotes[0].prices_by_grade["diesel"] == pytest.approx(1425.5)
-    assert ng_res.quotes[0].prices_by_grade["petrol_95"] == pytest.approx(1045.25)
-
-    # 3. CH BFS JSON-stat2 rejects ambiguous multi-valued extra dimension
-    ambiguous_ch = {
-        "id": ["Pos", "Zeit", "Measure"],
-        "size": [2, 1, 2],
-        "dimension": {
-            "Pos": {
-                "category": {
-                    "index": {"0": 0, "1": 1},
-                    "label": {"0": "Bleifrei 95", "1": "Diesel"},
-                }
-            },
-            "Zeit": {"category": {"index": {"2026M11": 0}, "label": {"2026M11": "2026M11"}}},
-            "Measure": {
-                "category": {
-                    "index": {"idx": 0, "pct": 1},
-                    "label": {"idx": "Index", "pct": "Change %"},
-                }
-            },
-        },
-        "value": [101.2, 2.5, 99.8, -1.1],
-    }
-
-    def _ch_handler(request: httpx.Request) -> httpx.Response:
-        if str(request.url) == CH_BFS_LIK_URL:
-            return httpx.Response(200, request=request, json=ambiguous_ch)
-        return httpx.Response(404, request=request)
-
-    with _mock_client(httpx.MockTransport(_ch_handler)) as client:
-        ch_res = fetch_ch_bfs_lik(client, sleep_fn=_no_sleep)
-    assert ch_res.ok is False
-    assert ch_res.error_code == "tier2_selector_drift"
-
-    # 4. MD ANRE scans row[1:] when an intermediate unit column appears before the price
+    # 2. MD ANRE scans row[1:] when an intermediate unit column appears before the price
     anre_html = (
         "<html><body><p>18.11.2026</p><table>"
         "<tr><td>Benzina COR 95</td><td>lei/L</td><td>24,18</td></tr>"
@@ -934,3 +731,85 @@ def test_tier2_empty_row_cap_ng_yoy_ago_boundary_ch_multidim_and_md_anre_md03_lo
     assert md_res.ok is True
     assert md_res.quotes[0].prices_by_grade["petrol_95"] == pytest.approx(24.18)
     assert md_res.quotes[0].prices_by_grade["diesel"] == pytest.approx(21.76)
+
+
+def test_fetch_sa_aramco_intro_prose_and_bare_year_cannot_shift_grades_or_bleed_kerosene_md03() -> (
+    None
+):
+    """MD-03: Intro prose mentioning fuel names and bare 4-digit years never invert orientation."""
+    # 1. Price-first cards preceded by intro prose mentioning all fuel names + bare year block
+    intro_price_first_html = """
+    <html><body>
+      <h2>Prices for the month of November 2026 (﷼ /liter)</h2>
+      <div>2026</div>
+      <p>Current retail prices for Gasoline 91, Gasoline 95, Gasoline 98, Diesel, and Kerosene:</p>
+      <div class="card"><h3>2.18</h3><p>Gasoline 91</p></div>
+      <div class="card"><h3>2.33</h3><p>Gasoline 95</p></div>
+      <div class="card"><h3>5.09</h3><p>Gasoline 98</p></div>
+      <div class="card"><h3>1.79</h3><p>Diesel</p></div>
+      <div class="card"><h3>1.75</h3><p>Kerosene</p></div>
+    </body></html>
+    """
+
+    def _intro_handler(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == SA_ARAMCO_URL
+        return httpx.Response(200, request=request, text=intro_price_first_html)
+
+    with _mock_client(httpx.MockTransport(_intro_handler)) as client:
+        res = fetch_sa_aramco(client, sleep_fn=_no_sleep)
+
+    assert res.ok is True
+    assert res.data_date == "2026-11-01"
+    prices = res.quotes[0].prices_by_grade
+    assert prices == {
+        "petrol_92": pytest.approx(2.18),
+        "petrol_95": pytest.approx(2.33),
+        "petrol_98": pytest.approx(5.09),
+        "diesel": pytest.approx(1.79),
+    }
+
+    # 2. Label-first cards preceded by bare 4-digit year ("2026") must not flip orientation
+    bare_year_label_first_html = """
+    <html><body>
+      <h2>November 2026 Retail Schedule</h2>
+      <div>2026</div>
+      <div><p>Gasoline 91</p><p>2.18 SAR/L</p></div>
+      <div><p>Gasoline 95</p><p>2.33 SAR/L</p></div>
+      <div><p>Gasoline 98</p><p>5.09 SAR/L</p></div>
+      <div><p>Diesel</p><p>1.79 SAR/L</p></div>
+      <div><p>Kerosene</p><p>1.75 SAR/L</p></div>
+    </body></html>
+    """
+
+    def _year_lf_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, request=request, text=bare_year_label_first_html)
+
+    with _mock_client(httpx.MockTransport(_year_lf_handler)) as client:
+        res_lf = fetch_sa_aramco(client, sleep_fn=_no_sleep)
+
+    assert res_lf.ok is True
+    assert res_lf.quotes[0].prices_by_grade == {
+        "petrol_92": pytest.approx(2.18),
+        "petrol_95": pytest.approx(2.33),
+        "petrol_98": pytest.approx(5.09),
+        "diesel": pytest.approx(1.79),
+    }
+
+    # 3. Bare 4-digit year alone paired with fuel labels must NEVER be parsed as a price
+    year_only_html = """
+    <html><body>
+      <div>2025</div>
+      <p>Diesel</p>
+      <div>2026</div>
+      <p>Gasoline 95</p>
+    </body></html>
+    """
+
+    def _year_only_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, request=request, text=year_only_html)
+
+    with _mock_client(httpx.MockTransport(_year_only_handler)) as client:
+        res_year = fetch_sa_aramco(client, sleep_fn=_no_sleep)
+
+    assert res_year.ok is False
+    assert res_year.error_code == "tier2_selector_drift"

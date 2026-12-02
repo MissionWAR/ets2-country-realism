@@ -244,12 +244,11 @@ def _pipeline_transport(
         if url == FUEL_PRICES_EU_URL:
             return httpx.Response(
                 200,
-                json={
-                    "ok": True,
-                    "ts": 1795154400,
-                    "petrol": {"IS": 1.810},
-                    "diesel": {"IS": 1.840},
-                },
+                text=(
+                    "date,country_code,fuel,mean_eur,median_eur,flag,source_terms\n"
+                    "2026-11-20,IS,sp95,1.810,1.810,,MIT\n"
+                    "2026-11-20,IS,diesel,1.840,1.840,,MIT\n"
+                ),
             )
         if url == UK_DESNZ_LANDING_URL:
             if fail_all_tier1:
@@ -355,7 +354,7 @@ def _pipeline_transport(
                     "1;Blu Super;1.959;1;20/11/2026\n"
                 ),
             )
-        if url == NL_CBS_80416NED_URL:
+        if url.startswith(NL_CBS_80416NED_URL):
             if fail_all_tier1:
                 return httpx.Response(503)
             return httpx.Response(
@@ -749,12 +748,13 @@ def test_run_price_fetch_preserves_76_territories_and_reprices_promods_with_live
         if url == FUEL_PRICES_EU_URL:
             return httpx.Response(
                 200,
-                json={
-                    "ok": True,
-                    "ts": 1795154400,
-                    "petrol": {"IS": 1.810, "AD": 1.495},
-                    "diesel": {"IS": 1.840, "AD": 1.460},
-                },
+                text=(
+                    "date,country_code,fuel,mean_eur,median_eur,flag,source_terms\n"
+                    "2026-11-20,IS,sp95,1.810,1.810,,MIT\n"
+                    "2026-11-20,IS,diesel,1.840,1.840,,MIT\n"
+                    "2026-11-20,AD,sp95,1.495,1.495,,Open\n"
+                    "2026-11-20,AD,diesel,1.460,1.460,,Open\n"
+                ),
             )
         return base_transport.handle_request(request)
 
@@ -805,12 +805,19 @@ def test_in02_non_eu_promods_live_fuel_prices_eu_not_marked_fallback(
         if str(request.url) == FUEL_PRICES_EU_URL:
             return httpx.Response(
                 200,
-                json={
-                    "ok": True,
-                    "ts": 1795154400,
-                    "petrol": {"IS": 1.810, "UA": 1.350, "MD": 1.310, "AD": 1.495, "CY": 1.450},
-                    "diesel": {"IS": 1.840, "UA": 1.320, "MD": 1.280, "AD": 1.460, "CY": 1.510},
-                },
+                text=(
+                    "date,country_code,fuel,mean_eur,median_eur,flag,source_terms\n"
+                    "2026-11-20,IS,sp95,1.810,1.810,,MIT\n"
+                    "2026-11-20,IS,diesel,1.840,1.840,,MIT\n"
+                    "2026-11-20,UA,sp95,1.350,1.350,,Open\n"
+                    "2026-11-20,UA,diesel,1.320,1.320,,Open\n"
+                    "2026-11-20,MD,sp95,1.310,1.310,,Open\n"
+                    "2026-11-20,MD,diesel,1.280,1.280,,Open\n"
+                    "2026-11-20,AD,sp95,1.495,1.495,,Open\n"
+                    "2026-11-20,AD,diesel,1.460,1.460,,Open\n"
+                    "2026-11-20,CY,sp95,1.450,1.450,,Open\n"
+                    "2026-11-20,CY,diesel,1.510,1.510,,Open\n"
+                ),
             )
         return base_transport.handle_request(request)
 
@@ -1279,12 +1286,17 @@ def test_run_price_fetch_tier2_all_10_failing_warns_only_and_falls_back_to_fuel_
         if url == FUEL_PRICES_EU_URL:
             return httpx.Response(
                 200,
-                json={
-                    "ok": True,
-                    "ts": 1795154400,
-                    "petrol": {"IS": 1.810, "CH": 1.920, "MD": 1.300, "MK": 1.330},
-                    "diesel": {"IS": 1.840, "CH": 1.990, "MD": 1.240, "MK": 1.250},
-                },
+                text=(
+                    "date,country_code,fuel,mean_eur,median_eur,flag,source_terms\n"
+                    "2026-11-20,IS,sp95,1.810,1.810,,MIT\n"
+                    "2026-11-20,IS,diesel,1.840,1.840,,MIT\n"
+                    "2026-11-20,CH,sp95,1.920,1.920,,OPEN-BY\n"
+                    "2026-11-20,CH,diesel,1.990,1.990,,OPEN-BY\n"
+                    "2026-11-20,MD,sp95,1.300,1.300,,Open\n"
+                    "2026-11-20,MD,diesel,1.240,1.240,,Open\n"
+                    "2026-11-20,MK,sp95,1.330,1.330,,Open\n"
+                    "2026-11-20,MK,diesel,1.250,1.250,,Open\n"
+                ),
             )
         if url == RU_ROSSTAT_URL:
             return httpx.Response(403, request=request, text="geo blocked")

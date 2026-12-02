@@ -9,7 +9,7 @@ import os
 import re
 import statistics
 from collections.abc import Callable
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Final, cast
 from urllib.parse import urljoin
 
@@ -21,10 +21,13 @@ from ets2_realism.fetch._parsing import (
     parse_positive_float,
 )
 from ets2_realism.fetch.http import (
+    DEFAULT_FETCH_MAX_WORKERS,
     HttpFetchError,
     fetch_bytes_with_retry,
     redact_url_secrets,
+    run_bounded_tasks,
     validate_https_url,
+    validate_max_workers,
 )
 from ets2_realism.fetch.models import RawCountryFuelQuote, RawFuelFeedResult
 from ets2_realism.normalize.models import FuelGrade
@@ -38,7 +41,9 @@ UK_DESNZ_ALLOWED_HOSTS: Final[frozenset[str]] = frozenset(
 )
 
 NO_SSB_09654_URL: Final[str] = (
-    "https://data.ssb.no/api/pxwebapi/v2/tables/09654/data?lang=en&valueCodes[Tid]=top(3)"
+    "https://data.ssb.no/api/pxwebapi/v2/tables/09654/data"
+    "?lang=en&valueCodes[PetroleumProd]=*&valueCodes[ContentsCode]=Priser"
+    "&valueCodes[Tid]=top(3)"
 )
 NO_SSB_ALLOWED_HOSTS: Final[frozenset[str]] = frozenset({"data.ssb.no"})
 
@@ -72,11 +77,17 @@ ES_MITECO_MAX_BYTES: Final[int] = 52_428_800  # 50 MiB for ~12,000-station paylo
 
 IT_MIMIT_URL: Final[str] = "https://www.mimit.gov.it/images/exportCSV/prezzo_alle_8.csv"
 IT_MIMIT_ALLOWED_HOSTS: Final[frozenset[str]] = frozenset({"www.mimit.gov.it"})
-
-NL_CBS_80416NED_URL: Final[str] = (
-    "https://opendata.cbs.nl/ODataApi/odata/80416ned/TypedDataSet?$orderby=Perioden%20desc&$top=5"
+IT_MIMIT_TIMEOUT: Final[httpx.Timeout] = httpx.Timeout(
+    connect=10.0, read=45.0, write=10.0, pool=10.0
 )
+_IT_MIMIT_HEADERS: Final[dict[str, str]] = {
+    "Accept": "text/csv,*/*;q=0.8",
+    "Accept-Language": "it-IT,it;q=0.9",
+}
+
+NL_CBS_80416NED_URL: Final[str] = "https://opendata.cbs.nl/ODataApi/odata/80416ned/TypedDataSet"
 NL_CBS_ALLOWED_HOSTS: Final[frozenset[str]] = frozenset({"opendata.cbs.nl"})
+_NL_CBS_LOOKBACK_WINDOWS_DAYS: Final[tuple[int, ...]] = (30, 90)
 
 _SSB_MONTH_RE: Final[re.Pattern[str]] = re.compile(r"^(\d{4})M(\d{2})$")
 _CBS_DAILY_RE: Final[re.Pattern[str]] = re.compile(r"^(\d{4})(\d{2})(\d{2})$")
@@ -748,6 +759,8 @@ def fetch_it_mimit(
             client,
             IT_MIMIT_URL,
             allowed_hosts=IT_MIMIT_ALLOWED_HOSTS,
+            headers=_IT_MIMIT_HEADERS,
+            timeout=IT_MIMIT_TIMEOUT,
             sleep_fn=sleep_fn,
         )
         text = raw.decode("utf-8-sig", errors="replace")
@@ -814,56 +827,73 @@ def fetch_it_mimit(
     )
 
 
+def _build_nl_cbs_url(cutoff_date: date) -> str:
+    """Build raw OData v3 ``$filter`` URL without percent-encoding ``$`` or quotes (T-08-09)."""
+    cutoff = cutoff_date.strftime("%Y%m%d")
+    url = f"{NL_CBS_80416NED_URL}?$filter=Perioden%20ge%20'{cutoff}'&$top=100"
+    return validate_https_url(url, NL_CBS_ALLOWED_HOSTS)
+
+
 def fetch_nl_cbs_80416ned(
     client: httpx.Client,
     *,
+    now_date: date | None = None,
     sleep_fn: Callable[[float], None] | None = None,
 ) -> RawFuelFeedResult:
     """Fetch Netherlands CBS StatLine OData 80416ned filtering strictly daily YYYYMMDD rows."""
     try:
-        raw = fetch_bytes_with_retry(
-            client,
-            NL_CBS_80416NED_URL,
-            allowed_hosts=NL_CBS_ALLOWED_HOSTS,
-            sleep_fn=sleep_fn,
-        )
-        payload: object = json.loads(raw.decode("utf-8"))
-        if not isinstance(payload, dict):
-            raise ValueError("NL CBS 80416ned payload is not a JSON object")
-        rows = cast(dict[object, object], payload).get("value")
-        if not isinstance(rows, list) or not rows:
-            raise ValueError("NL CBS 80416ned payload missing non-empty 'value' list")
-
+        anchor = now_date if now_date is not None else datetime.now(UTC).date()
         best_period = ""
         best_date = ""
         best_prices: dict[FuelGrade, float] | None = None
-        for item in cast(list[object], rows):
-            if not isinstance(item, dict):
-                continue
-            row = cast(dict[object, object], item)
-            period = str(row.get("Perioden", "")).strip()
-            m = _CBS_DAILY_RE.match(period)
-            if m is None:
-                continue
-            try:
-                candidate_date = date(int(m.group(1)), int(m.group(2)), int(m.group(3))).isoformat()
-            except ValueError:
-                continue
-            p95 = parse_positive_float(row.get("BenzineEuro95_1"))
-            diesel = parse_positive_float(row.get("Diesel_2"))
-            if p95 is None or diesel is None:
-                continue
-            if period > best_period:
-                best_period = period
-                best_date = candidate_date
-                prices: dict[FuelGrade, float] = {
-                    "petrol_95": p95,
-                    "diesel": diesel,
-                }
-                lpg = parse_positive_float(row.get("Lpg_3"))
-                if lpg is not None:
-                    prices["lpg"] = lpg
-                best_prices = prices
+
+        for lookback_days in _NL_CBS_LOOKBACK_WINDOWS_DAYS:
+            query_url = _build_nl_cbs_url(anchor - timedelta(days=lookback_days))
+            raw = fetch_bytes_with_retry(
+                client,
+                query_url,
+                allowed_hosts=NL_CBS_ALLOWED_HOSTS,
+                sleep_fn=sleep_fn,
+            )
+            payload: object = json.loads(raw.decode("utf-8"))
+            if not isinstance(payload, dict):
+                raise ValueError("NL CBS 80416ned payload is not a JSON object")
+            rows = cast(dict[object, object], payload).get("value")
+            if not isinstance(rows, list):
+                raise ValueError("NL CBS 80416ned payload missing 'value' list")
+
+            for item in cast(list[object], rows):
+                if not isinstance(item, dict):
+                    continue
+                row = cast(dict[object, object], item)
+                period = str(row.get("Perioden", "")).strip()
+                m = _CBS_DAILY_RE.match(period)
+                if m is None:
+                    continue
+                try:
+                    candidate_date = date(
+                        int(m.group(1)), int(m.group(2)), int(m.group(3))
+                    ).isoformat()
+                except ValueError:
+                    continue
+                p95 = parse_positive_float(row.get("BenzineEuro95_1"))
+                diesel = parse_positive_float(row.get("Diesel_2"))
+                if p95 is None or diesel is None:
+                    continue
+                if period > best_period:
+                    best_period = period
+                    best_date = candidate_date
+                    prices: dict[FuelGrade, float] = {
+                        "petrol_95": p95,
+                        "diesel": diesel,
+                    }
+                    lpg = parse_positive_float(row.get("Lpg_3"))
+                    if lpg is not None:
+                        prices["lpg"] = lpg
+                    best_prices = prices
+
+            if best_date and best_prices is not None:
+                break
 
         if not best_date or best_prices is None:
             raise ValueError("NL CBS 80416ned contained no valid daily YYYYMMDD observation rows")
@@ -905,15 +935,19 @@ def fetch_all_national_feeds(
     client: httpx.Client,
     *,
     tankerkoenig_api_key: str | None = None,
+    now_date: date | None = None,
+    max_workers: int = DEFAULT_FETCH_MAX_WORKERS,
     sleep_fn: Callable[[float], None] | None = None,
 ) -> list[RawFuelFeedResult]:
     """Run all 7 isolated Tier 1 national fuel collectors in deterministic order."""
-    return [
-        fetch_uk_desnz(client, sleep_fn=sleep_fn),
-        fetch_no_ssb_09654(client, sleep_fn=sleep_fn),
-        fetch_fr_economie(client, sleep_fn=sleep_fn),
-        fetch_de_tankerkoenig(client, api_key=tankerkoenig_api_key, sleep_fn=sleep_fn),
-        fetch_es_miteco(client, sleep_fn=sleep_fn),
-        fetch_it_mimit(client, sleep_fn=sleep_fn),
-        fetch_nl_cbs_80416ned(client, sleep_fn=sleep_fn),
-    ]
+    workers = validate_max_workers(max_workers)
+    tasks: tuple[Callable[[], RawFuelFeedResult], ...] = (
+        lambda: fetch_uk_desnz(client, sleep_fn=sleep_fn),
+        lambda: fetch_no_ssb_09654(client, sleep_fn=sleep_fn),
+        lambda: fetch_fr_economie(client, sleep_fn=sleep_fn),
+        lambda: fetch_de_tankerkoenig(client, api_key=tankerkoenig_api_key, sleep_fn=sleep_fn),
+        lambda: fetch_es_miteco(client, sleep_fn=sleep_fn),
+        lambda: fetch_it_mimit(client, sleep_fn=sleep_fn),
+        lambda: fetch_nl_cbs_80416ned(client, now_date=now_date, sleep_fn=sleep_fn),
+    )
+    return run_bounded_tasks(tasks, max_workers=workers)

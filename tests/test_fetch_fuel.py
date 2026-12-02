@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import io
 import zipfile
 from datetime import date
@@ -15,7 +16,9 @@ from ets2_realism.fetch.ec_bulletin import (
     EC_WOB_LANDING_URL,
     EC_WOB_MAX_UNCOMPRESSED_BYTES,
     EC_WOB_MAX_ZIP_ENTRIES,
+    EU27_ISO2S,
     FIONNHUGHES_CSV_URL,
+    FUEL_PRICES_EU_LICENSE,
     FUEL_PRICES_EU_URL,
     discover_ec_wob_xlsx_url,
     fetch_ec_weekly_oil_bulletin,
@@ -187,41 +190,113 @@ def test_fetch_fionnhughes_fallback_parses_latest_date_el_to_gr_and_unit_scaling
     assert by_iso2["DE"].prices_by_grade["diesel"] == pytest.approx(1.645)
 
 
-def test_fetch_fuel_prices_eu_parses_is_live_eur_and_rejects_ok_false() -> None:
-    payload = {
-        "ok": True,
-        "ts": 1795154400,  # 2026-11-20 UTC
-        "petrol": {"IS": 1.812, "UK": 1.695, "AD": 1.410, "ZZ": 1.050},
-        "diesel": {"IS": 1.845, "UK": 1.740, "AD": 1.350, "ZZ": 1.120},
-    }
+def test_fetch_fuel_prices_eu_parses_d2_csv_gz_license_filter_grades_and_plain_csv() -> None:
+    assert (
+        FUEL_PRICES_EU_URL
+        == "https://www.fuel-prices.eu/research/data/d2-national-daily/fp-d2-national-daily.csv.gz"
+    )
+    assert FUEL_PRICES_EU_LICENSE == "Data: fuel-prices.eu, CC BY 4.0"
+    assert len(EU27_ISO2S) == 27
+    assert "GR" in EU27_ISO2S
+    assert "EL" not in EU27_ISO2S
+    assert "IS" not in EU27_ISO2S
 
-    def _handler(request: httpx.Request) -> httpx.Response:
+    csv_text = (
+        "date,country_code,fuel,mean_eur,median_eur,flag,source_terms\n"
+        # GB UK Fuel Finder explicitly does not grant a licence -> MUST be skipped
+        "2026-11-20,GB,diesel,1.650,1.648,,UK Fuel Finder does not grant a licence\n"
+        "2026-11-20,GB,sp95,1.610,1.608,,Does Not Grant A Licence\n"
+        # IT 4 grades + ignored diesel_premium & hvo + low_coverage losing to full coverage
+        "2026-11-19,IT,diesel,1.709,1.705,,IODL 2.0\n"
+        "2026-11-20,IT,diesel,1.999,1.999,low_coverage,IODL 2.0\n"
+        "2026-11-20,IT,sp95,1.809,1.805,,IODL 2.0\n"
+        "2026-11-20,IT,e10,1.770,1.768,,IODL 2.0\n"
+        "2026-11-20,IT,sp98,,1.959,,IODL 2.0\n"
+        "2026-11-20,IT,gpl,0.739,0.735,,IODL 2.0\n"
+        "2026-11-20,IT,diesel_premium,1.889,1.885,,IODL 2.0\n"
+        "2026-11-20,IT,hvo,1.849,1.845,,IODL 2.0\n"
+        # FR: e10 vs sp95 tie-break (sp95 wins) + e85 + lpg
+        "2026-11-20,FR,e10,1.745,1.740,,Licence Ouverte 2.0\n"
+        "2026-11-20,FR,petrol95,1.789,1.785,,Licence Ouverte 2.0\n"
+        "2026-11-20,FR,e85,0.889,0.885,,Licence Ouverte 2.0\n"
+        "2026-11-20,FR,lpg,0.995,0.990,,Licence Ouverte 2.0\n"
+        "2026-11-20,FR,petrol_premium,1.879,1.875,,Licence Ouverte 2.0\n"
+        # DK: e10-only market populates petrol_95; e5 maps to petrol_98
+        "2026-11-20,DK,e10,1.925,1.920,,CC BY 4.0\n"
+        "2026-11-20,DK,e5,2.045,2.040,,CC BY 4.0\n"
+        # Non-EU primary market IS + ProMods AD + unmapped synthetic ZZ
+        "2026-11-20,IS,diesel,1.845,1.840,,MIT\n"
+        "2026-11-20,IS,sp95,1.812,1.810,,MIT\n"
+        "2026-11-20,AD,diesel,1.350,1.345,,Open\n"
+        "2026-11-20,ZZ,diesel,1.120,1.115,,Open\n"
+        "\n"
+        "# Data: fuel-prices.eu, CC BY 4.0\n"
+        "   # Generated daily from national open datasets\n"
+    )
+    gz_payload = gzip.compress(csv_text.encode("utf-8"))
+
+    def _gz_handler(request: httpx.Request) -> httpx.Response:
         if str(request.url) == FUEL_PRICES_EU_URL:
-            return httpx.Response(200, json=payload)
+            return httpx.Response(200, content=gz_payload)
         return httpx.Response(404)
 
-    with create_http_client(transport=httpx.MockTransport(_handler)) as client:
+    with create_http_client(transport=httpx.MockTransport(_gz_handler)) as client:
         result = fetch_fuel_prices_eu(client, sleep_fn=lambda _: None)
 
     assert result.ok is True
     assert result.tier == "fallback"
+    assert result.data_date == "2026-11-20"
     by_iso2 = {q.iso2: q for q in result.quotes}
+    assert "GB" not in by_iso2  # Excluded by "does not grant a licence"
+    assert "ZZ" not in by_iso2  # Unmapped synthetic ISO-2 ignored
     assert "IS" in by_iso2
-    assert "GB" in by_iso2
-    assert "AD" in by_iso2  # ProMods EU territory covered by 225-territory lockfile
-    assert "ZZ" not in by_iso2  # Unmapped synthetic ISO-2 safely ignored
-    assert by_iso2["IS"].prices_by_grade["petrol_95"] == pytest.approx(1.812)
-    assert by_iso2["IS"].prices_by_grade["diesel"] == pytest.approx(1.845)
+    assert "AD" in by_iso2
+    assert by_iso2["IS"].license == "Data: fuel-prices.eu, CC BY 4.0"
     assert by_iso2["IS"].unit_basis == "eur_per_liter"
+    assert by_iso2["IS"].prices_by_grade == {
+        "diesel": pytest.approx(1.845),
+        "petrol_95": pytest.approx(1.812),
+    }
+    # IT: full-coverage 2026-11-19 diesel beats low_coverage 2026-11-20; median_eur fallback on sp98
+    assert by_iso2["IT"].license == "Data: fuel-prices.eu, CC BY 4.0"
+    assert by_iso2["IT"].data_date == "2026-11-20"
+    assert by_iso2["IT"].prices_by_grade == {
+        "diesel": pytest.approx(1.709),
+        "petrol_95": pytest.approx(1.809),
+        "petrol_98": pytest.approx(1.959),
+        "lpg": pytest.approx(0.739),
+    }
+    # FR: petrol95 beats e10 on same date; e85, lpg, petrol_premium mapped
+    assert by_iso2["FR"].prices_by_grade == {
+        "petrol_95": pytest.approx(1.789),
+        "petrol_98": pytest.approx(1.879),
+        "lpg": pytest.approx(0.995),
+        "e85": pytest.approx(0.889),
+    }
+    # DK: e10-only populates petrol_95; e5 maps to petrol_98
+    assert by_iso2["DK"].prices_by_grade == {
+        "petrol_95": pytest.approx(1.925),
+        "petrol_98": pytest.approx(2.045),
+    }
 
-    # ok: false must fail cleanly
-    fail_transport = httpx.MockTransport(
-        lambda _req: httpx.Response(200, json={"ok": False, "error": "rate_limited"})
+    # Plain (non-gzipped) UTF-8 CSV bytes also parse identically
+    plain_transport = httpx.MockTransport(
+        lambda _req: httpx.Response(200, content=csv_text.encode("utf-8"))
     )
-    with create_http_client(transport=fail_transport) as client:
-        failed = fetch_fuel_prices_eu(client, sleep_fn=lambda _: None)
-    assert failed.ok is False
-    assert failed.error is not None
+    with create_http_client(transport=plain_transport) as client:
+        plain_result = fetch_fuel_prices_eu(client, sleep_fn=lambda _: None)
+    assert plain_result.ok is True
+    assert {q.iso2 for q in plain_result.quotes} == set(by_iso2)
+
+    # Bounded gzip decompression bomb (>16 MiB uncompressed from tiny .gz) rejected safely
+    bomb_bytes = gzip.compress(b"A" * (16 * 1024 * 1024 + 4096))
+    assert len(bomb_bytes) < 100_000
+    bomb_transport = httpx.MockTransport(lambda _req: httpx.Response(200, content=bomb_bytes))
+    with create_http_client(transport=bomb_transport) as client:
+        bomb_res = fetch_fuel_prices_eu(client, sleep_fn=lambda _: None)
+    assert bomb_res.ok is False
+    assert bomb_res.error is not None
+    assert "exceeded" in bomb_res.error.lower()
 
 
 def test_fetch_uk_desnz_discovers_csv_blocks_ssrf_and_converts_pence_to_gbp() -> None:
@@ -274,6 +349,10 @@ def test_fetch_uk_desnz_discovers_csv_blocks_ssrf_and_converts_pence_to_gbp() ->
 
 def test_fetch_no_ssb_09654_parses_json_stat2_latest_non_null_month() -> None:
     from ets2_realism.fetch.national import NO_SSB_09654_URL, fetch_no_ssb_09654
+
+    assert "valueCodes[PetroleumProd]=*" in NO_SSB_09654_URL
+    assert "valueCodes[ContentsCode]=Priser" in NO_SSB_09654_URL
+    assert "valueCodes[Tid]=top(3)" in NO_SSB_09654_URL
 
     json_stat2 = {
         "id": ["Drivstoff", "ContentsCode", "Tid"],
@@ -499,7 +578,14 @@ def test_fetch_es_miteco_comma_decimal_median_resilient_to_outliers() -> None:
 
 
 def test_fetch_it_mimit_strips_banner_sniffs_delimiter_and_filters_isself() -> None:
-    from ets2_realism.fetch.national import IT_MIMIT_URL, fetch_it_mimit
+    from ets2_realism.fetch.national import IT_MIMIT_TIMEOUT, IT_MIMIT_URL, fetch_it_mimit
+
+    assert (
+        IT_MIMIT_TIMEOUT.connect,
+        IT_MIMIT_TIMEOUT.read,
+        IT_MIMIT_TIMEOUT.write,
+        IT_MIMIT_TIMEOUT.pool,
+    ) == (10.0, 45.0, 10.0, 10.0)
 
     csv_text = (
         "Estrazione del 2026-11-20 08:00:00\n"
@@ -513,9 +599,15 @@ def test_fetch_it_mimit_strips_banner_sniffs_delimiter_and_filters_isself() -> N
         "1001;Blue Diesel;1.849;1;20/11/2026 07:00:00\n"
         "1001;Blu Super;1.959;1;20/11/2026 07:00:00\n"
     )
+    seen_headers: dict[str, str] = {}
+    seen_timeout: object = None
 
     def _handler(request: httpx.Request) -> httpx.Response:
+        nonlocal seen_timeout
         if str(request.url) == IT_MIMIT_URL:
+            seen_headers["accept"] = request.headers.get("accept", "")
+            seen_headers["accept-language"] = request.headers.get("accept-language", "")
+            seen_timeout = request.extensions.get("timeout")
             return httpx.Response(200, text=csv_text)
         return httpx.Response(404)
 
@@ -523,6 +615,11 @@ def test_fetch_it_mimit_strips_banner_sniffs_delimiter_and_filters_isself() -> N
         result = fetch_it_mimit(client, sleep_fn=lambda _: None)
 
     assert result.ok is True
+    assert seen_headers == {
+        "accept": "text/csv,*/*;q=0.8",
+        "accept-language": "it-IT,it;q=0.9",
+    }
+    assert seen_timeout == {"connect": 10.0, "read": 45.0, "write": 10.0, "pool": 10.0}
     assert result.data_date == "2026-11-20"
     quote = result.quotes[0]
     assert quote.iso2 == "IT"
@@ -536,6 +633,10 @@ def test_fetch_it_mimit_strips_banner_sniffs_delimiter_and_filters_isself() -> N
 
 def test_fetch_nl_cbs_80416ned_filters_daily_perioden_and_rejects_annual_rows() -> None:
     from ets2_realism.fetch.national import NL_CBS_80416NED_URL, fetch_nl_cbs_80416ned
+
+    assert NL_CBS_80416NED_URL == "https://opendata.cbs.nl/ODataApi/odata/80416ned/TypedDataSet"
+    expected_30d_url = f"{NL_CBS_80416NED_URL}?$filter=Perioden%20ge%20'20261021'&$top=100"
+    expected_90d_url = f"{NL_CBS_80416NED_URL}?$filter=Perioden%20ge%20'20260822'&$top=100"
 
     odata_payload = {
         "value": [
@@ -565,15 +666,25 @@ def test_fetch_nl_cbs_80416ned_filters_daily_perioden_and_rejects_annual_rows() 
             },
         ]
     }
+    seen_urls: list[str] = []
 
     def _handler(request: httpx.Request) -> httpx.Response:
-        if str(request.url) == NL_CBS_80416NED_URL:
+        url = str(request.url)
+        seen_urls.append(url)
+        assert "%24" not in url
+        assert "%27" not in url
+        if url == expected_30d_url:
             return httpx.Response(200, json=odata_payload)
         return httpx.Response(404)
 
     with create_http_client(transport=httpx.MockTransport(_handler)) as client:
-        result = fetch_nl_cbs_80416ned(client, sleep_fn=lambda _: None)
+        result = fetch_nl_cbs_80416ned(
+            client,
+            now_date=date(2026, 11, 20),
+            sleep_fn=lambda _: None,
+        )
 
+    assert seen_urls == [expected_30d_url]
     assert result.ok is True
     assert result.data_date == "2026-11-19"
     quote = result.quotes[0]
@@ -582,6 +693,162 @@ def test_fetch_nl_cbs_80416ned_filters_daily_perioden_and_rejects_annual_rows() 
     assert quote.prices_by_grade["petrol_95"] == pytest.approx(1.985)
     assert quote.prices_by_grade["diesel"] == pytest.approx(1.742)
     assert quote.prices_by_grade["lpg"] == pytest.approx(0.895)
+
+    # 30-day window returning empty value -> exactly one 90-day fallback request
+    fallback_urls_empty: list[str] = []
+
+    def _empty_30d_handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        fallback_urls_empty.append(url)
+        if url == expected_30d_url:
+            return httpx.Response(200, json={"value": []})
+        if url == expected_90d_url:
+            return httpx.Response(
+                200,
+                json={
+                    "value": [
+                        {
+                            "Perioden": "20260915",
+                            "BenzineEuro95_1": 1.945,
+                            "Diesel_2": 1.705,
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(404)
+
+    with create_http_client(transport=httpx.MockTransport(_empty_30d_handler)) as client:
+        fb_empty = fetch_nl_cbs_80416ned(
+            client,
+            now_date=date(2026, 11, 20),
+            sleep_fn=lambda _: None,
+        )
+    assert fallback_urls_empty == [expected_30d_url, expected_90d_url]
+    assert fb_empty.ok is True
+    assert fb_empty.data_date == "2026-09-15"
+
+    # 30-day window with only non-daily 2026JJ00 row -> also triggers single 90-day fallback
+    fallback_urls_nondaily: list[str] = []
+
+    def _nondaily_30d_handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        fallback_urls_nondaily.append(url)
+        if url == expected_30d_url:
+            return httpx.Response(
+                200,
+                json={
+                    "value": [
+                        {
+                            "Perioden": "2026JJ00",
+                            "BenzineEuro95_1": 9.999,
+                            "Diesel_2": 9.999,
+                        }
+                    ]
+                },
+            )
+        if url == expected_90d_url:
+            return httpx.Response(
+                200,
+                json={
+                    "value": [
+                        {
+                            "Perioden": "20260920",
+                            "BenzineEuro95_1": 1.955,
+                            "Diesel_2": 1.715,
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(404)
+
+    with create_http_client(transport=httpx.MockTransport(_nondaily_30d_handler)) as client:
+        fb_nondaily = fetch_nl_cbs_80416ned(
+            client,
+            now_date=date(2026, 11, 20),
+            sleep_fn=lambda _: None,
+        )
+    assert fallback_urls_nondaily == [expected_30d_url, expected_90d_url]
+    assert fb_nondaily.ok is True
+    assert fb_nondaily.data_date == "2026-09-20"
+
+
+def test_fetch_all_national_feeds_bounded_concurrency_canonical_order_and_sequential_de() -> None:
+    import threading
+    import time
+
+    from ets2_realism.fetch.national import (
+        DE_TANKERKOENIG_URL,
+        NL_CBS_80416NED_URL,
+        fetch_all_national_feeds,
+    )
+
+    de_lock = threading.Lock()
+    de_in_flight = 0
+    de_peak = 0
+    de_calls = 0
+    nl_urls: list[str] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        nonlocal de_in_flight, de_peak, de_calls
+        url = str(request.url)
+        if url.startswith(DE_TANKERKOENIG_URL):
+            with de_lock:
+                de_in_flight += 1
+                de_calls += 1
+                de_peak = max(de_peak, de_in_flight)
+            try:
+                time.sleep(0.01)
+                return httpx.Response(
+                    200,
+                    json={"ok": True, "stations": [{"diesel": 1.65, "e5": 1.75, "isOpen": True}]},
+                )
+            finally:
+                with de_lock:
+                    de_in_flight -= 1
+        if url.startswith(NL_CBS_80416NED_URL):
+            nl_urls.append(url)
+            return httpx.Response(
+                200,
+                json={
+                    "value": [
+                        {
+                            "Perioden": "20261119",
+                            "BenzineEuro95_1": 1.985,
+                            "Diesel_2": 1.742,
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(500)
+
+    with create_http_client(transport=httpx.MockTransport(_handler)) as client:
+        for bad_workers in (0, 17, True):
+            with pytest.raises(ValueError, match="max_workers"):
+                fetch_all_national_feeds(client, max_workers=bad_workers, sleep_fn=lambda _: None)
+
+        results = fetch_all_national_feeds(
+            client,
+            tankerkoenig_api_key="TEST_KEY_123",
+            now_date=date(2026, 11, 20),
+            max_workers=4,
+            sleep_fn=lambda _: None,
+        )
+
+    assert [r.feed_name for r in results] == [
+        "uk_desnz",
+        "no_ssb_09654",
+        "fr_economie_ods",
+        "de_tankerkoenig",
+        "es_miteco",
+        "it_mimit",
+        "nl_cbs_80416ned",
+    ]
+    by_name = {r.feed_name: r for r in results}
+    assert by_name["de_tankerkoenig"].ok is True
+    assert by_name["nl_cbs_80416ned"].ok is True
+    assert de_calls == 5
+    assert de_peak == 1  # de_tankerkoenig 5-city loop MUST remain strictly sequential
+    assert nl_urls == [f"{NL_CBS_80416NED_URL}?$filter=Perioden%20ge%20'20261021'&$top=100"]
 
 
 def test_shared_parsing_mixed_european_english_separators_and_calendar_dates() -> None:
@@ -685,38 +952,31 @@ def test_collectors_fault_isolate_html_for_xlsx_millisecond_ts_and_nul_csv() -> 
     assert ec_res.ok is False
     assert ec_res.error is not None
 
-    # 2. fuel-prices.eu millisecond timestamp normalizes cleanly; absurd/overflow ts -> ok=False
-    ms_transport = httpx.MockTransport(
-        lambda _req: httpx.Response(
-            200,
-            json={
-                "ok": True,
-                "ts": 1763618400000,  # 2025-11-20 in milliseconds
-                "petrol": {"IS": 1.812},
-                "diesel": {"IS": 1.845},
-            },
-        )
+    # 2. fuel-prices.eu corrupt gzip (zlib.error) and NUL-byte CSV (csv.Error) isolate cleanly
+    corrupt_gz = bytearray(
+        gzip.compress(b"date,country_code,fuel,mean_eur\n2026-11-20,IS,diesel,1.845\n")
     )
-    with create_http_client(transport=ms_transport) as client:
-        ms_res = fetch_fuel_prices_eu(client, sleep_fn=lambda _: None)
-    assert ms_res.ok is True
-    assert ms_res.data_date == "2025-11-20"
+    # Corrupt deflate payload bytes after the 10-byte gzip header to trigger zlib.error
+    corrupt_gz[12] ^= 0xFF
+    corrupt_gz[13] ^= 0xAA
+    corrupt_gz_transport = httpx.MockTransport(
+        lambda _req: httpx.Response(200, content=bytes(corrupt_gz))
+    )
+    with create_http_client(transport=corrupt_gz_transport) as client:
+        gz_err_res = fetch_fuel_prices_eu(client, sleep_fn=lambda _: None)
+    assert gz_err_res.ok is False
+    assert gz_err_res.error is not None
 
-    overflow_transport = httpx.MockTransport(
+    fp_nul_transport = httpx.MockTransport(
         lambda _req: httpx.Response(
             200,
-            json={
-                "ok": True,
-                "ts": 9e18,
-                "petrol": {"IS": 1.812},
-                "diesel": {"IS": 1.845},
-            },
+            content=b"date,country_code,fuel,mean_eur\n2026-11-20,IS,diesel,\x001.845\n",
         )
     )
-    with create_http_client(transport=overflow_transport) as client:
-        ov_res = fetch_fuel_prices_eu(client, sleep_fn=lambda _: None)
-    assert ov_res.ok is False
-    assert ov_res.error is not None
+    with create_http_client(transport=fp_nul_transport) as client:
+        fp_nul_res = fetch_fuel_prices_eu(client, sleep_fn=lambda _: None)
+    assert fp_nul_res.ok is False
+    assert fp_nul_res.error is not None
 
     # 3. NUL-byte CSV -> ok=False (not uncaught csv.Error) across UK DESNZ, IT MIMIT, FionnHughes
     uk_csv_url = "https://assets.publishing.service.gov.uk/media/bad/weekly_road_fuel_prices.csv"

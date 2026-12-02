@@ -5,14 +5,17 @@ from __future__ import annotations
 import io
 import json
 import pathlib
+import threading
+import time
 from datetime import UTC, date, datetime
+from typing import cast
 
 import httpx
 import openpyxl
 import pytest
 
 from ets2_realism.baseline.models import CountriesBaseline
-from ets2_realism.cli import main
+from ets2_realism.cli import build_parser, main
 from ets2_realism.fetch.ec_bulletin import (
     EC_WOB_LANDING_URL,
     FIONNHUGHES_CSV_URL,
@@ -35,6 +38,12 @@ from ets2_realism.fetch.global_tier1 import (
     MY_OPENDOSM_URL,
     US_EIA_V2_URL,
     gallon_to_liter,
+)
+from ets2_realism.fetch.http import (
+    DEFAULT_FETCH_MAX_WORKERS,
+    MAX_FETCH_WORKERS,
+    TIER2_DEFAULT_MAX_RETRIES,
+    TIER2_DEFAULT_TIMEOUT_SECONDS,
 )
 from ets2_realism.fetch.national import (
     DE_TANKERKOENIG_URL,
@@ -1871,3 +1880,502 @@ def test_fuel_prices_eu_non_eu27_primary_vs_eu27_fallback_semantics_d03(
     # EU-27 territory (IT) falling back to fuel_prices_eu when EC WOB & it_mimit fail keeps fallback
     assert loaded.countries["IT"].source == "fuel_prices_eu"
     assert loaded.countries["IT"].fallback_used is True
+
+
+def test_run_price_fetch_stage2_barrier_parallelism_d09(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """D-09: Independent Stage 2 fuel feeds run concurrently across worker threads."""
+    monkeypatch.delenv("TANKERKOENIG_API_KEY", raising=False)
+    base = _pipeline_transport()
+    barrier = threading.Barrier(4, timeout=5.0)
+    barrier_urls = frozenset({EC_WOB_LANDING_URL, FR_ECONOMIE_URL, ES_MITECO_URL, NO_SSB_09654_URL})
+    lock = threading.Lock()
+    barrier_hits: set[str] = set()
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url in barrier_urls:
+            barrier.wait()
+            with lock:
+                barrier_hits.add(url)
+        return base.handle_request(request)
+
+    report = run_price_fetch(
+        lock_path=tmp_path / "barrier.lock.json",
+        baseline_dir=BASELINE_DIR,
+        include_global=False,
+        include_tier2=False,
+        write_lock=False,
+        max_workers=8,
+        transport=httpx.MockTransport(_handler),
+        now_utc=datetime(2026, 11, 20, 6, 0, 0, tzinfo=UTC),
+        sleep_fn=lambda _: None,
+    )
+    assert report.ok is True
+    assert barrier_hits == barrier_urls
+
+
+@pytest.mark.parametrize("bad_workers", [0, MAX_FETCH_WORKERS + 1, -1, True])
+def test_run_price_fetch_max_workers_validation_rejects_invalid_before_http_client(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    bad_workers: int,
+) -> None:
+    """D-09: Invalid max_workers raises ValueError immediately before creating an HTTP client."""
+    import ets2_realism.fetch.pipeline as pipeline_mod
+
+    def _fail_create(
+        *, timeout: float = 20.0, transport: httpx.BaseTransport | None = None
+    ) -> httpx.Client:
+        raise AssertionError(
+            f"create_http_client must not be called for invalid max_workers={bad_workers!r}"
+        )
+
+    monkeypatch.setattr(pipeline_mod, "create_http_client", _fail_create)
+    with pytest.raises(ValueError, match="max_workers"):
+        run_price_fetch(
+            lock_path=tmp_path / "invalid_workers.lock.json",
+            baseline_dir=BASELINE_DIR,
+            write_lock=False,
+            max_workers=bad_workers,
+        )
+
+
+@pytest.mark.parametrize(
+    ("pipeline_timeout", "expected_tier2_timeout"),
+    [
+        (20.0, TIER2_DEFAULT_TIMEOUT_SECONDS),
+        (5.0, 5.0),
+    ],
+)
+def test_run_price_fetch_tier2_timeout_cap_and_single_retry_budget_d08(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    pipeline_timeout: float,
+    expected_tier2_timeout: float,
+) -> None:
+    """D-08: Active Tier 2 portals receive min(timeout, 10.0) and at most 1 retry on HTTP 503."""
+    monkeypatch.delenv("TANKERKOENIG_API_KEY", raising=False)
+    base = _pipeline_transport()
+    tier2_urls = {
+        IS_GASVAKTIN_URL,
+        CH_BFS_LIK_URL,
+        MD_ANRE_URL,
+        MK_ERC_URL,
+        SA_ARAMCO_URL,
+    }
+    lock = threading.Lock()
+    observed_timeouts: dict[str, list[dict[str, float | None]]] = {u: [] for u in tier2_urls}
+    attempt_counts: dict[str, int] = {u: 0 for u in tier2_urls}
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url in tier2_urls:
+            ext_timeout = cast(dict[str, float | None], request.extensions["timeout"])
+            with lock:
+                observed_timeouts[url].append(dict(ext_timeout))
+                attempt_counts[url] += 1
+            if url == SA_ARAMCO_URL:
+                return httpx.Response(503, request=request, text="transient outage")
+            return httpx.Response(403, request=request, text="blocked")
+        return base.handle_request(request)
+
+    report = run_price_fetch(
+        lock_path=tmp_path / "tier2_budget.lock.json",
+        baseline_dir=BASELINE_DIR,
+        include_global=False,
+        include_tier2=True,
+        timeout=pipeline_timeout,
+        max_workers=8,
+        write_lock=False,
+        transport=httpx.MockTransport(_handler),
+        now_utc=datetime(2026, 11, 20, 6, 0, 0, tzinfo=UTC),
+        sleep_fn=lambda _: None,
+    )
+    assert report.ok is True
+    assert report.tier2_feeds_failed == 5
+    assert attempt_counts[SA_ARAMCO_URL] == 1 + TIER2_DEFAULT_MAX_RETRIES
+    for url in tier2_urls:
+        assert observed_timeouts[url], f"Expected request to {url}"
+        for timeout_dict in observed_timeouts[url]:
+            assert timeout_dict["connect"] == pytest.approx(expected_tier2_timeout)
+            assert timeout_dict["read"] == pytest.approx(expected_tier2_timeout)
+            assert timeout_dict["write"] == pytest.approx(expected_tier2_timeout)
+            assert timeout_dict["pool"] == pytest.approx(expected_tier2_timeout)
+
+
+def test_run_price_fetch_nl_cbs_uses_now_utc_date_d01_d09(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """D-01 / D-09: nl_cbs_80416ned receives now_utc.date() for its 30-day $filter cutoff."""
+    monkeypatch.delenv("TANKERKOENIG_API_KEY", raising=False)
+    base = _pipeline_transport()
+    lock = threading.Lock()
+    nl_urls: list[str] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url.startswith(NL_CBS_80416NED_URL):
+            with lock:
+                nl_urls.append(url)
+        return base.handle_request(request)
+
+    report = run_price_fetch(
+        lock_path=tmp_path / "nl_date.lock.json",
+        baseline_dir=BASELINE_DIR,
+        include_global=False,
+        include_tier2=False,
+        write_lock=False,
+        max_workers=DEFAULT_FETCH_MAX_WORKERS,
+        transport=httpx.MockTransport(_handler),
+        now_utc=datetime(2026, 11, 20, 6, 0, 0, tzinfo=UTC),
+        sleep_fn=lambda _: None,
+    )
+    assert report.ok is True
+    assert nl_urls
+    # 2026-11-20 minus 30 days = 2026-10-21
+    assert "Perioden%20ge%20'20261021'" in nl_urls[0]
+
+
+def test_run_price_fetch_byte_identical_across_worker_counts_with_reversed_delays(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """D-08/D-09: Byte-identical lockfile & report across max_workers=1, 4, 8 (reversed delays)."""
+    monkeypatch.delenv("TANKERKOENIG_API_KEY", raising=False)
+    monkeypatch.delenv("EIA_API_KEY", raising=False)
+    monkeypatch.delenv("OPINET_API_KEY", raising=False)
+    monkeypatch.delenv("CNE_API_TOKEN", raising=False)
+
+    ch_xlsx_bytes = _build_ch_bfs_pipeline_xlsx()
+    extra_rates = {
+        **_RATES,
+        "USD": 1.08,
+        "BRL": 6.20,
+        "ARS": 1080.0,
+        "COP": 4700.0,
+        "CLP": 1020.0,
+        "MYR": 4.80,
+        "JPY": 165.0,
+        "KRW": 1500.0,
+        "MDL": 19.20,
+        "SAR": 4.05,
+    }
+
+    # Monotonically reversed delays so later canonical slots finish earlier under concurrency
+    delay_rules: tuple[tuple[str, float], ...] = (
+        ("https://api.frankfurter.dev/v2/rates", 0.024),
+        (ECB_DAILY_XML_URL, 0.018),
+        (FAWAZ_JSDELIVR_URL, 0.010),
+        (CBR_DAILY_XML_URL, 0.001),
+        (EC_WOB_LANDING_URL, 0.030),
+        (UK_DESNZ_LANDING_URL, 0.026),
+        (NO_SSB_09654_URL, 0.024),
+        (FR_ECONOMIE_URL, 0.022),
+        (DE_TANKERKOENIG_URL, 0.004),
+        (ES_MITECO_URL, 0.018),
+        (IT_MIMIT_URL, 0.016),
+        (NL_CBS_80416NED_URL, 0.014),
+        (FUEL_PRICES_EU_URL, 0.012),
+        (US_EIA_V2_URL, 0.010),
+        (BR_ANP_DIESEL_GNV_URL, 0.009),
+        (AR_ENERGIA_CKAN_PRIMARY_URL, 0.008),
+        (CO_SICOM_CATALOG_URL, 0.007),
+        (CL_CNE_V4_URL, 0.006),
+        (MY_OPENDOSM_URL, 0.005),
+        (JP_METI_LANDING_URL, 0.004),
+        (KR_OPINET_URL, 0.003),
+        (IS_GASVAKTIN_URL, 0.002),
+        (CH_BFS_LIK_URL, 0.002),
+        (MD_ANRE_URL, 0.001),
+        (MK_ERC_URL, 0.001),
+        (SA_ARAMCO_URL, 0.001),
+    )
+
+    def _delay_for(url: str) -> float:
+        for prefix, seconds in delay_rules:
+            if url.startswith(prefix):
+                return seconds
+        return 0.0
+
+    lock_bytes_by_workers: dict[int, bytes] = {}
+    report_json_by_workers: dict[int, str] = {}
+    seen_threads_by_workers: dict[int, set[int]] = {}
+    peak_in_flight_by_workers: dict[int, dict[str, int]] = {}
+    provider_order_by_workers: dict[int, list[str]] = {}
+
+    for workers in (1, 4, 8):
+        base = _global_pipeline_transport()
+        guard = threading.Lock()
+        seen_threads: set[int] = set()
+        in_flight: dict[str, int] = {}
+        peak_in_flight: dict[str, int] = {}
+
+        def _handler(
+            request: httpx.Request,
+            *,
+            _base: httpx.MockTransport = base,
+            _guard: threading.Lock = guard,
+            _seen_threads: set[int] = seen_threads,
+            _in_flight: dict[str, int] = in_flight,
+            _peak_in_flight: dict[str, int] = peak_in_flight,
+        ) -> httpx.Response:
+            url = str(request.url)
+            host = request.url.host.lower()
+            with _guard:
+                _seen_threads.add(threading.get_ident())
+                current = _in_flight.get(host, 0) + 1
+                _in_flight[host] = current
+                if current > _peak_in_flight.get(host, 0):
+                    _peak_in_flight[host] = current
+            try:
+                delay = _delay_for(url)
+                if delay > 0.0:
+                    time.sleep(delay)
+                if url.startswith("https://api.frankfurter.dev/v2/rates"):
+                    return httpx.Response(
+                        200,
+                        json=[
+                            {"date": "2026-11-20", "base": "EUR", "quote": c, "rate": r}
+                            for c, r in sorted(extra_rates.items())
+                        ],
+                    )
+                if url in {FAWAZ_JSDELIVR_URL, FAWAZ_CLOUDFLARE_URL}:
+                    return httpx.Response(
+                        200,
+                        json={
+                            "date": "2026-11-20",
+                            "eur": {c.lower(): r for c, r in extra_rates.items()},
+                        },
+                    )
+                if url == IS_GASVAKTIN_URL:
+                    return httpx.Response(
+                        200,
+                        json={
+                            "timestampPriceChanges": "2026-11-20T06:00:00.000",
+                            "stations": [{"bensin95": 312.0, "diesel": 320.0}],
+                        },
+                    )
+                if url == CH_BFS_LIK_URL:
+                    return httpx.Response(200, content=ch_xlsx_bytes)
+                if url == MD_ANRE_URL:
+                    return httpx.Response(
+                        200,
+                        text=(
+                            "<html><body><p>20.11.2026</p><table>"
+                            "<tr><td>Benzina COR 95</td><td>24,18 lei/L</td></tr>"
+                            "<tr><td>Motorina standard</td><td>21,05 lei/L</td></tr>"
+                            "</table></body></html>"
+                        ),
+                    )
+                if url == MK_ERC_URL:
+                    return httpx.Response(
+                        200,
+                        text=(
+                            "<html><body><p>20.11.2026</p><table>"
+                            "<tr><td>ЕУРОСУПЕР БС - 95</td><td>82,00</td></tr>"
+                            "<tr><td>ЕУРОДИЗЕЛ БС</td><td>76,50</td></tr>"
+                            "</table></body></html>"
+                        ),
+                    )
+                if url == SA_ARAMCO_URL:
+                    return httpx.Response(
+                        200,
+                        text=(
+                            "<html><body>"
+                            "<h2>Prices for the month of November 2026 (﷼ /liter)</h2>"
+                            "<div><h3>2.18</h3><p>Gasoline 91</p></div>"
+                            "<div><h3>2.33</h3><p>Gasoline 95</p></div>"
+                            "<div><h3>5.09</h3><p>Gasoline 98</p></div>"
+                            "<div><h3>1.79</h3><p>Diesel</p></div>"
+                            "</body></html>"
+                        ),
+                    )
+                return _base.handle_request(request)
+            finally:
+                with _guard:
+                    _in_flight[host] -= 1
+
+        lock_path = tmp_path / f"prices_w{workers}.lock.json"
+        report = run_price_fetch(
+            lock_path=lock_path,
+            baseline_dir=BASELINE_DIR,
+            include_global=True,
+            include_tier2=True,
+            write_lock=True,
+            max_workers=workers,
+            tankerkoenig_api_key="tk-det-key",
+            eia_api_key="eia-det-key",
+            opinet_api_key="opinet-det-key",
+            cne_api_token="cne-det-key",
+            transport=httpx.MockTransport(_handler),
+            now_utc=datetime(2026, 11, 20, 6, 0, 0, tzinfo=UTC),
+            sleep_fn=lambda _: None,
+        )
+        assert report.ok is True
+        assert report.eu_tier1_feeds_succeeded == 8
+        assert report.global_tier1_feeds_succeeded == 8
+        assert report.tier2_feeds_succeeded == 5
+
+        lock_bytes_by_workers[workers] = lock_path.read_bytes()
+        normalized_report = report.model_copy(
+            update={"lock_path": pathlib.Path("prices.lock.json")}
+        )
+        report_json_by_workers[workers] = normalized_report.model_dump_json()
+        seen_threads_by_workers[workers] = seen_threads
+        peak_in_flight_by_workers[workers] = peak_in_flight
+        provider_order_by_workers[workers] = [s.provider for s in report.provider_statuses]
+
+    # Exact byte-for-byte equality across max_workers = 1, 4, 8
+    assert lock_bytes_by_workers[1] == lock_bytes_by_workers[4] == lock_bytes_by_workers[8]
+    assert report_json_by_workers[1] == report_json_by_workers[4] == report_json_by_workers[8]
+    assert (
+        provider_order_by_workers[1] == provider_order_by_workers[4] == provider_order_by_workers[8]
+    )
+
+    # max_workers=1 runs inline on the main thread; max_workers=8 fans out across worker threads
+    assert seen_threads_by_workers[1] == {threading.get_ident()}
+    assert len(seen_threads_by_workers[8]) > 1
+
+    # Per-host concurrency never exceeds 2, and de_tankerkoenig's 5-city loop stays sequential (<=1)
+    for workers in (1, 4, 8):
+        assert max(peak_in_flight_by_workers[workers].values()) <= 2
+        assert peak_in_flight_by_workers[workers]["creativecommons.tankerkoenig.de"] == 1
+
+
+def test_cli_fetch_max_workers_default_forwarding_and_validation_d09(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """D-09: `fetch --max-workers` defaults to 8, forwards cleanly, and exits 1 on invalid."""
+    import ets2_realism.cli as cli_mod
+    import ets2_realism.fetch.fx as fx_mod
+    import ets2_realism.fetch.pipeline as pipeline_mod
+
+    # 1. Default parser value is DEFAULT_FETCH_MAX_WORKERS (8)
+    parsed = build_parser().parse_args(["fetch"])
+    assert parsed.max_workers == DEFAULT_FETCH_MAX_WORKERS == 8
+
+    # 2. Full fetch forwards --max-workers 4 to run_price_fetch() and returns 0
+    seen_workers: list[int] = []
+    orig_run_price_fetch = cli_mod.run_price_fetch
+
+    def _spy_run_price_fetch(
+        *,
+        lock_path: pathlib.Path = pathlib.Path("state/prices.lock.json"),
+        baseline_dir: pathlib.Path | None = None,
+        allow_jump_iso2: frozenset[str] = frozenset(),
+        fx_only: bool = False,
+        seed_offline: bool = False,
+        include_global: bool = True,
+        include_tier2: bool = True,
+        timeout: float = 20.0,
+        write_lock: bool = True,
+        max_workers: int = DEFAULT_FETCH_MAX_WORKERS,
+    ) -> object:
+        seen_workers.append(max_workers)
+        return orig_run_price_fetch(
+            lock_path=lock_path,
+            baseline_dir=baseline_dir,
+            allow_jump_iso2=allow_jump_iso2,
+            fx_only=fx_only,
+            seed_offline=seed_offline,
+            include_global=include_global,
+            include_tier2=include_tier2,
+            timeout=timeout,
+            write_lock=write_lock,
+            transport=_pipeline_transport(),
+            sleep_fn=lambda _: None,
+            max_workers=max_workers,
+        )
+
+    monkeypatch.delenv("TANKERKOENIG_API_KEY", raising=False)
+    monkeypatch.setattr(cli_mod, "run_price_fetch", _spy_run_price_fetch)
+    rc_full = main(
+        [
+            "fetch",
+            "--no-global",
+            "--no-tier2",
+            "--max-workers",
+            "4",
+            "--lock-path",
+            str(tmp_path / "cli_w4.lock.json"),
+            "--baseline-dir",
+            str(BASELINE_DIR),
+            "--dry-run",
+            "--json",
+        ]
+    )
+    cap_full = capsys.readouterr()
+    assert rc_full == 0, cap_full.err
+    assert json.loads(cap_full.out)["ok"] is True
+    assert seen_workers == [4]
+
+    # 3. --fx-only --max-workers 4 forwards max_workers=4 without resolving bundled baseline_dir
+    monkeypatch.setattr(cli_mod, "run_price_fetch", orig_run_price_fetch)
+    seen_fx_workers: list[int] = []
+    orig_fx_only = pipeline_mod.run_fx_only_fetch
+
+    def _fail_resolve(rel_posix: str, *, explicit: pathlib.Path | str | None = None) -> object:
+        raise FileNotFoundError(f"unexpected eager resolution of {rel_posix!r} ({explicit!r})")
+
+    orig_fx_create = fx_mod.create_http_client
+
+    def _patched_fx_create(
+        *, timeout: float = 20.0, transport: httpx.BaseTransport | None = None
+    ) -> httpx.Client:
+        return orig_fx_create(timeout=timeout, transport=transport or _pipeline_transport())
+
+    def _spy_fx_only(
+        *,
+        lock_path: pathlib.Path,
+        timeout: float = 20.0,
+        write_lock: bool = False,
+        transport: httpx.BaseTransport | None = None,
+        fetched_at: str | None = None,
+        sleep_fn: object = None,
+        max_workers: int = DEFAULT_FETCH_MAX_WORKERS,
+    ) -> object:
+        seen_fx_workers.append(max_workers)
+        return orig_fx_only(
+            lock_path=lock_path,
+            timeout=timeout,
+            write_lock=write_lock,
+            transport=transport,
+            fetched_at=fetched_at,
+            sleep_fn=lambda _: None,
+            max_workers=max_workers,
+        )
+
+    monkeypatch.setattr(cli_mod, "resolve_bundled_path", _fail_resolve)
+    monkeypatch.setattr(pipeline_mod, "resolve_bundled_path", _fail_resolve)
+    monkeypatch.setattr(pipeline_mod, "run_fx_only_fetch", _spy_fx_only)
+    monkeypatch.setattr(fx_mod, "create_http_client", _patched_fx_create)
+
+    rc_fx = main(
+        [
+            "fetch",
+            "--fx-only",
+            "--max-workers",
+            "4",
+            "--lock-path",
+            str(tmp_path / "cli_fx_w4.lock.json"),
+            "--dry-run",
+            "--json",
+        ]
+    )
+    cap_fx = capsys.readouterr()
+    assert rc_fx == 0, cap_fx.err
+    assert json.loads(cap_fx.out)["ok"] is True
+    assert seen_fx_workers == [4]
+
+    # 4. Out-of-range --max-workers (0 and 17) exit 1 with clear stderr error naming --max-workers
+    for invalid_arg in ("0", str(MAX_FETCH_WORKERS + 1)):
+        rc_bad = main(["fetch", "--max-workers", invalid_arg, "--dry-run"])
+        cap_bad = capsys.readouterr()
+        assert rc_bad == 1
+        assert "--max-workers" in cap_bad.err

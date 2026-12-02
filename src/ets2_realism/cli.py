@@ -33,7 +33,9 @@ from ets2_realism.baseline import (
     write_baseline_bundle,
 )
 from ets2_realism.fetch import (
+    DEFAULT_FETCH_MAX_WORKERS,
     DEFAULT_TIMEOUT_SECONDS,
+    MAX_FETCH_WORKERS,
     HttpFetchError,
     redact_url_secrets,
     run_price_fetch,
@@ -681,12 +683,20 @@ def _handle_fetch(args: argparse.Namespace) -> int:
     no_global = cast(bool, args.no_global)
     no_tier2 = cast(bool, args.no_tier2)
     timeout = cast(float, args.timeout)
+    max_workers = cast(int, args.max_workers)
     dry_run = cast(bool, args.dry_run)
     as_json = cast(bool, args.json)
 
     if not math.isfinite(timeout) or timeout <= 0.0:
         print(
             f"error: --timeout must be finite and > 0.0, got {timeout!r}",
+            file=sys.stderr,
+        )
+        return 1
+
+    if isinstance(max_workers, bool) or not (1 <= max_workers <= MAX_FETCH_WORKERS):
+        print(
+            f"error: --max-workers must be between 1 and {MAX_FETCH_WORKERS}, got {max_workers!r}",
             file=sys.stderr,
         )
         return 1
@@ -702,6 +712,7 @@ def _handle_fetch(args: argparse.Namespace) -> int:
             include_tier2=not no_tier2,
             timeout=timeout,
             write_lock=not dry_run,
+            max_workers=max_workers,
         )
     except (FileNotFoundError, OSError, ValueError, ValidationError) as exc:
         print(f"error: price fetch failed: {redact_url_secrets(str(exc))}", file=sys.stderr)
@@ -1635,6 +1646,15 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=DEFAULT_TIMEOUT_SECONDS,
         help=f"Per-request HTTP timeout in seconds (default: {DEFAULT_TIMEOUT_SECONDS}).",
+    )
+    fetch_parser.add_argument(
+        "--max-workers",
+        type=int,
+        default=DEFAULT_FETCH_MAX_WORKERS,
+        help=(
+            f"Maximum concurrent HTTP fetch workers (1-{MAX_FETCH_WORKERS}; "
+            f"default: {DEFAULT_FETCH_MAX_WORKERS})."
+        ),
     )
     fetch_parser.add_argument(
         "--dry-run",

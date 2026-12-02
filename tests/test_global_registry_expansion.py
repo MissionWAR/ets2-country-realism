@@ -298,9 +298,13 @@ def test_tier3_fuel_baselines_json_schema_hygiene_and_floor_clamping(
         baselines_reg.model_dump(mode="json"),
     )
 
-    expected_iso2s = ALL_LOCKFILE_TERRITORY_ISO2S - EUROPEAN_TERRITORY_ISO2S
-    assert len(expected_iso2s) == 186
+    expected_iso2s = (ALL_LOCKFILE_TERRITORY_ISO2S - EUROPEAN_TERRITORY_ISO2S) | {"RU"}
+    assert len(expected_iso2s) == 187
     assert set(baselines_reg.baselines) == expected_iso2s
+    assert baselines_reg.verified_date == "2026-12-02"
+    assert baselines_reg.baselines["RU"].clamped_to_floor is False
+    for refreshed_iso2 in ("RU", "AE", "IL", "NG", "ZA", "AR", "BR", "JP"):
+        assert baselines_reg.baselines[refreshed_iso2].verified_date == "2026-12-02"
 
     for iso2, entry in baselines_reg.baselines.items():
         assert isinstance(entry, Tier3FuelBaselineEntry)

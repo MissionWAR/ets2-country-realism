@@ -14,6 +14,7 @@ import httpx
 
 from ets2_realism.baseline.models import CountriesBaseline
 from ets2_realism.fetch.ec_bulletin import (
+    EU27_ISO2S,
     fetch_ec_weekly_oil_bulletin,
     fetch_fionnhughes_fallback,
     fetch_fuel_prices_eu,
@@ -33,6 +34,8 @@ from ets2_realism.normalize.currencies import (
     ALL_LOCKFILE_TERRITORY_ISO2S,
     ALL_TERRITORY_CURRENCIES,
     PROMODS_EXTENDED_ISO2S,
+    TIER3_CURATED_BASELINE_LICENSE,
+    TIER3_CURATED_BASELINE_SOURCE,
     load_tier3_fuel_baselines,
 )
 from ets2_realism.normalize.fuel import (
@@ -49,7 +52,11 @@ from ets2_realism.normalize.fx import FxProviderQuote, cross_validate_fx_rates, 
 from ets2_realism.normalize.lockfile import (
     BASELINE_SEEDED_LICENSE,
     BASELINE_SEEDED_SOURCE,
+    CURATED_TIER3_SOURCES,
     EXTRA_EU_SEED_EUR_PRICES,
+    PROMODS_CURATED_SEED_LICENSE,
+    PROMODS_CURATED_SEED_SOURCE,
+    RETIRED_LIVE_SOURCES,
     evaluate_lockfile_staleness,
     load_prices_lockfile,
     seed_initial_lockfile,
@@ -64,10 +71,6 @@ from ets2_realism.normalize.models import (
 )
 from ets2_realism.paths import DEFAULT_BASELINE_REL, resolve_bundled_path
 
-_NON_EU_VANILLA_ISO2S: Final[frozenset[str]] = frozenset(
-    {"AL", "BA", "CH", "IS", "ME", "MK", "RS", "RU", "TR", "XK"}
-)
-_NON_EU_PRIMARY_LIVE_ISO2S: Final[frozenset[str]] = _NON_EU_VANILLA_ISO2S | PROMODS_EXTENDED_ISO2S
 _FEED_PRECEDENCE: Final[dict[str, int]] = {
     "fuel_prices_eu": 10,
     "fionnhughes_ec_wob": 20,
@@ -75,12 +78,7 @@ _FEED_PRECEDENCE: Final[dict[str, int]] = {
     "ch_bfs_lik": 25,
     "md_anre": 25,
     "mk_erc": 25,
-    "ru_rosstat": 25,
-    "il_moe": 25,
-    "ae_moei": 25,
-    "za_dmre_cef": 25,
     "sa_aramco": 25,
-    "ng_nbs": 25,
     "ec_weekly_oil_bulletin": 30,
     "uk_desnz": 40,
     "no_ssb_09654": 40,
@@ -526,7 +524,7 @@ def run_price_fetch(
         winning_entry: CountryFuelLockEntry | None = None
         for idx, cand in enumerate(candidates):
             is_fallback_entry = cand.feed_tier == "fallback" and not (
-                cand.source == "fuel_prices_eu" and iso2 in _NON_EU_PRIMARY_LIVE_ISO2S
+                cand.source == "fuel_prices_eu" and iso2 not in EU27_ISO2S
             )
             try:
                 norm = normalize_country_fuel_prices(
@@ -602,7 +600,30 @@ def run_price_fetch(
         t3_entry = tier3_baselines.get(iso2)
         extra_seed = EXTRA_EU_SEED_EUR_PRICES.get(iso2)
         if previous_entry is not None:
-            if previous_entry.source in SEEDED_LOCKFILE_SOURCES:
+            if t3_entry is not None and (
+                previous_entry.source == BASELINE_SEEDED_SOURCE
+                or previous_entry.source in RETIRED_LIVE_SOURCES
+            ):
+                if iso2 in PROMODS_EXTENDED_ISO2S:
+                    migrated_source = PROMODS_CURATED_SEED_SOURCE
+                    migrated_license = PROMODS_CURATED_SEED_LICENSE
+                else:
+                    migrated_source = TIER3_CURATED_BASELINE_SOURCE
+                    migrated_license = TIER3_CURATED_BASELINE_LICENSE
+                countries[iso2] = _build_baseline_entry(
+                    iso2,
+                    diesel_eur=t3_entry.diesel_eur_per_liter,
+                    petrol_95_eur=t3_entry.petrol_95_eur_per_liter,
+                    fx_entry=fx_entry,
+                    data_date=t3_entry.verified_date,
+                    fetched_at=now_iso,
+                    source=migrated_source,
+                    license_name=migrated_license,
+                )
+            elif (
+                previous_entry.source in CURATED_TIER3_SOURCES
+                or previous_entry.source in SEEDED_LOCKFILE_SOURCES
+            ):
                 if t3_entry is not None:
                     curated_diesel = t3_entry.diesel_eur_per_liter
                     curated_petrol: float | None = t3_entry.petrol_95_eur_per_liter

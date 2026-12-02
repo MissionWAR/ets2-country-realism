@@ -59,14 +59,19 @@ MONTHLY_LIVE_SOURCES: Final[frozenset[str]] = frozenset(
         "co_creg",
         "ch_bfs_lik",
         "mk_erc",
-        "il_moe",
-        "ae_moei",
-        "za_dmre_cef",
         "sa_aramco",
-        "ng_nbs",
     }
 )
 QUARTERLY_TIER2_SOURCES: Final[frozenset[str]] = frozenset({"eg_fapc"})
+RETIRED_LIVE_SOURCES: Final[frozenset[str]] = frozenset(
+    {
+        "ru_rosstat",
+        "ae_moei",
+        "il_moe",
+        "ng_nbs",
+        "za_dmre_cef",
+    }
+)
 
 # Deterministic Core reference FX rates (1 EUR = X <CURRENCY>) for backwards compatibility.
 REFERENCE_FX_RATES: Final[dict[str, float]] = CORE_REFERENCE_FX_RATES
@@ -265,18 +270,7 @@ def seed_initial_lockfile(
         currency = ALL_TERRITORY_CURRENCIES[iso2]
         rate = fx_rates[currency].rate_per_eur
 
-        if iso2 in baseline_eur_by_iso2:
-            diesel_eur = baseline_eur_by_iso2[iso2]
-            petrol_95_eur = round_eur_per_liter(diesel_eur * _SEED_PETROL_TO_DIESEL_RATIO)
-            source_name = BASELINE_SEEDED_SOURCE
-            license_name = BASELINE_SEEDED_LICENSE
-            entry_data_date = effective_seed_date
-        elif iso2 in EXTRA_EU_SEED_EUR_PRICES:
-            diesel_eur, petrol_95_eur = EXTRA_EU_SEED_EUR_PRICES[iso2]
-            source_name = BASELINE_SEEDED_SOURCE
-            license_name = BASELINE_SEEDED_LICENSE
-            entry_data_date = effective_seed_date
-        elif iso2 in tier3_baselines:
+        if iso2 in tier3_baselines:
             t3_entry = tier3_baselines[iso2]
             diesel_eur = round_eur_per_liter(t3_entry.diesel_eur_per_liter)
             petrol_95_eur = round_eur_per_liter(t3_entry.petrol_95_eur_per_liter)
@@ -287,6 +281,17 @@ def seed_initial_lockfile(
                 source_name = TIER3_CURATED_BASELINE_SOURCE
                 license_name = TIER3_CURATED_BASELINE_LICENSE
             entry_data_date = seed_date if seed_date is not None else t3_entry.verified_date
+        elif iso2 in baseline_eur_by_iso2:
+            diesel_eur = baseline_eur_by_iso2[iso2]
+            petrol_95_eur = round_eur_per_liter(diesel_eur * _SEED_PETROL_TO_DIESEL_RATIO)
+            source_name = BASELINE_SEEDED_SOURCE
+            license_name = BASELINE_SEEDED_LICENSE
+            entry_data_date = effective_seed_date
+        elif iso2 in EXTRA_EU_SEED_EUR_PRICES:
+            diesel_eur, petrol_95_eur = EXTRA_EU_SEED_EUR_PRICES[iso2]
+            source_name = BASELINE_SEEDED_SOURCE
+            license_name = BASELINE_SEEDED_LICENSE
+            entry_data_date = effective_seed_date
         else:
             raise ValueError(f"Missing fuel_price seed for territory {iso2!r}")
 

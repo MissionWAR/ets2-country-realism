@@ -47,22 +47,18 @@ from ets2_realism.fetch.national import (
 )
 from ets2_realism.fetch.pipeline import run_price_fetch
 from ets2_realism.fetch.tier2_portals import (
-    AE_MOEI_URL,
     CH_BFS_LIK_URL,
-    IL_MOE_URL,
     IS_GASVAKTIN_URL,
     MD_ANRE_URL,
     MK_ERC_URL,
-    NG_NBS_URL,
-    RU_ROSSTAT_URL,
     SA_ARAMCO_URL,
-    ZA_DMRE_CEF_URL,
 )
 from ets2_realism.normalize.currencies import (
     ALL_LOCKFILE_TERRITORY_ISO2S,
     ALL_REFERENCE_FX_RATES,
     ALL_TERRITORY_CURRENCIES,
     ECB_COVERED_CURRENCIES,
+    TIER3_CURATED_BASELINE_SOURCE,
 )
 from ets2_realism.normalize.lockfile import (
     BASELINE_SEEDED_SOURCE,
@@ -424,10 +420,12 @@ def test_run_price_fetch_full_39_territory_merge_precedence_and_keyless_vs_keyed
     # fuel-prices.eu live non-EU IS
     assert loaded.countries["IS"].source == "fuel_prices_eu"
     assert loaded.countries["IS"].eur_per_liter == pytest.approx(1.840)
-    # Uncovered non-EU seeded from 1.62 baseline converted via live FX
-    for non_eu in ("AL", "BA", "CH", "ME", "MK", "RS", "RU", "TR", "XK"):
+    # Uncovered non-EU seeded from 1.62 baseline converted via live FX (RU uses curated Tier 3)
+    for non_eu in ("AL", "BA", "CH", "ME", "MK", "RS", "TR", "XK"):
         assert loaded.countries[non_eu].source == BASELINE_SEEDED_SOURCE
         assert loaded.countries[non_eu].fallback_used is True
+    assert loaded.countries["RU"].source == TIER3_CURATED_BASELINE_SOURCE
+    assert loaded.countries["RU"].fallback_used is True
 
     # Keyed DE Tankerkoenig overrides DE diesel/petrol_95 while keeping EC WOB LPG
     report_keyed = run_price_fetch(
@@ -1269,7 +1267,23 @@ def test_run_price_fetch_keyless_skip_reasons_are_feed_specific_and_no_global_cl
     assert "kr_opinet" not in providers
 
 
-def test_run_price_fetch_tier2_all_10_failing_warns_only_and_falls_back_to_fuel_prices_eu(
+def _build_ch_bfs_pipeline_xlsx() -> bytes:
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    assert ws is not None
+    ws.title = "Monat - Mois"
+    ws.append(
+        ["Monat / Mois", "Bleifrei 95 / sans plomb 95", "Bleifrei 98 / sans plomb 98", "Diesel"]
+    )
+    ws.append([None, "1 l", "1 l", "1 l"])
+    ws.append([datetime(2026, 11, 1, 0, 0), 1.81, 1.92, 1.89])
+    ws.append([datetime(2026, 12, 1, 0, 0), None, None, None])
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def test_run_price_fetch_tier2_all_5_failing_warns_only_and_falls_back_to_fuel_prices_eu(
     tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1298,24 +1312,16 @@ def test_run_price_fetch_tier2_all_10_failing_warns_only_and_falls_back_to_fuel_
                     "2026-11-20,MK,diesel,1.250,1.250,,Open\n"
                 ),
             )
-        if url == RU_ROSSTAT_URL:
+        if url == IS_GASVAKTIN_URL:
             return httpx.Response(403, request=request, text="geo blocked")
         if url == SA_ARAMCO_URL:
             return httpx.Response(429, request=request, text="rate limited")
-        if url == AE_MOEI_URL:
+        if url == MK_ERC_URL:
             return httpx.Response(200, request=request, content=b"\x98\xff\xfebad")
         if url == MD_ANRE_URL:
             return httpx.Response(200, request=request, text="<html><body>No table</body></html>")
-        if url == NG_NBS_URL:
-            raise httpx.ReadTimeout("nbs timeout", request=request)
-        if url in {
-            IS_GASVAKTIN_URL,
-            CH_BFS_LIK_URL,
-            MK_ERC_URL,
-            IL_MOE_URL,
-            ZA_DMRE_CEF_URL,
-        }:
-            return httpx.Response(503, request=request, text="portal down")
+        if url == CH_BFS_LIK_URL:
+            raise httpx.ReadTimeout("bfs timeout", request=request)
         return base.handle_request(request)
 
     report = run_price_fetch(
@@ -1330,14 +1336,14 @@ def test_run_price_fetch_tier2_all_10_failing_warns_only_and_falls_back_to_fuel_
     )
     assert report.ok is True
     assert report.tier2_feeds_succeeded == 0
-    assert report.tier2_feeds_failed == 10
+    assert report.tier2_feeds_failed == 5
 
     alert_by_scope = {a.scope: a for a in report.alerts}
-    assert alert_by_scope["ru_rosstat"].code == "tier2_rate_limited"
+    assert alert_by_scope["is_gasvaktin"].code == "tier2_rate_limited"
     assert alert_by_scope["sa_aramco"].code == "tier2_rate_limited"
-    assert alert_by_scope["ae_moei"].code == "tier2_encoding_error"
+    assert alert_by_scope["mk_erc"].code == "tier2_encoding_error"
     assert alert_by_scope["md_anre"].code == "tier2_selector_drift"
-    assert alert_by_scope["ng_nbs"].code == "tier2_portal_outage"
+    assert alert_by_scope["ch_bfs_lik"].code == "tier2_portal_outage"
     assert all(a.severity == "warning" for a in report.alerts if a.code.startswith("tier2_"))
 
     loaded = load_prices_lockfile(lock_path)
@@ -1345,7 +1351,7 @@ def test_run_price_fetch_tier2_all_10_failing_warns_only_and_falls_back_to_fuel_
     for eu_t2 in ("IS", "CH", "MD", "MK"):
         assert loaded.countries[eu_t2].source == "fuel_prices_eu"
         assert loaded.countries[eu_t2].fallback_used is False
-    # Non-EU Tier 2 portals cleanly retained lockfile/Tier 3 baseline
+    # Non-EU Tier 2 & retired Tier 2 territories cleanly retain curated Tier 3 baselines
     for non_eu_t2 in ("AE", "ZA", "SA", "NG", "IL", "RU"):
         assert loaded.countries[non_eu_t2].eur_per_liter == pytest.approx(
             seeded.countries[non_eu_t2].eur_per_liter
@@ -1363,13 +1369,12 @@ def test_run_price_fetch_tier2_live_updates_and_bounds_wow_guards(
     base = _pipeline_transport()
     t2_rates = {
         **_RATES,
-        "AED": 3.96,
-        "ZAR": 19.80,
+        "MDL": 19.20,
         "SAR": 4.05,
-        "ILS": 4.00,
     }
+    ch_xlsx_bytes = _build_ch_bfs_pipeline_xlsx()
 
-    def _make_handler(*, ae_diesel_aed: float = 2.67) -> httpx.MockTransport:
+    def _make_handler(*, sa_diesel_sar: float = 1.79) -> httpx.MockTransport:
         def _handler(request: httpx.Request) -> httpx.Response:
             url = str(request.url)
             if url.startswith("https://api.frankfurter.dev/v2/rates"):
@@ -1388,24 +1393,33 @@ def test_run_price_fetch_tier2_live_updates_and_bounds_wow_guards(
                         "eur": {c.lower(): r for c, r in t2_rates.items()},
                     },
                 )
-            if url == AE_MOEI_URL:
+            if url == IS_GASVAKTIN_URL:
+                return httpx.Response(
+                    200,
+                    json={
+                        "timestampPriceChanges": "2026-11-20T06:00:00.000",
+                        "stations": [{"bensin95": 312.0, "diesel": 320.0}],
+                    },
+                )
+            if url == CH_BFS_LIK_URL:
+                return httpx.Response(200, content=ch_xlsx_bytes)
+            if url == MD_ANRE_URL:
                 return httpx.Response(
                     200,
                     text=(
-                        "<html><body><p>2026-11-01</p><table>"
-                        f"<tr><td>Diesel</td><td>{ae_diesel_aed}</td></tr>"
-                        "<tr><td>Special 95</td><td>2.63</td></tr>"
+                        "<html><body><p>20.11.2026</p><table>"
+                        "<tr><td>Benzina COR 95</td><td>24,18 lei/L</td></tr>"
+                        "<tr><td>Motorina standard</td><td>21,05 lei/L</td></tr>"
                         "</table></body></html>"
                     ),
                 )
-            if url == ZA_DMRE_CEF_URL:
+            if url == MK_ERC_URL:
                 return httpx.Response(
                     200,
                     text=(
-                        "<html><body><p>2026-11-04</p><table>"
-                        "<tr><th>Grade</th><th>Inland (c/L)</th></tr>"
-                        "<tr><td>Petrol 95 ULP</td><td>2345.0</td></tr>"
-                        "<tr><td>Diesel 0.005%</td><td>2105.0</td></tr>"
+                        "<html><body><p>20.11.2026</p><table>"
+                        "<tr><td>ЕУРОСУПЕР БС - 95</td><td>82,00</td></tr>"
+                        "<tr><td>ЕУРОДИЗЕЛ БС</td><td>76,50</td></tr>"
                         "</table></body></html>"
                     ),
                 )
@@ -1413,83 +1427,79 @@ def test_run_price_fetch_tier2_live_updates_and_bounds_wow_guards(
                 return httpx.Response(
                     200,
                     text=(
-                        "<html><body><p>2026-11-11</p><table>"
-                        "<tr><td>Diesel</td><td>1.15</td></tr>"
-                        "<tr><td>Gasoline 95</td><td>2.33</td></tr>"
-                        "</table></body></html>"
-                    ),
-                )
-            if url == IL_MOE_URL:
-                return httpx.Response(
-                    200,
-                    text=(
-                        "<html><body><p>2026-11-01</p><table>"
-                        "<tr><td>Unleaded 95 Octane (Self-Service)</td><td>7.45</td></tr>"
-                        "</table></body></html>"
+                        "<html><body>"
+                        "<h2>Prices for the month of November 2026 (﷼ /liter)</h2>"
+                        "<div><h3>2.18</h3><p>Gasoline 91</p></div>"
+                        "<div><h3>2.33</h3><p>Gasoline 95</p></div>"
+                        "<div><h3>5.09</h3><p>Gasoline 98</p></div>"
+                        f"<div><h3>{sa_diesel_sar}</h3><p>Diesel</p></div>"
+                        "<div><h3>1.75</h3><p>Kerosene</p></div>"
+                        "</body></html>"
                     ),
                 )
             return base.handle_request(request)
 
         return httpx.MockTransport(_handler)
 
-    # First live run: AE, ZA, SA, IL update cleanly (IL derives diesel from petrol_95 anchor)
+    # First live run: all 5 active Tier 2 portals update cleanly
     res1 = run_price_fetch(
         lock_path=lock_path,
         baseline_dir=BASELINE_DIR,
         write_lock=True,
         include_global=False,
         include_tier2=True,
-        transport=_make_handler(ae_diesel_aed=2.67),
+        transport=_make_handler(sa_diesel_sar=1.79),
         now_utc=datetime(2026, 11, 20, 6, 0, 0, tzinfo=UTC),
         sleep_fn=lambda _: None,
     )
     assert res1.ok is True
-    assert res1.tier2_feeds_succeeded == 4
+    assert res1.tier2_feeds_succeeded == 5
     loaded1 = load_prices_lockfile(lock_path)
-    assert loaded1.countries["AE"].source == "ae_moei"
-    assert loaded1.countries["AE"].fallback_used is False
-    assert loaded1.countries["AE"].local_prices["diesel"] == pytest.approx(2.67)
-    assert loaded1.countries["ZA"].source == "za_dmre_cef"
-    assert loaded1.countries["ZA"].local_prices["diesel"] == pytest.approx(21.05)
+    assert loaded1.countries["IS"].source == "is_gasvaktin"
+    assert loaded1.countries["IS"].fallback_used is False
+    assert loaded1.countries["CH"].source == "ch_bfs_lik"
+    assert loaded1.countries["CH"].fallback_used is False
+    assert loaded1.countries["CH"].local_prices["diesel"] == pytest.approx(1.89)
+    assert loaded1.countries["MD"].source == "md_anre"
+    assert loaded1.countries["MD"].local_prices["diesel"] == pytest.approx(21.05)
+    assert loaded1.countries["MK"].source == "mk_erc"
+    assert loaded1.countries["MK"].local_prices["diesel"] == pytest.approx(76.50)
     assert loaded1.countries["SA"].source == "sa_aramco"
-    assert loaded1.countries["SA"].local_prices["diesel"] == pytest.approx(1.15)
-    assert loaded1.countries["IL"].source == "il_moe"
-    assert loaded1.countries["IL"].fallback_used is False
-    assert loaded1.countries["IL"].local_prices["petrol_95"] == pytest.approx(7.45)
-    assert "diesel" in loaded1.countries["IL"].derived_grades
+    assert loaded1.countries["SA"].fallback_used is False
+    assert loaded1.countries["SA"].local_prices["diesel"] == pytest.approx(1.79)
 
-    # Corrupt out-of-bounds (< 0.01 EUR/L) quote from AE is rejected
+    # Corrupt out-of-bounds (< 0.01 EUR/L) quote from SA is rejected
     res_oob = run_price_fetch(
         lock_path=lock_path,
         baseline_dir=BASELINE_DIR,
         write_lock=True,
         include_global=False,
         include_tier2=True,
-        transport=_make_handler(ae_diesel_aed=0.001),
+        transport=_make_handler(sa_diesel_sar=0.001),
         now_utc=datetime(2026, 11, 21, 6, 0, 0, tzinfo=UTC),
         sleep_fn=lambda _: None,
     )
     assert res_oob.ok is True
-    assert any(a.code == "price_bounds_rejected" and a.scope == "AE" for a in res_oob.alerts)
-    assert load_prices_lockfile(lock_path).countries["AE"].local_prices["diesel"] == pytest.approx(
-        2.67
+    assert any(a.code == "price_bounds_rejected" and a.scope == "SA" for a in res_oob.alerts)
+    assert load_prices_lockfile(lock_path).countries["SA"].local_prices["diesel"] == pytest.approx(
+        1.79
     )
 
-    # Corrupt +80% WoW jump from AE is rejected by +/-25% circuit breaker
+    # Corrupt +95% WoW jump from SA is rejected by +/-25% circuit breaker
     res_jump = run_price_fetch(
         lock_path=lock_path,
         baseline_dir=BASELINE_DIR,
         write_lock=True,
         include_global=False,
         include_tier2=True,
-        transport=_make_handler(ae_diesel_aed=4.80),
+        transport=_make_handler(sa_diesel_sar=3.50),
         now_utc=datetime(2026, 11, 22, 6, 0, 0, tzinfo=UTC),
         sleep_fn=lambda _: None,
     )
     assert res_jump.ok is True
-    assert any(a.code == "price_jump_rejected" and a.scope == "AE" for a in res_jump.alerts)
-    assert load_prices_lockfile(lock_path).countries["AE"].local_prices["diesel"] == pytest.approx(
-        2.67
+    assert any(a.code == "price_jump_rejected" and a.scope == "SA" for a in res_jump.alerts)
+    assert load_prices_lockfile(lock_path).countries["SA"].local_prices["diesel"] == pytest.approx(
+        1.79
     )
 
 
@@ -1531,9 +1541,8 @@ def test_cli_no_tier2_flag_skips_all_tier2_portals(
     assert payload["tier2_feeds_succeeded"] == 0
     assert payload["tier2_feeds_failed"] == 0
     providers = {s["provider"] for s in payload["provider_statuses"]}
-    assert "ae_moei" not in providers
-    assert "is_gasvaktin" not in providers
-    assert "za_dmre_cef" not in providers
+    for active_t2 in ("is_gasvaktin", "ch_bfs_lik", "md_anre", "mk_erc", "sa_aramco"):
+        assert active_t2 not in providers
 
 
 def test_run_price_fetch_preserves_curated_tier3_petrol_and_verified_date_hi01(
@@ -1695,3 +1704,170 @@ def test_review_lo01_cli_fetch_fx_only_does_not_eagerly_resolve_baseline(
     cap = capsys.readouterr()
     assert rc == 0, cap.err
     assert "FX fetch OK" in cap.out
+
+
+def test_ru_and_retired_tier2_migrate_to_curated_tier3_and_preserve_existing_dates_d06(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """D-06 & Trap #6: RU baseline and retired Tier 2 sources migrate cleanly without clobbering."""
+    from ets2_realism.normalize.currencies import load_tier3_fuel_baselines
+
+    monkeypatch.delenv("TANKERKOENIG_API_KEY", raising=False)
+    baselines = load_tier3_fuel_baselines().baselines
+    bl = CountriesBaseline.model_validate_json((BASELINE_DIR / "countries.json").read_text("utf-8"))
+    seeded = seed_initial_lockfile(bl, seed_date="2026-11-15", updated_at="2026-11-15T06:00:00Z")
+
+    # Simulate legacy committed lockfile: RU on baseline_1.62_seeded + AE/IL/NG/ZA on retired Tier 2
+    legacy_countries = dict(seeded.countries)
+    legacy_countries["RU"] = legacy_countries["RU"].model_copy(
+        update={
+            "source": BASELINE_SEEDED_SOURCE,
+            "license": "ETS2 1.62 baseline seed",
+            "data_date": "2026-11-20",
+            "fallback_used": True,
+        }
+    )
+    for iso2, retired_src in (
+        ("AE", "ae_moei"),
+        ("IL", "il_moe"),
+        ("NG", "ng_nbs"),
+        ("ZA", "za_dmre_cef"),
+    ):
+        legacy_countries[iso2] = legacy_countries[iso2].model_copy(
+            update={
+                "source": retired_src,
+                "license": "Retired portal",
+                "data_date": "2026-11-01",
+                "fallback_used": False,
+            }
+        )
+    lock_path = tmp_path / "legacy_migration.lock.json"
+    write_prices_lockfile(seeded.model_copy(update={"countries": legacy_countries}), lock_path)
+
+    # Run 46 days after 2026-11-20 (>30d fallback limit, well inside 180d curated Tier 3 window)
+    report = run_price_fetch(
+        lock_path=lock_path,
+        baseline_dir=BASELINE_DIR,
+        include_global=False,
+        include_tier2=False,
+        write_lock=True,
+        transport=_pipeline_transport(),
+        now_utc=datetime(2027, 1, 5, 6, 0, 0, tzinfo=UTC),
+        sleep_fn=lambda _: None,
+    )
+    assert report.ok is True
+    loaded = load_prices_lockfile(lock_path)
+
+    # RU upgrades cleanly from baseline_1.62_seeded -> tier3_curated_baseline
+    assert loaded.countries["RU"].source == TIER3_CURATED_BASELINE_SOURCE
+    assert loaded.countries["RU"].data_date == baselines["RU"].verified_date
+    assert loaded.countries["RU"].eur_per_liter == pytest.approx(
+        baselines["RU"].diesel_eur_per_liter
+    )
+
+    # Retired Tier 2 portals migrate cleanly to curated Tier 3 / ProMods curated seed
+    for iso2, expected_src in (
+        ("AE", TIER3_CURATED_BASELINE_SOURCE),
+        ("IL", PROMODS_CURATED_SEED_SOURCE),
+        ("NG", TIER3_CURATED_BASELINE_SOURCE),
+        ("ZA", TIER3_CURATED_BASELINE_SOURCE),
+    ):
+        assert loaded.countries[iso2].source == expected_src
+        assert loaded.countries[iso2].data_date == baselines[iso2].verified_date
+        assert loaded.countries[iso2].eur_per_liter == pytest.approx(
+            baselines[iso2].diesel_eur_per_liter
+        )
+
+    # Zero price_lockfile_retained and zero stale_fallback alerts for RU/AE/IL/NG/ZA
+    migrated_iso2s = {"RU", "AE", "IL", "NG", "ZA"}
+    assert not any(
+        a.code == "price_lockfile_retained" and a.scope in migrated_iso2s for a in report.alerts
+    )
+    assert not any(a.code == "stale_fallback" and a.scope in migrated_iso2s for a in report.alerts)
+
+    # Existing CURATED_TIER3_SOURCES preserve their data_date ("2026-11-15") on repricing (Trap #6)
+    assert loaded.countries["KZ"].source == PROMODS_CURATED_SEED_SOURCE
+    assert loaded.countries["KZ"].data_date == "2026-11-15"
+    assert loaded.countries["US"].source == TIER3_CURATED_BASELINE_SOURCE
+    assert loaded.countries["US"].data_date == "2026-11-15"
+
+    # Also verify RU migrating directly from retired ru_rosstat emits zero retention alerts
+    ru_retired_countries = dict(loaded.countries)
+    ru_retired_countries["RU"] = ru_retired_countries["RU"].model_copy(
+        update={"source": "ru_rosstat", "data_date": "2026-11-01", "fallback_used": False}
+    )
+    ru_lock_path = tmp_path / "ru_retired.lock.json"
+    write_prices_lockfile(
+        loaded.model_copy(update={"countries": ru_retired_countries}), ru_lock_path
+    )
+    report_ru = run_price_fetch(
+        lock_path=ru_lock_path,
+        baseline_dir=BASELINE_DIR,
+        include_global=False,
+        include_tier2=False,
+        write_lock=True,
+        transport=_pipeline_transport(),
+        now_utc=datetime(2027, 1, 5, 6, 0, 0, tzinfo=UTC),
+        sleep_fn=lambda _: None,
+    )
+    assert report_ru.ok is True
+    ru_migrated = load_prices_lockfile(ru_lock_path).countries["RU"]
+    assert ru_migrated.source == TIER3_CURATED_BASELINE_SOURCE
+    assert ru_migrated.data_date == baselines["RU"].verified_date
+    assert not any(
+        a.code == "price_lockfile_retained" and a.scope == "RU" for a in report_ru.alerts
+    )
+
+
+def test_fuel_prices_eu_non_eu27_primary_vs_eu27_fallback_semantics_d03(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Amended D-03: fuel_prices_eu sets fallback_used=(iso2 in EU27_ISO2S)."""
+    monkeypatch.delenv("TANKERKOENIG_API_KEY", raising=False)
+    lock_path = tmp_path / "d03_fpeu.lock.json"
+    base = _pipeline_transport(fail_ec_wob=True)
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url in {FIONNHUGHES_CSV_URL, IT_MIMIT_URL}:
+            return httpx.Response(503, request=request, text="down")
+        if url == FUEL_PRICES_EU_URL:
+            return httpx.Response(
+                200,
+                text=(
+                    "date,country_code,fuel,mean_eur,median_eur,flag,source_terms\n"
+                    "2026-11-20,IS,sp95,1.810,1.810,,MIT\n"
+                    "2026-11-20,IS,diesel,1.840,1.840,,MIT\n"
+                    "2026-11-20,AU,sp95,1.140,1.140,,Open\n"
+                    "2026-11-20,AU,diesel,1.120,1.120,,Open\n"
+                    "2026-11-20,CH,sp95,1.920,1.920,,OPEN-BY\n"
+                    "2026-11-20,CH,diesel,1.990,1.990,,OPEN-BY\n"
+                    "2026-11-20,IT,sp95,1.810,1.810,,IODL 2.0\n"
+                    "2026-11-20,IT,diesel,1.710,1.710,,IODL 2.0\n"
+                ),
+            )
+        return base.handle_request(request)
+
+    report = run_price_fetch(
+        lock_path=lock_path,
+        baseline_dir=BASELINE_DIR,
+        include_global=False,
+        include_tier2=False,
+        write_lock=True,
+        transport=httpx.MockTransport(_handler),
+        now_utc=datetime(2026, 11, 20, 6, 0, 0, tzinfo=UTC),
+        sleep_fn=lambda _: None,
+    )
+    assert report.ok is True
+    loaded = load_prices_lockfile(lock_path)
+
+    # All non-EU27 territories covered by fuel_prices_eu count as primary live updates
+    for non_eu_iso2 in ("IS", "AU", "CH"):
+        assert loaded.countries[non_eu_iso2].source == "fuel_prices_eu"
+        assert loaded.countries[non_eu_iso2].fallback_used is False
+
+    # EU-27 territory (IT) falling back to fuel_prices_eu when EC WOB & it_mimit fail keeps fallback
+    assert loaded.countries["IT"].source == "fuel_prices_eu"
+    assert loaded.countries["IT"].fallback_used is True

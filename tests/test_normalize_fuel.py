@@ -8,6 +8,7 @@ from datetime import date
 import pytest
 
 from ets2_realism.baseline.models import CountriesBaseline
+from ets2_realism.fetch.tier2_portals import TIER2_PORTAL_FEED_NAMES
 from ets2_realism.normalize.currencies import (
     ALL_LOCKFILE_TERRITORY_ISO2S,
     ALL_REFERENCE_FX_RATES,
@@ -32,6 +33,7 @@ from ets2_realism.normalize.lockfile import (
     MONTHLY_LIVE_SOURCES,
     PROMODS_CURATED_SEED_SOURCE,
     QUARTERLY_TIER2_SOURCES,
+    RETIRED_LIVE_SOURCES,
     TIER1_STALE_DAYS,
     TIER2_MONTHLY_STALE_DAYS,
     TIER2_QUARTERLY_STALE_DAYS,
@@ -256,7 +258,9 @@ def test_seed_initial_lockfile_produces_deterministic_225_territory_v1_lockfile(
         assert entry.currency == ALL_TERRITORY_CURRENCIES[iso2]
         assert MIN_EUR_PER_LITER <= entry.eur_per_liter <= MAX_EUR_PER_LITER
         assert set(entry.local_prices.keys()) == set(CANONICAL_FUEL_GRADES)
-        if iso2 in EUROPEAN_TERRITORY_ISO2S:
+        if iso2 == "RU":
+            expected_source = TIER3_CURATED_BASELINE_SOURCE
+        elif iso2 in EUROPEAN_TERRITORY_ISO2S:
             expected_source = BASELINE_SEEDED_SOURCE
         elif iso2 in PROMODS_EXTENDED_ISO2S:
             expected_source = PROMODS_CURATED_SEED_SOURCE
@@ -264,6 +268,14 @@ def test_seed_initial_lockfile_produces_deterministic_225_territory_v1_lockfile(
             expected_source = TIER3_CURATED_BASELINE_SOURCE
         assert entry.source == expected_source
         assert entry.fallback_used is True
+
+    # RU resolves to curated Tier 3 (180d window) -> zero stale_fallback alerts 40 days later
+    stale_after_40d = evaluate_lockfile_staleness(lock_a, date(2027, 1, 11))
+    assert not any(a.scope == "RU" for a in stale_after_40d)
+
+    # Retired live portals are tracked for migration and disjoint from active Tier 2 feeds
+    assert {"ru_rosstat", "ae_moei", "il_moe", "ng_nbs", "za_dmre_cef"} <= RETIRED_LIVE_SOURCES
+    assert RETIRED_LIVE_SOURCES.isdisjoint(TIER2_PORTAL_FEED_NAMES)
 
     # Canonical bytes round-trip cleanly
     out_path = tmp_path / "prices.lock.json"
@@ -333,12 +345,12 @@ def test_anchorless_grade_map_emits_price_anchor_missing_and_holds_previous() ->
     [
         ("DE", "EUR", "ec_weekly_oil_bulletin", False, 14, "stale_tier1"),
         ("NO", "NOK", "no_ssb_09654", False, 45, "stale_tier2_monthly"),
-        ("AE", "AED", "ae_moei", False, 45, "stale_tier2_monthly"),
-        ("ZA", "ZAR", "za_dmre_cef", False, 45, "stale_tier2_monthly"),
+        ("SA", "SAR", "sa_aramco", False, 45, "stale_tier2_monthly"),
+        ("CH", "CHF", "ch_bfs_lik", False, 45, "stale_tier2_monthly"),
         ("EG", "EGP", "eg_fapc", False, 105, "stale_tier2_quarterly"),
         ("DE", "EUR", "ec_weekly_oil_bulletin", True, 30, "stale_fallback"),
         ("NO", "NOK", "no_ssb_09654", True, 45, "stale_fallback"),
-        ("AE", "AED", "ae_moei", True, 45, "stale_fallback"),
+        ("SA", "SAR", "sa_aramco", True, 45, "stale_fallback"),
         ("EG", "EGP", "eg_fapc", True, 105, "stale_fallback"),
         ("KE", "KES", TIER3_CURATED_BASELINE_SOURCE, True, 180, "stale_tier3_curated"),
         ("KZ", "KZT", PROMODS_CURATED_SEED_SOURCE, True, 180, "stale_tier3_curated"),
@@ -359,7 +371,8 @@ def test_evaluate_lockfile_staleness_d08_five_tier_boundaries(
     assert TIER2_QUARTERLY_STALE_DAYS == 105
     assert FALLBACK_STALE_DAYS == 30
     assert TIER3_CURATED_STALE_DAYS == 180
-    assert {"no_ssb_09654", "ae_moei", "za_dmre_cef"} <= MONTHLY_LIVE_SOURCES
+    assert {"no_ssb_09654", "ch_bfs_lik", "mk_erc", "sa_aramco"} <= MONTHLY_LIVE_SOURCES
+    assert MONTHLY_LIVE_SOURCES.isdisjoint({"il_moe", "ae_moei", "za_dmre_cef", "ng_nbs"})
     assert "eg_fapc" in QUARTERLY_TIER2_SOURCES
 
     as_of = date(2026, 11, 26)

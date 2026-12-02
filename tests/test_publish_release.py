@@ -811,7 +811,7 @@ def test_changelog_d08_d12_global_coverage_tier3_rollup_and_expanded_attribution
     )
     base_lock = load_prices_lockfile(REPO_ROOT / "state" / "prices.lock.json")
 
-    # Simulate realistic mix: live EU Tier 1 (DE), live Global Tier 1 (US), live Tier 2 (AE),
+    # Simulate realistic mix: live EU Tier 1 (DE), live Global Tier 1 (US), live Tier 2 (SA),
     # and 140+ Tier 3 curated baselines (with 12 overdue >180d) + 100+ extended fallback FX.
     updated_countries = dict(base_lock.countries)
     updated_countries["DE"] = updated_countries["DE"].model_copy(
@@ -820,8 +820,8 @@ def test_changelog_d08_d12_global_coverage_tier3_rollup_and_expanded_attribution
     updated_countries["US"] = updated_countries["US"].model_copy(
         update={"source": "us_eia_v2", "fallback_used": False}
     )
-    updated_countries["AE"] = updated_countries["AE"].model_copy(
-        update={"source": "ae_moei", "fallback_used": False}
+    updated_countries["SA"] = updated_countries["SA"].model_copy(
+        update={"source": "sa_aramco", "fallback_used": False}
     )
 
     t3_iso2s = sorted(
@@ -910,7 +910,7 @@ def test_changelog_d08_d12_global_coverage_tier3_rollup_and_expanded_attribution
     assert "extended global currencies" in alerts_section
     assert "`ZW`" not in alerts_section
 
-    # Expanded Global Tier 1 & Tier 2 open-data attributions (D-12)
+    # Expanded Global Tier 1 & active Tier 2 open-data attributions (D-05, D-12)
     for attr in (
         "U.S. EIA",
         "Brazil ANP",
@@ -921,17 +921,20 @@ def test_changelog_d08_d12_global_coverage_tier3_rollup_and_expanded_attribution
         "Japan METI",
         "Korea KNOC Opinet",
         "Iceland Gasvaktin MIT",
-        "Switzerland BFS",
+        "Switzerland BFS OPEN-BY",
         "Moldova ANRE",
         "North Macedonia ERC",
+        "Saudi Aramco",
+    ):
+        assert attr in md, f"Missing D-12 attribution: {attr!r}"
+    for retired_attr in (
         "Russia Rosstat",
         "Israel MoE",
         "UAE MOEI",
         "South Africa DMRE/CEF",
-        "Saudi Aramco",
         "Nigeria NBS",
     ):
-        assert attr in md, f"Missing D-12 attribution: {attr!r}"
+        assert retired_attr not in md, f"Retired Tier 2 attribution remained: {retired_attr!r}"
 
 
 def test_changelog_rolls_up_extended_fx_warning_alerts_while_keeping_core_itemized_hi03() -> None:
@@ -988,7 +991,7 @@ def test_changelog_neutralizes_markdown_link_image_and_pipe_injection_md06() -> 
     evil_alert = LockAlert(
         severity="warning",
         code="tier2_portal_outage",
-        scope="ae_moei",
+        scope="sa_aramco",
         detail="Upstream ![img](https://evil.example/px) [click](https://phish.example) a|b",
     )
     lock = base_lock.model_copy(update={"alerts": [evil_alert]})

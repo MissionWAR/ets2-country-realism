@@ -132,8 +132,6 @@ _FEED_PRECEDENCE: Final[dict[str, int]] = {
     "kr_opinet": 40,
 }
 _SEED_PETROL_TO_DIESEL_RATIO: Final[float] = 1.03
-# Canonical insertion index immediately after EC WOB (slot 0) + 6 EU national feeds (slots 1..6)
-_FIONNHUGHES_INSERT_SLOT: Final[int] = 7
 
 
 @dataclass(frozen=True)
@@ -473,8 +471,9 @@ def _run_fuel_feeds_stage(
         lambda: fetch_de_tankerkoenig(client, api_key=tankerkoenig_api_key, sleep_fn=sleep_fn),
         lambda: fetch_es_miteco(client, sleep_fn=sleep_fn),
         lambda: fetch_nl_cbs_80416ned(client, now_date=anchor_date, sleep_fn=sleep_fn),
-        lambda: fetch_fuel_prices_eu(client, sleep_fn=sleep_fn),
     ]
+    fionnhughes_slot = len(tasks)
+    tasks.append(lambda: fetch_fuel_prices_eu(client, sleep_fn=sleep_fn))
     if include_global:
         tasks.extend(
             [
@@ -528,9 +527,9 @@ def _run_fuel_feeds_stage(
     if not ec_wob.ok or len(ec_wob.quotes) < 27:
         fionnhughes = fetch_fionnhughes_fallback(client, sleep_fn=sleep_fn)
         all_fuel_results = [
-            *results[:_FIONNHUGHES_INSERT_SLOT],
+            *results[:fionnhughes_slot],
             fionnhughes,
-            *results[_FIONNHUGHES_INSERT_SLOT:],
+            *results[fionnhughes_slot:],
         ]
     else:
         all_fuel_results = results
@@ -787,18 +786,21 @@ def _merge_territory_prices(
                 if t3_entry is not None:
                     curated_diesel = t3_entry.diesel_eur_per_liter
                     curated_petrol: float | None = t3_entry.petrol_95_eur_per_liter
+                    curated_data_date = max(previous_entry.data_date, t3_entry.verified_date)
                 elif extra_seed is not None:
                     curated_diesel = previous_entry.eur_per_liter
                     curated_petrol = extra_seed[1]
+                    curated_data_date = previous_entry.data_date
                 else:
                     curated_diesel = previous_entry.eur_per_liter
                     curated_petrol = None
+                    curated_data_date = previous_entry.data_date
                 countries[iso2] = _build_baseline_entry(
                     iso2,
                     diesel_eur=curated_diesel,
                     petrol_95_eur=curated_petrol,
                     fx_entry=fx_entry,
-                    data_date=previous_entry.data_date,
+                    data_date=curated_data_date,
                     fetched_at=ctx.now_iso,
                     source=previous_entry.source,
                     license_name=previous_entry.license,

@@ -92,9 +92,15 @@ def run_bounded_tasks[T](
     workers = validate_max_workers(max_workers)
     if workers == 1 or len(tasks) <= 1:
         return [task() for task in tasks]
-    with ThreadPoolExecutor(max_workers=min(workers, len(tasks))) as pool:
+    pool = ThreadPoolExecutor(max_workers=min(workers, len(tasks)))
+    try:
         futures = [pool.submit(task) for task in tasks]
         return [fut.result() for fut in futures]
+    except BaseException:
+        pool.shutdown(wait=True, cancel_futures=True)
+        raise
+    else:
+        pool.shutdown(wait=True)
 
 
 class _SemaphoreReleasingStream(httpx.SyncByteStream):
@@ -230,9 +236,12 @@ def _validate_request_timeout(timeout: float | httpx.Timeout | None) -> httpx.Ti
             ("write", timeout.write),
             ("pool", timeout.pool),
         ):
-            if component is None:
-                continue
-            if isinstance(component, bool) or not math.isfinite(component) or component <= 0.0:
+            if (
+                component is None
+                or isinstance(component, bool)
+                or not math.isfinite(component)
+                or component <= 0.0
+            ):
                 raise ValueError(
                     f"HTTP timeout.{label} must be finite and > 0.0, got {component!r}"
                 )
@@ -293,6 +302,7 @@ def fetch_bytes_with_retry(
         current_url = url
         current_params: Mapping[str, str] | tuple[tuple[str, str], ...] | None = resolved_params
         try:
+            retry_delay: float | None = None
             for _redirect_hop in range(_MAX_REDIRECTS + 1):
                 with client.stream(
                     "GET",
@@ -321,7 +331,7 @@ def fetch_bytes_with_retry(
 
                     if status in _RETRYABLE_STATUS_CODES:
                         if attempt < max_retries:
-                            sleeper(backoff_seconds * (2**attempt))
+                            retry_delay = backoff_seconds * (2**attempt)
                             break
                         raise HttpFetchError(
                             f"HTTP {status} for {redact_url_secrets(str(response.url))}"
@@ -337,6 +347,9 @@ def fetch_bytes_with_retry(
                 raise HttpFetchError(
                     f"Exceeded maximum redirects ({_MAX_REDIRECTS}) for {redact_url_secrets(url)}"
                 )
+            if retry_delay is not None:
+                sleeper(retry_delay)
+                continue
         except httpx.TransportError as exc:
             last_error = HttpFetchError(redact_url_secrets(str(exc)))
             if attempt < max_retries:
@@ -380,6 +393,7 @@ def _post_bytes_with_retry(
     for attempt in range(max_retries + 1):
         current_url = url
         try:
+            retry_delay: float | None = None
             for _redirect_hop in range(_MAX_REDIRECTS + 1):
                 if normalized_form is not None:
                     stream_cm = client.stream(
@@ -427,7 +441,7 @@ def _post_bytes_with_retry(
 
                     if status in _RETRYABLE_STATUS_CODES:
                         if attempt < max_retries:
-                            sleeper(backoff_seconds * (2**attempt))
+                            retry_delay = backoff_seconds * (2**attempt)
                             break
                         raise HttpFetchError(
                             f"HTTP {status} for {redact_url_secrets(str(response.url))}"
@@ -443,6 +457,9 @@ def _post_bytes_with_retry(
                 raise HttpFetchError(
                     f"Exceeded maximum redirects ({_MAX_REDIRECTS}) for {redact_url_secrets(url)}"
                 )
+            if retry_delay is not None:
+                sleeper(retry_delay)
+                continue
         except httpx.TransportError as exc:
             last_error = HttpFetchError(redact_url_secrets(str(exc)))
             if attempt < max_retries:

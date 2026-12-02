@@ -787,11 +787,14 @@ def test_run_price_fetch_preserves_76_territories_and_reprices_promods_with_live
     assert loaded.countries["AD"].eur_per_liter == pytest.approx(1.460)
     assert loaded.countries["AD"].fallback_used is False
 
-    # Curated ProMods entries preserved & local_prices dynamically recalculated with live FX
+    # Curated ProMods entries preserved, advanced to verified_date (not now_utc), & live-FX repriced
+    from ets2_realism.normalize.currencies import load_tier3_fuel_baselines
+
+    t3_baselines = load_tier3_fuel_baselines().baselines
     for iso2, expected_rate in (("KZ", 560.0), ("JO", 0.80), ("UA", 48.0)):
         entry = loaded.countries[iso2]
         assert entry.source == PROMODS_CURATED_SEED_SOURCE
-        assert entry.data_date == "2026-11-15"
+        assert entry.data_date == t3_baselines[iso2].verified_date
         assert entry.fallback_used is True
         expected_local_diesel = round(entry.eur_per_liter * expected_rate, 4)
         assert entry.local_prices["diesel"] == pytest.approx(expected_local_diesel, abs=1e-3)
@@ -1734,6 +1737,10 @@ def test_ru_and_retired_tier2_migrate_to_curated_tier3_and_preserve_existing_dat
 
     # Simulate legacy committed lockfile: RU on baseline_1.62_seeded + AE/IL/NG/ZA on retired Tier 2
     legacy_countries = dict(seeded.countries)
+    legacy_countries["KZ"] = legacy_countries["KZ"].model_copy(
+        update={"data_date": baselines["KZ"].verified_date}
+    )
+    legacy_countries["US"] = legacy_countries["US"].model_copy(update={"data_date": "2026-12-01"})
     legacy_countries["RU"] = legacy_countries["RU"].model_copy(
         update={
             "source": BASELINE_SEEDED_SOURCE,
@@ -1800,11 +1807,12 @@ def test_ru_and_retired_tier2_migrate_to_curated_tier3_and_preserve_existing_dat
     )
     assert not any(a.code == "stale_fallback" and a.scope in migrated_iso2s for a in report.alerts)
 
-    # Existing CURATED_TIER3_SOURCES preserve their data_date ("2026-11-15") on repricing (Trap #6)
+    # Existing CURATED_TIER3_SOURCES with data_date >= verified_date preserve data_date
+    # on repricing (never artificially bumped to now_utc="2027-01-05")
     assert loaded.countries["KZ"].source == PROMODS_CURATED_SEED_SOURCE
-    assert loaded.countries["KZ"].data_date == "2026-11-15"
+    assert loaded.countries["KZ"].data_date == baselines["KZ"].verified_date
     assert loaded.countries["US"].source == TIER3_CURATED_BASELINE_SOURCE
-    assert loaded.countries["US"].data_date == "2026-11-15"
+    assert loaded.countries["US"].data_date == "2026-12-01"
 
     # Also verify RU migrating directly from retired ru_rosstat emits zero retention alerts
     ru_retired_countries = dict(loaded.countries)
@@ -2537,3 +2545,91 @@ def test_d07_demoted_feeds_standalone_callable_zero_default_outage_and_clean_mig
         a.code == "price_lockfile_retained" and a.scope in {"AR", "BR", "JP", "IT"}
         for a in report.alerts
     )
+
+
+def test_run_price_fetch_tier3_refresh_advances_data_date_and_clears_staleness_md01(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """MD-01: Refreshed tier3_fuel_baselines advances data_date without false bump to today_iso."""
+    from ets2_realism.normalize.currencies import load_tier3_fuel_baselines
+
+    monkeypatch.delenv("TANKERKOENIG_API_KEY", raising=False)
+    baselines = load_tier3_fuel_baselines().baselines
+    lock_path = tmp_path / "md01.lock.json"
+    lock_path.write_bytes(COMMITTED_LOCK_PATH.read_bytes())
+
+    # Committed lockfile has AE/IL/NG/ZA/AR/BR/JP on curated Tier 3 at data_date="2026-11-20",
+    # whereas data/curated/tier3_fuel_baselines.json refreshed them to verified_date="2026-12-02".
+    # Run on 2027-05-25: >180d past 2026-11-20 (186d), <180d past 2026-12-02 (174d).
+    report_refresh = run_price_fetch(
+        lock_path=lock_path,
+        baseline_dir=BASELINE_DIR,
+        include_global=False,
+        include_tier2=False,
+        write_lock=True,
+        transport=_pipeline_transport(),
+        now_utc=datetime(2027, 5, 25, 6, 0, 0, tzinfo=UTC),
+        sleep_fn=lambda _: None,
+    )
+    assert report_refresh.ok is True
+    loaded_refresh = load_prices_lockfile(lock_path)
+
+    refreshed_iso2s = ("AE", "IL", "NG", "ZA", "AR", "BR", "JP")
+    for iso2 in refreshed_iso2s:
+        entry = loaded_refresh.countries[iso2]
+        t3 = baselines[iso2]
+        assert entry.data_date == t3.verified_date == "2026-12-02"
+        assert entry.eur_per_liter == pytest.approx(t3.diesel_eur_per_liter)
+    assert not any(
+        a.code == "stale_tier3_curated" and a.scope in refreshed_iso2s
+        for a in report_refresh.alerts
+    )
+
+    # Second run on 2027-07-01 (>180d past 2026-12-02) with unchanged baselines MUST NOT falsely
+    # bump data_date to "2027-07-01" and MUST emit stale_tier3_curated warnings!
+    report_stale = run_price_fetch(
+        lock_path=lock_path,
+        baseline_dir=BASELINE_DIR,
+        include_global=False,
+        include_tier2=False,
+        write_lock=True,
+        transport=_pipeline_transport(),
+        now_utc=datetime(2027, 7, 1, 6, 0, 0, tzinfo=UTC),
+        sleep_fn=lambda _: None,
+    )
+    assert report_stale.ok is True
+    loaded_stale = load_prices_lockfile(lock_path)
+    for iso2 in refreshed_iso2s:
+        assert loaded_stale.countries[iso2].data_date == "2026-12-02"
+    stale_scopes = {a.scope for a in report_stale.alerts if a.code == "stale_tier3_curated"}
+    assert set(refreshed_iso2s) <= stale_scopes
+
+
+def test_fionnhughes_slot_computed_dynamically_after_eu_nationals_in01(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """IN-01: fionnhughes fallback inserts dynamically right before fuel_prices_eu (no magic 7)."""
+    import ets2_realism.fetch.pipeline as pipeline_mod
+
+    monkeypatch.delenv("TANKERKOENIG_API_KEY", raising=False)
+    assert not hasattr(pipeline_mod, "_FIONNHUGHES_INSERT_SLOT")
+
+    report = run_price_fetch(
+        lock_path=tmp_path / "in01.lock.json",
+        baseline_dir=BASELINE_DIR,
+        include_global=False,
+        include_tier2=False,
+        write_lock=False,
+        transport=_pipeline_transport(fail_ec_wob=True),
+        now_utc=datetime(2026, 11, 20, 6, 0, 0, tzinfo=UTC),
+        sleep_fn=lambda _: None,
+    )
+    assert report.ok is True
+    providers = [s.provider for s in report.provider_statuses]
+    nl_idx = providers.index("nl_cbs_80416ned")
+    fh_idx = providers.index("fionnhughes_ec_wob")
+    fp_idx = providers.index("fuel_prices_eu")
+    assert fh_idx == nl_idx + 1
+    assert fp_idx == fh_idx + 1

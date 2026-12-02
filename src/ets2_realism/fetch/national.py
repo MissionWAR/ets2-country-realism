@@ -829,8 +829,8 @@ def fetch_it_mimit(
 
 def _build_nl_cbs_url(cutoff_date: date) -> str:
     """Build raw OData v3 ``$filter`` URL without percent-encoding ``$`` or quotes (T-08-09)."""
-    cutoff = cutoff_date.strftime("%Y%m%d")
-    url = f"{NL_CBS_80416NED_URL}?$filter=Perioden%20ge%20'{cutoff}'&$top=100"
+    cutoff = f"{cutoff_date.year:04d}{cutoff_date.month:02d}{cutoff_date.day:02d}"
+    url = f"{NL_CBS_80416NED_URL}?$filter=Perioden%20ge%20'{cutoff}'&$top=250"
     return validate_https_url(url, NL_CBS_ALLOWED_HOSTS)
 
 

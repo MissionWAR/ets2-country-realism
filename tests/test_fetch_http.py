@@ -435,3 +435,167 @@ def test_per_request_invalid_timeout_fails_fast_before_issuing_http_request() ->
                 )
 
     assert request_count == 0
+
+
+@pytest.mark.parametrize("method", ["GET", "POST"])
+def test_retry_backoff_releases_stream_and_host_semaphore_before_sleeping_md02(
+    method: str,
+) -> None:
+    """MD-02: Retryable streaming 503 closes stream & releases host permit before backoff sleep."""
+    attempts = 0
+    entered_backoff = threading.Event()
+    other_done = threading.Event()
+    stream_closed_before_sleep: list[bool] = []
+    stream_closed_flags: list[bool] = []
+
+    class _Streaming503Body(httpx.SyncByteStream):
+        def __init__(self) -> None:
+            self.closed = False
+
+        def __iter__(self) -> Iterator[bytes]:
+            yield b"service unavailable"
+
+        def close(self) -> None:
+            self.closed = True
+            stream_closed_flags.append(True)
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        if request.url.path == "/retry":
+            attempts += 1
+            if attempts == 1:
+                return httpx.Response(503, stream=_Streaming503Body())
+            return httpx.Response(200, content=b"retry-ok")
+        return httpx.Response(200, content=b"other-ok")
+
+    def _backoff_sleep(_delay: float) -> None:
+        stream_closed_before_sleep.append(len(stream_closed_flags) == 1)
+        entered_backoff.set()
+        assert other_done.wait(timeout=2.0), (
+            f"{method} retry backoff deadlocked: host semaphore was not released before sleep"
+        )
+
+    allowed = frozenset({"retry.example"})
+    with create_http_client(
+        transport=httpx.MockTransport(_handler),
+        max_per_host=1,
+    ) as client:
+
+        def _task_retry() -> bytes:
+            if method == "GET":
+                return fetch_bytes_with_retry(
+                    client,
+                    "https://retry.example/retry",
+                    allowed_hosts=allowed,
+                    max_retries=1,
+                    backoff_seconds=0.01,
+                    sleep_fn=_backoff_sleep,
+                )
+            return post_json_bytes_with_retry(
+                client,
+                "https://retry.example/retry",
+                allowed_hosts=allowed,
+                json_body={"ping": True},
+                max_retries=1,
+                backoff_seconds=0.01,
+                sleep_fn=_backoff_sleep,
+            )
+
+        def _task_other() -> bytes:
+            assert entered_backoff.wait(timeout=2.0)
+            try:
+                return fetch_bytes_with_retry(
+                    client,
+                    "https://retry.example/other",
+                    allowed_hosts=allowed,
+                    max_retries=0,
+                    sleep_fn=lambda _: None,
+                )
+            finally:
+                other_done.set()
+
+        results = run_bounded_tasks([_task_retry, _task_other], max_workers=2)
+
+    assert results == [b"retry-ok", b"other-ok"]
+    assert attempts == 2
+    assert stream_closed_before_sleep == [True]
+
+
+def test_validate_request_timeout_rejects_none_components_lo01() -> None:
+    """LO-01: httpx.Timeout with any None phase component is rejected before any HTTP call."""
+    request_count = 0
+
+    def _handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal request_count
+        request_count += 1
+        return httpx.Response(200, content=b"ok")
+
+    allowed = frozenset({"timeout.example"})
+    none_timeouts = [
+        httpx.Timeout(None),
+        httpx.Timeout(10.0, connect=None),
+        httpx.Timeout(10.0, read=None),
+        httpx.Timeout(10.0, write=None),
+        httpx.Timeout(10.0, pool=None),
+    ]
+
+    with create_http_client(transport=httpx.MockTransport(_handler)) as client:
+        for bad in none_timeouts:
+            with pytest.raises(ValueError, match="timeout"):
+                fetch_bytes_with_retry(
+                    client,
+                    "https://timeout.example/get",
+                    allowed_hosts=allowed,
+                    timeout=bad,
+                    sleep_fn=lambda _: None,
+                )
+            with pytest.raises(ValueError, match="timeout"):
+                post_form_bytes_with_retry(
+                    client,
+                    "https://timeout.example/post-form",
+                    allowed_hosts=allowed,
+                    data={"a": "1"},
+                    timeout=bad,
+                    sleep_fn=lambda _: None,
+                )
+            with pytest.raises(ValueError, match="timeout"):
+                post_json_bytes_with_retry(
+                    client,
+                    "https://timeout.example/post-json",
+                    allowed_hosts=allowed,
+                    json_body={"a": 1},
+                    timeout=bad,
+                    sleep_fn=lambda _: None,
+                )
+
+    assert request_count == 0
+
+
+def test_run_bounded_tasks_cancels_queued_futures_on_error_lo02() -> None:
+    """LO-02: Unstarted queued futures are cancelled when an earlier task raises."""
+    queued_ran: list[int] = []
+    guard = threading.Lock()
+
+    def _fail_fast() -> str:
+        raise RuntimeError("task 0 failed")
+
+    def _slow_occupant() -> str:
+        time.sleep(0.08)
+        return "slow"
+
+    def _make_tail_task(idx: int) -> str:
+        with guard:
+            queued_ran.append(idx)
+        return f"tail-{idx}"
+
+    tasks = [
+        _fail_fast,
+        _slow_occupant,
+        _slow_occupant,
+        *[lambda i=i: _make_tail_task(i) for i in range(5)],
+    ]
+
+    with pytest.raises(RuntimeError, match="task 0 failed"):
+        run_bounded_tasks(tasks, max_workers=2)
+
+    assert queued_ran == []

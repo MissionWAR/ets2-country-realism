@@ -647,6 +647,10 @@ def fetch_mk_erc(
 # ---------------------------------------------------------------------------
 
 
+_SA_CARD_LABEL_MAX_LEN: Final[int] = 32
+_SA_OCTANE_TOKENS: Final[tuple[str, ...]] = ("91", "95", "98")
+
+
 def _match_sa_aramco_grade(text: str) -> FuelGrade | None:
     folded = _fold_ascii(text)
     if "kerosene" in folded:
@@ -667,6 +671,23 @@ def _is_sa_fuel_label_block(block: str) -> bool:
     return _match_sa_aramco_grade(block) is not None or "kerosene" in _fold_ascii(block)
 
 
+def _is_concise_sa_card_label(block: str) -> bool:
+    """Return True only for short, single-fuel card labels (rejecting intro prose/headings)."""
+    folded = _fold_ascii(block)
+    if not folded or len(folded) > _SA_CARD_LABEL_MAX_LEN:
+        return False
+    if any(sep in folded for sep in (",", ":", ";")):
+        return False
+    has_kerosene = "kerosene" in folded
+    has_diesel = "diesel" in folded
+    has_gasoline = "gasoline" in folded or "octane" in folded
+    if int(has_kerosene) + int(has_diesel) + int(has_gasoline) != 1:
+        return False
+    if sum(1 for tok in _SA_OCTANE_TOKENS if re.search(rf"\b{tok}\b", folded)) > 1:
+        return False
+    return _match_sa_aramco_grade(block) is not None or has_kerosene
+
+
 def _extract_sa_standalone_price_block(block: str) -> float | None:
     if _is_sa_fuel_label_block(block) or _MONTH_YEAR_RE.search(block) is not None:
         return None
@@ -674,21 +695,32 @@ def _extract_sa_standalone_price_block(block: str) -> float | None:
     match = _STANDALONE_PRICE_RE.match(stripped)
     if match is None:
         return None
-    return parse_positive_float(match.group(1))
+    token = match.group(1)
+    val = parse_positive_float(token)
+    if val is None:
+        return None
+    if "." not in token and "," not in token and 1900.0 <= val <= 2199.0:
+        return None
+    return val
 
 
 def _detect_sa_card_orientation(blocks: list[str]) -> str | None:
-    """Detect whether adjacent card blocks are price-before-label or label-before-price."""
+    """Detect card block orientation by voting across all concise standalone card pairs."""
+    price_first_votes = 0
+    label_first_votes = 0
     for i in range(len(blocks) - 1):
-        curr_price = _extract_sa_standalone_price_block(blocks[i])
-        next_label = _is_sa_fuel_label_block(blocks[i + 1])
-        if curr_price is not None and next_label:
-            return "price_first"
-        curr_label = _is_sa_fuel_label_block(blocks[i])
-        next_price = _extract_sa_standalone_price_block(blocks[i + 1])
-        if curr_label and next_price is not None:
-            return "label_first"
-    return None
+        if _extract_sa_standalone_price_block(blocks[i]) is not None and _is_concise_sa_card_label(
+            blocks[i + 1]
+        ):
+            price_first_votes += 1
+        elif (
+            _is_concise_sa_card_label(blocks[i])
+            and _extract_sa_standalone_price_block(blocks[i + 1]) is not None
+        ):
+            label_first_votes += 1
+    if price_first_votes == 0 and label_first_votes == 0:
+        return None
+    return "price_first" if price_first_votes >= label_first_votes else "label_first"
 
 
 def fetch_sa_aramco(
@@ -735,7 +767,7 @@ def fetch_sa_aramco(
             if orientation == "price_first":
                 for i in range(len(blocks) - 1):
                     price_val = _extract_sa_standalone_price_block(blocks[i])
-                    if price_val is None:
+                    if price_val is None or not _is_concise_sa_card_label(blocks[i + 1]):
                         continue
                     grade = _match_sa_aramco_grade(blocks[i + 1])
                     if grade is not None and grade not in pass2_prices:
@@ -745,6 +777,8 @@ def fetch_sa_aramco(
 
             if not pass2_prices and orientation == "label_first":
                 for i in range(len(blocks) - 1):
+                    if not _is_concise_sa_card_label(blocks[i]):
+                        continue
                     grade = _match_sa_aramco_grade(blocks[i])
                     if grade is None or grade in prices:
                         continue

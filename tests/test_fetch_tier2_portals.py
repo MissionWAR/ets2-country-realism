@@ -731,3 +731,85 @@ def test_tier2_empty_row_cap_and_md_anre_intermediate_unit_column_md03_lo01() ->
     assert md_res.ok is True
     assert md_res.quotes[0].prices_by_grade["petrol_95"] == pytest.approx(24.18)
     assert md_res.quotes[0].prices_by_grade["diesel"] == pytest.approx(21.76)
+
+
+def test_fetch_sa_aramco_intro_prose_and_bare_year_cannot_shift_grades_or_bleed_kerosene_md03() -> (
+    None
+):
+    """MD-03: Intro prose mentioning fuel names and bare 4-digit years never invert orientation."""
+    # 1. Price-first cards preceded by intro prose mentioning all fuel names + bare year block
+    intro_price_first_html = """
+    <html><body>
+      <h2>Prices for the month of November 2026 (﷼ /liter)</h2>
+      <div>2026</div>
+      <p>Current retail prices for Gasoline 91, Gasoline 95, Gasoline 98, Diesel, and Kerosene:</p>
+      <div class="card"><h3>2.18</h3><p>Gasoline 91</p></div>
+      <div class="card"><h3>2.33</h3><p>Gasoline 95</p></div>
+      <div class="card"><h3>5.09</h3><p>Gasoline 98</p></div>
+      <div class="card"><h3>1.79</h3><p>Diesel</p></div>
+      <div class="card"><h3>1.75</h3><p>Kerosene</p></div>
+    </body></html>
+    """
+
+    def _intro_handler(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == SA_ARAMCO_URL
+        return httpx.Response(200, request=request, text=intro_price_first_html)
+
+    with _mock_client(httpx.MockTransport(_intro_handler)) as client:
+        res = fetch_sa_aramco(client, sleep_fn=_no_sleep)
+
+    assert res.ok is True
+    assert res.data_date == "2026-11-01"
+    prices = res.quotes[0].prices_by_grade
+    assert prices == {
+        "petrol_92": pytest.approx(2.18),
+        "petrol_95": pytest.approx(2.33),
+        "petrol_98": pytest.approx(5.09),
+        "diesel": pytest.approx(1.79),
+    }
+
+    # 2. Label-first cards preceded by bare 4-digit year ("2026") must not flip orientation
+    bare_year_label_first_html = """
+    <html><body>
+      <h2>November 2026 Retail Schedule</h2>
+      <div>2026</div>
+      <div><p>Gasoline 91</p><p>2.18 SAR/L</p></div>
+      <div><p>Gasoline 95</p><p>2.33 SAR/L</p></div>
+      <div><p>Gasoline 98</p><p>5.09 SAR/L</p></div>
+      <div><p>Diesel</p><p>1.79 SAR/L</p></div>
+      <div><p>Kerosene</p><p>1.75 SAR/L</p></div>
+    </body></html>
+    """
+
+    def _year_lf_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, request=request, text=bare_year_label_first_html)
+
+    with _mock_client(httpx.MockTransport(_year_lf_handler)) as client:
+        res_lf = fetch_sa_aramco(client, sleep_fn=_no_sleep)
+
+    assert res_lf.ok is True
+    assert res_lf.quotes[0].prices_by_grade == {
+        "petrol_92": pytest.approx(2.18),
+        "petrol_95": pytest.approx(2.33),
+        "petrol_98": pytest.approx(5.09),
+        "diesel": pytest.approx(1.79),
+    }
+
+    # 3. Bare 4-digit year alone paired with fuel labels must NEVER be parsed as a price
+    year_only_html = """
+    <html><body>
+      <div>2025</div>
+      <p>Diesel</p>
+      <div>2026</div>
+      <p>Gasoline 95</p>
+    </body></html>
+    """
+
+    def _year_only_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, request=request, text=year_only_html)
+
+    with _mock_client(httpx.MockTransport(_year_only_handler)) as client:
+        res_year = fetch_sa_aramco(client, sleep_fn=_no_sleep)
+
+    assert res_year.ok is False
+    assert res_year.error_code == "tier2_selector_drift"

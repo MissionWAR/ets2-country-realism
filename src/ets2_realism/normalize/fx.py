@@ -290,7 +290,7 @@ def _validate_single_currency(
         if cand_data is not None:
             validator_candidates.append((candidate_provider, cand_data[0], cand_data[1]))
 
-    is_single_source_extended = is_extended and (currency not in _ALL_ECB_COVERED or bool(excluded))
+    is_single_source_extended = is_extended and currency not in _ALL_ECB_COVERED
 
     if primary_data is not None:
         active_provider = PRIMARY_FX_PROVIDER

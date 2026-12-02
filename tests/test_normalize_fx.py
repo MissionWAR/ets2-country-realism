@@ -979,3 +979,41 @@ def test_excluded_provider_is_never_selected_even_on_last_resort_fallback() -> N
     assert res_oob.rates["SYP"].fallback_used is True
     assert any(a.scope == "SYP" and a.code == "fx_sanity_rejected" for a in res_oob.alerts)
     assert any(a.scope == "SYP" and a.code == "fx_reference_fallback" for a in res_oob.alerts)
+
+
+def test_ecb_covered_extended_currency_secondary_exclusion_still_emits_primary_fallback_in02(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """IN-02: Secondary exclusion on an ECB-covered extended currency does not suppress fallback."""
+    import ets2_realism.normalize.fx as fx_mod
+
+    patched_excluded = {
+        **fx_mod.CURRENCY_EXCLUDED_PROVIDERS,
+        "USD": frozenset({"fawazahmed0"}),
+    }
+    monkeypatch.setattr(fx_mod, "CURRENCY_EXCLUDED_PROVIDERS", patched_excluded)
+
+    quotes = _make_clean_provider_quotes()
+    # Omit USD from primary frankfurter_v2 while ecb_xml supplies live USD
+    quotes["ecb_xml"] = FxProviderQuote(
+        provider="ecb_xml",
+        data_date="2026-12-02",
+        rates={**quotes["ecb_xml"].rates, "USD": 1.09},
+    )
+    quotes["fawazahmed0"] = FxProviderQuote(
+        provider="fawazahmed0",
+        data_date="2026-12-02",
+        rates={**quotes["fawazahmed0"].rates, "USD": 1.09},
+    )
+
+    res = cross_validate_fx_rates(
+        quotes,
+        previous_fx=None,
+        fetched_at="2026-12-02T06:00:00Z",
+        include_extended=True,
+    )
+    assert res.ok is True
+    assert res.rates["USD"].provider == "ecb_xml"
+    assert res.rates["USD"].rate_per_eur == pytest.approx(1.09)
+    assert res.rates["USD"].fallback_used is True
+    assert any(a.scope == "USD" and a.code == "fx_primary_fallback" for a in res.alerts)

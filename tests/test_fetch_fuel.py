@@ -635,8 +635,8 @@ def test_fetch_nl_cbs_80416ned_filters_daily_perioden_and_rejects_annual_rows() 
     from ets2_realism.fetch.national import NL_CBS_80416NED_URL, fetch_nl_cbs_80416ned
 
     assert NL_CBS_80416NED_URL == "https://opendata.cbs.nl/ODataApi/odata/80416ned/TypedDataSet"
-    expected_30d_url = f"{NL_CBS_80416NED_URL}?$filter=Perioden%20ge%20'20261021'&$top=100"
-    expected_90d_url = f"{NL_CBS_80416NED_URL}?$filter=Perioden%20ge%20'20260822'&$top=100"
+    expected_30d_url = f"{NL_CBS_80416NED_URL}?$filter=Perioden%20ge%20'20261021'&$top=250"
+    expected_90d_url = f"{NL_CBS_80416NED_URL}?$filter=Perioden%20ge%20'20260822'&$top=250"
 
     odata_payload = {
         "value": [
@@ -848,7 +848,76 @@ def test_fetch_all_national_feeds_bounded_concurrency_canonical_order_and_sequen
     assert by_name["nl_cbs_80416ned"].ok is True
     assert de_calls == 5
     assert de_peak == 1  # de_tankerkoenig 5-city loop MUST remain strictly sequential
-    assert nl_urls == [f"{NL_CBS_80416NED_URL}?$filter=Perioden%20ge%20'20261021'&$top=100"]
+    assert nl_urls == [f"{NL_CBS_80416NED_URL}?$filter=Perioden%20ge%20'20261021'&$top=250"]
+
+
+def test_fetch_nl_cbs_80416ned_90d_year_boundary_no_top_truncation_lo03() -> None:
+    """LO-03: 90-day fallback crossing year boundary with 17 summary rows never truncates."""
+    from datetime import timedelta
+
+    from ets2_realism.fetch.national import (
+        NL_CBS_80416NED_URL,
+        _build_nl_cbs_url,  # pyright: ignore[reportPrivateUsage]
+        fetch_nl_cbs_80416ned,
+    )
+
+    # Explicit 4-digit year zero-padding for pre-1000 dates and $top=250 cap
+    assert _build_nl_cbs_url(date(999, 1, 5)) == (
+        f"{NL_CBS_80416NED_URL}?$filter=Perioden%20ge%20'09990105'&$top=250"
+    )
+
+    anchor = date(2027, 2, 15)
+    cutoff_30d = anchor - timedelta(days=30)
+    cutoff_90d = anchor - timedelta(days=90)
+    expected_30d = f"{NL_CBS_80416NED_URL}?$filter=Perioden%20ge%20'20270116'&$top=250"
+    expected_90d = f"{NL_CBS_80416NED_URL}?$filter=Perioden%20ge%20'20261117'&$top=250"
+    assert _build_nl_cbs_url(cutoff_30d) == expected_30d
+    assert _build_nl_cbs_url(cutoff_90d) == expected_90d
+
+    # Build 91 daily rows (20261117..20270215) plus 17 non-daily 2026 summary rows = 108 rows
+    # sorted lexicographically by Perioden (so 2026JJ/KW/MM sit between 20261231 and 20270101).
+    rows: list[dict[str, object]] = []
+    cur = cutoff_90d
+    while cur <= anchor:
+        period = f"{cur.year:04d}{cur.month:02d}{cur.day:02d}"
+        is_latest = cur == date(2027, 2, 14)
+        rows.append(
+            {
+                "Perioden": period,
+                "BenzineEuro95_1": 2.045 if is_latest else (None if cur == anchor else 1.950),
+                "Diesel_2": 1.815 if is_latest else (None if cur == anchor else 1.710),
+            }
+        )
+        cur += timedelta(days=1)
+
+    for summary in (
+        "2026JJ00",
+        *(f"2026KW0{q}" for q in range(1, 5)),
+        *(f"2026MM{m:02d}" for m in range(1, 13)),
+    ):
+        rows.append({"Perioden": summary, "BenzineEuro95_1": 9.999, "Diesel_2": 9.999})
+    rows.sort(key=lambda r: str(r["Perioden"]))
+    assert len(rows) == 108
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        top_str = request.url.params.get("$top")
+        assert top_str is not None
+        top_limit = int(top_str)
+        if "'20270116'" in url:
+            # 30-day window returns null observations, forcing 90-day fallback
+            return httpx.Response(200, json={"value": []})
+        if "'20261117'" in url:
+            return httpx.Response(200, json={"value": rows[:top_limit]})
+        return httpx.Response(404)
+
+    with create_http_client(transport=httpx.MockTransport(_handler)) as client:
+        res = fetch_nl_cbs_80416ned(client, now_date=anchor, sleep_fn=lambda _: None)
+
+    assert res.ok is True
+    assert res.data_date == "2027-02-14"
+    assert res.quotes[0].prices_by_grade["petrol_95"] == pytest.approx(2.045)
+    assert res.quotes[0].prices_by_grade["diesel"] == pytest.approx(1.815)
 
 
 def test_shared_parsing_mixed_european_english_separators_and_calendar_dates() -> None:

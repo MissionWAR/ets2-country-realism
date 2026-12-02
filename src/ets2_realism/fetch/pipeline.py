@@ -21,11 +21,8 @@ from ets2_realism.fetch.ec_bulletin import (
 )
 from ets2_realism.fetch.fx import fetch_all_fx_quotes, run_fx_only_fetch
 from ets2_realism.fetch.global_tier1 import (
-    fetch_ar_energia,
-    fetch_br_anp,
     fetch_cl_cne,
     fetch_co_sicom,
-    fetch_jp_meti,
     fetch_kr_opinet,
     fetch_my_opendosm,
     fetch_us_eia_v2,
@@ -50,7 +47,6 @@ from ets2_realism.fetch.national import (
     fetch_de_tankerkoenig,
     fetch_es_miteco,
     fetch_fr_economie,
-    fetch_it_mimit,
     fetch_nl_cbs_80416ned,
     fetch_no_ssb_09654,
     fetch_uk_desnz,
@@ -136,8 +132,8 @@ _FEED_PRECEDENCE: Final[dict[str, int]] = {
     "kr_opinet": 40,
 }
 _SEED_PETROL_TO_DIESEL_RATIO: Final[float] = 1.03
-# Canonical insertion index immediately after EC WOB (slot 0) + 7 EU national feeds (slots 1..7)
-_FIONNHUGHES_INSERT_SLOT: Final[int] = 8
+# Canonical insertion index immediately after EC WOB (slot 0) + 6 EU national feeds (slots 1..6)
+_FIONNHUGHES_INSERT_SLOT: Final[int] = 7
 
 
 @dataclass(frozen=True)
@@ -462,11 +458,13 @@ def _run_fuel_feeds_stage(
     tier2_retries = TIER2_DEFAULT_MAX_RETRIES
 
     # Canonical flat slot order (resolved dynamically via module globals for test seams):
-    #   slot 0     : ec_weekly_oil_bulletin
-    #   slots 1..7 : 7 EU national Tier 1 feeds (de_tankerkoenig keeps its 5-city loop sequential)
-    #   slot 8     : fuel_prices_eu
-    #   slots 9..16: 8 Global Tier 1 feeds (when include_global)
-    #   slots 17..21: 5 active Tier 2 portals (when include_tier2)
+    #   slot 0      : ec_weekly_oil_bulletin
+    #   slots 1..6  : 6 active EU national Tier 1 feeds (de_tankerkoenig keeps 5-city sequential
+    #                 loop; it_mimit demoted per D-07 — IT served via EC WOB + fuel_prices_eu D2)
+    #   slot 7      : fuel_prices_eu
+    #   slots 8..12 : 5 active Global Tier 1 feeds (when include_global; br_anp/ar_energia/jp_meti
+    #                 demoted per D-07 — standalone helpers retained, BR/AR/JP served by Tier 3)
+    #   slots 13..17: 5 active Tier 2 portals (when include_tier2)
     tasks: list[Callable[[], RawFuelFeedResult]] = [
         lambda: fetch_ec_weekly_oil_bulletin(client, sleep_fn=sleep_fn),
         lambda: fetch_uk_desnz(client, sleep_fn=sleep_fn),
@@ -474,7 +472,6 @@ def _run_fuel_feeds_stage(
         lambda: fetch_fr_economie(client, sleep_fn=sleep_fn),
         lambda: fetch_de_tankerkoenig(client, api_key=tankerkoenig_api_key, sleep_fn=sleep_fn),
         lambda: fetch_es_miteco(client, sleep_fn=sleep_fn),
-        lambda: fetch_it_mimit(client, sleep_fn=sleep_fn),
         lambda: fetch_nl_cbs_80416ned(client, now_date=anchor_date, sleep_fn=sleep_fn),
         lambda: fetch_fuel_prices_eu(client, sleep_fn=sleep_fn),
     ]
@@ -482,12 +479,9 @@ def _run_fuel_feeds_stage(
         tasks.extend(
             [
                 lambda: fetch_us_eia_v2(client, api_key=eia_api_key, sleep_fn=sleep_fn),
-                lambda: fetch_br_anp(client, sleep_fn=sleep_fn),
-                lambda: fetch_ar_energia(client, sleep_fn=sleep_fn),
                 lambda: fetch_co_sicom(client, sleep_fn=sleep_fn),
                 lambda: fetch_cl_cne(client, api_token=cne_api_token, sleep_fn=sleep_fn),
                 lambda: fetch_my_opendosm(client, sleep_fn=sleep_fn),
-                lambda: fetch_jp_meti(client, sleep_fn=sleep_fn),
                 lambda: fetch_kr_opinet(client, api_key=opinet_api_key, sleep_fn=sleep_fn),
             ]
         )

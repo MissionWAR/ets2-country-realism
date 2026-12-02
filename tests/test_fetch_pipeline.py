@@ -72,6 +72,7 @@ from ets2_realism.normalize.currencies import (
 from ets2_realism.normalize.lockfile import (
     BASELINE_SEEDED_SOURCE,
     PROMODS_CURATED_SEED_SOURCE,
+    RETIRED_LIVE_SOURCES,
     load_prices_lockfile,
     seed_initial_lockfile,
     write_prices_lockfile,
@@ -180,7 +181,7 @@ def _make_cbr_xml() -> bytes:
 def _pipeline_transport(
     *,
     fail_all_tier1: bool = False,
-    fail_it: bool = False,
+    fail_es: bool = False,
     fail_ec_wob: bool = False,
     de_diesel_per_1000l: float = 1640.0,
     de_lpg_per_1000l: float | None = 995.0,
@@ -327,8 +328,8 @@ def _pipeline_transport(
                 },
             )
         if url == ES_MITECO_URL:
-            if fail_all_tier1:
-                return httpx.Response(503)
+            if fail_all_tier1 or fail_es:
+                return httpx.Response(503, text="es miteco down")
             return httpx.Response(
                 200,
                 json={
@@ -345,7 +346,7 @@ def _pipeline_transport(
                 },
             )
         if url == IT_MIMIT_URL:
-            if fail_all_tier1 or fail_it:
+            if fail_all_tier1:
                 return httpx.Response(503, text="mimit down")
             return httpx.Response(
                 200,
@@ -399,7 +400,7 @@ def test_run_price_fetch_full_39_territory_merge_precedence_and_keyless_vs_keyed
         sleep_fn=lambda _: None,
     )
     assert report.ok is True
-    assert report.tier1_feeds_succeeded == 7  # EC WOB + UK + NO + FR + ES + IT + NL (DE skipped)
+    assert report.tier1_feeds_succeeded == 6  # EC WOB + UK + NO + FR + ES + NL (DE skipped)
     assert report.tier1_feeds_failed == 0
 
     loaded = load_prices_lockfile(lock_path)
@@ -412,7 +413,8 @@ def test_run_price_fetch_full_39_territory_merge_precedence_and_keyless_vs_keyed
     assert loaded.countries["FR"].local_prices["e85"] == pytest.approx(0.889)
     assert loaded.countries["ES"].source == "es_miteco"
     assert loaded.countries["ES"].local_prices["diesel_plus"] == pytest.approx(1.609)
-    assert loaded.countries["IT"].source == "it_mimit"
+    # IT served live by EC WOB (it_mimit demoted per D-07)
+    assert loaded.countries["IT"].source == "ec_weekly_oil_bulletin"
     assert loaded.countries["NL"].source == "nl_cbs_80416ned"
     assert loaded.countries["GB"].source == "uk_desnz"
     assert loaded.countries["GB"].eur_per_liter == pytest.approx(1.701)  # 1.429 / 0.84
@@ -449,7 +451,7 @@ def test_run_price_fetch_full_39_territory_merge_precedence_and_keyless_vs_keyed
         sleep_fn=lambda _: None,
     )
     assert report_keyed.ok is True
-    assert report_keyed.tier1_feeds_succeeded == 8
+    assert report_keyed.tier1_feeds_succeeded == 7
     loaded_keyed = load_prices_lockfile(lock_path)
     assert loaded_keyed.countries["DE"].source == "de_tankerkoenig"
     assert loaded_keyed.countries["DE"].eur_per_liter == pytest.approx(1.659)
@@ -535,22 +537,22 @@ def test_run_price_fetch_outage_and_staleness_policies_d08(
     old_seed = seed_initial_lockfile(bl, seed_date="2026-09-01", updated_at="2026-09-01T06:00:00Z")
     write_prices_lockfile(old_seed, lock_path)
 
-    # Partial outage (IT MIMIT down while EC WOB + other Tier 1 succeed) -> ok=True, exit 0
+    # Partial outage (ES MITECO down while EC WOB + other Tier 1 succeed) -> ok=True, exit 0
     partial = run_price_fetch(
         lock_path=lock_path,
         baseline_dir=BASELINE_DIR,
         write_lock=True,
-        transport=_pipeline_transport(fail_it=True, ec_obs_date=date(2026, 11, 1)),
+        transport=_pipeline_transport(fail_es=True, ec_obs_date=date(2026, 11, 1)),
         now_utc=datetime(2026, 11, 20, 6, 0, 0, tzinfo=UTC),
         sleep_fn=lambda _: None,
     )
     assert partial.ok is True
     assert partial.tier1_feeds_succeeded >= 1
     assert partial.tier1_feeds_failed == 1
-    assert any(a.code == "feed_outage" and a.scope == "it_mimit" for a in partial.alerts)
-    # IT fell back cleanly to EC WOB!
+    assert any(a.code == "feed_outage" and a.scope == "es_miteco" for a in partial.alerts)
+    # ES fell back cleanly to EC WOB!
     loaded_partial = load_prices_lockfile(lock_path)
-    assert loaded_partial.countries["IT"].source == "ec_weekly_oil_bulletin"
+    assert loaded_partial.countries["ES"].source == "ec_weekly_oil_bulletin"
     # Staleness alerts: ec_obs_date 2026-11-01 is 19 days old (>14d stale_tier1)
     # and seeded non-EU from 2026-09-01 is 80 days old (>30d stale_fallback)
     assert any(a.code == "stale_tier1" for a in partial.alerts)
@@ -863,7 +865,7 @@ def _global_pipeline_transport(
     *,
     fail_all_eu_tier1: bool = False,
     fail_all_global_tier1: bool = False,
-    succeed_only_my_jp: bool = False,
+    succeed_only_my_co: bool = False,
 ) -> httpx.MockTransport:
     base = _pipeline_transport(fail_all_tier1=fail_all_eu_tier1)
     global_rates = {
@@ -903,9 +905,9 @@ def _global_pipeline_transport(
                 },
             )
 
-        # MY OpenDOSM & JP METI (checked before fail_all_global_tier1 if succeed_only_my_jp)
+        # MY OpenDOSM & CO SICOM (checked before fail_all_global_tier1 if succeed_only_my_co)
         if url.startswith(MY_OPENDOSM_URL):
-            if fail_all_global_tier1 and not succeed_only_my_jp:
+            if fail_all_global_tier1 and not succeed_only_my_co:
                 return httpx.Response(500, text="my down")
             return httpx.Response(
                 200,
@@ -919,9 +921,51 @@ def _global_pipeline_transport(
                     }
                 ],
             )
+        if url == CO_SICOM_CATALOG_URL:
+            if fail_all_global_tier1 and not succeed_only_my_co:
+                return httpx.Response(500, text="co down")
+            return httpx.Response(
+                200,
+                json={
+                    "results": [
+                        {
+                            "resource": {
+                                "id": "ab12-cd34",
+                                "name": "Precio mes combustible SICOM",
+                            }
+                        }
+                    ]
+                },
+            )
+        if url.startswith("https://www.datos.gov.co/resource/ab12-cd34.json"):
+            if fail_all_global_tier1 and not succeed_only_my_co:
+                return httpx.Response(500, text="co rows down")
+            return httpx.Response(
+                200,
+                json=[
+                    {"producto": "ACPM", "precio": "9540", "fecha": "2026-11-15"},
+                    {"producto": "GASOLINA CORRIENTE", "precio": "15588", "fecha": "2026-11-15"},
+                ],
+            )
+
+        if fail_all_global_tier1 or succeed_only_my_co:
+            global_prefixes = (
+                US_EIA_V2_URL,
+                BR_ANP_DIESEL_GNV_URL,
+                BR_ANP_GASOLINA_ETANOL_URL,
+                AR_ENERGIA_CKAN_PRIMARY_URL,
+                "https://datos.energia.gob.ar/",
+                "https://creg.gov.co/",
+                CL_CNE_V4_URL,
+                "https://api.cne.cl/",
+                JP_METI_LANDING_URL,
+                jp_xlsx_url,
+                KR_OPINET_URL,
+            )
+            if any(url.startswith(prefix) for prefix in global_prefixes):
+                return httpx.Response(500, text="global upstream down")
+
         if url == JP_METI_LANDING_URL:
-            if fail_all_global_tier1 and not succeed_only_my_jp:
-                return httpx.Response(500, text="jp down")
             return httpx.Response(
                 200,
                 text=(
@@ -929,25 +973,7 @@ def _global_pipeline_transport(
                 ),
             )
         if url == jp_xlsx_url:
-            if fail_all_global_tier1 and not succeed_only_my_jp:
-                return httpx.Response(500, text="jp xlsx down")
             return httpx.Response(200, content=jp_xlsx_bytes)
-
-        if fail_all_global_tier1 or succeed_only_my_jp:
-            global_prefixes = (
-                US_EIA_V2_URL,
-                BR_ANP_DIESEL_GNV_URL,
-                BR_ANP_GASOLINA_ETANOL_URL,
-                AR_ENERGIA_CKAN_PRIMARY_URL,
-                "https://datos.energia.gob.ar/",
-                CO_SICOM_CATALOG_URL,
-                "https://creg.gov.co/",
-                CL_CNE_V4_URL,
-                "https://api.cne.cl/",
-                KR_OPINET_URL,
-            )
-            if any(url.startswith(prefix) for prefix in global_prefixes):
-                return httpx.Response(500, text="global upstream down")
 
         # Remaining 6 global Tier 1 endpoints
         if url.startswith(US_EIA_V2_URL):
@@ -1018,28 +1044,6 @@ def _global_pipeline_transport(
                     "Nafta (super),1134.0,Diurno,2026-11-19 08:00:00\n"
                 ),
             )
-        if url == CO_SICOM_CATALOG_URL:
-            return httpx.Response(
-                200,
-                json={
-                    "results": [
-                        {
-                            "resource": {
-                                "id": "ab12-cd34",
-                                "name": "Precio mes combustible SICOM",
-                            }
-                        }
-                    ]
-                },
-            )
-        if url.startswith("https://www.datos.gov.co/resource/ab12-cd34.json"):
-            return httpx.Response(
-                200,
-                json=[
-                    {"producto": "ACPM", "precio": "9540", "fecha": "2026-11-15"},
-                    {"producto": "GASOLINA CORRIENTE", "precio": "15588", "fecha": "2026-11-15"},
-                ],
-            )
         if url == CL_CNE_V4_URL:
             return httpx.Response(
                 200,
@@ -1070,7 +1074,7 @@ def _global_pipeline_transport(
     return httpx.MockTransport(_handler)
 
 
-def test_run_price_fetch_updates_all_8_global_tier1_economies_live(
+def test_run_price_fetch_updates_active_global_tier1_economies_live(
     tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1090,10 +1094,10 @@ def test_run_price_fetch_updates_all_8_global_tier1_economies_live(
         sleep_fn=lambda _: None,
     )
     assert report.ok is True
-    assert report.eu_tier1_feeds_succeeded == 7
-    assert report.tier1_feeds_succeeded == 7
+    assert report.eu_tier1_feeds_succeeded == 6
+    assert report.tier1_feeds_succeeded == 6
     assert report.eu_tier1_feeds_failed == 0
-    assert report.global_tier1_feeds_succeeded == 8
+    assert report.global_tier1_feeds_succeeded == 5
     assert report.global_tier1_feeds_failed == 0
 
     raw_lock = lock_path.read_text("utf-8")
@@ -1104,18 +1108,19 @@ def test_run_price_fetch_updates_all_8_global_tier1_economies_live(
     loaded = load_prices_lockfile(lock_path)
     expected_sources = {
         "US": "us_eia_v2",
-        "BR": "br_anp",
-        "AR": "ar_energia",
         "CO": "co_sicom",
         "CL": "cl_cne",
         "MY": "my_opendosm",
-        "JP": "jp_meti",
         "KR": "kr_opinet",
     }
     for iso2, src in expected_sources.items():
         entry = loaded.countries[iso2]
         assert entry.source == src
         assert entry.fallback_used is False
+    # Demoted BR/AR/JP (D-07) remain on curated Tier 3 baselines in default runs
+    for demoted_iso2 in ("BR", "AR", "JP"):
+        assert loaded.countries[demoted_iso2].source == TIER3_CURATED_BASELINE_SOURCE
+        assert loaded.countries[demoted_iso2].fallback_used is True
 
     # Verify exact US & CO NIST gallon conversion flowed cleanly into local_prices & eur_per_liter
     assert loaded.countries["US"].local_prices["diesel"] == pytest.approx(1.0, abs=1e-4)
@@ -1149,12 +1154,12 @@ def test_run_price_fetch_d02_global_tier1_outage_warns_only_and_retains_lockfile
         sleep_fn=lambda _: None,
     )
     assert report.ok is True
-    assert report.eu_tier1_feeds_succeeded == 7
+    assert report.eu_tier1_feeds_succeeded == 6
     assert report.global_tier1_feeds_succeeded == 0
-    assert report.global_tier1_feeds_failed == 8
+    assert report.global_tier1_feeds_failed == 5
 
     outage_alerts = [a for a in report.alerts if a.code == "global_tier1_outage"]
-    assert len(outage_alerts) == 8
+    assert len(outage_alerts) == 5
     assert all(a.severity == "warning" for a in outage_alerts)
 
     # Zero secret leakage in alerts or lockfile
@@ -1191,14 +1196,14 @@ def test_run_price_fetch_d02_global_success_never_masks_eu_core_outage(
         baseline_dir=BASELINE_DIR,
         write_lock=True,
         include_global=True,
-        transport=_global_pipeline_transport(fail_all_eu_tier1=True, succeed_only_my_jp=True),
+        transport=_global_pipeline_transport(fail_all_eu_tier1=True, succeed_only_my_co=True),
         now_utc=datetime(2026, 11, 20, 6, 0, 0, tzinfo=UTC),
         sleep_fn=lambda _: None,
     )
     assert report.ok is False
     assert report.eu_tier1_feeds_succeeded == 0
     assert report.tier1_feeds_succeeded == 0
-    assert report.global_tier1_feeds_succeeded == 2  # MY + JP succeeded
+    assert report.global_tier1_feeds_succeeded == 2  # MY + CO succeeded
     assert any(a.code == "total_tier1_outage" and a.severity == "error" for a in report.alerts)
     assert lock_path.read_bytes() == before_bytes
 
@@ -1224,7 +1229,7 @@ def test_run_price_fetch_keyless_skip_reasons_are_feed_specific_and_no_global_cl
         sleep_fn=lambda _: None,
     )
     assert report.ok is True
-    assert report.global_tier1_feeds_succeeded == 5  # BR, AR, CO, MY, JP
+    assert report.global_tier1_feeds_succeeded == 2  # CO, MY (BR/AR/JP demoted; US/CL/KR skipped)
     assert report.global_tier1_feeds_failed == 0
 
     status_by_provider = {s.provider: s for s in report.provider_statuses}
@@ -1240,7 +1245,7 @@ def test_run_price_fetch_keyless_skip_reasons_are_feed_specific_and_no_global_cl
     assert "CNE_API_TOKEN" in status_by_provider["cl_cne"].detail
     assert "TANKERKOENIG" not in status_by_provider["cl_cne"].detail
 
-    # CLI --no-global skips all 8 Global Tier 1 feeds cleanly
+    # CLI --no-global skips all 5 active Global Tier 1 feeds cleanly
     import ets2_realism.fetch.pipeline as pipeline_mod
 
     orig_create = pipeline_mod.create_http_client
@@ -1267,7 +1272,7 @@ def test_run_price_fetch_keyless_skip_reasons_are_feed_specific_and_no_global_cl
     assert exit_code == 0
     cli_payload = json.loads(captured.out)
     assert cli_payload["ok"] is True
-    assert cli_payload["eu_tier1_feeds_succeeded"] == 7
+    assert cli_payload["eu_tier1_feeds_succeeded"] == 6
     assert cli_payload["global_tier1_feeds_succeeded"] == 0
     assert cli_payload["global_tier1_feeds_failed"] == 0
     providers = {s["provider"] for s in cli_payload["provider_statuses"]}
@@ -1840,7 +1845,7 @@ def test_fuel_prices_eu_non_eu27_primary_vs_eu27_fallback_semantics_d03(
 
     def _handler(request: httpx.Request) -> httpx.Response:
         url = str(request.url)
-        if url in {FIONNHUGHES_CSV_URL, IT_MIMIT_URL}:
+        if url == FIONNHUGHES_CSV_URL:
             return httpx.Response(503, request=request, text="down")
         if url == FUEL_PRICES_EU_URL:
             return httpx.Response(
@@ -1877,7 +1882,7 @@ def test_fuel_prices_eu_non_eu27_primary_vs_eu27_fallback_semantics_d03(
         assert loaded.countries[non_eu_iso2].source == "fuel_prices_eu"
         assert loaded.countries[non_eu_iso2].fallback_used is False
 
-    # EU-27 territory (IT) falling back to fuel_prices_eu when EC WOB & it_mimit fail keeps fallback
+    # EU-27 territory (IT) falling back to fuel_prices_eu when EC WOB fails keeps fallback
     assert loaded.countries["IT"].source == "fuel_prices_eu"
     assert loaded.countries["IT"].fallback_used is True
 
@@ -2216,8 +2221,8 @@ def test_run_price_fetch_byte_identical_across_worker_counts_with_reversed_delay
             sleep_fn=lambda _: None,
         )
         assert report.ok is True
-        assert report.eu_tier1_feeds_succeeded == 8
-        assert report.global_tier1_feeds_succeeded == 8
+        assert report.eu_tier1_feeds_succeeded == 7
+        assert report.global_tier1_feeds_succeeded == 5
         assert report.tier2_feeds_succeeded == 5
 
         lock_bytes_by_workers[workers] = lock_path.read_bytes()
@@ -2379,3 +2384,156 @@ def test_cli_fetch_max_workers_default_forwarding_and_validation_d09(
         cap_bad = capsys.readouterr()
         assert rc_bad == 1
         assert "--max-workers" in cap_bad.err
+
+
+def test_d07_demoted_feeds_standalone_callable_zero_default_outage_and_clean_migration(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """D-07: Demoted feeds stay exported/callable standalone while default CI skips them cleanly."""
+    from ets2_realism.fetch import (
+        create_http_client,
+        fetch_ar_energia,
+        fetch_br_anp,
+        fetch_it_mimit,
+        fetch_jp_meti,
+    )
+    from ets2_realism.normalize.currencies import load_tier3_fuel_baselines
+
+    monkeypatch.delenv("TANKERKOENIG_API_KEY", raising=False)
+    monkeypatch.delenv("EIA_API_KEY", raising=False)
+    monkeypatch.delenv("OPINET_API_KEY", raising=False)
+    monkeypatch.delenv("CNE_API_TOKEN", raising=False)
+
+    demoted_sources = {"ar_energia", "br_anp", "jp_meti", "it_mimit"}
+    assert demoted_sources <= RETIRED_LIVE_SOURCES
+
+    # (a) All 4 demoted feeds remain exported from ets2_realism.fetch and callable standalone
+    with create_http_client(transport=_global_pipeline_transport()) as client:
+        ar_res = fetch_ar_energia(client, sleep_fn=lambda _: None)
+        br_res = fetch_br_anp(client, sleep_fn=lambda _: None)
+        it_res = fetch_it_mimit(client, sleep_fn=lambda _: None)
+        jp_res = fetch_jp_meti(client, sleep_fn=lambda _: None)
+
+    for res, expected_iso2 in (
+        (ar_res, "AR"),
+        (br_res, "BR"),
+        (it_res, "IT"),
+        (jp_res, "JP"),
+    ):
+        assert res.ok is True, f"Standalone {res.feed_name} failed: {res.error}"
+        assert [q.iso2 for q in res.quotes] == [expected_iso2]
+        assert {"diesel", "petrol_95"} <= set(res.quotes[0].prices_by_grade)
+
+    # (b) Seed an existing lockfile with IT/AR/BR/JP previously populated by the 4 demoted sources
+    baselines = load_tier3_fuel_baselines().baselines
+    bl = CountriesBaseline.model_validate_json((BASELINE_DIR / "countries.json").read_text("utf-8"))
+    seeded = seed_initial_lockfile(bl, seed_date="2026-11-15", updated_at="2026-11-15T06:00:00Z")
+    legacy_countries = dict(seeded.countries)
+    legacy_countries["IT"] = legacy_countries["IT"].model_copy(
+        update={
+            "eur_per_liter": 1.709,
+            "local_prices": {
+                **legacy_countries["IT"].local_prices,
+                "diesel": 1.709,
+                "petrol_95": 1.809,
+                "petrol_98": 1.959,
+                "lpg": 0.739,
+            },
+            "source": "it_mimit",
+            "license": "Legacy live feed",
+            "data_date": "2026-11-18",
+            "fallback_used": False,
+        }
+    )
+    for iso2, old_source in (
+        ("AR", "ar_energia"),
+        ("BR", "br_anp"),
+        ("JP", "jp_meti"),
+    ):
+        legacy_countries[iso2] = legacy_countries[iso2].model_copy(
+            update={
+                "source": old_source,
+                "license": "Legacy live feed",
+                "data_date": "2026-11-18",
+                "fallback_used": False,
+            }
+        )
+    lock_path = tmp_path / "d07_migration.lock.json"
+    write_prices_lockfile(seeded.model_copy(update={"countries": legacy_countries}), lock_path)
+
+    demoted_url_prefixes = (
+        IT_MIMIT_URL,
+        BR_ANP_DIESEL_GNV_URL,
+        BR_ANP_GASOLINA_ETANOL_URL,
+        AR_ENERGIA_CKAN_PRIMARY_URL,
+        "https://datos.energia.gob.ar/",
+        JP_METI_LANDING_URL,
+    )
+    base = _global_pipeline_transport()
+    hit_demoted_urls: list[str] = []
+    guard = threading.Lock()
+
+    def _guarded_handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if any(url.startswith(prefix) for prefix in demoted_url_prefixes):
+            with guard:
+                hit_demoted_urls.append(url)
+            return httpx.Response(403, request=request, text="cloud IP blocked")
+        if url == FUEL_PRICES_EU_URL:
+            return httpx.Response(
+                200,
+                text=(
+                    "date,country_code,fuel,mean_eur,median_eur,flag,source_terms\n"
+                    "2026-11-20,IS,sp95,1.810,1.810,,MIT\n"
+                    "2026-11-20,IS,diesel,1.840,1.840,,MIT\n"
+                    "2026-11-20,IT,sp95,1.810,1.810,,IODL 2.0\n"
+                    "2026-11-20,IT,sp98,1.945,1.945,,IODL 2.0\n"
+                    "2026-11-20,IT,diesel,1.710,1.710,,IODL 2.0\n"
+                    "2026-11-20,IT,lpg,0.740,0.740,,IODL 2.0\n"
+                ),
+            )
+        return base.handle_request(request)
+
+    report = run_price_fetch(
+        lock_path=lock_path,
+        baseline_dir=BASELINE_DIR,
+        include_global=True,
+        include_tier2=False,
+        write_lock=True,
+        transport=httpx.MockTransport(_guarded_handler),
+        now_utc=datetime(2026, 12, 2, 6, 0, 0, tzinfo=UTC),
+        sleep_fn=lambda _: None,
+    )
+    assert report.ok is True
+    assert hit_demoted_urls == [], (
+        f"Default pipeline must not call demoted URLs: {hit_demoted_urls}"
+    )
+    scheduled_providers = {s.provider for s in report.provider_statuses}
+    assert demoted_sources.isdisjoint(scheduled_providers)
+    assert not any(a.scope in demoted_sources for a in report.alerts)
+
+    loaded = load_prices_lockfile(lock_path)
+    # IT transitions seamlessly to live EC WOB + fuel_prices_eu D2 4-grade supplementation
+    it_entry = loaded.countries["IT"]
+    assert it_entry.source == "ec_weekly_oil_bulletin"
+    assert it_entry.fallback_used is False
+    assert it_entry.local_prices["diesel"] == pytest.approx(1.710)
+    assert it_entry.local_prices["petrol_95"] == pytest.approx(1.810)
+    assert it_entry.local_prices["petrol_98"] == pytest.approx(1.945)
+    assert it_entry.local_prices["lpg"] == pytest.approx(0.740)
+    assert "petrol_98" not in it_entry.derived_grades
+    assert "lpg" not in it_entry.derived_grades
+
+    # AR, BR, JP migrate cleanly from RETIRED_LIVE_SOURCES -> curated Tier 3 (zero retention alerts)
+    for iso2 in ("AR", "BR", "JP"):
+        entry = loaded.countries[iso2]
+        assert entry.source == TIER3_CURATED_BASELINE_SOURCE
+        assert entry.data_date == baselines[iso2].verified_date == "2026-12-02"
+        assert entry.eur_per_liter == pytest.approx(baselines[iso2].diesel_eur_per_liter)
+        assert entry.fallback_used is True
+
+    assert not any(
+        a.code == "price_lockfile_retained" and a.scope in {"AR", "BR", "JP", "IT"}
+        for a in report.alerts
+    )

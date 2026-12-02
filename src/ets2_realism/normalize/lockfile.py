@@ -70,6 +70,10 @@ RETIRED_LIVE_SOURCES: Final[frozenset[str]] = frozenset(
         "il_moe",
         "ng_nbs",
         "za_dmre_cef",
+        "ar_energia",
+        "br_anp",
+        "jp_meti",
+        "it_mimit",
     }
 )
 

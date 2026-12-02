@@ -78,6 +78,23 @@ _DUAL_REGIME_OR_UPDATED_FX: tuple[str, ...] = ("IRR", "VES", "SYP", "KPW")
 _DISALLOWED_FX_ALERT_CODES: frozenset[str] = frozenset(
     {"fx_sanity_rejected", "fx_divergence_rejected", "fx_divergence_halt"}
 )
+_DEMOTED_FEEDS: frozenset[str] = frozenset({"ar_energia", "it_mimit", "br_anp", "jp_meti"})
+_DEMOTED_DIAGNOSTIC_ERROR_TOKENS: tuple[str, ...] = (
+    "http 403",
+    "http 404",
+    "http 429",
+    "http 5",
+    "timed out",
+    "timeout",
+    "connection",
+    "errno 104",
+    "reset by peer",
+    "ssl",
+    "yielded no valid",
+    "no valid",
+    "empty",
+    "redirect",
+)
 
 
 @pytest.fixture(scope="module")
@@ -139,6 +156,27 @@ def _assert_single_country_feed(
     for grade, price in quote.prices_by_grade.items():
         assert price > 0.0, f"{res.feed_name} non-positive {grade} price: {price}"
     return quote
+
+
+def _assert_demoted_standalone_feed(
+    res: RawFuelFeedResult,
+    *,
+    expected_iso2: str,
+    expected_currency: str,
+) -> None:
+    """Validate a D-07 demoted standalone feed; xfail known upstream/cloud-IP failures only."""
+    assert res.skipped is False, f"{res.feed_name} unexpectedly skipped: {res.skip_reason}"
+    if not res.ok:
+        err_lower = (res.error or "").lower()
+        if any(token in err_lower for token in _DEMOTED_DIAGNOSTIC_ERROR_TOKENS):
+            pytest.xfail(
+                f"{res.feed_name} demoted per D-07 (known cloud-IP/upstream outage): {res.error}"
+            )
+    _assert_single_country_feed(
+        res,
+        expected_iso2=expected_iso2,
+        expected_currency=expected_currency,
+    )
 
 
 def _assert_waf_sensitive_tier2_feed(
@@ -330,11 +368,11 @@ def test_live_eu_fuel_prices_eu(live_client: httpx.Client) -> None:
 
 def test_live_eu_it_mimit(live_client: httpx.Client) -> None:
     res = fetch_it_mimit(live_client)
-    _assert_single_country_feed(res, expected_iso2="IT", expected_currency="EUR")
+    _assert_demoted_standalone_feed(res, expected_iso2="IT", expected_currency="EUR")
 
 
 # ---------------------------------------------------------------------------
-# Group 3 — Active Keyless Global Tier 1 (Strict FAIL; triage targets named)
+# Group 3 — Active & Demoted Keyless Global Tier 1
 # ---------------------------------------------------------------------------
 
 
@@ -350,17 +388,17 @@ def test_live_global_my_opendosm(live_client: httpx.Client) -> None:
 
 def test_live_global_ar_energia(live_client: httpx.Client) -> None:
     res = fetch_ar_energia(live_client)
-    _assert_single_country_feed(res, expected_iso2="AR", expected_currency="ARS")
+    _assert_demoted_standalone_feed(res, expected_iso2="AR", expected_currency="ARS")
 
 
 def test_live_global_br_anp(live_client: httpx.Client) -> None:
     res = fetch_br_anp(live_client)
-    _assert_single_country_feed(res, expected_iso2="BR", expected_currency="BRL")
+    _assert_demoted_standalone_feed(res, expected_iso2="BR", expected_currency="BRL")
 
 
 def test_live_global_jp_meti(live_client: httpx.Client) -> None:
     res = fetch_jp_meti(live_client)
-    _assert_single_country_feed(res, expected_iso2="JP", expected_currency="JPY")
+    _assert_demoted_standalone_feed(res, expected_iso2="JP", expected_currency="JPY")
 
 
 # ---------------------------------------------------------------------------
@@ -453,6 +491,12 @@ def test_live_pipeline_concurrent_dry_run_sla(tmp_path: Path) -> None:
     assert report.eu_tier1_feeds_succeeded >= 5
     assert report.fx_currencies_validated >= 140
     assert report.countries_updated >= 35
+    scheduled_providers = {status.provider for status in report.provider_statuses}
+    assert _DEMOTED_FEEDS.isdisjoint(scheduled_providers), (
+        f"Demoted feeds must not run in default pipeline: {_DEMOTED_FEEDS & scheduled_providers}"
+    )
+    demoted_alerts = [alert for alert in report.alerts if alert.scope in _DEMOTED_FEEDS]
+    assert demoted_alerts == [], f"Unexpected alerts for demoted feeds: {demoted_alerts}"
     error_alerts = [alert for alert in report.alerts if alert.severity == "error"]
     assert error_alerts == [], f"Unexpected error-severity alerts in dry-run: {error_alerts}"
     assert not lock_path.exists(), "Dry-run must not persist lockfile on disk"

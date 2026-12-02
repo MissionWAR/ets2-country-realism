@@ -46,7 +46,7 @@
       "clamped_to_floor": false,
       "diesel_eur_per_liter": 1.06,
       "petrol_95_eur_per_liter": 1.03,
-      "source_note": "Argentina Secretaria de Energia pump price seed baseline.",
+      "source_note": "Argentina Secretaria de Energia pump price curated baseline (demoted from default CI schedule; standalone fetcher retained).",
       "verified_date": "2026-12-02"
     },
     "AU": {
@@ -144,7 +144,7 @@
       "clamped_to_floor": false,
       "diesel_eur_per_liter": 0.98,
       "petrol_95_eur_per_liter": 1.01,
-      "source_note": "Brazil ANP weekly national retail price seed baseline.",
+      "source_note": "Brazil ANP weekly national retail price curated baseline (demoted from default CI schedule; standalone fetcher retained).",
       "verified_date": "2026-12-02"
     },
     "BS": {
@@ -557,7 +557,7 @@
       "clamped_to_floor": false,
       "diesel_eur_per_liter": 0.95,
       "petrol_95_eur_per_liter": 1.07,
-      "source_note": "Japan METI / ANRE weekly national retail price seed baseline.",
+      "source_note": "Japan METI / ANRE weekly national retail price curated baseline (demoted from default CI schedule; standalone fetcher retained).",
       "verified_date": "2026-12-02"
     },
     "KE": {

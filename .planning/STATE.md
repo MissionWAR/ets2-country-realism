@@ -1,3 +1,23 @@
+---
+gsd_state_version: "1.0"
+milestone: v1.1
+milestone_name: — Standalone Distribution, Live-Feed Reliability, Concurrency & Hardening
+current_phase: 09
+current_phase_name: Core Module Decomposition, Shared Fast Fixtures & Coverage Architecture
+status: executing
+stopped_at: Phase 8 Complete (`08-01`..`08-06` + deep code review fixes verified, merged & tagged `phase-08`)
+last_updated: "2026-12-05T23:42:42.319Z"
+last_activity: 2026-12-02
+last_activity_desc: Executed, triaged live on `ubuntu-latest` (`46903937109`), deep-reviewed, fixed, and verified Phase 8 (`08-01`..`08-06`, 5 waves, 18 tasks + 8 review fixes)
+state_head: 0ca92a6d7d9839393fa7a2405003f613bbf49095
+progress:
+  total_phases: 5
+  completed_phases: 3
+  total_plans: 21
+  completed_plans: 13
+  percent: 60
+---
+
 # Project State
 
 ## Project Reference
@@ -10,9 +30,9 @@ See: [.planning/PROJECT.md](PROJECT.md), [.planning/REQUIREMENTS.md](REQUIREMENT
 ## Current Position
 
 Milestone: v1.1 — Standalone Distribution, Live-Feed Reliability, Concurrency & Hardening (In Progress; `v1.0` shipped & tagged `2026-11-26`)
-Phase: 8 of 10 Complete (Live-Feed & FX Reliability, Bounded Concurrency & Live Canaries — 6/6 Plans Verified, Deep Review Resolved & Merged)
+Phase: 09 (Core Module Decomposition, Shared Fast Fixtures & Coverage Architecture) — READY TO EXECUTE
 Plan: 6 of 6 in Phase 8 (`12/20` v1.1 requirements complete: `PERF-01`..`PERF-03`, `PKG-01`..`PKG-04`, `FEED-01`..`FEED-05`)
-Status: Phase 8 Complete (`08-01`..`08-06` complete; `08-VERIFICATION.md` 26/26 must-haves verified; `08-REVIEW.md` all 8 findings `MD-01`..`MD-03`, `LO-01`..`LO-03`, `IN-01`..`IN-02` resolved at `24082d3`; `776/776` offline tests passing, `0` ruff/basedpyright errors on Windows & Linux; ready for Phase 9)
+Status: Ready to execute
 Last activity: 2026-12-02 — Executed, triaged live on `ubuntu-latest` (`46903937109`), deep-reviewed, fixed, and verified Phase 8 (`08-01`..`08-06`, 5 waves, 18 tasks + 8 review fixes)
 
 Progress (v1.1): [██████░░░░] 60%

@@ -1388,3 +1388,52 @@ def test_compose_atomic_writers_cleanup_temp_files_on_write_error_and_keyboard_i
         )
     assert list(combo_out.glob(".tmp_ets2r_combo_*.scs")) == []
     assert not (combo_out / COMBO_SCS_FILENAMES["summer"]).exists()
+
+
+def test_compose_stage4_totems_returns_separate_payloads_without_mutating_stage3(
+    synthetic_combo_fixture: tuple[Path, Path, Path, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """IN-03: Stage 4 returns its own payloads dict instead of mutating Stage 3 payloads."""
+    import ets2_realism.merge.compose as compose_mod
+
+    mod_dir, modlist_path, snap_path, _ = synthetic_combo_fixture
+    captured_stage3_payloads: list[dict[str, bytes]] = []
+    captured_stage3_keys_at_return: list[set[str]] = []
+    captured_stage4_payloads: list[dict[str, bytes]] = []
+
+    real_stage3 = compose_mod._patch_scanned_countries  # pyright: ignore[reportPrivateUsage]
+    real_stage4 = compose_mod._compile_combo_totems  # pyright: ignore[reportPrivateUsage]
+
+    def _spy_stage3(*args: object, **kwargs: object) -> object:
+        res = real_stage3(*args, **kwargs)  # type: ignore[arg-type]
+        captured_stage3_payloads.append(res.payloads)
+        captured_stage3_keys_at_return.append(set(res.payloads))
+        return res
+
+    def _spy_stage4(*args: object, **kwargs: object) -> object:
+        res = real_stage4(*args, **kwargs)  # type: ignore[arg-type]
+        captured_stage4_payloads.append(res.payloads)
+        return res
+
+    monkeypatch.setattr(compose_mod, "_patch_scanned_countries", _spy_stage3)
+    monkeypatch.setattr(compose_mod, "_compile_combo_totems", _spy_stage4)
+
+    report = compose_local(
+        "summer",
+        out_dir=tmp_path / "out_stage4_pure",
+        modlist=modlist_path,
+        mod_dir=mod_dir,
+        snapshot_path=snap_path,
+        dry_run=True,
+    )
+    assert report.ok is True
+    assert len(captured_stage3_payloads) == 1
+    assert len(captured_stage4_payloads) == 1
+    assert set(captured_stage3_payloads[0]) == captured_stage3_keys_at_return[0]
+    assert captured_stage4_payloads[0], "Expected Stage 4 to emit totem/locale payloads"
+    assert not (set(captured_stage3_payloads[0]) & set(captured_stage4_payloads[0]))
+    assert report.output_entry_count == len(captured_stage3_payloads[0]) + len(
+        captured_stage4_payloads[0]
+    )

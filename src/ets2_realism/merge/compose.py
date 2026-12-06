@@ -182,8 +182,9 @@ class _CountryPatchResult:
 
 @dataclass(frozen=True)
 class _TotemStageResult:
-    """Stage 4 outputs: Vanilla Option 4b, ProMods pm*_fuel, and hardcoded totem metrics."""
+    """Stage 4 outputs: totem/locale payloads and Vanilla/ProMods/hardcoded metrics."""
 
+    payloads: dict[str, bytes]
     vanilla_boards_emitted: int
     promods_fuel_modules_emitted: list[str]
     hardcoded_enabled: bool
@@ -603,7 +604,6 @@ def _patch_scanned_countries(
 def _compile_combo_totems(
     vfs_stack: VfsStack,
     ctx: _ComposeContext,
-    payloads: dict[str, bytes],
     *,
     no_totems: bool,
     patch_hardcoded_totems: bool,
@@ -611,6 +611,7 @@ def _compile_combo_totems(
     """Stage 4: compile Vanilla Option 4b, optional hardcoded totems, and ProMods pm*_fuel."""
     if no_totems:
         return _TotemStageResult(
+            payloads={},
             vanilla_boards_emitted=0,
             promods_fuel_modules_emitted=[],
             hardcoded_enabled=False,
@@ -618,6 +619,7 @@ def _compile_combo_totems(
             hardcoded_actions=[],
         )
 
+    totem_payloads: dict[str, bytes] = {}
     totem_lockfile = snapshot_to_totem_lockfile(ctx.snapshot)
     compiled_totems = compile_totem_payloads(
         ctx.bl_fuel_boards,
@@ -625,7 +627,7 @@ def _compile_combo_totems(
         totem_lockfile,
     )
     for rel_path, raw in compiled_totems.board_files.items():
-        payloads[validate_rel_path(rel_path)] = raw
+        totem_payloads[validate_rel_path(rel_path)] = raw
     vanilla_boards_emitted = len(compiled_totems.board_files)
 
     merged_tokens = dict(compiled_totems.token_values)
@@ -640,17 +642,17 @@ def _compile_combo_totems(
         hardcoded_actions = hc_result.actions
         hardcoded_patched = len(hc_result.board_files)
         for rel_path, raw in hc_result.board_files.items():
-            payloads[validate_rel_path(rel_path)] = raw
+            totem_payloads[validate_rel_path(rel_path)] = raw
         merged_tokens.update(hc_result.extra_locale_tokens)
 
     if merged_tokens != compiled_totems.token_values:
         locale_payload = synthesize_fuel_locale_module_sii(merged_tokens)
         for lang in sorted(ctx.bl_locales.active_locales):
             rel_loc = validate_rel_path(f"locale/{lang}/{FUEL_LOCALE_FILENAME}")
-            payloads[rel_loc] = locale_payload
+            totem_payloads[rel_loc] = locale_payload
     else:
         for rel_path, raw in compiled_totems.locale_files.items():
-            payloads[validate_rel_path(rel_path)] = raw
+            totem_payloads[validate_rel_path(rel_path)] = raw
 
     compiled_pm_fuel = compile_promods_fuel_locales(
         vfs_stack,
@@ -658,10 +660,11 @@ def _compile_combo_totems(
         ctx.snapshot,
     )
     for rel_path, raw in compiled_pm_fuel.locale_files.items():
-        payloads[validate_rel_path(rel_path)] = raw
+        totem_payloads[validate_rel_path(rel_path)] = raw
     pm_modules_emitted = [str(name) for name in sorted(compiled_pm_fuel.modules)]
 
     return _TotemStageResult(
+        payloads=totem_payloads,
         vanilla_boards_emitted=vanilla_boards_emitted,
         promods_fuel_modules_emitted=pm_modules_emitted,
         hardcoded_enabled=patch_hardcoded_totems,
@@ -804,16 +807,16 @@ def compose_local(
         totem_res = _compile_combo_totems(
             vfs_result.stack,
             ctx,
-            patch_res.payloads,
             no_totems=no_totems,
             patch_hardcoded_totems=patch_hardcoded_totems,
         )
+        payloads = {**patch_res.payloads, **totem_res.payloads}
 
         output_path: Path | None = None
         output_sha256: str | None = None
         validation_ok: bool | None = None
         if not dry_run:
-            output_path, output_sha256 = _stage_validate_and_emit_combo_scs(patch_res.payloads, ctx)
+            output_path, output_sha256 = _stage_validate_and_emit_combo_scs(payloads, ctx)
             validation_ok = True
 
         report = ComposeReport(
@@ -827,7 +830,7 @@ def compose_local(
             package_version=ctx.package_version,
             output_path=output_path,
             output_sha256=output_sha256,
-            output_entry_count=len(patch_res.payloads),
+            output_entry_count=len(payloads),
             validation_ok=validation_ok,
             active_layers_mounted=len(vfs_result.stack.layers),
             countries_scanned=len(scan_result.countries),

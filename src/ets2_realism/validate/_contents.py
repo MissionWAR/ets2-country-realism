@@ -16,7 +16,6 @@ from ets2_realism.baseline.models import (
     SpeedLimitsBaseline,
 )
 from ets2_realism.sii.country import CountryDataModel, parse_country_data
-from ets2_realism.sii.hygiene import SiiEncodingError
 from ets2_realism.sii.localization import LocalizationEntry, parse_localization_db
 from ets2_realism.sii.sign_board import SignBoardTemplate, parse_sign_board
 from ets2_realism.sii.speed_limits import SpeedLimitsFile, parse_speed_limits
@@ -330,7 +329,7 @@ def _validate_sii_entry(
             return
         try:
             country_model = parse_country_data(doc)
-        except (SiiEncodingError, ValueError, ValidationError) as exc:
+        except (ValueError, ValidationError) as exc:
             collector.error(
                 "00008",
                 display_path,
@@ -353,7 +352,7 @@ def _validate_sii_entry(
         slug = spd_match.group(1)
         try:
             speed_model = parse_speed_limits(doc)
-        except (SiiEncodingError, ValueError, ValidationError) as exc:
+        except (ValueError, ValidationError) as exc:
             collector.error(
                 "00008",
                 display_path,
@@ -376,7 +375,7 @@ def _validate_sii_entry(
         board_name = board_match.group(1)
         try:
             board_model = parse_sign_board(doc)
-        except (SiiEncodingError, ValueError, ValidationError) as exc:
+        except (ValueError, ValidationError) as exc:
             collector.error(
                 "00008",
                 display_path,
@@ -393,7 +392,7 @@ def _validate_sii_entry(
         locale_code = fuel_loc_match.group(1)
         try:
             loc_entries = parse_localization_db(doc)
-        except (SiiEncodingError, ValueError, ValidationError) as exc:
+        except (ValueError, ValidationError) as exc:
             collector.error(
                 "00008",
                 display_path,
@@ -412,7 +411,7 @@ def _validate_sii_entry(
             module_name = pm_loc_match.group(2)
             try:
                 loc_entries = parse_localization_db(doc)
-            except (SiiEncodingError, ValueError, ValidationError) as exc:
+            except (ValueError, ValidationError) as exc:
                 collector.error(
                     "00008",
                     display_path,

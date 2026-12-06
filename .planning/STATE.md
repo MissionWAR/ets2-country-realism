@@ -1,20 +1,20 @@
 ---
 gsd_state_version: "1.0"
 milestone: v1.1
-milestone_name: — Standalone Distribution, Live-Feed Reliability, Concurrency & Hardening
+milestone_name: Standalone Distribution, Live-Feed Reliability, Concurrency & Hardening
 current_phase: 09
 current_phase_name: Core Module Decomposition, Shared Fast Fixtures & Coverage Architecture
 status: executing
-stopped_at: Phase 8 Complete (`08-01`..`08-06` + deep code review fixes verified, merged & tagged `phase-08`)
-last_updated: "2026-12-05T23:42:42.319Z"
-last_activity: 2026-12-02
-last_activity_desc: Executed, triaged live on `ubuntu-latest` (`46903937109`), deep-reviewed, fixed, and verified Phase 8 (`08-01`..`08-06`, 5 waves, 18 tasks + 8 review fixes)
-state_head: 0ca92a6d7d9839393fa7a2405003f613bbf49095
+stopped_at: Completed 09-01-PLAN.md
+last_updated: "2026-12-06T11:33:36.718Z"
+last_activity: 2026-12-06
+last_activity_desc: Phase 09 execution started
+state_head: a4d03a39cb2bc935c1e62d86a478ba96e3491f43
 progress:
   total_phases: 5
   completed_phases: 3
   total_plans: 21
-  completed_plans: 13
+  completed_plans: 14
   percent: 60
 ---
 
@@ -25,15 +25,15 @@ progress:
 See: [.planning/PROJECT.md](PROJECT.md), [.planning/REQUIREMENTS.md](REQUIREMENTS.md), [.planning/ROADMAP.md](ROADMAP.md), and [.planning/MILESTONES.md](MILESTONES.md) (updated 2026-11-27)
 
 **Core value:** One public, open-source (`MIT` / `CC BY 4.0`), reproducible pipeline generating bug-free **Summer** and **Winter** ETS2 `1.62+` country realism mods and Zero-DDS multi-currency gas-station totems — preserving map-mod geometry, zones, and regions cleanly across Vanilla+DLC, ProMods (`EU + ME + MA + TGS`), and arbitrary global map combos via `ets2-realism compose-local`.
-**Current focus:** Milestone `v1.1` — Standalone Distribution, Live-Feed Reliability, Concurrency & Hardening (Phase 9 of 10 next; Phases 9–10 remaining).
+**Current focus:** Phase 09 — Core Module Decomposition, Shared Fast Fixtures & Coverage Architecture
 
 ## Current Position
 
 Milestone: v1.1 — Standalone Distribution, Live-Feed Reliability, Concurrency & Hardening (In Progress; `v1.0` shipped & tagged `2026-11-26`)
-Phase: 09 (Core Module Decomposition, Shared Fast Fixtures & Coverage Architecture) — READY TO EXECUTE
-Plan: 6 of 6 in Phase 8 (`12/20` v1.1 requirements complete: `PERF-01`..`PERF-03`, `PKG-01`..`PKG-04`, `FEED-01`..`FEED-05`)
+Phase: 09 (Core Module Decomposition, Shared Fast Fixtures & Coverage Architecture) — EXECUTING
+Plan: 2 of 8
 Status: Ready to execute
-Last activity: 2026-12-02 — Executed, triaged live on `ubuntu-latest` (`46903937109`), deep-reviewed, fixed, and verified Phase 8 (`08-01`..`08-06`, 5 waves, 18 tasks + 8 review fixes)
+Last activity: 2026-12-06 — Phase 09 execution started
 
 Progress (v1.1): [██████░░░░] 60%
 
@@ -54,6 +54,12 @@ Progress (v1.1): [██████░░░░] 60%
 
 ### v1.0 Shipped Baseline (Archived)
 - Total plans completed: 21 (`24/24` requirements, `~10.3h` total, `~29 min` avg/plan across Phases 1–5; archived in `.planning/milestones/v1.0-ROADMAP.md`)
+
+**Per-Plan Metrics:**
+
+| Plan | Duration | Tasks | Files |
+|------|----------|-------|-------|
+| Phase 09 P01 | 73min | 3 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -83,7 +89,11 @@ Progress (v1.1): [██████░░░░] 60%
 
 ## Session Continuity
 
-Last session: 2026-12-02
-Stopped at: Phase 8 Complete (`08-01`..`08-06` + deep code review fixes verified, merged & tagged `phase-08`)
+Last session: 2026-12-06T11:33:36.130Z
+Stopped at: Completed 09-01-PLAN.md
 Resume file: .planning/ROADMAP.md
 Next action: Run `/gsd-discuss-phase 9` or `/gsd-plan-phase 9`
+
+## Decisions
+
+- [Phase 09]: Split validate/workshop.py into acyclic _manifest.py, _contents.py, and facade workshop.py with single-pass _parse_and_record_sii_hygiene() (577 Workshop / 576 local ZIP scans)

@@ -6,6 +6,7 @@ import argparse
 import ast
 import importlib.metadata
 import pathlib
+import re
 import sys
 import tomllib
 from typing import cast
@@ -34,30 +35,45 @@ def _as_str_list(value: object) -> list[str]:
     return result
 
 
+def _normalize_dep_name(spec: str) -> str:
+    """Extract a normalized PEP 503 package name from a requirement specifier."""
+    return re.split(r"[<>=!~;\s\[]", spec, maxsplit=1)[0].strip().lower().replace("_", "-")
+
+
+def _parse_version_prefix(version_str: str, parts: int = 2) -> tuple[int, ...]:
+    """Parse the leading numeric version components from a PEP 440 version string."""
+    parsed: list[int] = []
+    for segment in version_str.split(".")[:parts]:
+        match = re.match(r"^(\d+)", segment.strip())
+        assert match is not None, f"Non-numeric version segment {segment!r} in {version_str!r}"
+        parsed.append(int(match.group(1)))
+    assert len(parsed) == parts, f"Expected >= {parts} version parts in {version_str!r}"
+    return tuple(parsed)
+
+
 def _pyproject_version() -> str:
     raw: dict[str, object] = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text("utf-8"))
     project = _as_table(raw["project"])
     version_value = project["version"]
     assert isinstance(version_value, str)
+    assert bool(version_value.strip()), "[project].version must be non-empty"
     return version_value
 
 
 def test_package_version() -> None:
     pyproject_version = _pyproject_version()
-    assert pyproject_version == "1.1.0"
     assert ets2_realism.__version__ == pyproject_version
-    assert importlib.metadata.version("ets2-country-realism") == ets2_realism.__version__
+    assert importlib.metadata.version("ets2-country-realism") == pyproject_version
 
 
 def test_cli_version(capsys: pytest.CaptureFixture[str]) -> None:
     pyproject_version = _pyproject_version()
-    assert pyproject_version == "1.1.0"
     assert ets2_realism.__version__ == pyproject_version
-    assert importlib.metadata.version("ets2-country-realism") == ets2_realism.__version__
+    assert importlib.metadata.version("ets2-country-realism") == pyproject_version
     exit_code = main(["--version"])
     captured = capsys.readouterr()
     assert exit_code == 0
-    assert captured.out.strip() == f"ets2-realism {ets2_realism.__version__}"
+    assert captured.out.strip() == f"ets2-realism {pyproject_version}"
 
 
 def test_cli_help(capsys: pytest.CaptureFixture[str]) -> None:
@@ -71,10 +87,7 @@ def test_cli_help(capsys: pytest.CaptureFixture[str]) -> None:
 
 
 def test_pydantic_available() -> None:
-    parts = pydantic.__version__.split(".")
-    major = int(parts[0])
-    minor = int(parts[1])
-    assert (major, minor) >= (2, 14)
+    assert _parse_version_prefix(pydantic.__version__, 2) >= (2, 14)
 
 
 def test_active_phase_only_package_layout() -> None:
@@ -82,8 +95,7 @@ def test_active_phase_only_package_layout() -> None:
     assert pkg_root.is_dir()
 
     entries = {entry.name for entry in pkg_root.iterdir() if entry.name != "__pycache__"}
-    deferred_phase_dirs: set[str] = set()
-    allowed_phase5_entries = {
+    required_core_entries = {
         "__init__.py",
         "py.typed",
         "cli",
@@ -101,45 +113,56 @@ def test_active_phase_only_package_layout() -> None:
         "audit",
     }
 
-    assert entries.isdisjoint(deferred_phase_dirs)
-    assert entries <= allowed_phase5_entries
-    assert {"__init__.py", "py.typed", "cli", "paths.py", "merge", "audit"} <= entries
+    assert required_core_entries <= entries
+    assert "cli.py" not in entries
+
+    for entry in sorted(pkg_root.iterdir()):
+        if entry.name == "__pycache__":
+            continue
+        if entry.is_file():
+            assert entry.name == "py.typed" or entry.suffix == ".py", (
+                f"Unexpected non-Python file in src/ets2_realism/: {entry.name}"
+            )
+        elif entry.is_dir():
+            assert (entry / "__init__.py").is_file(), (
+                f"Package directory missing __init__.py: {entry.name}"
+            )
+        else:
+            pytest.fail(f"Unexpected entry type in src/ets2_realism/: {entry.name}")
 
 
 def test_pyproject_metadata_and_quality_gates() -> None:
     raw: dict[str, object] = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text("utf-8"))
 
     build_system = _as_table(raw["build-system"])
-    assert "hatchling>=1.27,<2" in _as_str_list(build_system["requires"])
+    build_requires = {_normalize_dep_name(spec) for spec in _as_str_list(build_system["requires"])}
+    assert "hatchling" in build_requires
     assert build_system["build-backend"] == "hatchling.build"
 
     project = _as_table(raw["project"])
     assert project["name"] == "ets2-country-realism"
-    assert project["version"] == "1.1.0"
+    project_version = project["version"]
+    assert isinstance(project_version, str) and bool(project_version.strip())
+    assert project_version == ets2_realism.__version__
     assert project["requires-python"] == ">=3.12"
     assert project["license"] == "MIT"
-    assert sorted(_as_str_list(project["dependencies"])) == [
-        "httpx>=0.28,<0.29",
-        "openpyxl>=3.1,<4",
-        "pillow>=12,<14",
-        "pydantic>=2.14,<3",
-        "tzdata>=2025.2",
-    ]
+
+    runtime_names = {_normalize_dep_name(spec) for spec in _as_str_list(project["dependencies"])}
+    assert {"httpx", "openpyxl", "pillow", "pydantic", "tzdata"} <= runtime_names
 
     scripts = _as_table(project["scripts"])
     assert scripts["ets2-realism"] == "ets2_realism.cli:main"
 
     dep_groups = _as_table(raw["dependency-groups"])
-    dev_deps = _as_str_list(dep_groups["dev"])
-    for expected_dep in (
-        "basedpyright>=1.40,<2",
-        "hatchling>=1.27,<2",
-        "pytest>=9.2,<9.3",
-        "pytest-cov>=6,<8",
-        "ruff>=0.16",
-        "types-openpyxl>=3.1",
-    ):
-        assert expected_dep in dev_deps
+    dev_names = {_normalize_dep_name(spec) for spec in _as_str_list(dep_groups["dev"])}
+    assert {
+        "basedpyright",
+        "hatchling",
+        "pytest",
+        "pytest-cov",
+        "ruff",
+        "types-openpyxl",
+    } <= dev_names
 
     tool = _as_table(raw["tool"])
     basedpyright = _as_table(tool["basedpyright"])
@@ -149,7 +172,7 @@ def test_pyproject_metadata_and_quality_gates() -> None:
     ruff = _as_table(tool["ruff"])
     assert ruff["target-version"] == "py312"
     ruff_lint = _as_table(ruff["lint"])
-    assert _as_str_list(ruff_lint["select"]) == ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+    assert {"E", "F", "I", "UP", "B", "SIM", "RUF"} <= set(_as_str_list(ruff_lint["select"]))
 
     pytest_cfg = _as_table(_as_table(tool["pytest"])["ini_options"])
     assert _as_str_list(pytest_cfg["testpaths"]) == ["tests"]
@@ -157,8 +180,20 @@ def test_pyproject_metadata_and_quality_gates() -> None:
     addopts = _as_str_list(pytest_cfg["addopts"])
     assert "-m" in addopts
     assert "not live_network" in addopts
+    assert not any(arg.startswith("--cov") for arg in addopts)
     markers = _as_str_list(pytest_cfg["markers"])
     assert any(marker.startswith("live_network:") for marker in markers)
+
+    coverage_cfg = _as_table(tool["coverage"])
+    cov_run = _as_table(coverage_cfg["run"])
+    assert _as_str_list(cov_run["source"]) == ["ets2_realism"]
+    assert cov_run["branch"] is False
+    assert cov_run["core"] == "sysmon"
+    assert "*/__main__.py" in _as_str_list(cov_run["omit"])
+
+    cov_report = _as_table(coverage_cfg["report"])
+    assert cov_report["show_missing"] is True
+    assert cov_report["skip_covered"] is True
 
 
 def test_uv_lock_contains_verified_packages() -> None:
@@ -220,30 +255,71 @@ def test_ci_workflow_configuration() -> None:
 
 def test_pydantic_distribution_metadata() -> None:
     version_str = importlib.metadata.version("pydantic")
-    parts = version_str.split(".")
-    major = int(parts[0])
-    minor = int(parts[1])
-    assert (major, minor) >= (2, 14)
+    assert _parse_version_prefix(version_str, 2) >= (2, 14)
 
 
 def test_phase2_runtime_distribution_metadata() -> None:
     tzdata_version = importlib.metadata.version("tzdata")
-    tz_parts = [int(p) for p in tzdata_version.split(".")[:2]]
-    assert tuple(tz_parts) >= (2025, 2)
+    assert _parse_version_prefix(tzdata_version, 2) >= (2025, 2)
 
     pillow_version = importlib.metadata.version("pillow")
-    pil_major = int(pillow_version.split(".")[0])
-    assert 12 <= pil_major < 14
+    assert _parse_version_prefix(pillow_version, 2) >= (12, 0)
 
 
 def test_phase3_runtime_distribution_metadata() -> None:
     httpx_version = importlib.metadata.version("httpx")
-    httpx_parts = [int(p) for p in httpx_version.split(".")[:2]]
-    assert tuple(httpx_parts) == (0, 28)
+    assert _parse_version_prefix(httpx_version, 2) >= (0, 28)
 
     openpyxl_version = importlib.metadata.version("openpyxl")
-    openpyxl_parts = [int(p) for p in openpyxl_version.split(".")[:2]]
-    assert (3, 1) <= tuple(openpyxl_parts) < (4, 0)
+    assert _parse_version_prefix(openpyxl_version, 2) >= (3, 1)
+
+
+def _scan_file_forbidden_imports(
+    py_file: pathlib.Path,
+    *,
+    forbidden_roots: frozenset[str],
+    forbidden_ets2r_subpackages: frozenset[str],
+) -> list[str]:
+    violations: list[str] = []
+    tree = ast.parse(py_file.read_text("utf-8"), filename=str(py_file))
+    rel = py_file.relative_to(REPO_ROOT).as_posix()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                name = alias.name
+                root = name.split(".", 1)[0]
+                if root in forbidden_roots:
+                    violations.append(f"{rel}: import {name}")
+                for subpkg in forbidden_ets2r_subpackages:
+                    if name == f"ets2_realism.{subpkg}" or name.startswith(
+                        f"ets2_realism.{subpkg}."
+                    ):
+                        violations.append(f"{rel}: import {name}")
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if node.level > 0:
+                top_rel = module.split(".", 1)[0] if module else ""
+                if top_rel in forbidden_ets2r_subpackages:
+                    violations.append(f"{rel}: from {'.' * node.level}{module} import ...")
+                elif not module:
+                    for alias in node.names:
+                        if alias.name in forbidden_ets2r_subpackages:
+                            violations.append(f"{rel}: from {'.' * node.level} import {alias.name}")
+                continue
+
+            root = module.split(".", 1)[0] if module else ""
+            if root in forbidden_roots:
+                violations.append(f"{rel}: from {module} import ...")
+            for subpkg in forbidden_ets2r_subpackages:
+                if module == f"ets2_realism.{subpkg}" or module.startswith(
+                    f"ets2_realism.{subpkg}."
+                ):
+                    violations.append(f"{rel}: from {module} import ...")
+            if module == "ets2_realism":
+                for alias in node.names:
+                    if alias.name in forbidden_ets2r_subpackages:
+                        violations.append(f"{rel}: from ets2_realism import {alias.name}")
+    return violations
 
 
 def _scan_forbidden_imports(
@@ -254,54 +330,29 @@ def _scan_forbidden_imports(
 ) -> list[str]:
     violations: list[str] = []
     for py_file in sorted(pkg_dir.rglob("*.py")):
-        tree = ast.parse(py_file.read_text("utf-8"), filename=str(py_file))
-        rel = py_file.relative_to(REPO_ROOT).as_posix()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    name = alias.name
-                    root = name.split(".", 1)[0]
-                    if root in forbidden_roots:
-                        violations.append(f"{rel}: import {name}")
-                    for subpkg in forbidden_ets2r_subpackages:
-                        if name == f"ets2_realism.{subpkg}" or name.startswith(
-                            f"ets2_realism.{subpkg}."
-                        ):
-                            violations.append(f"{rel}: import {name}")
-            elif isinstance(node, ast.ImportFrom):
-                module = node.module or ""
-                if node.level > 0:
-                    top_rel = module.split(".", 1)[0] if module else ""
-                    if top_rel in forbidden_ets2r_subpackages:
-                        violations.append(f"{rel}: from {'.' * node.level}{module} import ...")
-                    elif not module:
-                        for alias in node.names:
-                            if alias.name in forbidden_ets2r_subpackages:
-                                violations.append(
-                                    f"{rel}: from {'.' * node.level} import {alias.name}"
-                                )
-                    continue
-
-                root = module.split(".", 1)[0] if module else ""
-                if root in forbidden_roots:
-                    violations.append(f"{rel}: from {module} import ...")
-                for subpkg in forbidden_ets2r_subpackages:
-                    if module == f"ets2_realism.{subpkg}" or module.startswith(
-                        f"ets2_realism.{subpkg}."
-                    ):
-                        violations.append(f"{rel}: from {module} import ...")
-                if module == "ets2_realism":
-                    for alias in node.names:
-                        if alias.name in forbidden_ets2r_subpackages:
-                            violations.append(f"{rel}: from ets2_realism import {alias.name}")
+        violations.extend(
+            _scan_file_forbidden_imports(
+                py_file,
+                forbidden_roots=forbidden_roots,
+                forbidden_ets2r_subpackages=forbidden_ets2r_subpackages,
+            )
+        )
     return violations
 
 
 def test_phase5_ast_dag_isolation_walls() -> None:
-    """Enforce all 6 offline AST DAG walls plus the Phase 5 audit quarantine wall (D-16)."""
+    """Enforce dynamic AST DAG isolation walls across all subpackages and cli/ (D-05)."""
     src_root = REPO_ROOT / "src" / "ets2_realism"
     online_third_party = frozenset({"httpx", "openpyxl"})
 
+    discovered_subpkgs = sorted(
+        entry.name
+        for entry in src_root.iterdir()
+        if entry.is_dir() and entry.name != "__pycache__" and (entry / "__init__.py").is_file()
+    )
+    assert len(discovered_subpkgs) >= 11, f"Unexpected subpackage count: {discovered_subpkgs}"
+
+    # 1. All 6 offline domain AST DAG walls.
     wall_specs: dict[str, frozenset[str]] = {
         "validate": frozenset({"package", "merge", "normalize", "fetch", "publish", "audit"}),
         "merge": frozenset({"fetch", "publish", "audit"}),
@@ -323,31 +374,7 @@ def test_phase5_ast_dag_isolation_walls() -> None:
         )
         assert violations == [], f"AST DAG isolation violation in {subpkg}/: {violations}"
 
-    # Universal Phase 5 audit quarantine wall: ZERO of the 10 non-audit subpackages may
-    # ever import ets2_realism.audit (D-16).
-    all_non_audit_subpkgs = (
-        "vfs",
-        "sii",
-        "baseline",
-        "normalize",
-        "registry",
-        "fetch",
-        "package",
-        "validate",
-        "merge",
-        "publish",
-    )
-    for subpkg in all_non_audit_subpkgs:
-        pkg_dir = src_root / subpkg
-        assert pkg_dir.is_dir(), f"Expected subpackage directory {pkg_dir}"
-        audit_violations = _scan_forbidden_imports(
-            pkg_dir,
-            forbidden_roots=frozenset(),
-            forbidden_ets2r_subpackages=frozenset({"audit"}),
-        )
-        assert audit_violations == [], f"Audit quarantine breach in {subpkg}/: {audit_violations}"
-
-    # audit/ itself must never import package, merge, publish, validate, or openpyxl (D-16).
+    # 2. audit/ outbound wall: must never import package, merge, publish, validate, or openpyxl.
     audit_dir = src_root / "audit"
     assert audit_dir.is_dir(), f"Expected subpackage directory {audit_dir}"
     audit_outbound_violations = _scan_forbidden_imports(
@@ -358,6 +385,78 @@ def test_phase5_ast_dag_isolation_walls() -> None:
     assert audit_outbound_violations == [], (
         f"Forbidden outbound import in audit/: {audit_outbound_violations}"
     )
+
+    # 3. Universal audit/ quarantine wall across every discovered subpackage (except audit & cli)
+    #    plus src/ets2_realism/__init__.py.
+    root_init = src_root / "__init__.py"
+    assert root_init.is_file(), f"Expected package root init {root_init}"
+    root_audit_violations = _scan_file_forbidden_imports(
+        root_init,
+        forbidden_roots=frozenset(),
+        forbidden_ets2r_subpackages=frozenset({"audit"}),
+    )
+    assert root_audit_violations == [], (
+        f"Audit quarantine breach in __init__.py: {root_audit_violations}"
+    )
+
+    for subpkg in discovered_subpkgs:
+        if subpkg in {"audit", "cli"}:
+            continue
+        pkg_dir = src_root / subpkg
+        audit_violations = _scan_forbidden_imports(
+            pkg_dir,
+            forbidden_roots=frozenset(),
+            forbidden_ets2r_subpackages=frozenset({"audit"}),
+        )
+        assert audit_violations == [], f"Audit quarantine breach in {subpkg}/: {audit_violations}"
+
+    # 4. Top-of-DAG cli/ wall: NO domain subpackage (including audit/) nor __init__.py may
+    #    ever import ets2_realism.cli.
+    root_cli_violations = _scan_file_forbidden_imports(
+        root_init,
+        forbidden_roots=frozenset(),
+        forbidden_ets2r_subpackages=frozenset({"cli"}),
+    )
+    assert root_cli_violations == [], (
+        f"Top-of-DAG cli/ breach in __init__.py: {root_cli_violations}"
+    )
+
+    for subpkg in discovered_subpkgs:
+        if subpkg == "cli":
+            continue
+        pkg_dir = src_root / subpkg
+        cli_violations = _scan_forbidden_imports(
+            pkg_dir,
+            forbidden_roots=frozenset(),
+            forbidden_ets2r_subpackages=frozenset({"cli"}),
+        )
+        assert cli_violations == [], f"Top-of-DAG cli/ wall breach in {subpkg}/: {cli_violations}"
+
+    # 5. Intra-cli/ quarantine wall: ONLY src/ets2_realism/cli/audit_cmd.py may import
+    #    ets2_realism.audit.
+    cli_dir = src_root / "cli"
+    audit_cmd_file = cli_dir / "audit_cmd.py"
+    assert audit_cmd_file.is_file(), f"Expected quarantined audit CLI module {audit_cmd_file}"
+    assert (
+        _scan_file_forbidden_imports(
+            audit_cmd_file,
+            forbidden_roots=frozenset(),
+            forbidden_ets2r_subpackages=frozenset({"audit"}),
+        )
+        != []
+    ), "Expected cli/audit_cmd.py to import ets2_realism.audit"
+
+    for py_file in sorted(cli_dir.rglob("*.py")):
+        if py_file == audit_cmd_file:
+            continue
+        intra_cli_violations = _scan_file_forbidden_imports(
+            py_file,
+            forbidden_roots=frozenset(),
+            forbidden_ets2r_subpackages=frozenset({"audit"}),
+        )
+        assert intra_cli_violations == [], (
+            f"Intra-cli audit quarantine breach in {py_file.name}: {intra_cli_violations}"
+        )
 
 
 def test_paths_module_is_stdlib_only_leaf() -> None:

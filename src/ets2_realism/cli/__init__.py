@@ -8,14 +8,12 @@ from typing import cast
 
 from ets2_realism import __version__
 from ets2_realism.cli._common import CommandHandler
-from ets2_realism.cli._legacy import (
-    register_compose_parser,
-    register_package_parser,
-    register_publish_parser,
-)
 from ets2_realism.cli.audit_cmd import register_audit_parser
 from ets2_realism.cli.baseline_cmd import register_baseline_parser
+from ets2_realism.cli.compose_cmd import register_compose_parser
 from ets2_realism.cli.fetch_cmd import register_fetch_parser
+from ets2_realism.cli.package_cmd import register_package_parser
+from ets2_realism.cli.publish_cmd import register_publish_parser
 from ets2_realism.cli.registry_cmd import register_registry_parser
 from ets2_realism.cli.validate_cmd import register_validate_parser
 from ets2_realism.cli.vfs_cmd import register_vfs_parser

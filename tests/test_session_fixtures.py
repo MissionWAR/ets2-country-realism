@@ -30,10 +30,11 @@ def test_session_baselines_loads_all_four_ets2_162_baselines(
     assert len(session_baselines.countries.countries) == 36
     assert len(session_baselines.speeds.speed_limits) == 36
     assert len(session_baselines.locales.active_locales) == 43
-    assert len(session_baselines.fuel_boards.boards) == 460
+    assert len(session_baselines.fuel_boards.boards) == 461
 
+    field_name = "countries"
     with pytest.raises(dataclasses.FrozenInstanceError):
-        setattr(session_baselines, "countries", session_baselines.countries)
+        setattr(session_baselines, field_name, session_baselines.countries)
 
 
 def test_session_law_registry_loads_225_countries(

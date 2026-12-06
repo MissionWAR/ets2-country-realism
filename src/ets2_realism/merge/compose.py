@@ -440,6 +440,271 @@ def _build_protected_abort_report(
     return failed_report
 
 
+def _patch_scanned_countries(
+    scan_result: ComboScanResult,
+    ctx: _ComposeContext,
+    *,
+    policy: FieldOwnershipPolicy | None,
+    author: str,
+    warnings: list[str],
+) -> _CountryPatchResult:
+    """Stage 3: seed combo metadata and apply FieldOwnershipPolicy across scanned countries."""
+    payloads: dict[str, bytes] = {
+        "manifest.sii": render_combo_manifest_sii(
+            ctx.edition,
+            ctx.package_version,
+            author=author,
+        ),
+        "mod_icon.jpg": render_combo_icon_bytes(ctx.edition),
+        "description.txt": render_combo_description_txt(ctx.edition),
+    }
+
+    country_audits: list[ComposeCountryAudit] = []
+    countries_patched = 0
+    countries_unmatched = 0
+    speed_limits_patched = 0
+
+    for scanned in scan_result.countries:
+        resolution = ctx.resolver.resolve(scanned.slug, scanned.country_data)
+        if resolution.country is None:
+            countries_unmatched += 1
+            country_audits.append(
+                ComposeCountryAudit(
+                    slug=scanned.slug,
+                    fragment_path=scanned.fragment_path,
+                    winning_layer=scanned.winning_layer,
+                    winning_priority=scanned.winning_priority,
+                    match_tier=resolution.match_tier,
+                    resolved_iso2=resolution.resolved_iso2,
+                    unmatched_reason=resolution.unmatched_reason,
+                    emitted=False,
+                )
+            )
+            continue
+
+        precheck_warnings = _check_map_owned_country_fields(
+            scanned.slug,
+            scanned.fragment_path,
+            scanned.country_data,
+        )
+        if precheck_warnings:
+            warnings.extend(precheck_warnings)
+            country_audits.append(
+                ComposeCountryAudit(
+                    slug=scanned.slug,
+                    fragment_path=scanned.fragment_path,
+                    winning_layer=scanned.winning_layer,
+                    winning_priority=scanned.winning_priority,
+                    match_tier=resolution.match_tier,
+                    resolved_iso2=resolution.resolved_iso2,
+                    unmatched_reason=None,
+                    emitted=False,
+                    warnings=precheck_warnings,
+                )
+            )
+            continue
+
+        try:
+            country_res = apply_country_policy(
+                scanned.raw_bytes,
+                scanned.country_data,
+                resolution.country,
+                policy=policy,
+                iana_timezone_override=resolution.iana_timezone_override,
+                ref_date=ctx.ref_date,
+                supported_tz_keys=ctx.bl_locales.tz_keys,
+                rel_path=scanned.fragment_path,
+            )
+        except ValueError as exc:
+            warn_msg = (
+                f"Skipping country fragment {scanned.fragment_path!r} ({scanned.slug}) due to "
+                f"policy/SII error: {exc}"
+            )
+            warnings.append(warn_msg)
+            country_audits.append(
+                ComposeCountryAudit(
+                    slug=scanned.slug,
+                    fragment_path=scanned.fragment_path,
+                    winning_layer=scanned.winning_layer,
+                    winning_priority=scanned.winning_priority,
+                    match_tier=resolution.match_tier,
+                    resolved_iso2=resolution.resolved_iso2,
+                    unmatched_reason=None,
+                    emitted=False,
+                    warnings=[warn_msg],
+                )
+            )
+            continue
+
+        clean_frag = validate_rel_path(scanned.fragment_path)
+        payloads[clean_frag] = country_res.rendered_bytes
+        countries_patched += 1
+
+        country_warnings = list(country_res.warnings)
+        spd_status = "skipped_absent"
+        preserved_lanes: dict[str, list[str]] = {}
+        if scanned.speed_limits_path is not None and scanned.speed_limits_raw is not None:
+            try:
+                spd_res = apply_speed_limits_policy(
+                    scanned.speed_limits_raw,
+                    scanned.country_data,
+                    resolution.country,
+                    policy=policy,
+                    rel_path=scanned.speed_limits_path,
+                )
+            except ValueError as exc:
+                spd_status = "skipped_parse_error"
+                country_warnings.append(
+                    f"Skipping malformed speed_limits.sii {scanned.speed_limits_path!r} "
+                    f"({scanned.slug}): {exc}"
+                )
+            else:
+                spd_status = spd_res.status
+                preserved_lanes = spd_res.preserved_custom_lanes
+                country_warnings.extend(spd_res.warnings)
+                if spd_res.rendered_bytes is not None:
+                    clean_spd = validate_rel_path(scanned.speed_limits_path)
+                    payloads[clean_spd] = spd_res.rendered_bytes
+                    speed_limits_patched += 1
+
+        warnings.extend(country_warnings)
+        country_audits.append(
+            ComposeCountryAudit(
+                slug=scanned.slug,
+                fragment_path=scanned.fragment_path,
+                winning_layer=scanned.winning_layer,
+                winning_priority=scanned.winning_priority,
+                match_tier=resolution.match_tier,
+                resolved_iso2=resolution.resolved_iso2,
+                unmatched_reason=None,
+                emitted=True,
+                time_zone_action=country_res.time_zone_action,
+                axle_action=country_res.axle_action,
+                speed_limits_path=scanned.speed_limits_path,
+                speed_limits_status=spd_status,
+                preserved_custom_lanes=preserved_lanes,
+                warnings=country_warnings,
+            )
+        )
+
+    return _CountryPatchResult(
+        payloads=payloads,
+        country_audits=country_audits,
+        countries_patched=countries_patched,
+        countries_unmatched=countries_unmatched,
+        speed_limits_patched=speed_limits_patched,
+    )
+
+
+def _compile_combo_totems(
+    vfs_stack: VfsStack,
+    ctx: _ComposeContext,
+    payloads: dict[str, bytes],
+    *,
+    no_totems: bool,
+    patch_hardcoded_totems: bool,
+) -> _TotemStageResult:
+    """Stage 4: compile Vanilla Option 4b, optional hardcoded totems, and ProMods pm*_fuel."""
+    if no_totems:
+        return _TotemStageResult(
+            vanilla_boards_emitted=0,
+            promods_fuel_modules_emitted=[],
+            hardcoded_enabled=False,
+            hardcoded_patched=0,
+            hardcoded_actions=[],
+        )
+
+    totem_lockfile = snapshot_to_totem_lockfile(ctx.snapshot)
+    compiled_totems = compile_totem_payloads(
+        ctx.bl_fuel_boards,
+        ctx.bl_locales,
+        totem_lockfile,
+    )
+    for rel_path, raw in compiled_totems.board_files.items():
+        payloads[validate_rel_path(rel_path)] = raw
+    vanilla_boards_emitted = len(compiled_totems.board_files)
+
+    merged_tokens = dict(compiled_totems.token_values)
+    hardcoded_actions: list[HardcodedTotemBoardAction] = []
+    hardcoded_patched = 0
+    if patch_hardcoded_totems:
+        hc_result = patch_hardcoded_numeric_totems(
+            vfs_stack,
+            ctx.snapshot,
+            ctx.bl_fuel_boards,
+        )
+        hardcoded_actions = hc_result.actions
+        hardcoded_patched = len(hc_result.board_files)
+        for rel_path, raw in hc_result.board_files.items():
+            payloads[validate_rel_path(rel_path)] = raw
+        merged_tokens.update(hc_result.extra_locale_tokens)
+
+    if merged_tokens != compiled_totems.token_values:
+        locale_payload = synthesize_fuel_locale_module_sii(merged_tokens)
+        for lang in sorted(ctx.bl_locales.active_locales):
+            rel_loc = validate_rel_path(f"locale/{lang}/{FUEL_LOCALE_FILENAME}")
+            payloads[rel_loc] = locale_payload
+    else:
+        for rel_path, raw in compiled_totems.locale_files.items():
+            payloads[validate_rel_path(rel_path)] = raw
+
+    compiled_pm_fuel = compile_promods_fuel_locales(
+        vfs_stack,
+        ctx.bl_locales,
+        ctx.snapshot,
+    )
+    for rel_path, raw in compiled_pm_fuel.locale_files.items():
+        payloads[validate_rel_path(rel_path)] = raw
+    pm_modules_emitted = [str(name) for name in sorted(compiled_pm_fuel.modules)]
+
+    return _TotemStageResult(
+        vanilla_boards_emitted=vanilla_boards_emitted,
+        promods_fuel_modules_emitted=pm_modules_emitted,
+        hardcoded_enabled=patch_hardcoded_totems,
+        hardcoded_patched=hardcoded_patched,
+        hardcoded_actions=hardcoded_actions,
+    )
+
+
+def _stage_validate_and_emit_combo_scs(
+    payloads: dict[str, bytes],
+    ctx: _ComposeContext,
+) -> tuple[Path, str]:
+    """Stage 5: deterministically stage, offline-validate, and atomically replace combo .scs."""
+    final_path = ctx.effective_out_dir / COMBO_SCS_FILENAMES[ctx.edition]
+    ensure_contained(final_path, ctx.effective_out_dir)
+    ctx.effective_out_dir.mkdir(parents=True, exist_ok=True)
+
+    with tempfile.NamedTemporaryFile(
+        dir=ctx.effective_out_dir,
+        prefix=".tmp_ets2r_combo_",
+        suffix=".scs",
+        delete=False,
+    ) as tmp_fh:
+        staged_path = Path(tmp_fh.name)
+
+    try:
+        output_sha256 = write_deterministic_zip(staged_path, payloads)
+        val_report = validate_local_zip(
+            staged_path,
+            baseline_dir=ctx.resolved_baseline_dir,
+            profile="combo",
+        )
+        if not val_report.ok:
+            details = "; ".join(
+                f"{issue.code} [{issue.path}]: {issue.detail}" for issue in val_report.issues[:10]
+            )
+            raise ValueError(
+                f"ComboPatch pre-write validation failed for {final_path.name}: {details}"
+            )
+        os.replace(staged_path, final_path)
+    except Exception:
+        staged_path.unlink(missing_ok=True)
+        raise
+
+    return final_path, output_sha256
+
+
 def compose_local(
     edition: Season,
     *,
@@ -522,251 +787,27 @@ def compose_local(
         if early_abort is not None:
             return early_abort
 
-        vfs_stack: VfsStack = vfs_result.stack
-        scan_result: ComboScanResult = scan_active_countries(vfs_stack)
-
-        payloads: dict[str, bytes] = {
-            "manifest.sii": render_combo_manifest_sii(
-                ctx.edition,
-                ctx.package_version,
-                author=author,
-            ),
-            "mod_icon.jpg": render_combo_icon_bytes(ctx.edition),
-            "description.txt": render_combo_description_txt(ctx.edition),
-        }
-
-        country_audits: list[ComposeCountryAudit] = []
-        countries_patched = 0
-        countries_unmatched = 0
-        speed_limits_patched = 0
-
-        for scanned in scan_result.countries:
-            resolution = ctx.resolver.resolve(scanned.slug, scanned.country_data)
-            if resolution.country is None:
-                countries_unmatched += 1
-                country_audits.append(
-                    ComposeCountryAudit(
-                        slug=scanned.slug,
-                        fragment_path=scanned.fragment_path,
-                        winning_layer=scanned.winning_layer,
-                        winning_priority=scanned.winning_priority,
-                        match_tier=resolution.match_tier,
-                        resolved_iso2=resolution.resolved_iso2,
-                        unmatched_reason=resolution.unmatched_reason,
-                        emitted=False,
-                    )
-                )
-                continue
-
-            precheck_warnings = _check_map_owned_country_fields(
-                scanned.slug,
-                scanned.fragment_path,
-                scanned.country_data,
-            )
-            if precheck_warnings:
-                warnings.extend(precheck_warnings)
-                country_audits.append(
-                    ComposeCountryAudit(
-                        slug=scanned.slug,
-                        fragment_path=scanned.fragment_path,
-                        winning_layer=scanned.winning_layer,
-                        winning_priority=scanned.winning_priority,
-                        match_tier=resolution.match_tier,
-                        resolved_iso2=resolution.resolved_iso2,
-                        unmatched_reason=None,
-                        emitted=False,
-                        warnings=precheck_warnings,
-                    )
-                )
-                continue
-
-            try:
-                country_res = apply_country_policy(
-                    scanned.raw_bytes,
-                    scanned.country_data,
-                    resolution.country,
-                    policy=policy,
-                    iana_timezone_override=resolution.iana_timezone_override,
-                    ref_date=ctx.ref_date,
-                    supported_tz_keys=ctx.bl_locales.tz_keys,
-                    rel_path=scanned.fragment_path,
-                )
-            except ValueError as exc:
-                warn_msg = (
-                    f"Skipping country fragment {scanned.fragment_path!r} ({scanned.slug}) due to "
-                    f"policy/SII error: {exc}"
-                )
-                warnings.append(warn_msg)
-                country_audits.append(
-                    ComposeCountryAudit(
-                        slug=scanned.slug,
-                        fragment_path=scanned.fragment_path,
-                        winning_layer=scanned.winning_layer,
-                        winning_priority=scanned.winning_priority,
-                        match_tier=resolution.match_tier,
-                        resolved_iso2=resolution.resolved_iso2,
-                        unmatched_reason=None,
-                        emitted=False,
-                        warnings=[warn_msg],
-                    )
-                )
-                continue
-
-            clean_frag = validate_rel_path(scanned.fragment_path)
-            payloads[clean_frag] = country_res.rendered_bytes
-            countries_patched += 1
-
-            country_warnings = list(country_res.warnings)
-            spd_status = "skipped_absent"
-            preserved_lanes: dict[str, list[str]] = {}
-            if scanned.speed_limits_path is not None and scanned.speed_limits_raw is not None:
-                try:
-                    spd_res = apply_speed_limits_policy(
-                        scanned.speed_limits_raw,
-                        scanned.country_data,
-                        resolution.country,
-                        policy=policy,
-                        rel_path=scanned.speed_limits_path,
-                    )
-                except ValueError as exc:
-                    spd_status = "skipped_parse_error"
-                    country_warnings.append(
-                        f"Skipping malformed speed_limits.sii {scanned.speed_limits_path!r} "
-                        f"({scanned.slug}): {exc}"
-                    )
-                else:
-                    spd_status = spd_res.status
-                    preserved_lanes = spd_res.preserved_custom_lanes
-                    country_warnings.extend(spd_res.warnings)
-                    if spd_res.rendered_bytes is not None:
-                        clean_spd = validate_rel_path(scanned.speed_limits_path)
-                        payloads[clean_spd] = spd_res.rendered_bytes
-                        speed_limits_patched += 1
-
-            warnings.extend(country_warnings)
-            country_audits.append(
-                ComposeCountryAudit(
-                    slug=scanned.slug,
-                    fragment_path=scanned.fragment_path,
-                    winning_layer=scanned.winning_layer,
-                    winning_priority=scanned.winning_priority,
-                    match_tier=resolution.match_tier,
-                    resolved_iso2=resolution.resolved_iso2,
-                    unmatched_reason=None,
-                    emitted=True,
-                    time_zone_action=country_res.time_zone_action,
-                    axle_action=country_res.axle_action,
-                    speed_limits_path=scanned.speed_limits_path,
-                    speed_limits_status=spd_status,
-                    preserved_custom_lanes=preserved_lanes,
-                    warnings=country_warnings,
-                )
-            )
-
-        patch_res = _CountryPatchResult(
-            payloads=payloads,
-            country_audits=country_audits,
-            countries_patched=countries_patched,
-            countries_unmatched=countries_unmatched,
-            speed_limits_patched=speed_limits_patched,
+        scan_result = scan_active_countries(vfs_result.stack)
+        patch_res = _patch_scanned_countries(
+            scan_result,
+            ctx,
+            policy=policy,
+            author=author,
+            warnings=warnings,
         )
-
-        # Fuel totems (D-16): self-contained Vanilla Option 4b + detected ProMods pm*_fuel
-        vanilla_boards_emitted = 0
-        pm_modules_emitted: list[str] = []
-        hardcoded_enabled = patch_hardcoded_totems and not no_totems
-        hardcoded_patched = 0
-        hardcoded_actions: list[HardcodedTotemBoardAction] = []
-
-        if not no_totems:
-            totem_lockfile = snapshot_to_totem_lockfile(ctx.snapshot)
-            compiled_totems = compile_totem_payloads(
-                ctx.bl_fuel_boards,
-                ctx.bl_locales,
-                totem_lockfile,
-            )
-            for rel_path, raw in compiled_totems.board_files.items():
-                patch_res.payloads[validate_rel_path(rel_path)] = raw
-            vanilla_boards_emitted = len(compiled_totems.board_files)
-
-            merged_tokens = dict(compiled_totems.token_values)
-            if hardcoded_enabled:
-                hc_result = patch_hardcoded_numeric_totems(
-                    vfs_stack,
-                    ctx.snapshot,
-                    ctx.bl_fuel_boards,
-                )
-                hardcoded_actions = hc_result.actions
-                hardcoded_patched = len(hc_result.board_files)
-                for rel_path, raw in hc_result.board_files.items():
-                    patch_res.payloads[validate_rel_path(rel_path)] = raw
-                merged_tokens.update(hc_result.extra_locale_tokens)
-
-            if merged_tokens != compiled_totems.token_values:
-                locale_payload = synthesize_fuel_locale_module_sii(merged_tokens)
-                for lang in sorted(ctx.bl_locales.active_locales):
-                    rel_loc = validate_rel_path(f"locale/{lang}/{FUEL_LOCALE_FILENAME}")
-                    patch_res.payloads[rel_loc] = locale_payload
-            else:
-                for rel_path, raw in compiled_totems.locale_files.items():
-                    patch_res.payloads[validate_rel_path(rel_path)] = raw
-
-            compiled_pm_fuel = compile_promods_fuel_locales(
-                vfs_stack,
-                ctx.bl_locales,
-                ctx.snapshot,
-            )
-            for rel_path, raw in compiled_pm_fuel.locale_files.items():
-                patch_res.payloads[validate_rel_path(rel_path)] = raw
-            pm_modules_emitted = [str(name) for name in sorted(compiled_pm_fuel.modules)]
-
-        totem_res = _TotemStageResult(
-            vanilla_boards_emitted=vanilla_boards_emitted,
-            promods_fuel_modules_emitted=pm_modules_emitted,
-            hardcoded_enabled=hardcoded_enabled,
-            hardcoded_patched=hardcoded_patched,
-            hardcoded_actions=hardcoded_actions,
+        totem_res = _compile_combo_totems(
+            vfs_result.stack,
+            ctx,
+            patch_res.payloads,
+            no_totems=no_totems,
+            patch_hardcoded_totems=patch_hardcoded_totems,
         )
 
         output_path: Path | None = None
         output_sha256: str | None = None
         validation_ok: bool | None = None
-
         if not dry_run:
-            final_path = ctx.effective_out_dir / COMBO_SCS_FILENAMES[ctx.edition]
-            ensure_contained(final_path, ctx.effective_out_dir)
-            ctx.effective_out_dir.mkdir(parents=True, exist_ok=True)
-
-            # Stage to temp file in target directory, hard-gate with Offline Validator, then replace
-            with tempfile.NamedTemporaryFile(
-                dir=ctx.effective_out_dir,
-                prefix=".tmp_ets2r_combo_",
-                suffix=".scs",
-                delete=False,
-            ) as tmp_fh:
-                staged_path = Path(tmp_fh.name)
-
-            try:
-                output_sha256 = write_deterministic_zip(staged_path, patch_res.payloads)
-                val_report = validate_local_zip(
-                    staged_path,
-                    baseline_dir=ctx.resolved_baseline_dir,
-                    profile="combo",
-                )
-                if not val_report.ok:
-                    details = "; ".join(
-                        f"{issue.code} [{issue.path}]: {issue.detail}"
-                        for issue in val_report.issues[:10]
-                    )
-                    raise ValueError(
-                        f"ComboPatch pre-write validation failed for {final_path.name}: {details}"
-                    )
-                os.replace(staged_path, final_path)
-            except Exception:
-                staged_path.unlink(missing_ok=True)
-                raise
-
-            output_path = final_path
+            output_path, output_sha256 = _stage_validate_and_emit_combo_scs(patch_res.payloads, ctx)
             validation_ok = True
 
         report = ComposeReport(
@@ -782,7 +823,7 @@ def compose_local(
             output_sha256=output_sha256,
             output_entry_count=len(patch_res.payloads),
             validation_ok=validation_ok,
-            active_layers_mounted=len(vfs_stack.layers),
+            active_layers_mounted=len(vfs_result.stack.layers),
             countries_scanned=len(scan_result.countries),
             countries_patched=patch_res.countries_patched,
             countries_unmatched=patch_res.countries_unmatched,

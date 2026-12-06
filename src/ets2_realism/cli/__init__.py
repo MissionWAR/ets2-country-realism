@@ -8,9 +8,16 @@ from typing import cast
 
 from ets2_realism import __version__
 from ets2_realism.cli._common import CommandHandler
-from ets2_realism.cli._legacy import register_legacy_parsers
+from ets2_realism.cli._legacy import (
+    register_compose_parser,
+    register_package_parser,
+    register_publish_parser,
+)
 from ets2_realism.cli.audit_cmd import register_audit_parser
 from ets2_realism.cli.baseline_cmd import register_baseline_parser
+from ets2_realism.cli.fetch_cmd import register_fetch_parser
+from ets2_realism.cli.registry_cmd import register_registry_parser
+from ets2_realism.cli.validate_cmd import register_validate_parser
 from ets2_realism.cli.vfs_cmd import register_vfs_parser
 from ets2_realism.fetch import run_price_fetch
 from ets2_realism.paths import resolve_bundled_path
@@ -32,7 +39,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     register_vfs_parser(subparsers)
     register_baseline_parser(subparsers)
-    register_legacy_parsers(subparsers)
+    register_registry_parser(subparsers)
+    register_package_parser(subparsers)
+    register_validate_parser(subparsers)
+    register_publish_parser(subparsers)
+    register_fetch_parser(subparsers)
+    register_compose_parser(subparsers)
     register_audit_parser(subparsers)
 
     return parser

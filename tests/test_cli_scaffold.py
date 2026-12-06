@@ -20,7 +20,8 @@ from ets2_realism.cli import build_parser, main
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 _COPYLEFT_LICENSE_RE = re.compile(
-    r"\b(?:A|L)?GPL(?:v?\d|\b)|GNU\s+(?:Affero\s+|Lesser\s+)?General\s+Public\s+License",
+    r"(?<![A-Za-z0-9])(?:A|L)?GPL(?:v?\d|(?![A-Za-z0-9]))"
+    r"|GNU\s+(?:Affero\s+|Lesser\s+|Library\s+(?:or\s+Lesser\s+)?)?General\s+Public\s+License",
     re.IGNORECASE,
 )
 
@@ -238,14 +239,19 @@ def test_copyleft_license_matcher_rejects_gpl_variants_and_accepts_permissive() 
         "GPL",
         "GPL-3.0",
         "GPL-3.0-only",
+        "GPL_3.0",
         "GPLv3",
         "LGPL",
+        "LGPL_2.1",
         "LGPLv2.1",
         "AGPL-3.0-only",
+        "AGPL_3",
         "AGPLv3",
         "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
         "License :: OSI Approved :: GNU Lesser General Public License v2 (LGPLv2)",
         "GNU Lesser General Public License v2",
+        "GNU Library General Public License v2",
+        "GNU Library or Lesser General Public License v2",
         "GNU Affero General Public License v3",
     )
     for sample in copyleft_samples:
@@ -305,15 +311,14 @@ def test_zero_gpl_dependencies_in_lockfile_and_metadata() -> None:
         if norm in direct_runtime:
             audited_direct.add(norm)
 
-        license_expr = (meta.get("License-Expression") or "").strip()
-        license_hdr = (meta.get("License") or "").strip()
-        raw_classifiers = meta.get_all("Classifier") or []
+        license_exprs = [v.strip() for v in (meta.get_all("License-Expression") or []) if v.strip()]
+        license_hdrs = [v.strip() for v in (meta.get_all("License") or []) if v.strip()]
         license_classifiers = [
-            classifier.strip()
-            for classifier in raw_classifiers
-            if classifier.startswith("License ::")
+            stripped
+            for classifier in (meta.get_all("Classifier") or [])
+            if (stripped := classifier.strip()).startswith("License ::")
         ]
-        all_fields = [val for val in (license_expr, license_hdr, *license_classifiers) if val]
+        all_fields = [*license_exprs, *license_hdrs, *license_classifiers]
         assert all_fields, f"Package {pkg_name!r} has empty license metadata across all 3 headers"
         for field_val in all_fields:
             assert _COPYLEFT_LICENSE_RE.search(field_val) is None, (

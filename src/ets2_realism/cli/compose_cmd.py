@@ -84,8 +84,6 @@ def _handle_compose_local(args: argparse.Namespace) -> int:
             anchor_year=anchor_year,
         )
     except (
-        FileNotFoundError,
-        NotADirectoryError,
         OSError,
         ValueError,
         ValidationError,

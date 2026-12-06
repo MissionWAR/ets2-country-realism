@@ -128,7 +128,6 @@ def _handle_package_promods(args: argparse.Namespace) -> int:
             anchor_year=anchor_year,
         )
     except (
-        FileNotFoundError,
         OSError,
         ValueError,
         ValidationError,
@@ -198,7 +197,7 @@ def _handle_package_build(args: argparse.Namespace) -> int:
             anchor_year=anchor_year,
             override_date=override_date,
         )
-    except (FileNotFoundError, OSError, ValueError, ValidationError) as exc:
+    except (OSError, ValueError, ValidationError) as exc:
         print(f"error: package build failed: {exc}", file=sys.stderr)
         return 1
 

@@ -57,7 +57,7 @@ def _handle_validate_workshop(args: argparse.Namespace) -> int:
             baseline_dir=resolved_baseline_dir,
             profile=profile,
         )
-    except (FileNotFoundError, OSError, ValueError, ValidationError) as exc:
+    except (OSError, ValueError, ValidationError) as exc:
         print(f"error: workshop validation failed: {exc}", file=sys.stderr)
         return 1
     return _emit_validation_report(report, as_json=as_json)
@@ -75,7 +75,7 @@ def _handle_validate_local(args: argparse.Namespace) -> int:
             DEFAULT_BASELINE_REL, explicit=baseline_dir
         )
         report = validate_local_zip(target, baseline_dir=resolved_baseline_dir, profile=profile)
-    except (FileNotFoundError, OSError, ValueError, ValidationError) as exc:
+    except (OSError, ValueError, ValidationError) as exc:
         print(f"error: local ZIP validation failed: {exc}", file=sys.stderr)
         return 1
     return _emit_validation_report(report, as_json=as_json)

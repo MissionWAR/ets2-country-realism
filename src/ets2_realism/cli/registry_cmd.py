@@ -63,7 +63,7 @@ def _handle_registry_validate(args: argparse.Namespace) -> int:
         if not issues:
             bundle = load_law_registry(resolved_laws_dir, resolved_mappings_path)
             country_count = len(bundle.laws_by_iso2)
-    except (FileNotFoundError, OSError, ValueError, ValidationError) as exc:
+    except (OSError, ValueError, ValidationError) as exc:
         if as_json:
             payload_err: dict[str, object] = {
                 "country_count": 0,
@@ -150,7 +150,7 @@ def _handle_registry_snapshot(args: argparse.Namespace) -> int:
             prices_lock=loaded_prices_lock,
         )
         write_realism_snapshot(snapshot, out_path)
-    except (FileNotFoundError, OSError, ValueError, ValidationError) as exc:
+    except (OSError, ValueError, ValidationError) as exc:
         print(f"error: snapshot export failed: {exc}", file=sys.stderr)
         return 1
 

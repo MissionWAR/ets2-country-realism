@@ -41,8 +41,23 @@ def _handle_baseline_extract(args: argparse.Namespace) -> int:
             game_dir,
             raw_cache_dir=None if check_only else raw_cache_dir,
         )
+        m = bundle.manifest
+        if check_only:
+            issues = verify_baseline_bundle(bundle, out_dir)
+            if issues:
+                for issue in issues:
+                    print(f"mismatch: {issue}", file=sys.stderr)
+                return 1
+            print(
+                f"Baseline check passed ({m.application} {m.game_version}): "
+                f"{m.country_count} countries, {m.speed_limit_count} speed limits, "
+                f"{m.fuel_board_count} fuel boards ({m.active_fp_board_count} active fp), "
+                f"{m.locale_count} locales, {m.tz_key_count} tz keys, {m.fp_key_count} fp keys."
+            )
+            return 0
+
+        written = write_baseline_bundle(bundle, out_dir)
     except (
-        FileNotFoundError,
         OSError,
         ValueError,
         ProtectedPayloadError,
@@ -51,22 +66,6 @@ def _handle_baseline_extract(args: argparse.Namespace) -> int:
         print(f"error: baseline extraction failed: {exc}", file=sys.stderr)
         return 1
 
-    m = bundle.manifest
-    if check_only:
-        issues = verify_baseline_bundle(bundle, out_dir)
-        if issues:
-            for issue in issues:
-                print(f"mismatch: {issue}", file=sys.stderr)
-            return 1
-        print(
-            f"Baseline check passed ({m.application} {m.game_version}): "
-            f"{m.country_count} countries, {m.speed_limit_count} speed limits, "
-            f"{m.fuel_board_count} fuel boards ({m.active_fp_board_count} active fp), "
-            f"{m.locale_count} locales, {m.tz_key_count} tz keys, {m.fp_key_count} fp keys."
-        )
-        return 0
-
-    written = write_baseline_bundle(bundle, out_dir)
     print(
         f"Extracted baseline ({m.application} {m.game_version}) -> {out_dir} "
         f"[{len(written)} JSON files]: {m.country_count} countries, "

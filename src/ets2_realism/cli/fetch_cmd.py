@@ -66,7 +66,7 @@ def _handle_fetch(args: argparse.Namespace) -> int:
             write_lock=not dry_run,
             max_workers=max_workers,
         )
-    except (FileNotFoundError, OSError, ValueError, ValidationError) as exc:
+    except (OSError, ValueError, ValidationError) as exc:
         print(f"error: price fetch failed: {redact_url_secrets(str(exc))}", file=sys.stderr)
         return 1
 

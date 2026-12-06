@@ -82,7 +82,7 @@ def _handle_publish_release(args: argparse.Namespace) -> int:
             force_run=force_run,
             previous_snapshots=previous_snapshots,
         )
-    except (FileNotFoundError, OSError, ValueError, ValidationError) as exc:
+    except (OSError, ValueError, ValidationError) as exc:
         print(f"error: Phase A release failed: {exc}", file=sys.stderr)
         return 1
 

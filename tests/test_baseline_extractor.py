@@ -879,3 +879,55 @@ def test_raw_cache_dir_guard_cwd_independent_and_base_mount_boards_and_dlc_audit
 
     bundle_dlc = extract_baseline(install_dir)
     assert bundle_dlc.manifest.dlc_country_audit["dlc_balkan_e.scs"] == 1
+
+
+def test_cli_baseline_extract_handles_oserror_during_write_and_check(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """IN-02: baseline extract catches OSError in write_baseline_bundle & verify_baseline_bundle."""
+    import ets2_realism.cli.baseline_cmd as baseline_cmd_mod
+
+    install_dir = _create_synthetic_ets2_install(tmp_path / "ets2_oserr")
+    out_dir = tmp_path / "out_oserr"
+
+    def _raise_write_err(_bundle: BaselineBundle, _out: pathlib.Path) -> list[pathlib.Path]:
+        raise PermissionError("Simulated unwritable --out-dir")
+
+    monkeypatch.setattr(baseline_cmd_mod, "write_baseline_bundle", _raise_write_err)
+    rc_write = main(
+        [
+            "baseline",
+            "extract",
+            "--game-dir",
+            str(install_dir),
+            "--out-dir",
+            str(out_dir),
+        ]
+    )
+    assert rc_write == 1
+    assert "error: baseline extraction failed: Simulated unwritable --out-dir" in (
+        capsys.readouterr().err
+    )
+    monkeypatch.undo()
+
+    def _raise_verify_err(_bundle: BaselineBundle, _out: pathlib.Path) -> list[str]:
+        raise PermissionError("Simulated unreadable baseline file")
+
+    monkeypatch.setattr(baseline_cmd_mod, "verify_baseline_bundle", _raise_verify_err)
+    rc_check = main(
+        [
+            "baseline",
+            "extract",
+            "--game-dir",
+            str(install_dir),
+            "--out-dir",
+            str(out_dir),
+            "--check",
+        ]
+    )
+    assert rc_check == 1
+    assert "error: baseline extraction failed: Simulated unreadable baseline file" in (
+        capsys.readouterr().err
+    )

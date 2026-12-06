@@ -2,22 +2,23 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import struct
+from collections.abc import Iterator
 from datetime import date
 from pathlib import Path
 from zipfile import ZipFile
 
 import pytest
 
-from ets2_realism.baseline.models import CountriesBaseline, LocalesBaseline
 from ets2_realism.cli import build_parser
 from ets2_realism.cli import main as cli_main
 from ets2_realism.merge.compose import COMBO_SCS_FILENAMES, ComposeReport, compose_local
 from ets2_realism.package.builder import default_package_version
 from ets2_realism.package.metadata import MANAGED_MANIFEST_MARKER
 from ets2_realism.paths import resolve_mod_dir
-from ets2_realism.registry.loader import load_law_registry
+from ets2_realism.registry import LawRegistryBundle
 from ets2_realism.registry.snapshot import (
     build_realism_snapshot,
     load_or_build_snapshot,
@@ -30,8 +31,9 @@ from ets2_realism.sii.localization import parse_localization_db
 from ets2_realism.sii.sign_board import parse_sign_board
 from ets2_realism.sii.speed_limits import parse_speed_limits
 from ets2_realism.validate.workshop import validate_local_zip
+from tests._fixtures import BASELINE_DIR, SessionBaselines
 
-_BASELINE_DIR = Path("data/baselines/ets2_1.62_def")
+_BASELINE_DIR = BASELINE_DIR
 
 
 def _write_encrypted_flag_zip(zip_path: Path, entries: dict[str, bytes]) -> None:
@@ -465,11 +467,36 @@ def _build_synthetic_combo_fixture(tmp_path: Path) -> tuple[Path, Path, Path, Pa
     return mod_dir, modlist_path, snap_path, unpacked_root
 
 
+def _snapshot_tree_digests(root: Path) -> dict[str, str]:
+    """Capture sorted relative-path -> SHA-256 hex digests for every file under root."""
+    return {
+        path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    }
+
+
+@pytest.fixture(scope="module")
+def synthetic_combo_fixture(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[tuple[Path, Path, Path, Path]]:
+    """Build shared read-only synthetic multi-map combo inputs with teardown SHA-256 guard."""
+    root = tmp_path_factory.mktemp("synthetic_combo")
+    bundle = _build_synthetic_combo_fixture(root)
+    before = _snapshot_tree_digests(root)
+    yield bundle
+    after = _snapshot_tree_digests(root)
+    assert after == before, (
+        f"Shared synthetic_combo_fixture was mutated during tests! (before={before}, after={after})"
+    )
+
+
 def test_compose_local_default_cli_standalone_snapshot(
+    synthetic_combo_fixture: tuple[Path, Path, Path, Path],
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    mod_dir, modlist_path, snap_path, _ = _build_synthetic_combo_fixture(tmp_path)
+    mod_dir, modlist_path, snap_path, _ = synthetic_combo_fixture
     out_dir = tmp_path / "out_default"
 
     rc = cli_main(
@@ -585,10 +612,11 @@ def test_compose_local_default_cli_standalone_snapshot(
 
 
 def test_compose_local_strict_protected_and_unpacked_defs(
+    synthetic_combo_fixture: tuple[Path, Path, Path, Path],
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    mod_dir, modlist_path, snap_path, unpacked_root = _build_synthetic_combo_fixture(tmp_path)
+    mod_dir, modlist_path, snap_path, unpacked_root = synthetic_combo_fixture
     out_fail = tmp_path / "out_strict_fail"
 
     rc_fail = cli_main(
@@ -605,6 +633,7 @@ def test_compose_local_strict_protected_and_unpacked_defs(
             "--out-dir",
             str(out_fail),
             "--strict-protected",
+            "--no-totems",
             "--json",
         ]
     )
@@ -632,6 +661,7 @@ def test_compose_local_strict_protected_and_unpacked_defs(
             "--out-dir",
             str(out_ok),
             "--strict-protected",
+            "--no-totems",
             "--json",
         ]
     )
@@ -646,10 +676,11 @@ def test_compose_local_strict_protected_and_unpacked_defs(
 
 
 def test_compose_local_patch_hardcoded_totems(
+    synthetic_combo_fixture: tuple[Path, Path, Path, Path],
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    mod_dir, modlist_path, snap_path, _ = _build_synthetic_combo_fixture(tmp_path)
+    mod_dir, modlist_path, snap_path, _ = synthetic_combo_fixture
     out_dir = tmp_path / "out_hc"
 
     rc = cli_main(
@@ -696,10 +727,13 @@ def test_compose_local_patch_hardcoded_totems(
 
 
 def test_compose_local_no_totems_and_baseline_only_snapshot(
+    synthetic_combo_fixture: tuple[Path, Path, Path, Path],
+    session_law_registry: LawRegistryBundle,
+    session_baselines: SessionBaselines,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    mod_dir, modlist_path, snap_path, _ = _build_synthetic_combo_fixture(tmp_path)
+    mod_dir, modlist_path, snap_path, _ = synthetic_combo_fixture
     out_nototem = tmp_path / "out_no_totems"
 
     rc = cli_main(
@@ -732,17 +766,10 @@ def test_compose_local_no_totems_and_baseline_only_snapshot(
         assert not any(n.startswith("locale/") for n in names)
 
     # Baseline-only snapshot (empty local_prices) fails with actionable error unless --no-totems
-    registry = load_law_registry(Path("data/laws"), Path("data/mappings/ets2_countries.json"))
-    bl_countries = CountriesBaseline.model_validate_json(
-        (_BASELINE_DIR / "countries.json").read_text("utf-8")
-    )
-    bl_locales = LocalesBaseline.model_validate_json(
-        (_BASELINE_DIR / "locales.json").read_text("utf-8")
-    )
     baseline_snap = build_realism_snapshot(
-        registry,
-        bl_countries,
-        bl_locales,
+        session_law_registry,
+        session_baselines.countries,
+        session_baselines.locales,
         "summer",
         prices_lock=None,
         vanilla_only=True,
@@ -789,10 +816,11 @@ def test_compose_local_no_totems_and_baseline_only_snapshot(
 
 
 def test_compose_local_dry_run_report_json_and_tracked_out_dir_guard(
+    synthetic_combo_fixture: tuple[Path, Path, Path, Path],
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    mod_dir, modlist_path, snap_path, _ = _build_synthetic_combo_fixture(tmp_path)
+    mod_dir, modlist_path, snap_path, _ = synthetic_combo_fixture
     out_dry = tmp_path / "out_dry"
     report_path = tmp_path / "audit" / "compose_report.json"
 
@@ -810,6 +838,7 @@ def test_compose_local_dry_run_report_json_and_tracked_out_dir_guard(
             "--out-dir",
             str(out_dry),
             "--dry-run",
+            "--no-totems",
             "--report-json",
             str(report_path),
             "--json",
@@ -836,6 +865,7 @@ def test_compose_local_dry_run_report_json_and_tracked_out_dir_guard(
                 modlist=modlist_path,
                 mod_dir=mod_dir,
                 snapshot_path=snap_path,
+                no_totems=True,
             )
 
 
@@ -1068,6 +1098,7 @@ def test_compose_local_anchor_year_mutual_exclusion_and_missing_mod_dir_hint(
             snapshot_path=snap_path,
             anchor_year=2028,
             dry_run=True,
+            no_totems=True,
         )
 
     report_2028 = compose_local(
@@ -1076,6 +1107,7 @@ def test_compose_local_anchor_year_mutual_exclusion_and_missing_mod_dir_hint(
         mod_dir=empty_mod,
         anchor_year=2028,
         dry_run=True,
+        no_totems=True,
     )
     assert report_2028.ok is True
     assert report_2028.package_version == default_package_version(date(2028, 7, 15), "1.62.3.3")
@@ -1086,6 +1118,7 @@ def test_compose_local_anchor_year_mutual_exclusion_and_missing_mod_dir_hint(
         modlist=modlist,
         mod_dir=missing_mod,
         dry_run=True,
+        no_totems=True,
     )
     assert report_missing.ok is True
     assert any("ETS2_MOD_DIR" in w and "--mod-dir" in w for w in report_missing.warnings)
@@ -1112,6 +1145,7 @@ def test_cli_compose_local_anchor_year_snapshot_exclusion_and_parser_defaults(
             "--anchor-year",
             "2028",
             "--dry-run",
+            "--no-totems",
             "--json",
         ]
     )
@@ -1136,6 +1170,7 @@ def test_cli_compose_local_anchor_year_snapshot_exclusion_and_parser_defaults(
             "--anchor-year",
             "2028",
             "--dry-run",
+            "--no-totems",
         ]
     )
     out_err = capsys.readouterr()

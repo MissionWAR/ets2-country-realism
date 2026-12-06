@@ -90,10 +90,10 @@ Full phase details archived in [milestones/v1.0-ROADMAP.md](milestones/v1.0-ROAD
   2. `src/ets2_realism/cli.py` is replaced by the modular `src/ets2_realism/cli/` package (`__init__.py`, `_common.py`, per-domain `*_cmd.py`) where `cli/audit_cmd.py` is the sole repository importer of `ets2_realism.audit`, preserving `ets2_realism.cli:main`, `build_parser`, and test monkeypatch seams.
   3. `tests/test_cli_scaffold.py` removes brittle exact-subpackage and exact-version-pin coupling while dynamically enforcing AST DAG isolation walls (stdlib-only leaf `paths.py`, `audit/` quarantine, offline domain walls) and an automated `uv.lock` GPL-free dependency gate.
   4. Shared session-scoped read-only fixtures in `tests/conftest.py` (guarded by teardown SHA-256 anti-mutation checks) accelerate heavy package/validator/taint test modules without state bleed, and `[tool.coverage.*]` configures `core = "sysmon"` and `branch = false` for fast Python 3.12 line coverage.
-**Plans**: 1/8 plans executed
+**Plans**: 2/8 plans executed
 **Wave 1**
 - [x] 09-01-PLAN.md — Split `validate/workshop.py` into `_manifest.py`, single-pass `_contents.py`, and facade `workshop.py` with unified `_parse_and_record_sii_hygiene()` and scan-count spy tests (`ARCH-01`).
-- [ ] 09-02-PLAN.md — Decompose `merge/compose.py` into 5 typed internal stages + 3 frozen dataclasses in-place while preserving public exports and AST walls (`ARCH-01`).
+- [x] 09-02-PLAN.md — Decompose `merge/compose.py` into 5 typed internal stages + 3 frozen dataclasses in-place while preserving public exports and AST walls (`ARCH-01`).
 - [ ] 09-03-PLAN.md — Create Wave 0 shared fixture infrastructure (`tests/__init__.py`, `tests/_fixtures.py`, `tests/conftest.py` with 4 SHA-256 anti-mutation-guarded session fixtures, `tests/test_session_fixtures.py`), `[tool.coverage.*]` `sysmon` config, and `.gitignore` `.coverage*` entries (`ARCH-04`).
 
 **Wave 2** *(blocked on Wave 1 completion)*
@@ -131,7 +131,7 @@ Full phase details archived in [milestones/v1.0-ROADMAP.md](milestones/v1.0-ROAD
 | 6. VFS/SII Performance Foundation & Shared Formatters | v1.1 | 3/3 | Complete | 2026-12-01 |
 | 7. Standalone Wheel Packaging, Platform Discovery & Dynamic `anchor_year` | v1.1 | 4/4 | Complete | 2026-12-02 |
 | 8. Live-Feed & FX Reliability, Bounded Concurrency & Live Canaries | v1.1 | 6/6 | Complete | 2026-12-02 |
-| 9. Core Module Decomposition, Shared Fast Fixtures & Coverage Architecture | v1.1 | 1/8 | In Progress | - |
+| 9. Core Module Decomposition, Shared Fast Fixtures & Coverage Architecture | v1.1 | 2/8 | In Progress | - |
 | 10. CI Supply-Chain Hardening, Workflow CLI Summary Helpers & Release Docs | v1.1 | 0/TBD | Not started | - |
 
 ## Future Milestone Scope (Deferred Candidates)

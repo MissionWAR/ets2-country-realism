@@ -5,16 +5,16 @@ milestone_name: Standalone Distribution, Live-Feed Reliability, Concurrency & Ha
 current_phase: 09
 current_phase_name: Core Module Decomposition, Shared Fast Fixtures & Coverage Architecture
 status: executing
-stopped_at: Completed 09-03-PLAN.md
-last_updated: "2026-12-06T11:53:58.567Z"
+stopped_at: Completed 09-04-PLAN.md
+last_updated: "2026-12-06T12:08:34.812Z"
 last_activity: 2026-12-06
 last_activity_desc: Phase 09 execution started
-state_head: be8bc98666875687ff675c3f7cf548100b219800
+state_head: b68ec1e65cbbad8d73b140bbad4ff0973158f32d
 progress:
   total_phases: 5
   completed_phases: 3
   total_plans: 21
-  completed_plans: 16
+  completed_plans: 17
   percent: 60
 ---
 
@@ -31,7 +31,7 @@ See: [.planning/PROJECT.md](PROJECT.md), [.planning/REQUIREMENTS.md](REQUIREMENT
 
 Milestone: v1.1 — Standalone Distribution, Live-Feed Reliability, Concurrency & Hardening (In Progress; `v1.0` shipped & tagged `2026-11-26`)
 Phase: 09 (Core Module Decomposition, Shared Fast Fixtures & Coverage Architecture) — EXECUTING
-Plan: 4 of 8
+Plan: 5 of 8
 Status: Ready to execute
 Last activity: 2026-12-06 — Phase 09 execution started
 
@@ -62,6 +62,7 @@ Progress (v1.1): [██████░░░░] 60%
 | Phase 09 P01 | 73min | 3 tasks | 4 files |
 | Phase 09 P02 | 7min | 2 tasks | 1 files |
 | Phase 09 P03 | 7min | 2 tasks | 6 files |
+| Phase 09 P04 | 10min | 2 tasks | 9 files |
 
 ## Accumulated Context
 
@@ -91,8 +92,8 @@ Progress (v1.1): [██████░░░░] 60%
 
 ## Session Continuity
 
-Last session: 2026-12-06T11:53:57.997Z
-Stopped at: Completed 09-03-PLAN.md
+Last session: 2026-12-06T12:08:34.145Z
+Stopped at: Completed 09-04-PLAN.md
 Resume file: .planning/ROADMAP.md
 Next action: Run `/gsd-discuss-phase 9` or `/gsd-plan-phase 9`
 
@@ -101,3 +102,4 @@ Next action: Run `/gsd-discuss-phase 9` or `/gsd-plan-phase 9`
 - [Phase 09]: Split validate/workshop.py into acyclic _manifest.py, _contents.py, and facade workshop.py with single-pass _parse_and_record_sii_hygiene() (577 Workshop / 576 local ZIP scans)
 - [Phase 09]: Decomposed merge/compose.py into 5 private typed internal stages backed by 3 frozen stage dataclasses with zero new files in merge/ (D-03)
 - [Phase 09]: Established Wave 0 session fixtures (tests/_fixtures.py, tests/conftest.py) with canonical + raw manifest.sii + local ZIP SHA-256 anti-mutation guards and Python 3.12 sysmon [tool.coverage.*] config (D-07, D-08)
+- [Phase 09]: Replaced monolithic cli.py with modular cli/ package foundation (__init__.py, __main__.py, _common.py, quarantined audit_cmd.py as sole audit importer, vfs_cmd.py, baseline_cmd.py, temporary _legacy.py) preserving all 3 monkeypatch seams via function-local cli_pkg lookup (D-04)

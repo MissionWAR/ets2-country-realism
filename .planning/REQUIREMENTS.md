@@ -32,7 +32,7 @@ Requirements for the **v1.1** milestone. Every requirement maps to exactly one p
 ### Modular Architecture & Fast Test Coverage
 
 - [x] **ARCH-01**: Split `validate/workshop.py` into `_manifest.py`, `_contents.py` (single-pass SII validation leveraging `SiiDocument.input_diagnostics` and `_validate_scan_hygiene()`), and facade `workshop.py`, and decompose `merge/compose.py` into 5 typed internal stages while preserving all public exports and test monkeypatch seams.
-- [ ] **ARCH-02**: Split `src/ets2_realism/cli.py` into modular `src/ets2_realism/cli/` package (`__init__.py`, `_common.py`, per-domain `*_cmd.py`) with `cli/audit_cmd.py` as the sole repo importer of `ets2_realism.audit`, preserving `ets2_realism.cli:main`, `build_parser`, and test monkeypatch seams.
+- [x] **ARCH-02**: Split `src/ets2_realism/cli.py` into modular `src/ets2_realism/cli/` package (`__init__.py`, `_common.py`, per-domain `*_cmd.py`) with `cli/audit_cmd.py` as the sole repo importer of `ets2_realism.audit`, preserving `ets2_realism.cli:main`, `build_parser`, and test monkeypatch seams.
 - [ ] **ARCH-03**: Modernize `tests/test_cli_scaffold.py` to remove brittle exact-subpackage and exact-version-pin coupling while keeping dynamic AST DAG isolation walls (`paths.py` stdlib-only leaf, `audit/` quarantine, offline domain walls) and adding an automated `uv.lock` GPL-free dependency gate.
 - [ ] **ARCH-04**: Introduce shared session-scoped read-only fixtures in `tests/conftest.py` (with teardown SHA-256 anti-mutation guards) across the heavy package/validator/taint test modules, and configure `[tool.coverage.*]` (`core = "sysmon"`, `branch = false`) for near-native Python 3.12 coverage speed.
 
@@ -83,7 +83,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 | FEED-04 | Phase 8 | Complete |
 | FEED-05 | Phase 8 | Complete |
 | ARCH-01 | Phase 9 | Complete |
-| ARCH-02 | Phase 9 | Pending |
+| ARCH-02 | Phase 9 | Complete |
 | ARCH-03 | Phase 9 | Pending |
 | ARCH-04 | Phase 9 | Pending |
 | CI-01 | Phase 10 | Pending |

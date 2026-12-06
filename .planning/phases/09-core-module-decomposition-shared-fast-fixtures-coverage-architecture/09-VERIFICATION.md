@@ -1,6 +1,6 @@
 ---
 phase: 09-core-module-decomposition-shared-fast-fixtures-coverage-architecture
-verified: 2026-12-06T17:16:00Z
+verified: 2026-12-06T18:02:00Z
 status: passed
 score: 14/14 must-haves verified
 covered_files:
@@ -41,6 +41,7 @@ covered_files:
   - "tests/__init__.py"
   - "tests/_fixtures.py"
   - "tests/conftest.py"
+  - "tests/test_baseline_extractor.py"
   - "tests/test_cli_scaffold.py"
   - "tests/test_compose_local.py"
   - "tests/test_license_taint_gate.py"
@@ -51,7 +52,7 @@ covered_files:
   - "tests/test_session_fixtures.py"
   - "tests/test_validate_invariants.py"
   - "tests/test_validate_workshop.py"
-covered_digest: "v4:sha256:4d1a6f387e0addbefd61dfe3e0211ab92e7014462bda824393842701986dbd31"
+covered_digest: "v4:sha256:31808c5f32306d7f8edd5d96aff3ed43a1b4062155c11d7074ce96d65c09447a"
 behavior_unverified: 0
 overrides_applied: 0
 ---
@@ -59,9 +60,9 @@ overrides_applied: 0
 # Phase 09: Core Module Decomposition, Shared Fast Fixtures & Coverage Architecture Verification Report
 
 **Phase Goal:** Monolithic v1.0 core modules are decomposed into cohesive units with preserved public/test seams, dynamic AST & GPL-free lockfile isolation gates, and fast session-fixture + `sysmon` coverage infrastructure.
-**Verified:** 2026-12-06T17:16:00Z
+**Verified:** 2026-12-06T18:02:00Z
 **Status:** passed
-**Re-verification:** No — initial verification
+**Re-verification:** Yes — fingerprint and regression checks refreshed after `/gsd-code-review 9 --fix --all` (`96e3191`..`7de56d6`; `ruff`, `ruff format --check`, `basedpyright`, `113 passed` targeted suite, `51 passed` `-k cli`, `23 passed` sysmon smoke check)
 
 ## Goal Achievement
 
@@ -70,7 +71,7 @@ overrides_applied: 0
 | # | Truth | Status | Evidence |
 | --- | --- | --- | --- |
 | 1 | `validate/workshop.py` is split into `_manifest.py`, `_contents.py`, and facade `workshop.py` preserving all 10 public constants, `validate/__init__.py` exports, direct `ZipArchive`/`DirectoryArchive` mounting in `workshop.py`, and Layer 8 AST isolation (SC-1, `D-01`) | ✓ VERIFIED | Inspected `src/ets2_realism/validate/{_manifest,_contents,workshop,__init__}.py`. Facade `workshop.py` (552 LOC) exports all 10 constants + `validate_workshop_package`/`validate_local_zip` in `__all__` and instantiates `DirectoryArchive`/`ZipArchive` directly (lines 312, 341, 523). Live `test_validate_internal_dag_and_public_constants` and `test_phase5_ast_dag_isolation_walls` pass. |
-| 2 | All three SII validation paths (`_contents.py`, `_manifest.py`, `workshop.py` `versions.sii`) use unified single-pass `_parse_and_record_sii_hygiene()` + `doc.all_diagnostics` and pass `doc` directly into Phase 6 `SiiDocument` domain parser overloads, cutting scans 3× to strictly `577` (Workshop) / `576` (local ZIP) with `doc is None` binary/invalid-UTF-8 short-circuiting (SC-1, `D-02`) | ✓ VERIFIED | Inspected `_manifest.py:119-154`, `_contents.py:283-431` (`parse_country_data(doc)`, `parse_speed_limits(doc)`, `parse_sign_board(doc)`, `parse_localization_db(doc)` with immediate `if doc is None: return`), and `workshop.py:222-229`. Live `pytest tests/test_validate_workshop.py -k "test_single_pass or test_validate_internal_dag"` passed (`3 passed`), proving `scan_calls == 577` / `576` and `35` parsed country units with zero redundant `"00008"` on `3nK`/invalid UTF-8. |
+| 2 | All three SII validation paths (`_contents.py`, `_manifest.py`, `workshop.py` `versions.sii`) use unified single-pass `_parse_and_record_sii_hygiene()` + `doc.all_diagnostics` and pass `doc` directly into Phase 6 `SiiDocument` domain parser overloads, cutting scans 3× to strictly `577` (Workshop) / `576` (local ZIP) with `doc is None` binary/invalid-UTF-8 short-circuiting (SC-1, `D-02`) | ✓ VERIFIED | Inspected `_manifest.py:119-154`, `_contents.py:283-431` (`parse_country_data(doc)`, `parse_speed_limits(doc)`, `parse_sign_board(doc)`, `parse_localization_db(doc)` with per-branch `if doc is None: return` preserving `00003` rogue/duplicate checks per `WR-02` `594bc71`), and `workshop.py:222-229`. Live `tests/test_validate_workshop.py` passed (`scan_calls == 577` / `576`, `35` parsed country units, zero redundant `"00008"` on `3nK`/invalid UTF-8, and `00003` preserved on rogue/duplicate malformed SII files). |
 | 3 | `merge/compose.py` is decomposed in-place into 5 typed internal stages (`_prepare_compose_context`, `_build_protected_abort_report`, `_patch_scanned_countries`, `_compile_combo_totems`, `_stage_validate_and_emit_combo_scs`) backed by 3 frozen dataclasses (`_ComposeContext`, `_CountryPatchResult`, `_TotemStageResult`) with zero new files in `merge/` and preserved public exports / guards / AST wall (SC-1, `D-03`) | ✓ VERIFIED | Verified `src/ets2_realism/merge/` contains no new modules. Inspected `merge/compose.py:150-191,258-858` and `merge/__init__.py:11-17`. Stage 1 enforces `snapshot_path`/`anchor_year` mutual exclusion and `assert_out_dir_not_tracked()`; Stage 5 enforces `ensure_contained()`, `write_deterministic_zip()`, `validate_local_zip(..., profile="combo")`, and atomic `os.replace()`. Live `tests/test_compose_local.py` (`9 passed, 1 local_promods deselected`) and AST wall tests pass. |
 | 4 | `src/ets2_realism/cli.py` (and temporary `_legacy.py`) are removed and replaced by modular `src/ets2_realism/cli/` (`__init__.py`, `__main__.py`, `_common.py`, and 9 per-domain `*_cmd.py`) preserving `ets2_realism.cli:main`, `build_parser`, `python -m ets2_realism.cli`, and exact 9-subcommand order (SC-2, `D-04`) | ✓ VERIFIED | Directory listing confirms strictly 12 `.py` files under `src/ets2_realism/cli/` and neither `src/ets2_realism/cli.py` nor `src/ets2_realism/cli/_legacy.py` exists. Inspected `cli/__init__.py` (registers `vfs`, `baseline`, `registry`, `package`, `validate`, `publish`, `fetch`, `compose-local`, `audit`), `cli/__main__.py`, `cli/_common.py`, and all 9 `*_cmd.py` files. Live `python -u -m ets2_realism.cli --version` printed `ets2-realism 1.1.0`; `tests/test_wheel_packaging.py` passed. |
 | 5 | `cli/__init__.py` exports all 3 live monkeypatch seams (`run_price_fetch`, `validate_law_registry`, `resolve_bundled_path`) in `__all__`, domain handlers resolve them dynamically via function-local `import ets2_realism.cli as cli_pkg`, and `cli/fetch_cmd.py` preserves `redact_url_secrets` + `LO-01` lazy baseline invariant (SC-2, `D-04`) | ✓ VERIFIED | Inspected `cli/__init__.py:72-79`, `cli/fetch_cmd.py:55-71` (uses `cli_pkg.run_price_fetch`, `redact_url_secrets`, zero `resolve_bundled_path` references), `cli/registry_cmd.py:48-61,115-123` (`cli_pkg.validate_law_registry`, `cli_pkg.resolve_bundled_path`), `cli/validate_cmd.py:50-54,72-76`, and `cli/audit_cmd.py:61-66`. Verified `basedpyright` (`0 errors`) and `09-07` / `09-08` full suite green on HEAD `f03d017`. |

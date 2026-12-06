@@ -14,7 +14,7 @@ import pytest
 from PIL import Image
 
 from ets2_realism.cli import main
-from ets2_realism.package import BuiltEditionPaths, build_core_editions
+from ets2_realism.package import BuiltEditionPaths
 from ets2_realism.validate import (
     FORBIDDEN_TOTEM_EXTENSIONS,
     MAX_DESCRIPTION_BYTES,
@@ -26,59 +26,15 @@ from ets2_realism.validate import (
     validate_local_zip,
     validate_workshop_package,
 )
+from tests._fixtures import (
+    BASELINE_DIR,
+    ICONS_DIR,
+    REPO_ROOT,
+    clone_workshop,
+    rebuild_zip_with_mutations,
+)
 
-REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
-BASELINE_DIR = REPO_ROOT / "data" / "baselines" / "ets2_1.62_def"
-LAWS_DIR = REPO_ROOT / "data" / "laws"
-MAPPINGS_PATH = REPO_ROOT / "data" / "mappings" / "ets2_countries.json"
-ICONS_DIR = REPO_ROOT / "assets" / "icons"
 VALIDATE_PKG_DIR = REPO_ROOT / "src" / "ets2_realism" / "validate"
-
-
-@pytest.fixture(scope="module")
-def built_editions(tmp_path_factory: pytest.TempPathFactory) -> dict[str, BuiltEditionPaths]:
-    out_dir = tmp_path_factory.mktemp("core_dist")
-    built = build_core_editions(
-        out_dir,
-        laws_dir=LAWS_DIR,
-        mappings_path=MAPPINGS_PATH,
-        baseline_dir=BASELINE_DIR,
-        icons_dir=ICONS_DIR,
-    )
-    return {"summer": built["summer"], "winter": built["winter"]}
-
-
-def _clone_workshop(src: pathlib.Path, dst: pathlib.Path) -> pathlib.Path:
-    shutil.copytree(src, dst)
-    return dst
-
-
-def _rebuild_zip_with_mutations(
-    src_zip: pathlib.Path,
-    dst_zip: pathlib.Path,
-    *,
-    overrides: dict[str, bytes] | None = None,
-    removals: set[str] | None = None,
-    extra_entries: list[tuple[zipfile.ZipInfo, bytes]] | None = None,
-) -> pathlib.Path:
-    overrides = overrides or {}
-    removals = removals or set()
-    extra_entries = extra_entries or []
-
-    with (
-        zipfile.ZipFile(src_zip, "r") as zin,
-        zipfile.ZipFile(dst_zip, "w", compression=zipfile.ZIP_DEFLATED) as zout,
-    ):
-        for info in zin.infolist():
-            if info.filename in removals:
-                continue
-            payload = overrides.get(info.filename, zin.read(info.filename))
-            new_info = zipfile.ZipInfo(filename=info.filename, date_time=(1980, 1, 1, 0, 0, 0))
-            new_info.compress_type = zipfile.ZIP_DEFLATED
-            zout.writestr(new_info, payload)
-        for zinfo, payload in extra_entries:
-            zout.writestr(zinfo, payload)
-    return dst_zip
 
 
 def _issue_codes(report: ValidationReport) -> set[str]:
@@ -164,10 +120,10 @@ def test_validation_collector_treats_warnings_as_hard_failures_and_deduplicates(
 
 
 def test_positive_validation_on_compiled_summer_and_winter_bundles(
-    built_editions: dict[str, BuiltEditionPaths],
+    session_core_editions: dict[str, BuiltEditionPaths],
 ) -> None:
     for edition in ("summer", "winter"):
-        info = built_editions[edition]
+        info = session_core_editions[edition]
         workshop_report = validate_workshop_package(info.workshop_dir, baseline_dir=BASELINE_DIR)
         assert workshop_report.ok is True, workshop_report.issues
         assert workshop_report.mode == "workshop"
@@ -184,11 +140,11 @@ def test_positive_validation_on_compiled_summer_and_winter_bundles(
 
 
 def test_cli_validate_workshop_and_local_end_to_end(
-    built_editions: dict[str, BuiltEditionPaths],
+    session_core_editions: dict[str, BuiltEditionPaths],
     tmp_path: pathlib.Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    info = built_editions["summer"]
+    info = session_core_editions["summer"]
 
     exit_help = main(["validate"])
     help_out = capsys.readouterr()
@@ -255,10 +211,10 @@ def test_cli_validate_workshop_and_local_end_to_end(
 
 
 def test_scs_00001_empty_versions_sii(
-    built_editions: dict[str, BuiltEditionPaths],
+    session_minimal_workshop_summer: pathlib.Path,
     tmp_path: pathlib.Path,
 ) -> None:
-    ws = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws")
+    ws = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws")
     (ws / "versions.sii").write_bytes(b"SiiNunit\n{\n}\n")
     report = validate_workshop_package(ws)
     assert report.ok is False
@@ -266,10 +222,10 @@ def test_scs_00001_empty_versions_sii(
 
 
 def test_scs_00001_wrong_icon_dimensions(
-    built_editions: dict[str, BuiltEditionPaths],
+    session_minimal_workshop_summer: pathlib.Path,
     tmp_path: pathlib.Path,
 ) -> None:
-    ws = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws")
+    ws = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws")
     buf = io.BytesIO()
     Image.new("RGB", (200, 100), (20, 40, 80)).save(buf, format="JPEG", quality=90)
     (ws / "universal" / "mod_icon.jpg").write_bytes(buf.getvalue())
@@ -279,10 +235,10 @@ def test_scs_00001_wrong_icon_dimensions(
 
 
 def test_scs_00001_icon_path_with_subdirectory(
-    built_editions: dict[str, BuiltEditionPaths],
+    session_minimal_workshop_summer: pathlib.Path,
     tmp_path: pathlib.Path,
 ) -> None:
-    ws = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws")
+    ws = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws")
     sub = ws / "universal" / "icons"
     sub.mkdir()
     shutil.move(str(ws / "universal" / "mod_icon.jpg"), str(sub / "mod_icon.jpg"))
@@ -312,11 +268,11 @@ def test_scs_00001_icon_path_with_subdirectory(
     ],
 )
 def test_scs_00002_missing_required_files(
-    built_editions: dict[str, BuiltEditionPaths],
+    session_minimal_workshop_summer: pathlib.Path,
     tmp_path: pathlib.Path,
     rel_to_delete: str,
 ) -> None:
-    ws = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws")
+    ws = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws")
     (ws / rel_to_delete).unlink()
     report = validate_workshop_package(ws)
     assert report.ok is False
@@ -324,10 +280,10 @@ def test_scs_00002_missing_required_files(
 
 
 def test_scs_00002_missing_declared_universal_dir(
-    built_editions: dict[str, BuiltEditionPaths],
+    session_minimal_workshop_summer: pathlib.Path,
     tmp_path: pathlib.Path,
 ) -> None:
-    ws = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws")
+    ws = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws")
     shutil.rmtree(ws / "universal")
     report = validate_workshop_package(ws)
     assert report.ok is False
@@ -340,27 +296,28 @@ def test_scs_00002_missing_declared_universal_dir(
 
 
 def test_scs_00003_stray_root_file_and_side_by_side_zip(
-    built_editions: dict[str, BuiltEditionPaths],
+    session_minimal_workshop_summer: pathlib.Path,
+    session_core_editions: dict[str, BuiltEditionPaths],
     tmp_path: pathlib.Path,
 ) -> None:
-    ws1 = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_readme")
+    ws1 = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws_readme")
     (ws1 / "README.md").write_text("# Stray file\n", encoding="utf-8")
     r1 = validate_workshop_package(ws1)
     assert r1.ok is False
     assert "00003" in _issue_codes(r1)
 
-    ws2 = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_both")
-    shutil.copyfile(built_editions["summer"].local_zip_path, ws2 / "universal.zip")
+    ws2 = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws_both")
+    shutil.copyfile(session_core_editions["summer"].local_zip_path, ws2 / "universal.zip")
     r2 = validate_workshop_package(ws2)
     assert r2.ok is False
     assert "00003" in _issue_codes(r2)
 
 
 def test_scs_00003_two_universal_entries_and_invalid_package_name(
-    built_editions: dict[str, BuiltEditionPaths],
+    session_minimal_workshop_summer: pathlib.Path,
     tmp_path: pathlib.Path,
 ) -> None:
-    ws1 = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_two_univ")
+    ws1 = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws_two_univ")
     (ws1 / "versions.sii").write_bytes(
         b"SiiNunit\n{\n"
         b'package_version_info : .universal\n{\n\tpackage_name: "universal"\n}\n'
@@ -372,7 +329,7 @@ def test_scs_00003_two_universal_entries_and_invalid_package_name(
     assert r1.ok is False
     assert "00003" in _issue_codes(r1)
 
-    ws2 = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_bad_pkg")
+    ws2 = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws_bad_pkg")
     (ws2 / "versions.sii").write_bytes(
         b'SiiNunit\n{\npackage_version_info : .universal\n{\n\tpackage_name: "Bad-Name!"\n}\n}\n'
     )
@@ -382,16 +339,20 @@ def test_scs_00003_two_universal_entries_and_invalid_package_name(
 
 
 def test_scs_00003_zip_renamed_scs_unreferenced_assets_and_forbidden_files(
-    built_editions: dict[str, BuiltEditionPaths],
+    session_minimal_workshop_summer: pathlib.Path,
+    session_core_editions: dict[str, BuiltEditionPaths],
     tmp_path: pathlib.Path,
 ) -> None:
-    ws_scs = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_scs")
-    shutil.copyfile(built_editions["summer"].local_zip_path, ws_scs / "universal" / "mod.scs")
+    ws_scs = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws_scs")
+    shutil.copyfile(
+        session_core_editions["summer"].local_zip_path,
+        ws_scs / "universal" / "mod.scs",
+    )
     r_scs = validate_workshop_package(ws_scs)
     assert r_scs.ok is False
     assert "00003" in _issue_codes(r_scs)
 
-    ws_extra = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_extra")
+    ws_extra = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws_extra")
     (ws_extra / "universal" / "extra.txt").write_text("unreferenced\n", encoding="utf-8")
     (ws_extra / "universal" / "extra.jpg").write_bytes(
         (ws_extra / "universal" / "mod_icon.jpg").read_bytes()
@@ -400,13 +361,13 @@ def test_scs_00003_zip_renamed_scs_unreferenced_assets_and_forbidden_files(
     assert r_extra.ok is False
     assert "00003" in _issue_codes(r_extra)
 
-    ws_json = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_json")
+    ws_json = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws_json")
     (ws_json / "universal" / "debug.json").write_text("{}\n", encoding="utf-8")
     r_json = validate_workshop_package(ws_json)
     assert r_json.ok is False
     assert "00003" in _issue_codes(r_json)
 
-    ws_csii = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_csii")
+    ws_csii = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws_csii")
     (ws_csii / "universal" / "def" / "country.sii").write_bytes(b"SiiNunit\n{\n}\n")
     r_csii = validate_workshop_package(ws_csii)
     assert r_csii.ok is False
@@ -414,10 +375,11 @@ def test_scs_00003_zip_renamed_scs_unreferenced_assets_and_forbidden_files(
 
 
 def test_scs_00003_mod_package_outside_manifest_and_raw_zip_traversal(
-    built_editions: dict[str, BuiltEditionPaths],
+    session_minimal_workshop_summer: pathlib.Path,
+    session_core_editions: dict[str, BuiltEditionPaths],
     tmp_path: pathlib.Path,
 ) -> None:
-    ws_mod = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_mod")
+    ws_mod = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws_mod")
     (ws_mod / "universal" / "def" / "extra.sii").write_bytes(
         b'SiiNunit\n{\nmod_package : .stray\n{\n\tauthor: "Bad"\n}\n}\n'
     )
@@ -425,8 +387,8 @@ def test_scs_00003_mod_package_outside_manifest_and_raw_zip_traversal(
     assert r_mod.ok is False
     assert "00003" in _issue_codes(r_mod)
 
-    bad_bs_zip = _rebuild_zip_with_mutations(
-        built_editions["summer"].local_zip_path,
+    bad_bs_zip = rebuild_zip_with_mutations(
+        session_core_editions["summer"].local_zip_path,
         tmp_path / "backslash.zip",
         extra_entries=[(zipfile.ZipInfo(filename=r"def\country\extra.txt"), b"x\n")],
     )
@@ -434,8 +396,8 @@ def test_scs_00003_mod_package_outside_manifest_and_raw_zip_traversal(
     assert r_bs.ok is False
     assert "00003" in _issue_codes(r_bs)
 
-    bad_dotdot_zip = _rebuild_zip_with_mutations(
-        built_editions["summer"].local_zip_path,
+    bad_dotdot_zip = rebuild_zip_with_mutations(
+        session_core_editions["summer"].local_zip_path,
         tmp_path / "dotdot.zip",
         extra_entries=[(zipfile.ZipInfo(filename="../escape.txt"), b"x\n")],
     )
@@ -450,31 +412,31 @@ def test_scs_00003_mod_package_outside_manifest_and_raw_zip_traversal(
 
 
 def test_scs_00004_bom_crlf_missing_siinunit_3nk_and_corrupt_jpeg(
-    built_editions: dict[str, BuiltEditionPaths],
+    session_minimal_workshop_summer: pathlib.Path,
     tmp_path: pathlib.Path,
 ) -> None:
-    ws_bom = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_bom")
+    ws_bom = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws_bom")
     manifest = ws_bom / "universal" / "manifest.sii"
     manifest.write_bytes(b"\xef\xbb\xbf" + manifest.read_bytes())
     r_bom = validate_workshop_package(ws_bom)
     assert r_bom.ok is False
     assert "00004" in _issue_codes(r_bom)
 
-    ws_crlf = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_crlf")
+    ws_crlf = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws_crlf")
     desc = ws_crlf / "universal" / "description.txt"
     desc.write_bytes(desc.read_bytes().replace(b"\n", b"\r\n"))
     r_crlf = validate_workshop_package(ws_crlf)
     assert r_crlf.ok is False
     assert "00004" in _issue_codes(r_crlf)
 
-    ws_hdr = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_hdr")
+    ws_hdr = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws_hdr")
     spd = ws_hdr / "universal" / "def" / "country" / "albania" / "speed_limits.sii"
     spd.write_bytes(b"country_speed_limit : .limit.car\n{\n\tvehicle_speed_class: car\n}\n")
     r_hdr = validate_workshop_package(ws_hdr)
     assert r_hdr.ok is False
     assert "00004" in _issue_codes(r_hdr)
 
-    ws_3nk = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_3nk")
+    ws_3nk = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws_3nk")
     (ws_3nk / "universal" / "def" / "country" / "albania" / "speed_limits.sii").write_bytes(
         b"3nK\x01\x00\x00\x00obfuscated"
     )
@@ -482,7 +444,7 @@ def test_scs_00004_bom_crlf_missing_siinunit_3nk_and_corrupt_jpeg(
     assert r_3nk.ok is False
     assert "00004" in _issue_codes(r_3nk)
 
-    ws_jpg = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_jpg")
+    ws_jpg = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws_jpg")
     (ws_jpg / "universal" / "mod_icon.jpg").write_bytes(b"\xff\xd8\xff\xe0truncated_garbage")
     r_jpg = validate_workshop_package(ws_jpg)
     assert r_jpg.ok is False
@@ -495,24 +457,24 @@ def test_scs_00004_bom_crlf_missing_siinunit_3nk_and_corrupt_jpeg(
 
 
 def test_scs_00005_missing_mp_optional_invalid_category_and_missing_author(
-    built_editions: dict[str, BuiltEditionPaths],
+    session_minimal_workshop_summer: pathlib.Path,
     tmp_path: pathlib.Path,
 ) -> None:
-    ws_mp = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_mp")
+    ws_mp = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws_mp")
     m_mp = ws_mp / "universal" / "manifest.sii"
     m_mp.write_bytes(m_mp.read_bytes().replace(b"\tmp_mod_optional: true\n", b""))
     r_mp = validate_workshop_package(ws_mp)
     assert r_mp.ok is False
     assert "00005" in _issue_codes(r_mp)
 
-    ws_cat = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_cat")
+    ws_cat = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws_cat")
     m_cat = ws_cat / "universal" / "manifest.sii"
     m_cat.write_bytes(m_cat.read_bytes().replace(b'category[]: "other"', b'category[]: "realism"'))
     r_cat = validate_workshop_package(ws_cat)
     assert r_cat.ok is False
     assert "00005" in _issue_codes(r_cat)
 
-    ws_auth = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_auth")
+    ws_auth = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws_auth")
     m_auth = ws_auth / "universal" / "manifest.sii"
     m_auth.write_bytes(m_auth.read_bytes().replace(b'\tauthor: "MissionWAR"\n', b""))
     r_auth = validate_workshop_package(ws_auth)
@@ -526,11 +488,11 @@ def test_scs_00005_missing_mp_optional_invalid_category_and_missing_author(
 
 
 def test_scs_00006_permission_error_reported_cleanly(
-    built_editions: dict[str, BuiltEditionPaths],
+    session_minimal_workshop_summer: pathlib.Path,
     tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    ws = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_perm")
+    ws = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws_perm")
     target_file = (ws / "universal" / "manifest.sii").resolve()
     orig_read_bytes = pathlib.Path.read_bytes
     orig_open = pathlib.Path.open
@@ -558,10 +520,11 @@ def test_scs_00006_permission_error_reported_cleanly(
 
 
 def test_scs_00007_png_as_jpg_long_unit_segment_and_encrypted_zip(
-    built_editions: dict[str, BuiltEditionPaths],
+    session_minimal_workshop_summer: pathlib.Path,
+    session_core_editions: dict[str, BuiltEditionPaths],
     tmp_path: pathlib.Path,
 ) -> None:
-    ws_png = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_png")
+    ws_png = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws_png")
     buf = io.BytesIO()
     Image.new("RGB", (276, 162), (10, 20, 30)).save(buf, format="PNG")
     (ws_png / "universal" / "mod_icon.jpg").write_bytes(buf.getvalue())
@@ -569,7 +532,7 @@ def test_scs_00007_png_as_jpg_long_unit_segment_and_encrypted_zip(
     assert r_png.ok is False
     assert "00007" in _issue_codes(r_png)
 
-    ws_seg = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_seg")
+    ws_seg = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws_seg")
     manifest = ws_seg / "universal" / "manifest.sii"
     manifest.write_bytes(
         manifest.read_bytes().replace(
@@ -582,7 +545,7 @@ def test_scs_00007_png_as_jpg_long_unit_segment_and_encrypted_zip(
     assert "00007" in _issue_codes(r_seg)
 
     enc_zip = tmp_path / "encrypted.zip"
-    shutil.copyfile(built_editions["summer"].local_zip_path, enc_zip)
+    shutil.copyfile(session_core_editions["summer"].local_zip_path, enc_zip)
     raw_zip = bytearray(enc_zip.read_bytes())
     # Set bit 0 (encrypted) in first local header (offset 6) and central directory header
     sig_cd = raw_zip.find(b"PK\x01\x02")
@@ -601,10 +564,10 @@ def test_scs_00007_png_as_jpg_long_unit_segment_and_encrypted_zip(
 
 
 def test_scs_00008_unparseable_sui_speed_limits_and_corrupt_zip(
-    built_editions: dict[str, BuiltEditionPaths],
+    session_minimal_workshop_summer: pathlib.Path,
     tmp_path: pathlib.Path,
 ) -> None:
-    ws_sui = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_sui")
+    ws_sui = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws_sui")
     (ws_sui / "universal" / "def" / "country" / "albania.sui").write_bytes(
         b"country_data : country.data.albania\n{\n\tcountry_id: not_an_int\n}\n"
     )
@@ -612,7 +575,7 @@ def test_scs_00008_unparseable_sui_speed_limits_and_corrupt_zip(
     assert r_sui.ok is False
     assert "00008" in _issue_codes(r_sui)
 
-    ws_spd = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_spd")
+    ws_spd = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws_spd")
     (ws_spd / "universal" / "def" / "country" / "albania" / "speed_limits.sii").write_bytes(
         b"SiiNunit\n{\ncountry_speed_limit : .limit.car\n{\n\tlimit[]: 80\n}\n}\n"
     )
@@ -633,17 +596,17 @@ def test_scs_00008_unparseable_sui_speed_limits_and_corrupt_zip(
 
 
 def test_scs_00009_oversized_icon_and_description(
-    built_editions: dict[str, BuiltEditionPaths],
+    session_minimal_workshop_summer: pathlib.Path,
     tmp_path: pathlib.Path,
 ) -> None:
-    ws_icon = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_big_icon")
+    ws_icon = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws_big_icon")
     icon_path = ws_icon / "universal" / "mod_icon.jpg"
     icon_path.write_bytes(icon_path.read_bytes() + b"\x00" * (MAX_ICON_BYTES + 1))
     r_icon = validate_workshop_package(ws_icon)
     assert r_icon.ok is False
     assert "00009" in _issue_codes(r_icon)
 
-    ws_desc = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_big_desc")
+    ws_desc = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws_big_desc")
     (ws_desc / "universal" / "description.txt").write_bytes(b"a" * (MAX_DESCRIPTION_BYTES + 1))
     r_desc = validate_workshop_package(ws_desc)
     assert r_desc.ok is False
@@ -656,10 +619,10 @@ def test_scs_00009_oversized_icon_and_description(
 
 
 def test_scs_00010_and_warn_00002_compatible_versions_and_unknown_attr(
-    built_editions: dict[str, BuiltEditionPaths],
+    session_minimal_workshop_summer: pathlib.Path,
     tmp_path: pathlib.Path,
 ) -> None:
-    ws_compat = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_compat")
+    ws_compat = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws_compat")
     m_compat = ws_compat / "universal" / "manifest.sii"
     m_compat.write_bytes(
         m_compat.read_bytes().replace(
@@ -672,7 +635,7 @@ def test_scs_00010_and_warn_00002_compatible_versions_and_unknown_attr(
     assert "00010" in _issue_codes(r_compat)
     assert "WARN 00002" in _issue_codes(r_compat)
 
-    ws_unk = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_unk")
+    ws_unk = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws_unk")
     m_unk = ws_unk / "universal" / "manifest.sii"
     m_unk.write_bytes(
         m_unk.read_bytes().replace(
@@ -691,10 +654,10 @@ def test_scs_00010_and_warn_00002_compatible_versions_and_unknown_attr(
 
 
 def test_scs_warn_00001_display_name_in_workshop_and_excess_categories(
-    built_editions: dict[str, BuiltEditionPaths],
+    session_minimal_workshop_summer: pathlib.Path,
     tmp_path: pathlib.Path,
 ) -> None:
-    ws_dn = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_dn")
+    ws_dn = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws_dn")
     m_dn = ws_dn / "universal" / "manifest.sii"
     m_dn.write_bytes(
         m_dn.read_bytes().replace(
@@ -707,7 +670,7 @@ def test_scs_warn_00001_display_name_in_workshop_and_excess_categories(
     assert "WARN 00001" in _issue_codes(r_dn)
     assert r_dn.warning_count >= 1
 
-    ws_cats = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_cats")
+    ws_cats = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws_cats")
     m_cats = ws_cats / "universal" / "manifest.sii"
     m_cats.write_bytes(
         m_cats.read_bytes().replace(
@@ -721,7 +684,8 @@ def test_scs_warn_00001_display_name_in_workshop_and_excess_categories(
 
 
 def test_scs_additional_edge_cases_hashfs_bzip2_braces_include_and_country_suffix(
-    built_editions: dict[str, BuiltEditionPaths],
+    session_minimal_workshop_summer: pathlib.Path,
+    session_core_editions: dict[str, BuiltEditionPaths],
     tmp_path: pathlib.Path,
 ) -> None:
     # HashFS SCS# magic rejected as 00007
@@ -734,8 +698,8 @@ def test_scs_additional_edge_cases_hashfs_bzip2_braces_include_and_country_suffi
     # Unsupported ZIP compression method (BZIP2) rejected as 00007
     bzip_info = zipfile.ZipInfo(filename="manifest.sii", date_time=(1980, 1, 1, 0, 0, 0))
     bzip_info.compress_type = zipfile.ZIP_BZIP2
-    bzip_zip = _rebuild_zip_with_mutations(
-        built_editions["summer"].local_zip_path,
+    bzip_zip = rebuild_zip_with_mutations(
+        session_core_editions["summer"].local_zip_path,
         tmp_path / "bzip2.zip",
         removals={"manifest.sii"},
         extra_entries=[
@@ -750,7 +714,7 @@ def test_scs_additional_edge_cases_hashfs_bzip2_braces_include_and_country_suffi
     assert "00007" in _issue_codes(r_bz)
 
     # Unbalanced brace + non-column-0 @include -> 00004, def/country.ets2r.sii -> 00003
-    ws_edge = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_edge")
+    ws_edge = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws_edge")
     (ws_edge / "universal" / "def" / "country.ets2r.sii").write_bytes(b"SiiNunit\n{\n}\n")
     (ws_edge / "universal" / "def" / "bad_inc.sii").write_bytes(
         b'SiiNunit\n{\n  @include "foo.sui"\n'
@@ -780,11 +744,11 @@ def test_scs_additional_edge_cases_hashfs_bzip2_braces_include_and_country_suffi
     ],
 )
 def test_hi02_unsupported_and_extensionless_files_rejected_as_00003(
-    built_editions: dict[str, BuiltEditionPaths],
+    session_minimal_workshop_summer: pathlib.Path,
     tmp_path: pathlib.Path,
     bad_filename: str,
 ) -> None:
-    ws = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / f"ws_{bad_filename}")
+    ws = clone_workshop(session_minimal_workshop_summer, tmp_path / f"ws_{bad_filename}")
     (ws / "universal" / bad_filename).write_bytes(b"stray payload\n")
     report = validate_workshop_package(ws)
     assert report.ok is False
@@ -792,14 +756,15 @@ def test_hi02_unsupported_and_extensionless_files_rejected_as_00003(
 
 
 def test_hi03_pkg_zip_mount_errors_root_links_and_duplicate_noncanonical_zip_entries(
-    built_editions: dict[str, BuiltEditionPaths],
+    session_minimal_workshop_summer: pathlib.Path,
+    session_core_editions: dict[str, BuiltEditionPaths],
     tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # 1. ZipArchive(pkg_zip) PermissionError -> 00006, ValueError -> 00008
-    ws_zip = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_zip_err")
+    ws_zip = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws_zip_err")
     shutil.rmtree(ws_zip / "universal")
-    shutil.copyfile(built_editions["summer"].local_zip_path, ws_zip / "universal.zip")
+    shutil.copyfile(session_core_editions["summer"].local_zip_path, ws_zip / "universal.zip")
 
     def _raise_perm(_path: pathlib.Path) -> object:
         raise PermissionError("Simulated pkg_zip permission denial")
@@ -819,7 +784,7 @@ def test_hi03_pkg_zip_mount_errors_root_links_and_duplicate_noncanonical_zip_ent
     monkeypatch.undo()
 
     # 2. Root symlink / junction detection on versions.sii and universal/ -> 00003
-    ws_link = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_root_link")
+    ws_link = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws_root_link")
     versions_file = (ws_link / "versions.sii").resolve()
     orig_is_symlink = pathlib.Path.is_symlink
 
@@ -846,8 +811,8 @@ def test_hi03_pkg_zip_mount_errors_root_links_and_duplicate_noncanonical_zip_ent
     monkeypatch.undo()
 
     # 3. Duplicate normalized ZIP entry & non-canonical './' and '//' paths -> 00003
-    dup_zip = _rebuild_zip_with_mutations(
-        built_editions["summer"].local_zip_path,
+    dup_zip = rebuild_zip_with_mutations(
+        session_core_editions["summer"].local_zip_path,
         tmp_path / "dup.zip",
         extra_entries=[(zipfile.ZipInfo(filename="manifest.sii"), b"SiiNunit\n{\n}\n")],
     )
@@ -856,8 +821,8 @@ def test_hi03_pkg_zip_mount_errors_root_links_and_duplicate_noncanonical_zip_ent
     assert "00003" in _issue_codes(r_dup)
     assert "00007" not in _issue_codes(r_dup)
 
-    dot_zip = _rebuild_zip_with_mutations(
-        built_editions["summer"].local_zip_path,
+    dot_zip = rebuild_zip_with_mutations(
+        session_core_editions["summer"].local_zip_path,
         tmp_path / "dotslash.zip",
         extra_entries=[(zipfile.ZipInfo(filename="./def/country/extra.sui"), b"")],
     )
@@ -865,8 +830,8 @@ def test_hi03_pkg_zip_mount_errors_root_links_and_duplicate_noncanonical_zip_ent
     assert r_dot.ok is False
     assert "00003" in _issue_codes(r_dot)
 
-    dbl_zip = _rebuild_zip_with_mutations(
-        built_editions["summer"].local_zip_path,
+    dbl_zip = rebuild_zip_with_mutations(
+        session_core_editions["summer"].local_zip_path,
         tmp_path / "doubleslash.zip",
         extra_entries=[(zipfile.ZipInfo(filename="def//country/extra.sui"), b"")],
     )
@@ -876,11 +841,11 @@ def test_hi03_pkg_zip_mount_errors_root_links_and_duplicate_noncanonical_zip_ent
 
 
 def test_hi04_unquoted_strings_category_rules_stray_units_and_icon_checks(
-    built_editions: dict[str, BuiltEditionPaths],
+    session_minimal_workshop_summer: pathlib.Path,
     tmp_path: pathlib.Path,
 ) -> None:
     # 1. Unquoted author and scalar category -> 00004
-    ws_unq = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_unq")
+    ws_unq = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws_unq")
     m_unq = ws_unq / "universal" / "manifest.sii"
     m_unq.write_bytes(
         m_unq.read_bytes()
@@ -892,7 +857,7 @@ def test_hi04_unquoted_strings_category_rules_stray_units_and_icon_checks(
     assert "00004" in _issue_codes(r_unq)
 
     # 2. Duplicate category[] -> 00003
-    ws_dup_cat = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_dup_cat")
+    ws_dup_cat = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws_dup_cat")
     m_dup_cat = ws_dup_cat / "universal" / "manifest.sii"
     m_dup_cat.write_bytes(
         m_dup_cat.read_bytes().replace(b'category[]: "ai_traffic"', b'category[]: "other"')
@@ -902,7 +867,7 @@ def test_hi04_unquoted_strings_category_rules_stray_units_and_icon_checks(
     assert "00003" in _issue_codes(r_dup_cat)
 
     # 3. Stray unit class in manifest.sii and versions.sii + duplicate package_name -> 00003
-    ws_stray = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_stray")
+    ws_stray = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws_stray")
     m_stray = ws_stray / "universal" / "manifest.sii"
     m_stray.write_bytes(
         m_stray.read_bytes().replace(
@@ -924,7 +889,7 @@ def test_hi04_unquoted_strings_category_rules_stray_units_and_icon_checks(
     assert "00003" in _issue_codes(r_stray)
 
     # 4. Unquoted package_name in versions.sii -> 00004
-    ws_unq_pkg = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_unq_pkg")
+    ws_unq_pkg = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws_unq_pkg")
     (ws_unq_pkg / "versions.sii").write_bytes(
         b"SiiNunit\n{\npackage_version_info : .universal\n{\n\tpackage_name: universal\n}\n}\n"
     )
@@ -933,7 +898,7 @@ def test_hi04_unquoted_strings_category_rules_stray_units_and_icon_checks(
     assert "00004" in _issue_codes(r_unq_pkg)
 
     # 5. CMYK JPEG icon -> 00007
-    ws_cmyk = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_cmyk")
+    ws_cmyk = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws_cmyk")
     cmyk_buf = io.BytesIO()
     Image.new("CMYK", (276, 162), (0, 0, 0, 0)).save(cmyk_buf, format="JPEG", quality=90)
     (ws_cmyk / "universal" / "mod_icon.jpg").write_bytes(cmyk_buf.getvalue())
@@ -942,7 +907,7 @@ def test_hi04_unquoted_strings_category_rules_stray_units_and_icon_checks(
     assert "00007" in _issue_codes(r_cmyk)
 
     # 6. Progressive JPEG icon -> 00007
-    ws_prog = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_prog")
+    ws_prog = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws_prog")
     prog_buf = io.BytesIO()
     Image.new("RGB", (276, 162), (20, 40, 80)).save(
         prog_buf, format="JPEG", quality=90, progressive=True
@@ -953,7 +918,7 @@ def test_hi04_unquoted_strings_category_rules_stray_units_and_icon_checks(
     assert "00007" in _issue_codes(r_prog)
 
     # 7. Icon exceeding MAX_ICON_PIXELS -> 00009 without mutating Image.MAX_IMAGE_PIXELS
-    ws_bomb = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_bomb")
+    ws_bomb = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws_bomb")
     bomb_buf = io.BytesIO()
     Image.new("RGB", (2500, 2500), (10, 20, 30)).save(bomb_buf, format="JPEG", quality=50)
     (ws_bomb / "universal" / "mod_icon.jpg").write_bytes(bomb_buf.getvalue())
@@ -971,14 +936,14 @@ def test_hi04_unquoted_strings_category_rules_stray_units_and_icon_checks(
 
 @pytest.mark.parametrize("ext", [".dds", ".tobj"])
 def test_d12_zero_dds_hard_gate_workshop_and_local_zip(
-    built_editions: dict[str, BuiltEditionPaths],
+    session_core_editions: dict[str, BuiltEditionPaths],
     tmp_path: pathlib.Path,
     ext: str,
 ) -> None:
     assert ext in FORBIDDEN_TOTEM_EXTENSIONS
 
     # 1. Workshop root without baseline_dir AND with baseline_dir
-    ws = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / f"ws_{ext[1:]}")
+    ws = clone_workshop(session_core_editions["summer"].workshop_dir, tmp_path / f"ws_{ext[1:]}")
     tex_dir = ws / "universal" / "material" / "sign"
     tex_dir.mkdir(parents=True, exist_ok=True)
     (tex_dir / f"totem_price{ext}").write_bytes(b"DDS_OR_TOBJ_BINARY")
@@ -992,8 +957,8 @@ def test_d12_zero_dds_hard_gate_workshop_and_local_zip(
     assert "ETS2R-INV-ZERO-DDS" in _issue_codes(r_with_bl)
 
     # 2. Local ZIP without baseline_dir AND with baseline_dir
-    bad_zip = _rebuild_zip_with_mutations(
-        built_editions["summer"].local_zip_path,
+    bad_zip = rebuild_zip_with_mutations(
+        session_core_editions["summer"].local_zip_path,
         tmp_path / f"local_{ext[1:]}.zip",
         extra_entries=[
             (
@@ -1023,12 +988,12 @@ def test_d12_zero_dds_hard_gate_workshop_and_local_zip(
     ],
 )
 def test_scs_00003_rejects_rogue_locale_sii_and_sui_files(
-    built_editions: dict[str, BuiltEditionPaths],
+    session_minimal_workshop_summer: pathlib.Path,
     tmp_path: pathlib.Path,
     rogue_path: str,
 ) -> None:
-    ws = _clone_workshop(
-        built_editions["summer"].workshop_dir,
+    ws = clone_workshop(
+        session_minimal_workshop_summer,
         tmp_path / f"ws_rogue_{rogue_path.replace('/', '_')}",
     )
     target = ws / "universal" / rogue_path
@@ -1052,7 +1017,7 @@ def _make_promods_workshop_clone(
     include_uk_regions: bool = True,
     pm_fuel_extra_pairs: list[tuple[str, str]] | None = None,
 ) -> pathlib.Path:
-    ws = _clone_workshop(core_ws, dst)
+    ws = clone_workshop(core_ws, dst)
     uni = ws / "universal"
     if include_uk_regions:
         uk_sui = uni / "def" / "country" / "uk.sui"
@@ -1095,11 +1060,11 @@ def _make_promods_workshop_clone(
 
 
 def test_profile_promods_accepts_valid_promods_package_and_rejects_faults(
-    built_editions: dict[str, BuiltEditionPaths],
+    session_core_editions: dict[str, BuiltEditionPaths],
     tmp_path: pathlib.Path,
 ) -> None:
     ws_ok = _make_promods_workshop_clone(
-        built_editions["summer"].workshop_dir,
+        session_core_editions["summer"].workshop_dir,
         tmp_path / "ws_pm_ok",
     )
     report_ok = validate_workshop_package(ws_ok, baseline_dir=BASELINE_DIR, profile="promods")
@@ -1111,7 +1076,7 @@ def test_profile_promods_accepts_valid_promods_package_and_rejects_faults(
 
     # Missing UK scotland/wales regions fails profile="promods"
     ws_no_uk_reg = _make_promods_workshop_clone(
-        built_editions["summer"].workshop_dir,
+        session_core_editions["summer"].workshop_dir,
         tmp_path / "ws_pm_no_uk",
         include_uk_regions=False,
     )
@@ -1121,7 +1086,7 @@ def test_profile_promods_accepts_valid_promods_package_and_rejects_faults(
 
     # Stray def/country.promods.sii registration file fails
     ws_reg = _make_promods_workshop_clone(
-        built_editions["summer"].workshop_dir,
+        session_core_editions["summer"].workshop_dir,
         tmp_path / "ws_pm_reg",
     )
     (ws_reg / "universal" / "def" / "country.promods.sii").write_bytes(
@@ -1133,7 +1098,7 @@ def test_profile_promods_accepts_valid_promods_package_and_rejects_faults(
 
     # Mismatched pm_fuel locale and stray fr_qc fail
     ws_bad_loc = _make_promods_workshop_clone(
-        built_editions["summer"].workshop_dir,
+        session_core_editions["summer"].workshop_dir,
         tmp_path / "ws_pm_loc",
     )
     de_pm = ws_bad_loc / "universal" / "locale" / "de_de" / "local_module.pm_fuel.sii"
@@ -1147,7 +1112,6 @@ def test_profile_promods_accepts_valid_promods_package_and_rejects_faults(
 
 
 def test_profile_combo_accepts_sii_fragments_partial_blocks_and_rejects_faults(
-    built_editions: dict[str, BuiltEditionPaths],
     tmp_path: pathlib.Path,
 ) -> None:
     # Build a minimal valid combo local ZIP with headerless .sii fragment, omitted iso_country_code,
@@ -1319,26 +1283,28 @@ def test_profile_combo_accepts_sii_fragments_partial_blocks_and_rejects_faults(
 
 
 def test_license_taint_gate_rejects_forbidden_markers_across_all_profiles(
-    built_editions: dict[str, BuiltEditionPaths],
+    session_core_editions: dict[str, BuiltEditionPaths],
     tmp_path: pathlib.Path,
 ) -> None:
     """ETS2R-INV-LICENSE-TAINT rejects forbidden markers across core, promods, and combo."""
     # 1. Core Workshop profile: description.txt, def/country/*.sui, and versions.sii
-    ws_desc = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_taint_desc")
+    ws_desc = clone_workshop(
+        session_core_editions["summer"].workshop_dir, tmp_path / "ws_taint_desc"
+    )
     desc_path = ws_desc / "universal" / "description.txt"
     desc_path.write_bytes(desc_path.read_bytes() + b"\nSource: OpenStreetMap CC BY-SA 2.0\n")
     r_desc = validate_workshop_package(ws_desc, baseline_dir=BASELINE_DIR, profile="core")
     assert r_desc.ok is False
     assert "ETS2R-INV-LICENSE-TAINT" in _issue_codes(r_desc)
 
-    ws_sui = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_taint_sui")
+    ws_sui = clone_workshop(session_core_editions["summer"].workshop_dir, tmp_path / "ws_taint_sui")
     alb_path = ws_sui / "universal" / "def" / "country" / "albania.sui"
     alb_path.write_bytes(b"# Data via GlobalPetrolPrices\n" + alb_path.read_bytes())
     r_sui = validate_workshop_package(ws_sui, baseline_dir=BASELINE_DIR, profile="core")
     assert r_sui.ok is False
     assert "ETS2R-INV-LICENSE-TAINT" in _issue_codes(r_sui)
 
-    ws_ver = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_taint_ver")
+    ws_ver = clone_workshop(session_core_editions["summer"].workshop_dir, tmp_path / "ws_taint_ver")
     ver_path = ws_ver / "versions.sii"
     ver_path.write_bytes(b"# ODbL notice\n" + ver_path.read_bytes())
     r_ver = validate_workshop_package(ws_ver, baseline_dir=BASELINE_DIR, profile="core")
@@ -1346,8 +1312,8 @@ def test_license_taint_gate_rejects_forbidden_markers_across_all_profiles(
     assert "ETS2R-INV-LICENSE-TAINT" in _issue_codes(r_ver)
 
     # 2. ProMods profile: tainted manifest.sii and def/country/albania.sui in local zip
-    tainted_pm_zip = _rebuild_zip_with_mutations(
-        built_editions["summer"].local_zip_path,
+    tainted_pm_zip = rebuild_zip_with_mutations(
+        session_core_editions["summer"].local_zip_path,
         tmp_path / "tainted_promods.zip",
         overrides={
             "description.txt": b"ProMods companion referencing MyLPG prices.\n",
@@ -1404,7 +1370,7 @@ def test_license_taint_gate_rejects_forbidden_markers_across_all_profiles(
 
 
 def test_single_pass_sii_scan_count_core_workshop_and_local_zip(
-    built_editions: dict[str, BuiltEditionPaths],
+    session_core_editions: dict[str, BuiltEditionPaths],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Full Core validation executes strictly 1 scan_sii_structure() per .sii/.sui file."""
@@ -1424,7 +1390,7 @@ def test_single_pass_sii_scan_count_core_workshop_and_local_zip(
     monkeypatch.setattr(hygiene_mod, "scan_sii_structure", _counting_scan)
 
     ws_report = validate_workshop_package(
-        built_editions["summer"].workshop_dir,
+        session_core_editions["summer"].workshop_dir,
         baseline_dir=BASELINE_DIR,
     )
     assert ws_report.ok is True, ws_report.issues
@@ -1432,7 +1398,7 @@ def test_single_pass_sii_scan_count_core_workshop_and_local_zip(
 
     scan_calls = 0
     zip_report = validate_local_zip(
-        built_editions["summer"].local_zip_path,
+        session_core_editions["summer"].local_zip_path,
         baseline_dir=BASELINE_DIR,
     )
     assert zip_report.ok is True, zip_report.issues
@@ -1440,7 +1406,7 @@ def test_single_pass_sii_scan_count_core_workshop_and_local_zip(
 
 
 def test_single_pass_short_circuits_domain_parsers_on_invalid_utf8_and_3nk(
-    built_editions: dict[str, BuiltEditionPaths],
+    session_minimal_workshop_summer: pathlib.Path,
     tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1456,7 +1422,7 @@ def test_single_pass_short_circuits_domain_parsers_on_invalid_utf8_and_3nk(
         ("invalid_utf8", b"\xff\xfeinvalid"),
         ("3nk", b"3nK\x01payload"),
     ):
-        ws = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / f"ws_{label}")
+        ws = clone_workshop(session_minimal_workshop_summer, tmp_path / f"ws_{label}")
         (ws / target_rel).write_bytes(bad_payload)
 
         parsed_country_units: list[str] = []

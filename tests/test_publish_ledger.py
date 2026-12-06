@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from ets2_realism.package import BuiltEditionPaths
 from ets2_realism.package.builder import build_core_edition
 from ets2_realism.publish.ledger import (
     CANONICAL_VERSION_SENTINEL,
@@ -21,12 +22,14 @@ from ets2_realism.publish.ledger import (
     serialize_ledger_bytes,
     write_published_ledger,
 )
-
-REPO_ROOT = Path(__file__).resolve().parent.parent
-LAWS_DIR = REPO_ROOT / "data" / "laws"
-MAPPINGS_PATH = REPO_ROOT / "data" / "mappings" / "ets2_countries.json"
-BASELINE_DIR = REPO_ROOT / "data" / "baselines" / "ets2_1.62_def"
-ICONS_DIR = REPO_ROOT / "assets" / "icons"
+from tests._fixtures import (
+    BASELINE_DIR,
+    ICONS_DIR,
+    LAWS_DIR,
+    MAPPINGS_PATH,
+    SESSION_PACKAGE_VERSION,
+    clone_workshop,
+)
 
 
 def _sample_edition_state(
@@ -47,19 +50,13 @@ def _sample_edition_state(
     )
 
 
-def test_canonical_sha256_ignores_manifest_package_version_only(tmp_path: Path) -> None:
-    out_a = tmp_path / "week47"
+def test_canonical_sha256_ignores_manifest_package_version_only(
+    session_core_editions: dict[str, BuiltEditionPaths],
+    tmp_path: Path,
+) -> None:
+    built_a = session_core_editions["summer"]
     out_b = tmp_path / "week48"
 
-    built_a = build_core_edition(
-        "summer",
-        out_a,
-        laws_dir=LAWS_DIR,
-        mappings_path=MAPPINGS_PATH,
-        baseline_dir=BASELINE_DIR,
-        icons_dir=ICONS_DIR,
-        package_version="1.62-2026.47",
-    )
     built_b = build_core_edition(
         "summer",
         out_b,
@@ -72,7 +69,7 @@ def test_canonical_sha256_ignores_manifest_package_version_only(tmp_path: Path) 
 
     manifest_a = (built_a.workshop_dir / "universal" / "manifest.sii").read_text("utf-8")
     manifest_b = (built_b.workshop_dir / "universal" / "manifest.sii").read_text("utf-8")
-    assert '"1.62-2026.47"' in manifest_a
+    assert f'"{SESSION_PACKAGE_VERSION}"' in manifest_a
     assert '"1.62-2026.48"' in manifest_b
     assert manifest_a != manifest_b
     assert CANONICAL_VERSION_SENTINEL == "__CANONICAL__"
@@ -93,24 +90,23 @@ def test_canonical_sha256_ignores_manifest_package_version_only(tmp_path: Path) 
         "universal/mod_icon.jpg",
     ],
 )
-def test_canonical_sha256_detects_single_byte_mutation(tmp_path: Path, rel_path: str) -> None:
-    built = build_core_edition(
-        "winter",
-        tmp_path / "build",
-        laws_dir=LAWS_DIR,
-        mappings_path=MAPPINGS_PATH,
-        baseline_dir=BASELINE_DIR,
-        icons_dir=ICONS_DIR,
-        package_version="1.62-2026.47",
+def test_canonical_sha256_detects_single_byte_mutation(
+    session_core_editions: dict[str, BuiltEditionPaths],
+    tmp_path: Path,
+    rel_path: str,
+) -> None:
+    workshop_dir = clone_workshop(
+        session_core_editions["winter"].workshop_dir,
+        tmp_path / "winter_mut",
     )
-    baseline_hash = compute_workshop_canonical_sha256(built.workshop_dir)
+    baseline_hash = compute_workshop_canonical_sha256(workshop_dir)
 
-    target = built.workshop_dir / rel_path
+    target = workshop_dir / rel_path
     original = target.read_bytes()
     mutated = original + (b" " if rel_path.endswith((".sui", ".sii", ".txt")) else b"\x00")
     target.write_bytes(mutated)
 
-    mutated_hash = compute_workshop_canonical_sha256(built.workshop_dir)
+    mutated_hash = compute_workshop_canonical_sha256(workshop_dir)
     assert mutated_hash != baseline_hash
 
 
@@ -160,26 +156,18 @@ def test_resolve_next_package_version_lifecycle() -> None:
 
 
 def test_canonical_sha256_rejects_directory_junction(
-    tmp_path: Path,
+    session_core_editions: dict[str, BuiltEditionPaths],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    built = build_core_edition(
-        "summer",
-        tmp_path / "build",
-        laws_dir=LAWS_DIR,
-        mappings_path=MAPPINGS_PATH,
-        baseline_dir=BASELINE_DIR,
-        icons_dir=ICONS_DIR,
-        package_version="1.62-2026.47",
-    )
-    target_dir = (built.workshop_dir / "universal").resolve()
+    workshop_dir = session_core_editions["summer"].workshop_dir
+    target_dir = (workshop_dir / "universal").resolve()
 
     def _fake_is_junction(self: Path) -> bool:
         return self.resolve() == target_dir
 
     monkeypatch.setattr(Path, "is_junction", _fake_is_junction, raising=False)
     with pytest.raises(ValueError, match="junction"):
-        compute_workshop_canonical_sha256(built.workshop_dir)
+        compute_workshop_canonical_sha256(workshop_dir)
 
 
 def test_published_ledger_round_trip_and_strict_validation(tmp_path: Path) -> None:

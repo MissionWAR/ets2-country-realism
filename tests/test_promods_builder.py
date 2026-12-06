@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import pathlib
+import shutil
 import zipfile
+from collections.abc import Iterator
 from datetime import UTC, date, datetime
 from typing import cast
 
 import pytest
 
 import ets2_realism.merge.promods_builder as promods_builder_mod
-from ets2_realism.baseline.models import CountriesBaseline, LocalesBaseline
 from ets2_realism.cli import main
 from ets2_realism.merge.promods_builder import (
     ProModsBuildReport,
@@ -22,7 +24,7 @@ from ets2_realism.merge.promods_builder import (
 from ets2_realism.merge.promods_discovery import discover_promods_packs, resolve_mod_dir
 from ets2_realism.package.builder import default_package_version
 from ets2_realism.package.totems import snapshot_to_totem_lockfile
-from ets2_realism.registry.loader import load_law_registry
+from ets2_realism.registry import LawRegistryBundle
 from ets2_realism.registry.snapshot import (
     build_realism_snapshot,
     load_or_build_snapshot,
@@ -33,13 +35,16 @@ from ets2_realism.sii.country import parse_country_data
 from ets2_realism.sii.localization import parse_localization_db
 from ets2_realism.sii.speed_limits import parse_speed_limits
 from ets2_realism.validate import validate_local_zip, validate_workshop_package
+from tests._fixtures import (
+    BASELINE_DIR,
+    ICONS_DIR,
+    LAWS_DIR,
+    MAPPINGS_PATH,
+    REPO_ROOT,
+    SessionBaselines,
+)
 
-REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
-BASELINE_DIR = REPO_ROOT / "data" / "baselines" / "ets2_1.62_def"
-LAWS_DIR = REPO_ROOT / "data" / "laws"
-MAPPINGS_PATH = REPO_ROOT / "data" / "mappings" / "ets2_countries.json"
 ALIASES_PATH = REPO_ROOT / "data" / "mappings" / "country_aliases.json"
-ICONS_DIR = REPO_ROOT / "assets" / "icons"
 
 
 def _write_zip(path: pathlib.Path, entries: dict[str, bytes]) -> pathlib.Path:
@@ -370,7 +375,34 @@ def _create_synthetic_promods_mod_dir(mod_dir: pathlib.Path) -> pathlib.Path:
     return mod_dir
 
 
-def test_snapshot_to_totem_lockfile_converts_priced_and_rejects_baseline_only() -> None:
+def _snapshot_dir_digests(root: pathlib.Path) -> dict[str, str]:
+    """Capture sorted relative-path -> SHA-256 hex digests for every file under root."""
+    return {
+        path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    }
+
+
+@pytest.fixture(scope="module")
+def synthetic_promods_mod_dir(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[pathlib.Path]:
+    """Create shared read-only synthetic ProMods mod_dir with teardown SHA-256 guard."""
+    mod_dir = _create_synthetic_promods_mod_dir(tmp_path_factory.mktemp("pm_mod"))
+    before = _snapshot_dir_digests(mod_dir)
+    yield mod_dir
+    after = _snapshot_dir_digests(mod_dir)
+    assert after == before, (
+        "Shared synthetic_promods_mod_dir was mutated during tests! "
+        f"(before={before}, after={after})"
+    )
+
+
+def test_snapshot_to_totem_lockfile_converts_priced_and_rejects_baseline_only(
+    session_law_registry: LawRegistryBundle,
+    session_baselines: SessionBaselines,
+) -> None:
     priced_snap = load_or_build_snapshot("summer")
     converted = snapshot_to_totem_lockfile(priced_snap)
     assert len(converted.countries) == len(priced_snap.countries)
@@ -378,17 +410,10 @@ def test_snapshot_to_totem_lockfile_converts_priced_and_rejects_baseline_only() 
     assert converted.countries["DE"].local_prices["diesel"] > 0.0
 
     # Baseline-only snapshot (empty local_prices) must raise an actionable ValueError
-    registry = load_law_registry(LAWS_DIR, MAPPINGS_PATH)
-    bl_countries = CountriesBaseline.model_validate_json(
-        (BASELINE_DIR / "countries.json").read_text("utf-8")
-    )
-    bl_locales = LocalesBaseline.model_validate_json(
-        (BASELINE_DIR / "locales.json").read_text("utf-8")
-    )
     baseline_only = build_realism_snapshot(
-        registry,
-        bl_countries,
-        bl_locales,
+        session_law_registry,
+        session_baselines.countries,
+        session_baselines.locales,
         "summer",
         prices_lock=None,
     )
@@ -494,15 +519,16 @@ def test_review_md03_wheel_from_checkout_subdirectory_protects_repo(
 
 
 def test_review_lo03_build_promods_editions_pins_anchor_year_once_across_editions(
+    synthetic_promods_mod_dir: pathlib.Path,
     tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """LO-03: multi-edition ProMods build resolves default_anchor_year once before iterating."""
-    full_mod = _create_synthetic_promods_mod_dir(tmp_path / "full_mod")
     eu_only_mod = tmp_path / "eu_only_mod"
     eu_only_mod.mkdir()
-    (eu_only_mod / "promods-eu-def-v285.scs").write_bytes(
-        (full_mod / "promods-eu-def-v285.scs").read_bytes()
+    shutil.copy2(
+        synthetic_promods_mod_dir / "promods-eu-def-v285.scs",
+        eu_only_mod / "promods-eu-def-v285.scs",
     )
 
     years = iter((2026, 2027))
@@ -541,13 +567,14 @@ def test_review_lo03_build_promods_editions_pins_anchor_year_once_across_edition
 
 
 def test_promods_builder_anchor_year_and_snapshot_mutual_exclusion(
+    synthetic_promods_mod_dir: pathlib.Path,
     tmp_path: pathlib.Path,
 ) -> None:
-    full_mod = _create_synthetic_promods_mod_dir(tmp_path / "full_mod")
     eu_only_mod = tmp_path / "eu_only_mod"
     eu_only_mod.mkdir()
-    (eu_only_mod / "promods-eu-def-v285.scs").write_bytes(
-        (full_mod / "promods-eu-def-v285.scs").read_bytes()
+    shutil.copy2(
+        synthetic_promods_mod_dir / "promods-eu-def-v285.scs",
+        eu_only_mod / "promods-eu-def-v285.scs",
     )
 
     snap_path = tmp_path / "realism-snapshot-summer.json"
@@ -593,14 +620,15 @@ def test_promods_builder_anchor_year_and_snapshot_mutual_exclusion(
 
 
 def test_cli_package_promods_anchor_year_and_snapshot_mutual_exclusion(
+    synthetic_promods_mod_dir: pathlib.Path,
     tmp_path: pathlib.Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    full_mod = _create_synthetic_promods_mod_dir(tmp_path / "full_mod")
     eu_only_mod = tmp_path / "eu_only_mod"
     eu_only_mod.mkdir()
-    (eu_only_mod / "promods-eu-def-v285.scs").write_bytes(
-        (full_mod / "promods-eu-def-v285.scs").read_bytes()
+    shutil.copy2(
+        synthetic_promods_mod_dir / "promods-eu-def-v285.scs",
+        eu_only_mod / "promods-eu-def-v285.scs",
     )
 
     out_2028 = tmp_path / "cli_out_2028"
@@ -651,14 +679,14 @@ def test_cli_package_promods_anchor_year_and_snapshot_mutual_exclusion(
 
 
 def test_promods_builder_synthetic_full_summer_and_winter_repo_fallback(
+    synthetic_promods_mod_dir: pathlib.Path,
     tmp_path: pathlib.Path,
 ) -> None:
-    mod_dir = _create_synthetic_promods_mod_dir(tmp_path / "mod")
     out_dir = tmp_path / "dist"
 
     reports = build_promods_editions(
         out_dir,
-        mod_dir=mod_dir,
+        mod_dir=synthetic_promods_mod_dir,
         require_all_packs=True,
         laws_dir=LAWS_DIR,
         mappings_path=MAPPINGS_PATH,
@@ -756,10 +784,10 @@ def test_promods_builder_synthetic_full_summer_and_winter_repo_fallback(
 
 
 def test_promods_builder_offline_snapshot_checksums_and_cli_json(
+    synthetic_promods_mod_dir: pathlib.Path,
     tmp_path: pathlib.Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    mod_dir = _create_synthetic_promods_mod_dir(tmp_path / "mod")
     snap_dir = tmp_path / "snapshots"
     snap_path = snap_dir / "realism-snapshot-summer.json"
     checksums_path = snap_dir / "SHA256SUMS.txt"
@@ -776,7 +804,7 @@ def test_promods_builder_offline_snapshot_checksums_and_cli_json(
             "--edition",
             "summer",
             "--mod-dir",
-            str(mod_dir),
+            str(synthetic_promods_mod_dir),
             "--out-dir",
             str(out_dir),
             "--snapshot",
@@ -816,13 +844,14 @@ def test_promods_builder_offline_snapshot_checksums_and_cli_json(
 
 
 def test_promods_builder_modular_eu_only_and_require_all_packs_fast_fail(
+    synthetic_promods_mod_dir: pathlib.Path,
     tmp_path: pathlib.Path,
 ) -> None:
-    full_mod = _create_synthetic_promods_mod_dir(tmp_path / "full_mod")
     eu_only_mod = tmp_path / "eu_only_mod"
     eu_only_mod.mkdir()
-    (eu_only_mod / "promods-eu-def-v285.scs").write_bytes(
-        (full_mod / "promods-eu-def-v285.scs").read_bytes()
+    shutil.copy2(
+        synthetic_promods_mod_dir / "promods-eu-def-v285.scs",
+        eu_only_mod / "promods-eu-def-v285.scs",
     )
 
     with pytest.raises(FileNotFoundError, match="require-all-packs"):
@@ -845,10 +874,11 @@ def test_promods_builder_modular_eu_only_and_require_all_packs_fast_fail(
 
 
 def test_hi05_promods_builder_stages_and_preserves_prior_build_on_validation_failure(
+    synthetic_promods_mod_dir: pathlib.Path,
     tmp_path: pathlib.Path,
 ) -> None:
     """HI-05: failed validation must not leave unvalidated artifacts or clobber prior builds."""
-    good_mod = _create_synthetic_promods_mod_dir(tmp_path / "good_mod")
+    good_mod = synthetic_promods_mod_dir
     bad_mod = tmp_path / "bad_mod"
     bad_mod.mkdir()
     # Missing UK scotland/wales regions triggers profile="promods" validation failure

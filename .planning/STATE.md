@@ -5,16 +5,16 @@ milestone_name: Standalone Distribution, Live-Feed Reliability, Concurrency & Ha
 current_phase: 09
 current_phase_name: Core Module Decomposition, Shared Fast Fixtures & Coverage Architecture
 status: executing
-stopped_at: Completed 09-05-PLAN.md
-last_updated: "2026-12-06T12:30:54.332Z"
+stopped_at: Completed 09-06-PLAN.md
+last_updated: "2026-12-06T12:46:13.745Z"
 last_activity: 2026-12-06
 last_activity_desc: Phase 09 execution started
-state_head: e06aef453b3b9d764c831fa680e7d77ef1b2549d
+state_head: 1f4f63885252ce4a2fc31746d1b81341fd2019ed
 progress:
   total_phases: 5
   completed_phases: 3
   total_plans: 21
-  completed_plans: 18
+  completed_plans: 19
   percent: 60
 ---
 
@@ -31,7 +31,7 @@ See: [.planning/PROJECT.md](PROJECT.md), [.planning/REQUIREMENTS.md](REQUIREMENT
 
 Milestone: v1.1 — Standalone Distribution, Live-Feed Reliability, Concurrency & Hardening (In Progress; `v1.0` shipped & tagged `2026-11-26`)
 Phase: 09 (Core Module Decomposition, Shared Fast Fixtures & Coverage Architecture) — EXECUTING
-Plan: 6 of 8
+Plan: 7 of 8
 Status: Ready to execute
 Last activity: 2026-12-06 — Phase 09 execution started
 
@@ -64,6 +64,7 @@ Progress (v1.1): [██████░░░░] 60%
 | Phase 09 P03 | 7min | 2 tasks | 6 files |
 | Phase 09 P04 | 10min | 2 tasks | 9 files |
 | Phase 09 P05 | 19min | 3 tasks | 4 files |
+| Phase 09 P06 | 12min | 3 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -93,8 +94,8 @@ Progress (v1.1): [██████░░░░] 60%
 
 ## Session Continuity
 
-Last session: 2026-12-06T12:30:53.786Z
-Stopped at: Completed 09-05-PLAN.md
+Last session: 2026-12-06T12:46:13.183Z
+Stopped at: Completed 09-06-PLAN.md
 Resume file: .planning/ROADMAP.md
 Next action: Run `/gsd-discuss-phase 9` or `/gsd-plan-phase 9`
 
@@ -105,3 +106,4 @@ Next action: Run `/gsd-discuss-phase 9` or `/gsd-plan-phase 9`
 - [Phase 09]: Established Wave 0 session fixtures (tests/_fixtures.py, tests/conftest.py) with canonical + raw manifest.sii + local ZIP SHA-256 anti-mutation guards and Python 3.12 sysmon [tool.coverage.*] config (D-07, D-08)
 - [Phase 09]: Replaced monolithic cli.py with modular cli/ package foundation (__init__.py, __main__.py, _common.py, quarantined audit_cmd.py as sole audit importer, vfs_cmd.py, baseline_cmd.py, temporary _legacy.py) preserving all 3 monkeypatch seams via function-local cli_pkg lookup (D-04)
 - [Phase 09]: Migrated first 4 heavy test modules (test_validate_workshop, test_validate_invariants, test_license_taint_gate, test_package_builder) to guarded session fixtures, cutting combined 88-test runtime 46.3% (240.19s -> 129.09s) with zero teardown SHA-256 errors
+- [Phase 09]: Migrated second 4/8 heavy test modules (test_publish_ledger, test_publish_release, test_promods_builder, test_compose_local) to guarded session/module fixtures and targeted no_totems=True optimization (46/46 offline tests passed, 0 teardown SHA-256 errors)

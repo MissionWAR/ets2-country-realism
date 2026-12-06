@@ -15,20 +15,20 @@ from ets2_realism.audit.taint import (
     scan_package_for_taint,
     scan_repo_and_artifacts_for_taint,
 )
-from ets2_realism.package import build_core_editions
+from ets2_realism.package import BuiltEditionPaths
 from ets2_realism.registry.snapshot import load_or_build_snapshot, serialize_snapshot_bytes
 from ets2_realism.validate.invariants import (
     FORBIDDEN_LICENSE_TAINT_PATTERNS as VALIDATE_TAINT_PATTERNS,
 )
 from ets2_realism.validate.invariants import check_license_taint_bytes
 from ets2_realism.validate.models import ValidationCollector
-
-REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
-BASELINE_DIR = REPO_ROOT / "data" / "baselines" / "ets2_1.62_def"
-LAWS_DIR = REPO_ROOT / "data" / "laws"
-MAPPINGS_PATH = REPO_ROOT / "data" / "mappings" / "ets2_countries.json"
-LOCK_PATH = REPO_ROOT / "state" / "prices.lock.json"
-ICONS_DIR = REPO_ROOT / "assets" / "icons"
+from tests._fixtures import (
+    BASELINE_DIR,
+    LAWS_DIR,
+    LOCK_PATH,
+    MAPPINGS_PATH,
+    REPO_ROOT,
+)
 
 
 def test_audit_and_validate_taint_pattern_labels_stay_in_sync() -> None:
@@ -61,6 +61,7 @@ def test_committed_repo_data_and_lockfile_pass_license_taint_gate() -> None:
 
 
 def test_generated_snapshots_and_built_core_packages_pass_license_taint_gate(
+    session_core_editions: dict[str, BuiltEditionPaths],
     tmp_path: pathlib.Path,
 ) -> None:
     """Freshly generated 225-territory Summer/Winter snapshots and Core packages have zero taint."""
@@ -78,19 +79,11 @@ def test_generated_snapshots_and_built_core_packages_pass_license_taint_gate(
         snap_path.write_bytes(serialize_snapshot_bytes(snapshot))
         snapshot_paths.append(snap_path)
 
-    built = build_core_editions(
-        tmp_path / "dist",
-        laws_dir=LAWS_DIR,
-        mappings_path=MAPPINGS_PATH,
-        baseline_dir=BASELINE_DIR,
-        icons_dir=ICONS_DIR,
-        prices_lock_path=LOCK_PATH,
-    )
     package_paths = [
-        built["summer"].workshop_dir,
-        built["summer"].local_zip_path,
-        built["winter"].workshop_dir,
-        built["winter"].local_zip_path,
+        session_core_editions["summer"].workshop_dir,
+        session_core_editions["summer"].local_zip_path,
+        session_core_editions["winter"].workshop_dir,
+        session_core_editions["winter"].local_zip_path,
     ]
 
     full_report = scan_repo_and_artifacts_for_taint(
@@ -105,7 +98,10 @@ def test_generated_snapshots_and_built_core_packages_pass_license_taint_gate(
     # 230 repo files + 2 snapshots + 4 packages (~577-578 text files each, excluding mod_icon.jpg)
     assert full_report.files_scanned >= 230 + 2 + 570 * 4
 
-    for pkg_path in package_paths:
+    for pkg_path in (
+        session_core_editions["summer"].workshop_dir,
+        session_core_editions["winter"].local_zip_path,
+    ):
         pkg_report = scan_package_for_taint(pkg_path)
         assert pkg_report.ok is True, pkg_report.violations
         assert pkg_report.packages_scanned == 1

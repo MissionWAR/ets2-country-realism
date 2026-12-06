@@ -6,15 +6,7 @@ import pathlib
 import shutil
 import zipfile
 
-import pytest
-
-from ets2_realism.baseline.models import (
-    CountriesBaseline,
-    FuelBoardsBaseline,
-    LocalesBaseline,
-    SpeedLimitsBaseline,
-)
-from ets2_realism.package import BuiltEditionPaths, build_core_editions
+from ets2_realism.package import BuiltEditionPaths
 from ets2_realism.sii.country import CountryDataModel, parse_country_data
 from ets2_realism.sii.document import SiiDocument
 from ets2_realism.sii.localization import LocalizationEntry, parse_localization_db
@@ -31,41 +23,7 @@ from ets2_realism.validate import (
     validate_totem_invariants,
     validate_workshop_package,
 )
-
-REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
-BASELINE_DIR = REPO_ROOT / "data" / "baselines" / "ets2_1.62_def"
-LAWS_DIR = REPO_ROOT / "data" / "laws"
-MAPPINGS_PATH = REPO_ROOT / "data" / "mappings" / "ets2_countries.json"
-ICONS_DIR = REPO_ROOT / "assets" / "icons"
-
-
-@pytest.fixture(scope="module")
-def built_editions(tmp_path_factory: pytest.TempPathFactory) -> dict[str, BuiltEditionPaths]:
-    out_dir = tmp_path_factory.mktemp("inv_dist")
-    built = build_core_editions(
-        out_dir,
-        laws_dir=LAWS_DIR,
-        mappings_path=MAPPINGS_PATH,
-        baseline_dir=BASELINE_DIR,
-        icons_dir=ICONS_DIR,
-    )
-    return {"summer": built["summer"], "winter": built["winter"]}
-
-
-@pytest.fixture(scope="module")
-def baselines() -> tuple[CountriesBaseline, SpeedLimitsBaseline, LocalesBaseline]:
-    return (
-        CountriesBaseline.model_validate_json((BASELINE_DIR / "countries.json").read_text("utf-8")),
-        SpeedLimitsBaseline.model_validate_json(
-            (BASELINE_DIR / "speed_limits.json").read_text("utf-8")
-        ),
-        LocalesBaseline.model_validate_json((BASELINE_DIR / "locales.json").read_text("utf-8")),
-    )
-
-
-def _clone_workshop(src: pathlib.Path, dst: pathlib.Path) -> pathlib.Path:
-    shutil.copytree(src, dst)
-    return dst
+from tests._fixtures import BASELINE_DIR, SessionBaselines, clone_workshop
 
 
 def _issue_codes(report: ValidationReport) -> set[str]:
@@ -87,10 +45,10 @@ def _load_models_from_workshop(
 
 
 def test_positive_invariants_summer_and_winter_workshop_and_local_zips(
-    built_editions: dict[str, BuiltEditionPaths],
+    session_core_editions: dict[str, BuiltEditionPaths],
 ) -> None:
     for edition in ("summer", "winter"):
-        info = built_editions[edition]
+        info = session_core_editions[edition]
         ws_report = validate_workshop_package(info.workshop_dir, baseline_dir=BASELINE_DIR)
         assert ws_report.ok is True, ws_report.issues
 
@@ -99,10 +57,10 @@ def test_positive_invariants_summer_and_winter_workshop_and_local_zips(
 
 
 def test_invariant_rejects_estonia_corrupted_name_3249064596(
-    built_editions: dict[str, BuiltEditionPaths],
+    session_core_editions: dict[str, BuiltEditionPaths],
     tmp_path: pathlib.Path,
 ) -> None:
-    ws = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_estonia")
+    ws = clone_workshop(session_core_editions["summer"].workshop_dir, tmp_path / "ws_estonia")
     est = ws / "universal" / "def" / "country" / "estonia.sui"
     est.write_bytes(est.read_bytes().replace(b'name: "Eesti"', b'name: "@@tz_eest@@i"'))
     report = validate_workshop_package(ws, baseline_dir=BASELINE_DIR)
@@ -111,10 +69,10 @@ def test_invariant_rejects_estonia_corrupted_name_3249064596(
 
 
 def test_invariant_rejects_non_uk_leftside_traffic_flip(
-    built_editions: dict[str, BuiltEditionPaths],
+    session_core_editions: dict[str, BuiltEditionPaths],
     tmp_path: pathlib.Path,
 ) -> None:
-    ws = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_leftside")
+    ws = clone_workshop(session_core_editions["summer"].workshop_dir, tmp_path / "ws_leftside")
     alb = ws / "universal" / "def" / "country" / "albania.sui"
     alb.write_bytes(
         alb.read_bytes().replace(
@@ -128,10 +86,10 @@ def test_invariant_rejects_non_uk_leftside_traffic_flip(
 
 
 def test_invariant_rejects_spain_stripped_regions_3668352310(
-    built_editions: dict[str, BuiltEditionPaths],
+    session_core_editions: dict[str, BuiltEditionPaths],
     tmp_path: pathlib.Path,
 ) -> None:
-    ws = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_spain")
+    ws = clone_workshop(session_core_editions["summer"].workshop_dir, tmp_path / "ws_spain")
     spain = ws / "universal" / "def" / "country" / "spain.sui"
     filtered = "\n".join(
         line
@@ -145,10 +103,10 @@ def test_invariant_rejects_spain_stripped_regions_3668352310(
 
 
 def test_invariant_rejects_iceland_40t_axles_and_90kmh_truck(
-    built_editions: dict[str, BuiltEditionPaths],
+    session_core_editions: dict[str, BuiltEditionPaths],
     tmp_path: pathlib.Path,
 ) -> None:
-    ws_ax = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_is_ax")
+    ws_ax = clone_workshop(session_core_editions["summer"].workshop_dir, tmp_path / "ws_is_ax")
     isl = ws_ax / "universal" / "def" / "country" / "iceland.sui"
     text = isl.read_text("utf-8")
     old_block = (
@@ -172,7 +130,7 @@ def test_invariant_rejects_iceland_40t_axles_and_90kmh_truck(
     assert "ETS2R-INV-AXLE" in codes_ax
     assert "ETS2R-INV-ICELAND" in codes_ax
 
-    ws_spd = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_is_spd")
+    ws_spd = clone_workshop(session_core_editions["summer"].workshop_dir, tmp_path / "ws_is_spd")
     isl_spd = ws_spd / "universal" / "def" / "country" / "iceland" / "speed_limits.sii"
     isl_spd.write_bytes(isl_spd.read_bytes().replace(b"limit[]: 80", b"limit[]: 90"))
     r_spd = validate_workshop_package(ws_spd, baseline_dir=BASELINE_DIR)
@@ -181,10 +139,10 @@ def test_invariant_rejects_iceland_40t_axles_and_90kmh_truck(
 
 
 def test_invariant_rejects_germany_dropped_train_tram_and_bulgaria_dropped_slow_road(
-    built_editions: dict[str, BuiltEditionPaths],
+    session_core_editions: dict[str, BuiltEditionPaths],
     tmp_path: pathlib.Path,
 ) -> None:
-    ws_de = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_de_rail")
+    ws_de = clone_workshop(session_core_editions["summer"].workshop_dir, tmp_path / "ws_de_rail")
     de_spd = ws_de / "universal" / "def" / "country" / "germany" / "speed_limits.sii"
     de_text = de_spd.read_text("utf-8")
     de_doc = SiiDocument.parse(de_text, require_siinunit=True)
@@ -201,7 +159,7 @@ def test_invariant_rejects_germany_dropped_train_tram_and_bulgaria_dropped_slow_
     assert r_de.ok is False
     assert "ETS2R-INV-SPEED-BLOCKS" in _issue_codes(r_de)
 
-    ws_bg = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_bg_slow")
+    ws_bg = clone_workshop(session_core_editions["summer"].workshop_dir, tmp_path / "ws_bg_slow")
     bg_spd = ws_bg / "universal" / "def" / "country" / "bulgaria" / "speed_limits.sii"
     bg_lines = bg_spd.read_text("utf-8").splitlines()
     out_lines: list[str] = []
@@ -223,10 +181,10 @@ def test_invariant_rejects_germany_dropped_train_tram_and_bulgaria_dropped_slow_
 
 
 def test_invariant_rejects_unsupported_tz_tokens_cet_and_wet(
-    built_editions: dict[str, BuiltEditionPaths],
+    session_core_editions: dict[str, BuiltEditionPaths],
     tmp_path: pathlib.Path,
 ) -> None:
-    ws_de = _clone_workshop(built_editions["winter"].workshop_dir, tmp_path / "ws_cet")
+    ws_de = clone_workshop(session_core_editions["winter"].workshop_dir, tmp_path / "ws_cet")
     de = ws_de / "universal" / "def" / "country" / "germany.sui"
     de.write_bytes(
         de.read_bytes().replace(b'time_zone_name: "CET"', b'time_zone_name: "@@tz_cet@@"')
@@ -235,7 +193,7 @@ def test_invariant_rejects_unsupported_tz_tokens_cet_and_wet(
     assert r_de.ok is False
     assert "ETS2R-INV-TZ-TOKEN" in _issue_codes(r_de)
 
-    ws_pt = _clone_workshop(built_editions["winter"].workshop_dir, tmp_path / "ws_wet")
+    ws_pt = clone_workshop(session_core_editions["winter"].workshop_dir, tmp_path / "ws_wet")
     pt = ws_pt / "universal" / "def" / "country" / "portugal.sui"
     pt.write_bytes(
         pt.read_bytes().replace(b'time_zone_name: "WET"', b'time_zone_name: "@@tz_wet@@"')
@@ -246,10 +204,10 @@ def test_invariant_rejects_unsupported_tz_tokens_cet_and_wet(
 
 
 def test_invariant_rejects_russia_dropped_secondary_tz_and_greece_axle_downgrade(
-    built_editions: dict[str, BuiltEditionPaths],
+    session_core_editions: dict[str, BuiltEditionPaths],
     tmp_path: pathlib.Path,
 ) -> None:
-    ws_ru = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_ru")
+    ws_ru = clone_workshop(session_core_editions["summer"].workshop_dir, tmp_path / "ws_ru")
     ru = ws_ru / "universal" / "def" / "country" / "russia.sui"
     ru_filtered = "\n".join(
         line for line in ru.read_text("utf-8").splitlines() if "secondary_time_zone" not in line
@@ -259,7 +217,7 @@ def test_invariant_rejects_russia_dropped_secondary_tz_and_greece_axle_downgrade
     assert r_ru.ok is False
     assert "ETS2R-INV-SECONDARY-TZ" in _issue_codes(r_ru)
 
-    ws_gr = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_gr")
+    ws_gr = clone_workshop(session_core_editions["summer"].workshop_dir, tmp_path / "ws_gr")
     gr = ws_gr / "universal" / "def" / "country" / "greece.sui"
     gr.write_bytes(
         gr.read_bytes().replace(
@@ -273,14 +231,14 @@ def test_invariant_rejects_russia_dropped_secondary_tz_and_greece_axle_downgrade
 
 
 def test_invariant_runs_on_local_zip_and_direct_auditor_catches_count_and_hct_truncation(
-    built_editions: dict[str, BuiltEditionPaths],
-    baselines: tuple[CountriesBaseline, SpeedLimitsBaseline, LocalesBaseline],
+    session_core_editions: dict[str, BuiltEditionPaths],
+    session_baselines: SessionBaselines,
     tmp_path: pathlib.Path,
 ) -> None:
     # Local ZIP mutation: corrupt estonia.sui inside local ZIP
     bad_zip = tmp_path / "bad_estonia.zip"
     with (
-        zipfile.ZipFile(built_editions["summer"].local_zip_path, "r") as zin,
+        zipfile.ZipFile(session_core_editions["summer"].local_zip_path, "r") as zin,
         zipfile.ZipFile(bad_zip, "w", compression=zipfile.ZIP_DEFLATED) as zout,
     ):
         for info in zin.infolist():
@@ -293,8 +251,7 @@ def test_invariant_runs_on_local_zip_and_direct_auditor_catches_count_and_hct_tr
     assert "ETS2R-INV-IDENTITY" in _issue_codes(local_report)
 
     # Direct auditor checks: truncated Finland 10-element HCT array + missing country slug
-    bl_countries, bl_speeds, bl_locales = baselines
-    countries, speeds = _load_models_from_workshop(built_editions["summer"].workshop_dir)
+    countries, speeds = _load_models_from_workshop(session_core_editions["summer"].workshop_dir)
     fin_truncated = countries["finland"].model_copy(
         update={"mass_limit_per_axle_count": countries["finland"].mass_limit_per_axle_count[:5]}
     )
@@ -306,9 +263,9 @@ def test_invariant_runs_on_local_zip_and_direct_auditor_catches_count_and_hct_tr
     validate_core_realism_invariants(
         countries_mut,
         speeds,
-        bl_countries,
-        bl_speeds,
-        bl_locales,
+        session_baselines.countries,
+        session_baselines.speeds,
+        session_baselines.locales,
         collector,
     )
     report = collector.build_report("direct", "workshop")
@@ -319,11 +276,15 @@ def test_invariant_runs_on_local_zip_and_direct_auditor_catches_count_and_hct_tr
 
 
 def test_invariant_md05_lane_sequence_uncommon_and_max_limit_nullability(
-    built_editions: dict[str, BuiltEditionPaths],
-    baselines: tuple[CountriesBaseline, SpeedLimitsBaseline, LocalesBaseline],
+    session_core_editions: dict[str, BuiltEditionPaths],
+    session_baselines: SessionBaselines,
 ) -> None:
-    bl_countries, bl_speeds, bl_locales = baselines
-    countries, base_speeds = _load_models_from_workshop(built_editions["summer"].workshop_dir)
+    bl_countries = session_baselines.countries
+    bl_speeds = session_baselines.speeds
+    bl_locales = session_baselines.locales
+    countries, base_speeds = _load_models_from_workshop(
+        session_core_editions["summer"].workshop_dir
+    )
 
     # 1. Duplicate / reordered lane_speed_class sequence -> ETS2R-INV-SPEED-BLOCKS
     de_speed = base_speeds["germany"]
@@ -400,25 +361,22 @@ def _load_totems_from_workshop(
 
 
 def test_d12_locale_sync_fault_injections(
-    built_editions: dict[str, BuiltEditionPaths],
+    session_core_editions: dict[str, BuiltEditionPaths],
+    session_baselines: SessionBaselines,
     tmp_path: pathlib.Path,
 ) -> None:
-    bl_fuel_boards = FuelBoardsBaseline.model_validate_json(
-        (BASELINE_DIR / "fuel_boards.json").read_text("utf-8")
-    )
-    bl_locales = LocalesBaseline.model_validate_json(
-        (BASELINE_DIR / "locales.json").read_text("utf-8")
-    )
+    bl_fuel_boards = session_baselines.fuel_boards
+    bl_locales = session_baselines.locales
 
     # 1. Missing 1 of 43 active locales -> ETS2R-INV-LOCALE-SYNC
-    ws_miss = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_miss_loc")
+    ws_miss = clone_workshop(session_core_editions["summer"].workshop_dir, tmp_path / "ws_miss_loc")
     (ws_miss / "universal" / "locale" / "de_de" / "local_module.ets2r_fuel.sii").unlink()
     r_miss = validate_workshop_package(ws_miss, baseline_dir=BASELINE_DIR)
     assert r_miss.ok is False
     assert "ETS2R-INV-LOCALE-SYNC" in _issue_codes(r_miss)
 
     # 2. Stray deprecated fr_qc locale -> ETS2R-INV-LOCALE-SYNC
-    ws_frqc = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_fr_qc")
+    ws_frqc = clone_workshop(session_core_editions["summer"].workshop_dir, tmp_path / "ws_fr_qc")
     fr_qc_dir = ws_frqc / "universal" / "locale" / "fr_qc"
     fr_qc_dir.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(
@@ -430,7 +388,9 @@ def test_d12_locale_sync_fault_injections(
     assert "ETS2R-INV-LOCALE-SYNC" in _issue_codes(r_frqc)
 
     # 3. Mismatched val[] in a single locale -> ETS2R-INV-LOCALE-SYNC
-    ws_drift = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_loc_drift")
+    ws_drift = clone_workshop(
+        session_core_editions["summer"].workshop_dir, tmp_path / "ws_loc_drift"
+    )
     fr_loc = ws_drift / "universal" / "locale" / "fr_fr" / "local_module.ets2r_fuel.sii"
     fr_loc.write_bytes(fr_loc.read_bytes().replace(b'val[]: "1', b'val[]: "9', 1))
     r_drift = validate_workshop_package(ws_drift, baseline_dir=BASELINE_DIR)
@@ -438,7 +398,7 @@ def test_d12_locale_sync_fault_injections(
     assert "ETS2R-INV-LOCALE-SYNC" in _issue_codes(r_drift)
 
     # 4. Direct auditor checks: duplicate key, bad key name, comma decimal, currency symbol
-    boards, base_locales = _load_totems_from_workshop(built_editions["summer"].workshop_dir)
+    boards, base_locales = _load_totems_from_workshop(session_core_editions["summer"].workshop_dir)
 
     for bad_entry in (
         LocalizationEntry(key=base_locales["en_gb"][0].key, val=base_locales["en_gb"][0].val),
@@ -455,18 +415,15 @@ def test_d12_locale_sync_fault_injections(
 
 
 def test_d12_totem_boards_fault_injections(
-    built_editions: dict[str, BuiltEditionPaths],
+    session_core_editions: dict[str, BuiltEditionPaths],
+    session_baselines: SessionBaselines,
     tmp_path: pathlib.Path,
 ) -> None:
-    bl_fuel_boards = FuelBoardsBaseline.model_validate_json(
-        (BASELINE_DIR / "fuel_boards.json").read_text("utf-8")
-    )
-    bl_locales = LocalesBaseline.model_validate_json(
-        (BASELINE_DIR / "locales.json").read_text("utf-8")
-    )
+    bl_fuel_boards = session_baselines.fuel_boards
+    bl_locales = session_baselines.locales
 
     # 1. Dangling token in def/sign/board/gas_de_big_diesel.sii -> ETS2R-INV-TOTEM-BOARDS
-    ws_dang = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_dangling")
+    ws_dang = clone_workshop(session_core_editions["summer"].workshop_dir, tmp_path / "ws_dangling")
     de_big = ws_dang / "universal" / "def" / "sign" / "board" / "gas_de_big_diesel.sii"
     de_big.write_bytes(
         de_big.read_bytes().replace(b"@@fp_de_diesel_ets2r@@", b"@@fp_xx_missing_ets2r@@")
@@ -476,7 +433,7 @@ def test_d12_totem_boards_fault_injections(
     assert "ETS2R-INV-TOTEM-BOARDS" in _issue_codes(r_dang)
 
     # 2. Orphan unused key in local_module.ets2r_fuel.sii -> ETS2R-INV-TOTEM-BOARDS
-    boards, base_locales = _load_totems_from_workshop(built_editions["summer"].workshop_dir)
+    boards, base_locales = _load_totems_from_workshop(session_core_editions["summer"].workshop_dir)
     orphan_entry = LocalizationEntry(key="fp_zz_unused_ets2r", val="1.99")
     orphan_locales = {
         lang: sorted([*entries, orphan_entry], key=lambda e: e.key)
@@ -489,7 +446,7 @@ def test_d12_totem_boards_fault_injections(
     )
 
     # 3. Emitted gas_empty.sii and emitted highway sign fi_oulu_95.sii -> ETS2R-INV-TOTEM-BOARDS
-    ws_empty = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_empty")
+    ws_empty = clone_workshop(session_core_editions["summer"].workshop_dir, tmp_path / "ws_empty")
     sample_raw = (
         ws_empty / "universal" / "def" / "sign" / "board" / "gas_de_big_diesel.sii"
     ).read_bytes()
@@ -498,14 +455,14 @@ def test_d12_totem_boards_fault_injections(
     assert r_empty.ok is False
     assert "ETS2R-INV-TOTEM-BOARDS" in _issue_codes(r_empty)
 
-    ws_hw = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_highway")
+    ws_hw = clone_workshop(session_core_editions["summer"].workshop_dir, tmp_path / "ws_highway")
     (ws_hw / "universal" / "def" / "sign" / "board" / "fi_oulu_95.sii").write_bytes(sample_raw)
     r_hw = validate_workshop_package(ws_hw, baseline_dir=BASELINE_DIR)
     assert r_hw.ok is False
     assert "ETS2R-INV-TOTEM-BOARDS" in _issue_codes(r_hw)
 
     # 4. Mutated visual/geometry attributes (font_color, font_face, coords_r, width)
-    ws_attr = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_attr")
+    ws_attr = clone_workshop(session_core_editions["summer"].workshop_dir, tmp_path / "ws_attr")
     board_file = ws_attr / "universal" / "def" / "sign" / "board" / "gas_de_big_diesel.sii"
     orig_board_raw = board_file.read_bytes()
     for target_bytes, repl_bytes in (
@@ -525,7 +482,7 @@ def test_d12_totem_boards_fault_injections(
     board_file.write_bytes(orig_board_raw)
 
     # 5. Swapped D-09 gas_is_yokull_95 token -> ETS2R-INV-TOTEM-BOARDS
-    ws_swap = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_swap")
+    ws_swap = clone_workshop(session_core_editions["summer"].workshop_dir, tmp_path / "ws_swap")
     yokull = ws_swap / "universal" / "def" / "sign" / "board" / "gas_is_yokull_95.sii"
     yokull.write_bytes(
         yokull.read_bytes().replace(b"@@fp_is_petrol_95_ets2r@@", b"@@fp_is_diesel_ets2r@@")
@@ -537,7 +494,7 @@ def test_d12_totem_boards_fault_injections(
     # 6. Local ZIP board corruption triggers ETS2R-INV-TOTEM-BOARDS
     bad_zip = tmp_path / "bad_totem.zip"
     with (
-        zipfile.ZipFile(built_editions["summer"].local_zip_path, "r") as zin,
+        zipfile.ZipFile(session_core_editions["summer"].local_zip_path, "r") as zin,
         zipfile.ZipFile(bad_zip, "w", compression=zipfile.ZIP_DEFLATED) as zout,
     ):
         for info in zin.infolist():
@@ -551,7 +508,7 @@ def test_d12_totem_boards_fault_injections(
 
     # 7. Non-<sup> 7-segment board (gas_de_enz_diesel) referencing a token whose value contains
     # <sup> markup -> ETS2R-INV-TOTEM-BOARDS (MD-04)
-    ws_sup = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / "ws_7seg_sup")
+    ws_sup = clone_workshop(session_core_editions["summer"].workshop_dir, tmp_path / "ws_7seg_sup")
     de_enz = ws_sup / "universal" / "def" / "sign" / "board" / "gas_de_enz_diesel.sii"
     de_enz.write_bytes(
         de_enz.read_bytes().replace(b"@@fp_de_diesel_3_ets2r@@", b"@@fp_de_diesel_ets2r@@")
@@ -564,10 +521,9 @@ def test_d12_totem_boards_fault_injections(
 
 
 def test_promods_locale_modules_consistency_allows_v4_and_rejects_unsorted_or_dup(
-    baselines: tuple[CountriesBaseline, SpeedLimitsBaseline, LocalesBaseline],
+    session_baselines: SessionBaselines,
 ) -> None:
-    _, _, bl_locales = baselines
-    expected = frozenset(bl_locales.active_locales)
+    expected = frozenset(session_baselines.locales.active_locales)
 
     ok_entries = [
         LocalizationEntry(key="custom_station", val="STATION"),
@@ -597,11 +553,13 @@ def test_promods_locale_modules_consistency_allows_v4_and_rejects_unsorted_or_du
 
 
 def test_promods_realism_and_combo_invariants_direct(
-    built_editions: dict[str, BuiltEditionPaths],
-    baselines: tuple[CountriesBaseline, SpeedLimitsBaseline, LocalesBaseline],
+    session_core_editions: dict[str, BuiltEditionPaths],
+    session_baselines: SessionBaselines,
 ) -> None:
-    bl_countries, bl_speeds, bl_locales = baselines
-    countries, speeds = _load_models_from_workshop(built_editions["summer"].workshop_dir)
+    bl_countries = session_baselines.countries
+    bl_speeds = session_baselines.speeds
+    bl_locales = session_baselines.locales
+    countries, speeds = _load_models_from_workshop(session_core_editions["summer"].workshop_dir)
 
     # ProMods UK must have scotland & wales
     uk_pm = countries["uk"].model_copy(update={"regions": ["scotland", "wales"]})
@@ -637,12 +595,10 @@ def test_promods_realism_and_combo_invariants_direct(
 
 
 def test_md03_combo_invariants_reject_dangling_board_tokens_without_locales_and_7seg_sup(
-    baselines: tuple[CountriesBaseline, SpeedLimitsBaseline, LocalesBaseline],
+    session_baselines: SessionBaselines,
 ) -> None:
     """MD-03 regression: dangling board token without fuel_locales & 7-seg <sup> font check."""
-    from ets2_realism.sii.sign_board import parse_sign_board
-
-    _, _, bl_locales = baselines
+    bl_locales = session_baselines.locales
     dangling_board = parse_sign_board(
         b"SiiNunit\n{\n"
         b"sign_board_template : _nameless.100.a\n{\n"

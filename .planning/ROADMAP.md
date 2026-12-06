@@ -25,7 +25,7 @@ Full phase details archived in [milestones/v1.0-ROADMAP.md](milestones/v1.0-ROAD
 - [x] **Phase 6: VFS/SII Performance Foundation & Shared Formatters** (3/3 plans) — completed 2026-12-01. Chunked 64 KiB bounded I/O across 6 call sites, `VfsStack` prefix/lazy indexing, `ZipArchive` duplicate diagnostics, batched `speed_limits.py` edits, single-pass SII hygiene diagnostics, and consolidated `sii/format.py`.
 - [x] **Phase 7: Standalone Wheel Packaging, Platform Discovery & Dynamic `anchor_year`** (4/4 plans) — completed 2026-12-02. Hatchling `_ets2_realism_data` wheel bundling (`576.0 KiB`, 240 clean-room files), stdlib leaf `paths.py`, unified version `1.1.0`, cross-platform Steam/ETS2 discovery, dynamic `default_anchor_year()`, `--anchor-year` CLI flags with `--snapshot` exclusion, and isolated `-S` 6-command wheel smoke suite.
 - [x] **Phase 8: Live-Feed & FX Reliability, Bounded Concurrency & Live Canaries** (6/6 plans) — completed 2026-12-02. All 6 PR `#1` feed fixes (`nl_cbs_80416ned`, `no_ssb_09654`, open `CC BY 4.0` `fuel_prices_eu` D2 `.csv.gz`, BFS DAM `ch_bfs_lik` `.xlsx`, `sa_aramco` 3-pass card parser, `ar_energia`), dual-regime FX `excluded_providers` (`SYP`/`KPW`) + `IRR`/`VES` bands, 5 defunct Tier 2 retirements + curated `RU`/Tier 3 refresh, live `ubuntu-latest` triage (`46903937109`) + clean D-07 demotion of `ar_energia`/`it_mimit`/`br_anp`/`jp_meti`, 6-stage concurrent `fetch/pipeline.py` with `_HostLimitedTransport(max_per_host=2)` & `--max-workers`, and 30 opt-in `@pytest.mark.live_network` canaries (`< 90s` SLA).
-- [ ] **Phase 9: Core Module Decomposition, Shared Fast Fixtures & Coverage Architecture** - Split `validate/workshop.py` (single-pass SII parse), decompose `merge/compose.py` (5 stages), modularize `cli/` (`cli/audit_cmd.py` sole `audit/` importer), modernize AST/GPL-free contract tests, and add shared session fixtures + Python 3.12 `sysmon` coverage config.
+- [x] **Phase 9: Core Module Decomposition, Shared Fast Fixtures & Coverage Architecture** - Split `validate/workshop.py` (single-pass SII parse), decompose `merge/compose.py` (5 stages), modularize `cli/` (`cli/audit_cmd.py` sole `audit/` importer), modernize AST/GPL-free contract tests, and add shared session fixtures + Python 3.12 `sysmon` coverage config. (completed 2026-12-06)
 - [ ] **Phase 10: CI Supply-Chain Hardening, Workflow CLI Summary Helpers & Release Docs** - Quarantined `publish`/`audit` workflow summary subcommands replacing all 6 inline Python heredocs, 40-char SHA-pinned GitHub Actions, CI `--cov-fail-under=85` + external-CWD wheel smoke test, and synchronized v1.1 docs & config.
 
 ## Phase Details
@@ -90,7 +90,7 @@ Full phase details archived in [milestones/v1.0-ROADMAP.md](milestones/v1.0-ROAD
   2. `src/ets2_realism/cli.py` is replaced by the modular `src/ets2_realism/cli/` package (`__init__.py`, `_common.py`, per-domain `*_cmd.py`) where `cli/audit_cmd.py` is the sole repository importer of `ets2_realism.audit`, preserving `ets2_realism.cli:main`, `build_parser`, and test monkeypatch seams.
   3. `tests/test_cli_scaffold.py` removes brittle exact-subpackage and exact-version-pin coupling while dynamically enforcing AST DAG isolation walls (stdlib-only leaf `paths.py`, `audit/` quarantine, offline domain walls) and an automated `uv.lock` GPL-free dependency gate.
   4. Shared session-scoped read-only fixtures in `tests/conftest.py` (guarded by teardown SHA-256 anti-mutation checks) accelerate heavy package/validator/taint test modules without state bleed, and `[tool.coverage.*]` configures `core = "sysmon"` and `branch = false` for fast Python 3.12 line coverage.
-**Plans**: 8/8 plans executed
+**Plans**: 8/8 plans complete
 **Wave 1**
 - [x] 09-01-PLAN.md — Split `validate/workshop.py` into `_manifest.py`, single-pass `_contents.py`, and facade `workshop.py` with unified `_parse_and_record_sii_hygiene()` and scan-count spy tests (`ARCH-01`).
 - [x] 09-02-PLAN.md — Decompose `merge/compose.py` into 5 typed internal stages + 3 frozen dataclasses in-place while preserving public exports and AST walls (`ARCH-01`).
@@ -131,7 +131,7 @@ Full phase details archived in [milestones/v1.0-ROADMAP.md](milestones/v1.0-ROAD
 | 6. VFS/SII Performance Foundation & Shared Formatters | v1.1 | 3/3 | Complete | 2026-12-01 |
 | 7. Standalone Wheel Packaging, Platform Discovery & Dynamic `anchor_year` | v1.1 | 4/4 | Complete | 2026-12-02 |
 | 8. Live-Feed & FX Reliability, Bounded Concurrency & Live Canaries | v1.1 | 6/6 | Complete | 2026-12-02 |
-| 9. Core Module Decomposition, Shared Fast Fixtures & Coverage Architecture | v1.1 | 8/8 | In Progress | - |
+| 9. Core Module Decomposition, Shared Fast Fixtures & Coverage Architecture | v1.1 | 8/8 | Complete    | 2026-12-06 |
 | 10. CI Supply-Chain Hardening, Workflow CLI Summary Helpers & Release Docs | v1.1 | 0/TBD | Not started | - |
 
 ## Future Milestone Scope (Deferred Candidates)

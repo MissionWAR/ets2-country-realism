@@ -1,29 +1,16 @@
-"""Command-line entrypoint for ets2-realism."""
+"""Temporary non-audit CLI bridge holding domains extracted in Plan 09-04 Task 2 and Plan 09-07."""
 
 from __future__ import annotations
 
 import argparse
-import contextlib
 import json
 import math
-import os
 import sys
-import tempfile
-from collections.abc import Callable, Sequence
-from datetime import date
 from pathlib import Path
 from typing import cast
 
 from pydantic import ValidationError
 
-from ets2_realism import __version__
-from ets2_realism.audit import (
-    DEFAULT_WESTNORDOST_RULES_URL,
-    render_osm_speed_drift_markdown,
-    run_osm_speed_audit,
-    scan_repo_and_artifacts_for_taint,
-    serialize_audit_report_bytes,
-)
 from ets2_realism.baseline import (
     BaselineManifest,
     CountriesBaseline,
@@ -32,28 +19,33 @@ from ets2_realism.baseline import (
     verify_baseline_bundle,
     write_baseline_bundle,
 )
+from ets2_realism.cli._common import (
+    _make_help_handler,
+    _parse_iso_date_arg,
+    _SubparsersRegistrar,
+    add_author_arg,
+    add_baseline_dir_arg,
+    add_json_arg,
+    add_prices_lock_arg,
+    add_registry_path_args,
+)
 from ets2_realism.fetch import (
     DEFAULT_FETCH_MAX_WORKERS,
     DEFAULT_TIMEOUT_SECONDS,
     MAX_FETCH_WORKERS,
-    HttpFetchError,
     redact_url_secrets,
-    run_price_fetch,
 )
 from ets2_realism.merge import ModlistOrder, build_promods_editions, compose_local
 from ets2_realism.normalize import PricesLockfile, load_prices_lockfile
 from ets2_realism.package import (
-    DEFAULT_AUTHOR,
     build_core_editions,
     generate_all_icons,
     generate_promods_icons,
 )
 from ets2_realism.paths import (
-    DEFAULT_ALLOWLIST_REL,
     DEFAULT_BASELINE_REL,
     DEFAULT_LAWS_REL,
     DEFAULT_MAPPINGS_REL,
-    resolve_bundled_path,
 )
 from ets2_realism.publish import run_phase_a_release
 from ets2_realism.registry import (
@@ -62,7 +54,6 @@ from ets2_realism.registry import (
     build_realism_snapshot,
     load_law_registry,
     load_realism_snapshot,
-    validate_law_registry,
     verify_snapshot_file,
     write_realism_snapshot,
 )
@@ -78,8 +69,6 @@ from ets2_realism.vfs import (
     VfsStack,
 )
 from ets2_realism.vfs.hashfs import DEFAULT_SEEDED_PREFIXES
-
-CommandHandler = Callable[[argparse.Namespace], int]
 
 
 def _handle_vfs_inspect(args: argparse.Namespace) -> int:
@@ -218,10 +207,16 @@ def _handle_registry_validate(args: argparse.Namespace) -> int:
     as_json = cast(bool, args.json)
 
     try:
-        resolved_laws_dir = resolve_bundled_path(DEFAULT_LAWS_REL, explicit=laws_dir)
-        resolved_mappings_path = resolve_bundled_path(DEFAULT_MAPPINGS_REL, explicit=mappings_path)
-        resolved_baseline_dir = resolve_bundled_path(DEFAULT_BASELINE_REL, explicit=baseline_dir)
-        issues = validate_law_registry(
+        import ets2_realism.cli as cli_pkg
+
+        resolved_laws_dir = cli_pkg.resolve_bundled_path(DEFAULT_LAWS_REL, explicit=laws_dir)
+        resolved_mappings_path = cli_pkg.resolve_bundled_path(
+            DEFAULT_MAPPINGS_REL, explicit=mappings_path
+        )
+        resolved_baseline_dir = cli_pkg.resolve_bundled_path(
+            DEFAULT_BASELINE_REL, explicit=baseline_dir
+        )
+        issues = cli_pkg.validate_law_registry(
             resolved_laws_dir,
             resolved_mappings_path,
             resolved_baseline_dir,
@@ -262,18 +257,6 @@ def _handle_registry_validate(args: argparse.Namespace) -> int:
     return 0
 
 
-def _parse_iso_date_arg(raw_date: str | None, *, flag_name: str = "--date") -> date | None:
-    if raw_date is None:
-        return None
-    try:
-        parsed_date = date.fromisoformat(raw_date)
-    except ValueError as exc:
-        raise ValueError(f"invalid {flag_name} {raw_date!r} (expected ISO YYYY-MM-DD)") from exc
-    if parsed_date.isoformat() != raw_date:
-        raise ValueError(f"invalid {flag_name} {raw_date!r} (expected ISO YYYY-MM-DD)")
-    return parsed_date
-
-
 def _handle_registry_snapshot(args: argparse.Namespace) -> int:
     season = cast(Season, args.season)
     raw_date = cast(str | None, args.date)
@@ -291,9 +274,15 @@ def _handle_registry_snapshot(args: argparse.Namespace) -> int:
         return 1
 
     try:
-        resolved_laws_dir = resolve_bundled_path(DEFAULT_LAWS_REL, explicit=laws_dir)
-        resolved_mappings_path = resolve_bundled_path(DEFAULT_MAPPINGS_REL, explicit=mappings_path)
-        resolved_baseline_dir = resolve_bundled_path(DEFAULT_BASELINE_REL, explicit=baseline_dir)
+        import ets2_realism.cli as cli_pkg
+
+        resolved_laws_dir = cli_pkg.resolve_bundled_path(DEFAULT_LAWS_REL, explicit=laws_dir)
+        resolved_mappings_path = cli_pkg.resolve_bundled_path(
+            DEFAULT_MAPPINGS_REL, explicit=mappings_path
+        )
+        resolved_baseline_dir = cli_pkg.resolve_bundled_path(
+            DEFAULT_BASELINE_REL, explicit=baseline_dir
+        )
         registry = load_law_registry(resolved_laws_dir, resolved_mappings_path)
         bl_countries = CountriesBaseline.model_validate_json(
             (resolved_baseline_dir / "countries.json").read_text("utf-8")
@@ -565,7 +554,11 @@ def _handle_validate_workshop(args: argparse.Namespace) -> int:
     profile = cast(PackageProfile, args.profile)
     as_json = cast(bool, args.json)
     try:
-        resolved_baseline_dir = resolve_bundled_path(DEFAULT_BASELINE_REL, explicit=baseline_dir)
+        import ets2_realism.cli as cli_pkg
+
+        resolved_baseline_dir = cli_pkg.resolve_bundled_path(
+            DEFAULT_BASELINE_REL, explicit=baseline_dir
+        )
         report = validate_workshop_package(
             target,
             baseline_dir=resolved_baseline_dir,
@@ -583,7 +576,11 @@ def _handle_validate_local(args: argparse.Namespace) -> int:
     profile = cast(PackageProfile, args.profile)
     as_json = cast(bool, args.json)
     try:
-        resolved_baseline_dir = resolve_bundled_path(DEFAULT_BASELINE_REL, explicit=baseline_dir)
+        import ets2_realism.cli as cli_pkg
+
+        resolved_baseline_dir = cli_pkg.resolve_bundled_path(
+            DEFAULT_BASELINE_REL, explicit=baseline_dir
+        )
         report = validate_local_zip(target, baseline_dir=resolved_baseline_dir, profile=profile)
     except (FileNotFoundError, OSError, ValueError, ValidationError) as exc:
         print(f"error: local ZIP validation failed: {exc}", file=sys.stderr)
@@ -702,7 +699,9 @@ def _handle_fetch(args: argparse.Namespace) -> int:
         return 1
 
     try:
-        report = run_price_fetch(
+        import ets2_realism.cli as cli_pkg
+
+        report = cli_pkg.run_price_fetch(
             lock_path=lock_path,
             baseline_dir=baseline_dir,
             allow_jump_iso2=frozenset(code.strip().upper() for code in allow_jumps if code.strip()),
@@ -842,150 +841,8 @@ def _handle_compose_local(args: argparse.Namespace) -> int:
     return 0 if report.ok else 1
 
 
-def _write_bytes_atomic(path: Path, data: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path: Path | None = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="wb",
-            dir=path.parent,
-            prefix=f".{path.name}.",
-            suffix=".tmp",
-            delete=False,
-        ) as tmp_file:
-            tmp_path = Path(tmp_file.name)
-            tmp_file.write(data)
-        os.replace(tmp_path, path)
-    except BaseException:
-        if tmp_path is not None:
-            with contextlib.suppress(OSError):
-                tmp_path.unlink()
-        raise
-
-
-def _handle_audit_osm_speeds(args: argparse.Namespace) -> int:
-    iso2_raw = cast(str | None, args.iso2)
-    include_overpass = cast(bool, args.overpass)
-    include_taginfo = cast(bool, args.taginfo)
-    rules_url = cast(str, args.rules_url)
-    rules_file = cast(Path | None, args.rules_file)
-    allowlist_path = cast(Path | None, args.allowlist)
-    laws_dir = cast(Path | None, args.laws_dir)
-    mappings_path = cast(Path | None, args.mappings)
-    out_md = cast(Path | None, args.out_md)
-    out_json = cast(Path | None, args.out_json)
-    timeout = cast(float, args.timeout)
-    fail_on_drift = cast(bool, args.fail_on_drift)
-    as_json = cast(bool, args.json)
-
-    if not math.isfinite(timeout) or timeout <= 0.0:
-        print(f"error: --timeout must be finite and > 0, got {timeout!r}", file=sys.stderr)
-        return 1
-
-    iso2_filter: list[str] | None = None
-    if iso2_raw is not None and iso2_raw.strip():
-        iso2_filter = [part.strip().upper() for part in iso2_raw.split(",") if part.strip()]
-
-    try:
-        resolved_allowlist = resolve_bundled_path(DEFAULT_ALLOWLIST_REL, explicit=allowlist_path)
-        report = run_osm_speed_audit(
-            laws_dir=laws_dir,
-            mappings_path=mappings_path,
-            allowlist_path=resolved_allowlist,
-            rules_file=rules_file,
-            rules_url=rules_url,
-            iso2_filter=iso2_filter,
-            include_overpass=include_overpass,
-            include_taginfo=include_taginfo,
-            timeout=timeout,
-        )
-        if out_md is not None:
-            md_text = render_osm_speed_drift_markdown(report)
-            _write_bytes_atomic(out_md, md_text.encode("utf-8"))
-        if out_json is not None:
-            _write_bytes_atomic(out_json, serialize_audit_report_bytes(report))
-    except (OSError, ValueError, ValidationError, HttpFetchError) as exc:
-        print(f"error: audit osm-speeds failed: {redact_url_secrets(str(exc))}", file=sys.stderr)
-        return 1
-
-    if as_json:
-        payload: object = report.model_dump(mode="json")
-        print(json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False))
-    else:
-        print(
-            f"OSM speed audit: checked={report.countries_checked}, "
-            f"matched={report.countries_matched_in_osm}, "
-            f"unacknowledged_drift={report.unacknowledged_drift_count}, "
-            f"acknowledged={report.acknowledged_difference_count}"
-        )
-
-    if fail_on_drift and report.unacknowledged_drift_count > 0:
-        return 1
-    return 0
-
-
-def _handle_audit_taint(args: argparse.Namespace) -> int:
-    repo_root = cast(Path, args.repo_root)
-    snapshots = cast(list[Path] | None, args.snapshot) or []
-    packages = cast(list[Path] | None, args.package) or []
-    as_json = cast(bool, args.json)
-
-    try:
-        report = scan_repo_and_artifacts_for_taint(
-            repo_root,
-            snapshot_paths=snapshots,
-            package_paths=packages,
-        )
-    except (
-        OSError,
-        ValueError,
-        ValidationError,
-        ProtectedPayloadError,
-        UnsupportedCompressionError,
-    ) as exc:
-        print(f"error: audit taint failed: {exc}", file=sys.stderr)
-        return 1
-
-    if as_json:
-        payload: object = report.model_dump(mode="json")
-        print(json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False))
-    else:
-        status = "PASSED" if report.ok else "FAILED"
-        print(
-            f"License taint scan {status}: files_scanned={report.files_scanned}, "
-            f"snapshots={report.snapshots_scanned}, packages={report.packages_scanned}, "
-            f"violations={report.violation_count}"
-        )
-        for violation in report.violations:
-            print(
-                f"error: [{violation.marker}] {violation.path}:{violation.line_number}: "
-                f"{violation.excerpt}",
-                file=sys.stderr,
-            )
-    return 0 if report.ok else 1
-
-
-def _make_help_handler(subparser: argparse.ArgumentParser) -> CommandHandler:
-    def _show_help(_args: argparse.Namespace) -> int:
-        subparser.print_help()
-        return 0
-
-    return _show_help
-
-
-def build_parser() -> argparse.ArgumentParser:
-    """Build the root CLI argument parser for ``ets2-realism``."""
-    parser = argparse.ArgumentParser(
-        prog="ets2-realism",
-        description="Clean-room ETS2 1.62+ country realism generator and VFS/SII toolkit.",
-    )
-    parser.add_argument(
-        "--version",
-        action="version",
-        version=f"%(prog)s {__version__}",
-    )
-    subparsers = parser.add_subparsers(dest="command", metavar="COMMAND")
-
+def register_legacy_parsers(subparsers: _SubparsersRegistrar) -> None:
+    """Register the non-audit CLI domains not yet extracted into per-domain modules."""
     vfs_parser = subparsers.add_parser(
         "vfs",
         help="Inspect VFS archives and overlays.",
@@ -1015,11 +872,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=20,
         help="Maximum sample entry paths to display (default: 20).",
     )
-    vfs_inspect.add_argument(
-        "--json",
-        action="store_true",
-        help="Print inspection output as JSON.",
-    )
+    add_json_arg(vfs_inspect, "Print inspection output as JSON.")
     vfs_inspect.set_defaults(handler=_handle_vfs_inspect)
 
     baseline_parser = subparsers.add_parser(
@@ -1073,29 +926,8 @@ def build_parser() -> argparse.ArgumentParser:
         "validate",
         help="Validate country law JSON files and mappings against the ETS2 baseline.",
     )
-    registry_validate.add_argument(
-        "--laws-dir",
-        type=Path,
-        default=None,
-        help="Directory containing countries/<iso2>.json law records (default: bundled data/laws).",
-    )
-    registry_validate.add_argument(
-        "--mappings",
-        type=Path,
-        default=None,
-        help="Path to ets2_countries.json mapping file (default: bundled).",
-    )
-    registry_validate.add_argument(
-        "--baseline-dir",
-        type=Path,
-        default=None,
-        help="Directory containing clean-room ETS2 baseline JSON files (default: bundled).",
-    )
-    registry_validate.add_argument(
-        "--json",
-        action="store_true",
-        help="Print validation report as JSON.",
-    )
+    add_registry_path_args(registry_validate)
+    add_json_arg(registry_validate, "Print validation report as JSON.")
     registry_validate.set_defaults(handler=_handle_registry_validate)
 
     registry_snapshot = registry_subparsers.add_parser(
@@ -1120,29 +952,10 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Anchor year when --date is omitted (default: current UTC year).",
     )
-    registry_snapshot.add_argument(
-        "--laws-dir",
-        type=Path,
-        default=None,
-        help="Directory containing countries/<iso2>.json law records (default: bundled data/laws).",
-    )
-    registry_snapshot.add_argument(
-        "--mappings",
-        type=Path,
-        default=None,
-        help="Path to ets2_countries.json mapping file (default: bundled).",
-    )
-    registry_snapshot.add_argument(
-        "--baseline-dir",
-        type=Path,
-        default=None,
-        help="Directory containing clean-room ETS2 baseline JSON files (default: bundled).",
-    )
-    registry_snapshot.add_argument(
-        "--prices-lock",
-        type=Path,
-        default=None,
-        help="Optional path to state/prices.lock.json to inject live/locked fuel prices.",
+    add_registry_path_args(registry_snapshot)
+    add_prices_lock_arg(
+        registry_snapshot,
+        help_text="Optional path to state/prices.lock.json to inject live/locked fuel prices.",
     )
     registry_snapshot.add_argument(
         "--out",
@@ -1176,11 +989,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional expected seasonal edition (summer or winter).",
     )
-    registry_snapshot_verify.add_argument(
-        "--json",
-        action="store_true",
-        help="Print SnapshotVerificationResult as JSON.",
-    )
+    add_json_arg(registry_snapshot_verify, "Print SnapshotVerificationResult as JSON.")
     registry_snapshot_verify.set_defaults(handler=_handle_registry_snapshot_verify)
 
     package_parser = subparsers.add_parser(
@@ -1286,30 +1095,14 @@ def build_parser() -> argparse.ArgumentParser:
     package_promods.add_argument(
         "--promods-tgs-assets", type=Path, default=None, help="Explicit TGS assets path."
     )
-    package_promods.add_argument(
-        "--laws-dir",
-        type=Path,
-        default=None,
-        help="Directory containing countries/<iso2>.json law records (default: bundled data/laws).",
-    )
-    package_promods.add_argument(
-        "--mappings",
-        type=Path,
-        default=None,
-        help="Path to ets2_countries.json mapping file (default: bundled).",
-    )
+    add_registry_path_args(package_promods, include_baseline=False)
     package_promods.add_argument(
         "--aliases",
         type=Path,
         default=None,
         help="Path to bundled country_aliases.json mapping file (default: bundled).",
     )
-    package_promods.add_argument(
-        "--baseline-dir",
-        type=Path,
-        default=None,
-        help="Directory containing clean-room ETS2 baseline JSON files (default: bundled).",
-    )
+    add_baseline_dir_arg(package_promods)
     package_promods.add_argument(
         "--icons-dir",
         type=Path,
@@ -1318,11 +1111,9 @@ def build_parser() -> argparse.ArgumentParser:
             "Directory containing checked-in promods_{summer,winter}.jpg icons (default: bundled)."
         ),
     )
-    package_promods.add_argument(
-        "--prices-lock",
-        type=Path,
-        default=None,
-        help=(
+    add_prices_lock_arg(
+        package_promods,
+        help_text=(
             "Path to canonical state/prices.lock.json lockfile "
             "(default: bundled; used when --snapshot is omitted)."
         ),
@@ -1333,12 +1124,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional explicit package_version override.",
     )
-    package_promods.add_argument(
-        "--author",
-        type=str,
-        default=DEFAULT_AUTHOR,
-        help=f"Mod author string for manifest.sii (default: {DEFAULT_AUTHOR!r}).",
-    )
+    add_author_arg(package_promods)
     package_promods.add_argument(
         "--anchor-year",
         type=int,
@@ -1348,11 +1134,7 @@ def build_parser() -> argparse.ArgumentParser:
             "(default: current UTC year)."
         ),
     )
-    package_promods.add_argument(
-        "--json",
-        action="store_true",
-        help="Print ProModsBuildReport mapping as JSON.",
-    )
+    add_json_arg(package_promods, "Print ProModsBuildReport mapping as JSON.")
     package_promods.set_defaults(handler=_handle_package_promods)
 
     package_build = package_subparsers.add_parser(
@@ -1371,35 +1153,16 @@ def build_parser() -> argparse.ArgumentParser:
         default=Path("dist"),
         help="Root output directory for workshop/ and local/ targets (default: dist).",
     )
-    package_build.add_argument(
-        "--laws-dir",
-        type=Path,
-        default=None,
-        help="Directory containing countries/<iso2>.json law records (default: bundled data/laws).",
-    )
-    package_build.add_argument(
-        "--mappings",
-        type=Path,
-        default=None,
-        help="Path to ets2_countries.json mapping file (default: bundled).",
-    )
-    package_build.add_argument(
-        "--baseline-dir",
-        type=Path,
-        default=None,
-        help="Directory containing clean-room ETS2 baseline JSON files (default: bundled).",
-    )
+    add_registry_path_args(package_build)
     package_build.add_argument(
         "--icons-dir",
         type=Path,
         default=None,
         help="Directory containing checked-in summer.jpg and winter.jpg icons (default: bundled).",
     )
-    package_build.add_argument(
-        "--prices-lock",
-        type=Path,
-        default=None,
-        help="Path to canonical state/prices.lock.json lockfile (default: bundled).",
+    add_prices_lock_arg(
+        package_build,
+        help_text="Path to canonical state/prices.lock.json lockfile (default: bundled).",
     )
     package_build.add_argument(
         "--package-version",
@@ -1407,12 +1170,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional explicit package_version override (default: ISO week of anchor date).",
     )
-    package_build.add_argument(
-        "--author",
-        type=str,
-        default=DEFAULT_AUTHOR,
-        help=f"Mod author string for manifest.sii (default: {DEFAULT_AUTHOR!r}).",
-    )
+    add_author_arg(package_build)
     package_build.add_argument(
         "--date",
         type=str,
@@ -1446,23 +1204,14 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         help="Path to the staged Workshop root directory.",
     )
-    validate_workshop.add_argument(
-        "--baseline-dir",
-        type=Path,
-        default=None,
-        help="Directory containing clean-room ETS2 baseline JSON files (default: bundled).",
-    )
+    add_baseline_dir_arg(validate_workshop)
     validate_workshop.add_argument(
         "--profile",
         choices=("core", "promods", "combo"),
         default="core",
         help="Validation profile: core (default), promods, or combo.",
     )
-    validate_workshop.add_argument(
-        "--json",
-        action="store_true",
-        help="Print validation report as JSON.",
-    )
+    add_json_arg(validate_workshop, "Print validation report as JSON.")
     validate_workshop.set_defaults(handler=_handle_validate_workshop)
 
     validate_local = validate_subparsers.add_parser(
@@ -1474,23 +1223,14 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         help="Path to the standalone local .zip archive.",
     )
-    validate_local.add_argument(
-        "--baseline-dir",
-        type=Path,
-        default=None,
-        help="Directory containing clean-room ETS2 baseline JSON files (default: bundled).",
-    )
+    add_baseline_dir_arg(validate_local)
     validate_local.add_argument(
         "--profile",
         choices=("core", "promods", "combo"),
         default="core",
         help="Validation profile: core (default), promods, or combo.",
     )
-    validate_local.add_argument(
-        "--json",
-        action="store_true",
-        help="Print validation report as JSON.",
-    )
+    add_json_arg(validate_local, "Print validation report as JSON.")
     validate_local.set_defaults(handler=_handle_validate_local)
 
     publish_parser = subparsers.add_parser(
@@ -1513,11 +1253,9 @@ def build_parser() -> argparse.ArgumentParser:
         default=Path("state/published.json"),
         help="Path to the v1 published release ledger (default: state/published.json).",
     )
-    publish_release.add_argument(
-        "--prices-lock",
-        type=Path,
-        default=None,
-        help="Path to canonical state/prices.lock.json lockfile (default: bundled).",
+    add_prices_lock_arg(
+        publish_release,
+        help_text="Path to canonical state/prices.lock.json lockfile (default: bundled).",
     )
     publish_release.add_argument(
         "--out-dir",
@@ -1531,24 +1269,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=Path("."),
         help="Output directory for CHANGELOG_SUMMER.md and CHANGELOG_WINTER.md (default: .).",
     )
-    publish_release.add_argument(
-        "--laws-dir",
-        type=Path,
-        default=None,
-        help="Directory containing countries/<iso2>.json law records (default: bundled data/laws).",
-    )
-    publish_release.add_argument(
-        "--mappings",
-        type=Path,
-        default=None,
-        help="Path to ets2_countries.json mapping file (default: bundled).",
-    )
-    publish_release.add_argument(
-        "--baseline-dir",
-        type=Path,
-        default=None,
-        help="Directory containing clean-room ETS2 baseline JSON files (default: bundled).",
-    )
+    add_registry_path_args(publish_release)
     publish_release.add_argument(
         "--icons-dir",
         type=Path,
@@ -1561,12 +1282,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional ISO YYYY-MM-DD date used for ISO-week package_version resolution.",
     )
-    publish_release.add_argument(
-        "--author",
-        type=str,
-        default=DEFAULT_AUTHOR,
-        help=f"Mod author string for manifest.sii (default: {DEFAULT_AUTHOR!r}).",
-    )
+    add_author_arg(publish_release)
     publish_release.add_argument(
         "--anchor-year",
         type=int,
@@ -1592,11 +1308,7 @@ def build_parser() -> argparse.ArgumentParser:
             "files for structured changelog diffing."
         ),
     )
-    publish_release.add_argument(
-        "--json",
-        action="store_true",
-        help="Print PhaseAReleaseSummary as JSON.",
-    )
+    add_json_arg(publish_release, "Print PhaseAReleaseSummary as JSON.")
     publish_release.set_defaults(handler=_handle_publish_release)
 
     fetch_parser = subparsers.add_parser(
@@ -1609,12 +1321,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=Path("state/prices.lock.json"),
         help="Path to the prices.lock.json state file (default: state/prices.lock.json).",
     )
-    fetch_parser.add_argument(
-        "--baseline-dir",
-        type=Path,
-        default=None,
-        help="Directory containing clean-room ETS2 baseline JSON files (default: bundled).",
-    )
+    add_baseline_dir_arg(fetch_parser)
     fetch_parser.add_argument(
         "--allow-jump",
         action="append",
@@ -1661,11 +1368,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Validate fetched data without modifying --lock-path on disk.",
     )
-    fetch_parser.add_argument(
-        "--json",
-        action="store_true",
-        help="Print FetchRunReport as JSON.",
-    )
+    add_json_arg(fetch_parser, "Print FetchRunReport as JSON.")
     fetch_parser.set_defaults(handler=_handle_fetch)
 
     compose_parser = subparsers.add_parser(
@@ -1789,29 +1492,10 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional path to write the deterministic sorted JSON ComposeReport.",
     )
-    compose_parser.add_argument(
-        "--laws-dir",
-        type=Path,
-        default=None,
-        help="Directory containing countries/<iso2>.json law records (default: bundled data/laws).",
-    )
-    compose_parser.add_argument(
-        "--mappings",
-        type=Path,
-        default=None,
-        help="Path to ets2_countries.json mapping file (default: bundled).",
-    )
-    compose_parser.add_argument(
-        "--baseline-dir",
-        type=Path,
-        default=None,
-        help="Directory containing clean-room ETS2 baseline JSON files (default: bundled).",
-    )
-    compose_parser.add_argument(
-        "--prices-lock",
-        type=Path,
-        default=None,
-        help=(
+    add_registry_path_args(compose_parser)
+    add_prices_lock_arg(
+        compose_parser,
+        help_text=(
             "Path to canonical state/prices.lock.json "
             "(default: bundled; used only when --snapshot is omitted)."
         ),
@@ -1822,12 +1506,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional explicit package_version override.",
     )
-    compose_parser.add_argument(
-        "--author",
-        type=str,
-        default=DEFAULT_AUTHOR,
-        help=f"Mod author string for manifest.sii (default: {DEFAULT_AUTHOR!r}).",
-    )
+    add_author_arg(compose_parser)
     compose_parser.add_argument(
         "--anchor-year",
         type=int,
@@ -1837,160 +1516,8 @@ def build_parser() -> argparse.ArgumentParser:
             "(default: current UTC year)."
         ),
     )
-    compose_parser.add_argument(
-        "--json",
-        action="store_true",
-        help="Print ComposeReport as deterministic JSON.",
-    )
+    add_json_arg(compose_parser, "Print ComposeReport as deterministic JSON.")
     compose_parser.set_defaults(handler=_handle_compose_local)
 
-    audit_parser = subparsers.add_parser(
-        "audit",
-        help="Quarantined internal OSM speed-limit drift audit and CC BY 4.0 license-taint checks.",
-    )
-    audit_parser.set_defaults(handler=_make_help_handler(audit_parser))
-    audit_subparsers = audit_parser.add_subparsers(
-        dest="audit_command",
-        metavar="SUBCOMMAND",
-    )
 
-    audit_osm_parser = audit_subparsers.add_parser(
-        "osm-speeds",
-        help="Compare data/laws/ statutory limits against westnordost/osm-legal-default-speeds.",
-    )
-    audit_osm_parser.add_argument(
-        "--iso2",
-        type=str,
-        default=None,
-        help="Optional comma-separated ISO-2 country codes to audit (default: all countries).",
-    )
-    audit_osm_parser.add_argument(
-        "--overpass",
-        action="store_true",
-        help="Opt-in Overpass tags-only spot-checks (requires <= 10 selected ISO-2 codes).",
-    )
-    audit_osm_parser.add_argument(
-        "--taginfo",
-        action="store_true",
-        help="Opt-in Taginfo API v4 global maxspeed value distributions.",
-    )
-    audit_osm_parser.add_argument(
-        "--rules-url",
-        type=str,
-        default=DEFAULT_WESTNORDOST_RULES_URL,
-        help=(
-            "HTTPS URL to westnordost legal_default_speeds.json "
-            f"(default: {DEFAULT_WESTNORDOST_RULES_URL})."
-        ),
-    )
-    audit_osm_parser.add_argument(
-        "--rules-file",
-        type=Path,
-        default=None,
-        help="Optional local path to westnordost legal_default_speeds.json (offline mode).",
-    )
-    audit_osm_parser.add_argument(
-        "--allowlist",
-        type=Path,
-        default=None,
-        help="Clean-room statutory deviation allowlist JSON (default: bundled).",
-    )
-    audit_osm_parser.add_argument(
-        "--laws-dir",
-        type=Path,
-        default=None,
-        help="Directory containing countries/<iso2>.json law records (default: bundled data/laws).",
-    )
-    audit_osm_parser.add_argument(
-        "--mappings",
-        type=Path,
-        default=None,
-        help="Path to ets2_countries.json mapping file (default: bundled).",
-    )
-    audit_osm_parser.add_argument(
-        "--out-md",
-        type=Path,
-        default=None,
-        help="Optional output path for sanitized Markdown drift report.",
-    )
-    audit_osm_parser.add_argument(
-        "--out-json",
-        type=Path,
-        default=None,
-        help="Optional output path for deterministic sorted JSON drift report.",
-    )
-    audit_osm_parser.add_argument(
-        "--timeout",
-        type=float,
-        default=DEFAULT_TIMEOUT_SECONDS,
-        help=f"HTTP timeout in seconds (default: {DEFAULT_TIMEOUT_SECONDS}).",
-    )
-    audit_osm_parser.add_argument(
-        "--fail-on-drift",
-        action="store_true",
-        help="Exit non-zero if unacknowledged speed-limit drift is detected.",
-    )
-    audit_osm_parser.add_argument(
-        "--json",
-        action="store_true",
-        help="Print OsmSpeedAuditReport as deterministic sorted JSON.",
-    )
-    audit_osm_parser.set_defaults(handler=_handle_audit_osm_speeds)
-
-    audit_taint_parser = audit_subparsers.add_parser(
-        "taint",
-        help="Scan data/, state/, snapshots, and packages for forbidden license/source markers.",
-    )
-    audit_taint_parser.add_argument(
-        "--repo-root",
-        type=Path,
-        default=Path("."),
-        help="Repository root directory to scan (default: current directory).",
-    )
-    audit_taint_parser.add_argument(
-        "--snapshot",
-        action="append",
-        type=Path,
-        default=None,
-        help="Repeatable realism-snapshot-*.json path to include in taint scan.",
-    )
-    audit_taint_parser.add_argument(
-        "--package",
-        action="append",
-        type=Path,
-        default=None,
-        help="Repeatable unpacked Workshop dir or .zip/.scs package path to scan.",
-    )
-    audit_taint_parser.add_argument(
-        "--json",
-        action="store_true",
-        help="Print TaintScanReport as deterministic sorted JSON.",
-    )
-    audit_taint_parser.set_defaults(handler=_handle_audit_taint)
-
-    return parser
-
-
-def main(argv: Sequence[str] | None = None) -> int:
-    """Execute the ``ets2-realism`` CLI and return a POSIX exit status code."""
-    parser = build_parser()
-    arg_list = list(argv) if argv is not None else None
-    try:
-        args = parser.parse_args(arg_list)
-    except SystemExit as exc:
-        code = exc.code
-        if code is None:
-            return 0
-        return code if isinstance(code, int) else 1
-
-    raw_handler: object = getattr(args, "handler", None)
-    if callable(raw_handler):
-        handler = cast(CommandHandler, raw_handler)
-        return handler(args)
-
-    parser.print_help()
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+__all__ = ["register_legacy_parsers"]

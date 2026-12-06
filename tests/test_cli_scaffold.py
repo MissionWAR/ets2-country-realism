@@ -86,7 +86,7 @@ def test_active_phase_only_package_layout() -> None:
     allowed_phase5_entries = {
         "__init__.py",
         "py.typed",
-        "cli.py",
+        "cli",
         "paths.py",
         "vfs",
         "sii",
@@ -103,7 +103,7 @@ def test_active_phase_only_package_layout() -> None:
 
     assert entries.isdisjoint(deferred_phase_dirs)
     assert entries <= allowed_phase5_entries
-    assert {"__init__.py", "py.typed", "cli.py", "paths.py", "merge", "audit"} <= entries
+    assert {"__init__.py", "py.typed", "cli", "paths.py", "merge", "audit"} <= entries
 
 
 def test_pyproject_metadata_and_quality_gates() -> None:

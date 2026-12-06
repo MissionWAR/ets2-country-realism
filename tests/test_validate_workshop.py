@@ -1442,8 +1442,14 @@ def test_single_pass_sii_scan_count_core_workshop_and_local_zip(
 def test_single_pass_short_circuits_domain_parsers_on_invalid_utf8_and_3nk(
     built_editions: dict[str, BuiltEditionPaths],
     tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Invalid UTF-8 or 3nK payloads emit 00004 and skip secondary domain parsers (no 00008)."""
+    import ets2_realism.validate._contents as contents_mod
+    from ets2_realism.sii.country import CountryDataModel
+    from ets2_realism.sii.country import parse_country_data as real_parse_country
+    from ets2_realism.sii.document import SiiDocument
+
     target_rel = "universal/def/country/germany.sui"
 
     for label, bad_payload in (
@@ -1453,8 +1459,81 @@ def test_single_pass_short_circuits_domain_parsers_on_invalid_utf8_and_3nk(
         ws = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / f"ws_{label}")
         (ws / target_rel).write_bytes(bad_payload)
 
+        parsed_country_units: list[str] = []
+
+        def _spy_parse_country(
+            source: str | bytes | SiiDocument,
+            *,
+            _record: list[str] = parsed_country_units,
+        ) -> CountryDataModel:
+            assert isinstance(source, SiiDocument)
+            model = real_parse_country(source)
+            _record.append(model.unit_name)
+            return model
+
+        monkeypatch.setattr(contents_mod, "parse_country_data", _spy_parse_country)
+
         report = validate_workshop_package(ws, baseline_dir=None)
         assert report.ok is False
         germany_codes = {issue.code for issue in report.issues if issue.path == target_rel}
         assert "00004" in germany_codes
         assert "00008" not in germany_codes
+        assert len(parsed_country_units) == 35
+        assert "country.data.germany" not in parsed_country_units
+
+
+def test_validate_internal_dag_and_public_constants() -> None:
+    """Verify workshop.py preserves all 10 public constants and acyclic internal validate/ DAG."""
+    import ets2_realism.validate.workshop as workshop_mod
+
+    expected_constants = (
+        "VALID_SCS_CATEGORIES",
+        "ALLOWED_MANIFEST_ATTRS",
+        "FORBIDDEN_TOTEM_EXTENSIONS",
+        "ALLOWED_SCS_ASSET_EXTENSIONS",
+        "FORBIDDEN_EXTENSIONS",
+        "MAX_ICON_BYTES",
+        "MAX_DESCRIPTION_BYTES",
+        "MAX_ICON_PIXELS",
+        "REQUIRED_ICON_SIZE",
+        "EXPECTED_CORE_COUNTRY_SLUGS",
+    )
+    for const_name in expected_constants:
+        assert hasattr(workshop_mod, const_name), f"Missing public constant {const_name}"
+        assert const_name in workshop_mod.__all__, f"{const_name} missing from workshop.__all__"
+
+    manifest_path = VALIDATE_PKG_DIR / "_manifest.py"
+    contents_path = VALIDATE_PKG_DIR / "_contents.py"
+    assert manifest_path.is_file()
+    assert contents_path.is_file()
+
+    def _imported_targets(py_file: pathlib.Path) -> set[str]:
+        tree = ast.parse(py_file.read_text("utf-8"), filename=str(py_file))
+        targets: set[str] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    targets.add(alias.name)
+            elif isinstance(node, ast.ImportFrom):
+                mod = node.module or ""
+                if node.level > 0:
+                    if mod:
+                        targets.add(f".{mod}")
+                    for alias in node.names:
+                        targets.add(f".{mod}.{alias.name}" if mod else f".{alias.name}")
+                else:
+                    if mod:
+                        targets.add(mod)
+                        for alias in node.names:
+                            targets.add(f"{mod}.{alias.name}")
+        return targets
+
+    manifest_imports = _imported_targets(manifest_path)
+    contents_imports = _imported_targets(contents_path)
+
+    for target in manifest_imports:
+        assert "workshop" not in target.split("."), f"_manifest.py must not import {target}"
+        assert "_contents" not in target.split("."), f"_manifest.py must not import {target}"
+
+    for target in contents_imports:
+        assert "workshop" not in target.split("."), f"_contents.py must not import {target}"

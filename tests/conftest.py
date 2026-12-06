@@ -20,9 +20,11 @@ from tests._fixtures import (
     BASELINE_DIR,
     ICONS_DIR,
     LAWS_DIR,
+    LOCK_PATH,
     MAPPINGS_PATH,
     SESSION_PACKAGE_VERSION,
     SessionBaselines,
+    assert_editions_unmutated,
     clone_workshop,
     rebuild_zip_with_mutations,
     snapshot_edition_integrity,
@@ -77,20 +79,17 @@ def session_core_editions(
         mappings_path=MAPPINGS_PATH,
         baseline_dir=BASELINE_DIR,
         icons_dir=ICONS_DIR,
+        prices_lock_path=LOCK_PATH,
         package_version=SESSION_PACKAGE_VERSION,
     )
     editions: dict[str, BuiltEditionPaths] = {
         "summer": built["summer"],
         "winter": built["winter"],
     }
-    before = {ed: snapshot_edition_integrity(info) for ed, info in editions.items()}
+    initial_editions = dict(editions)
+    before = {ed: snapshot_edition_integrity(info) for ed, info in initial_editions.items()}
     yield editions
-    for ed, info in editions.items():
-        after = snapshot_edition_integrity(info)
-        assert after == before[ed], (
-            f"Shared session_core_editions[{ed!r}] was mutated during tests! "
-            f"(before={before[ed]}, after={after})"
-        )
+    assert_editions_unmutated(editions, initial_editions, before)
 
 
 @pytest.fixture(scope="session")

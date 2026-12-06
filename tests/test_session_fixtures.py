@@ -16,6 +16,7 @@ from tests._fixtures import (
     BASELINE_DIR,
     SESSION_PACKAGE_VERSION,
     SessionBaselines,
+    assert_editions_unmutated,
     clone_workshop,
     rebuild_zip_with_mutations,
     snapshot_edition_integrity,
@@ -160,3 +161,27 @@ def test_rebuild_zip_with_mutations_supports_overrides_removals_and_extras(
         assert zf.read("description.txt") == b"mutated description\n"
         assert zf.read("extra.txt") == b"extra payload\n"
         assert zf.getinfo("description.txt").date_time == (1980, 1, 1, 0, 0, 0)
+
+
+def test_assert_editions_unmutated_detects_container_pop_and_key_replacement(
+    session_core_editions: dict[str, BuiltEditionPaths],
+) -> None:
+    """IN-01: teardown guard catches dict pop/replacement in addition to file mutations."""
+    initial = dict(session_core_editions)
+    before = {ed: snapshot_edition_integrity(info) for ed, info in initial.items()}
+
+    # Unmodified shallow copy passes cleanly.
+    clean_copy = dict(initial)
+    assert_editions_unmutated(clean_copy, initial, before)
+
+    # Removing a key triggers tamper-evidence assertion.
+    popped = dict(initial)
+    popped.pop("winter")
+    with pytest.raises(AssertionError, match="mapping was mutated"):
+        assert_editions_unmutated(popped, initial, before)
+
+    # Replacing a value triggers tamper-evidence assertion.
+    swapped = dict(initial)
+    swapped["summer"] = initial["winter"]
+    with pytest.raises(AssertionError, match="mapping was mutated"):
+        assert_editions_unmutated(swapped, initial, before)

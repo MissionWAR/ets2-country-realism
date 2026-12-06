@@ -37,6 +37,7 @@ __all__ = [
     "REPO_ROOT",
     "SESSION_PACKAGE_VERSION",
     "SessionBaselines",
+    "assert_editions_unmutated",
     "clone_workshop",
     "rebuild_zip_with_mutations",
     "snapshot_edition_integrity",
@@ -107,3 +108,21 @@ def snapshot_edition_integrity(info: BuiltEditionPaths) -> tuple[str, str, str]:
     canonical_sha, manifest_sha = snapshot_workshop_integrity(info.workshop_dir)
     zip_sha = hashlib.sha256(info.local_zip_path.read_bytes()).hexdigest()
     return (canonical_sha, manifest_sha, zip_sha)
+
+
+def assert_editions_unmutated(
+    editions: Mapping[str, BuiltEditionPaths],
+    initial_editions: Mapping[str, BuiltEditionPaths],
+    before_digests: Mapping[str, tuple[str, str, str]],
+) -> None:
+    """Assert neither the editions container nor any underlying built artifacts were mutated."""
+    assert editions == initial_editions, (
+        "Shared session_core_editions mapping was mutated during tests! "
+        f"(before_keys={sorted(initial_editions)}, after_keys={sorted(editions)})"
+    )
+    for ed, info in initial_editions.items():
+        after = snapshot_edition_integrity(info)
+        assert after == before_digests[ed], (
+            f"Shared session_core_editions[{ed!r}] was mutated during tests! "
+            f"(before={before_digests[ed]}, after={after})"
+        )

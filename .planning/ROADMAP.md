@@ -90,7 +90,7 @@ Full phase details archived in [milestones/v1.0-ROADMAP.md](milestones/v1.0-ROAD
   2. `src/ets2_realism/cli.py` is replaced by the modular `src/ets2_realism/cli/` package (`__init__.py`, `_common.py`, per-domain `*_cmd.py`) where `cli/audit_cmd.py` is the sole repository importer of `ets2_realism.audit`, preserving `ets2_realism.cli:main`, `build_parser`, and test monkeypatch seams.
   3. `tests/test_cli_scaffold.py` removes brittle exact-subpackage and exact-version-pin coupling while dynamically enforcing AST DAG isolation walls (stdlib-only leaf `paths.py`, `audit/` quarantine, offline domain walls) and an automated `uv.lock` GPL-free dependency gate.
   4. Shared session-scoped read-only fixtures in `tests/conftest.py` (guarded by teardown SHA-256 anti-mutation checks) accelerate heavy package/validator/taint test modules without state bleed, and `[tool.coverage.*]` configures `core = "sysmon"` and `branch = false` for fast Python 3.12 line coverage.
-**Plans**: 7/8 plans executed
+**Plans**: 8/8 plans executed
 **Wave 1**
 - [x] 09-01-PLAN.md — Split `validate/workshop.py` into `_manifest.py`, single-pass `_contents.py`, and facade `workshop.py` with unified `_parse_and_record_sii_hygiene()` and scan-count spy tests (`ARCH-01`).
 - [x] 09-02-PLAN.md — Decompose `merge/compose.py` into 5 typed internal stages + 3 frozen dataclasses in-place while preserving public exports and AST walls (`ARCH-01`).
@@ -105,7 +105,7 @@ Full phase details archived in [milestones/v1.0-ROADMAP.md](milestones/v1.0-ROAD
 - [x] 09-07-PLAN.md — Complete `src/ets2_realism/cli/` migration (`registry_cmd.py`, `fetch_cmd.py`, `validate_cmd.py`, `package_cmd.py`, `publish_cmd.py`, `compose_cmd.py`), remove `_legacy.py`, and verify wheel packaging + `python -m ets2_realism.cli` (`ARCH-02`).
 
 **Wave 4** *(blocked on Wave 3 completion)*
-- [ ] 09-08-PLAN.md — Modernize `tests/test_cli_scaffold.py` with dynamic AST DAG walls and 3-header GPL-free `uv.lock` gate, and record measured Python 3.12 `sysmon` coverage baseline (`ARCH-03`, `ARCH-04`).
+- [x] 09-08-PLAN.md — Modernize `tests/test_cli_scaffold.py` with dynamic AST DAG walls and 3-header GPL-free `uv.lock` gate, and record measured Python 3.12 `sysmon` coverage baseline (`ARCH-03`, `ARCH-04`).
 
 ### Phase 10: CI Supply-Chain Hardening, Workflow CLI Summary Helpers & Release Docs
 **Goal**: All three GitHub Actions workflows are supply-chain hardened with verified 40-char Action SHAs, zero inline Python heredocs, enforced line-coverage and external-CWD wheel smoke gates, and fully synchronized v1.1 documentation and project metadata.
@@ -131,7 +131,7 @@ Full phase details archived in [milestones/v1.0-ROADMAP.md](milestones/v1.0-ROAD
 | 6. VFS/SII Performance Foundation & Shared Formatters | v1.1 | 3/3 | Complete | 2026-12-01 |
 | 7. Standalone Wheel Packaging, Platform Discovery & Dynamic `anchor_year` | v1.1 | 4/4 | Complete | 2026-12-02 |
 | 8. Live-Feed & FX Reliability, Bounded Concurrency & Live Canaries | v1.1 | 6/6 | Complete | 2026-12-02 |
-| 9. Core Module Decomposition, Shared Fast Fixtures & Coverage Architecture | v1.1 | 7/8 | In Progress | - |
+| 9. Core Module Decomposition, Shared Fast Fixtures & Coverage Architecture | v1.1 | 8/8 | In Progress | - |
 | 10. CI Supply-Chain Hardening, Workflow CLI Summary Helpers & Release Docs | v1.1 | 0/TBD | Not started | - |
 
 ## Future Milestone Scope (Deferred Candidates)

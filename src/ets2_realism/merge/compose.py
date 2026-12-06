@@ -6,6 +6,7 @@ import json
 import os
 import tempfile
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from typing import Final, Literal
@@ -19,6 +20,7 @@ from ets2_realism.merge.hardcoded_totems import (
     patch_hardcoded_numeric_totems,
 )
 from ets2_realism.merge.load_order import (
+    ComboVfsBuildResult,
     ExcludedSelfPackage,
     LoadOrderEntry,
     ModlistOrder,
@@ -40,6 +42,7 @@ from ets2_realism.merge.promods_builder import assert_out_dir_not_tracked
 from ets2_realism.merge.promods_discovery import resolve_mod_dir
 from ets2_realism.merge.promods_fuel import compile_promods_fuel_locales
 from ets2_realism.merge.scanner import (
+    ComboScanResult,
     ScanDiagnostic,
     SuppressedRegistrationStub,
     scan_active_countries,
@@ -72,9 +75,10 @@ from ets2_realism.paths import (
     resolve_bundled_path,
 )
 from ets2_realism.registry.models import Season
-from ets2_realism.registry.snapshot import load_or_build_snapshot
+from ets2_realism.registry.snapshot import RealismSnapshot, load_or_build_snapshot
 from ets2_realism.sii.country import CountryDataModel
 from ets2_realism.validate.workshop import validate_local_zip
+from ets2_realism.vfs.stack import VfsStack
 
 COMBO_SCS_FILENAMES: Final[dict[Season, str]] = {
     "summer": "zz_ETS2_Realism_ComboPatch_Summer.scs",
@@ -143,6 +147,49 @@ class ComposeReport(BaseModel):
     errors: list[str] = Field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class _ComposeContext:
+    """Validated pre-VFS composition inputs, baselines, snapshot, and resolver."""
+
+    edition: Season
+    source_kind: LoadOrderSourceKind
+    entries: list[LoadOrderEntry]
+    modlist_order: ModlistOrder | None
+    effective_out_dir: Path
+    resolved_baseline_dir: Path
+    bl_fuel_boards: FuelBoardsBaseline
+    bl_locales: LocalesBaseline
+    snapshot: RealismSnapshot
+    ref_date: date
+    package_version: str
+    resolver: CountryResolver
+    effective_mod_dir: Path
+    effective_workshop_dir: Path
+    initial_warnings: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class _CountryPatchResult:
+    """Stage 3 outputs: seeded + country/speed-limit payloads and per-country audits."""
+
+    payloads: dict[str, bytes]
+    country_audits: list[ComposeCountryAudit]
+    countries_patched: int
+    countries_unmatched: int
+    speed_limits_patched: int
+
+
+@dataclass(frozen=True)
+class _TotemStageResult:
+    """Stage 4 outputs: Vanilla Option 4b, ProMods pm*_fuel, and hardcoded totem metrics."""
+
+    vanilla_boards_emitted: int
+    promods_fuel_modules_emitted: list[str]
+    hardcoded_enabled: bool
+    hardcoded_patched: int
+    hardcoded_actions: list[HardcodedTotemBoardAction]
+
+
 def _write_report_json(report: ComposeReport, report_path: Path) -> None:
     report_path.parent.mkdir(parents=True, exist_ok=True)
     payload: object = report.model_dump(mode="json")
@@ -208,39 +255,31 @@ def _resolve_load_order(
     return "modlist", parse_modlist(modlist, order=modlist_order)
 
 
-def compose_local(
+def _prepare_compose_context(
     edition: Season,
     *,
-    out_dir: Path | None = None,
-    game_log: Path | None = None,
-    profile: Path | None = None,
-    modlist: Path | None = None,
-    modlist_order: ModlistOrder = "top-to-bottom",
-    mod_dir: Path | None = None,
-    workshop_dir: Path | None = None,
-    game_dir: Path | None = None,
-    snapshot_path: Path | None = None,
-    checksums_path: Path | None = None,
-    aliases_path: Path | None = None,
-    user_aliases_path: Path | None = None,
-    unpacked_defs: Sequence[Path] = (),
-    strict_protected: bool = False,
-    patch_hardcoded_totems: bool = False,
-    no_totems: bool = False,
-    exclude_self: bool = True,
-    dry_run: bool = False,
-    report_json_path: Path | None = None,
-    policy: FieldOwnershipPolicy | None = None,
-    laws_dir: Path | None = None,
-    mappings_path: Path | None = None,
-    baseline_dir: Path | None = None,
-    prices_lock_path: Path | None = None,
-    package_version: str | None = None,
-    author: str = DEFAULT_AUTHOR,
-    anchor_year: int | None = None,
-    repo_root: Path | None = None,
-) -> ComposeReport:
-    """Compose and offline-validate ``zz_ETS2_Realism_ComboPatch_{Summer|Winter}.scs``."""
+    out_dir: Path | None,
+    game_log: Path | None,
+    profile: Path | None,
+    modlist: Path | None,
+    modlist_order: ModlistOrder,
+    mod_dir: Path | None,
+    workshop_dir: Path | None,
+    game_dir: Path | None,
+    snapshot_path: Path | None,
+    checksums_path: Path | None,
+    aliases_path: Path | None,
+    user_aliases_path: Path | None,
+    dry_run: bool,
+    laws_dir: Path | None,
+    mappings_path: Path | None,
+    baseline_dir: Path | None,
+    prices_lock_path: Path | None,
+    package_version: str | None,
+    anchor_year: int | None,
+    repo_root: Path | None,
+) -> _ComposeContext:
+    """Stage 1: validate inputs, guard output dir, load baselines/snapshot, and build resolver."""
     if snapshot_path is not None and anchor_year is not None:
         raise ValueError(
             "Cannot combine --snapshot with --anchor-year: a prebuilt snapshot already "
@@ -317,72 +356,183 @@ def compose_local(
     effective_mod_dir = resolve_mod_dir(mod_dir)
     effective_workshop_dir = resolve_workshop_dir(workshop_dir, game_dir=game_dir)
 
-    warnings: list[str] = []
-    errors: list[str] = []
+    initial_warnings: list[str] = []
     if not effective_mod_dir.is_dir():
-        warnings.append(format_missing_dir_hint("mod", effective_mod_dir))
+        initial_warnings.append(format_missing_dir_hint("mod", effective_mod_dir))
+
+    return _ComposeContext(
+        edition=edition,
+        source_kind=source_kind,
+        entries=entries,
+        modlist_order=modlist_order if source_kind == "modlist" else None,
+        effective_out_dir=effective_out_dir,
+        resolved_baseline_dir=resolved_baseline_dir,
+        bl_fuel_boards=bl_fuel_boards,
+        bl_locales=bl_locales,
+        snapshot=snapshot,
+        ref_date=ref_date,
+        package_version=resolved_version,
+        resolver=resolver,
+        effective_mod_dir=effective_mod_dir,
+        effective_workshop_dir=effective_workshop_dir,
+        initial_warnings=tuple(initial_warnings),
+    )
+
+
+def _build_protected_abort_report(
+    ctx: _ComposeContext,
+    vfs_result: ComboVfsBuildResult,
+    *,
+    dry_run: bool,
+    strict_protected: bool,
+    no_totems: bool,
+    patch_hardcoded_totems: bool,
+    warnings: list[str],
+    report_json_path: Path | None,
+) -> ComposeReport | None:
+    """Stage 2: record unsubstituted protected-archive warnings and handle --strict-protected."""
+    unsubstituted_protected = [
+        diag for diag in vfs_result.protected_archives if diag.substituted_by is None
+    ]
+    for diag in unsubstituted_protected:
+        warnings.append(
+            f"Protected archive {diag.archive_path.name!r} ({diag.protection_kind}): {diag.hint}"
+        )
+
+    if not (strict_protected and unsubstituted_protected):
+        return None
+
+    errors = [
+        (
+            f"--strict-protected refused unsubstituted protected archive "
+            f"{diag.archive_path.name!r} ({diag.protection_kind})"
+        )
+        for diag in unsubstituted_protected
+    ]
+    failed_report = ComposeReport(
+        ok=False,
+        edition=ctx.edition,
+        dry_run=dry_run,
+        strict_protected=strict_protected,
+        load_order_source=ctx.source_kind,
+        modlist_order=ctx.modlist_order,
+        base_layer_name=vfs_result.base_layer_name,
+        package_version=ctx.package_version,
+        output_path=None,
+        output_sha256=None,
+        output_entry_count=0,
+        validation_ok=None,
+        active_layers_mounted=len(vfs_result.stack.layers),
+        countries_scanned=0,
+        countries_patched=0,
+        countries_unmatched=0,
+        speed_limits_patched=0,
+        totems_enabled=not no_totems,
+        hardcoded_totems_enabled=patch_hardcoded_totems and not no_totems,
+        excluded_self_packages=vfs_result.excluded_self_packages,
+        missing_load_order_entries=vfs_result.missing_entries,
+        protected_archives=vfs_result.protected_archives,
+        warnings=warnings,
+        errors=errors,
+    )
+    if report_json_path is not None:
+        _write_report_json(failed_report, report_json_path)
+    return failed_report
+
+
+def compose_local(
+    edition: Season,
+    *,
+    out_dir: Path | None = None,
+    game_log: Path | None = None,
+    profile: Path | None = None,
+    modlist: Path | None = None,
+    modlist_order: ModlistOrder = "top-to-bottom",
+    mod_dir: Path | None = None,
+    workshop_dir: Path | None = None,
+    game_dir: Path | None = None,
+    snapshot_path: Path | None = None,
+    checksums_path: Path | None = None,
+    aliases_path: Path | None = None,
+    user_aliases_path: Path | None = None,
+    unpacked_defs: Sequence[Path] = (),
+    strict_protected: bool = False,
+    patch_hardcoded_totems: bool = False,
+    no_totems: bool = False,
+    exclude_self: bool = True,
+    dry_run: bool = False,
+    report_json_path: Path | None = None,
+    policy: FieldOwnershipPolicy | None = None,
+    laws_dir: Path | None = None,
+    mappings_path: Path | None = None,
+    baseline_dir: Path | None = None,
+    prices_lock_path: Path | None = None,
+    package_version: str | None = None,
+    author: str = DEFAULT_AUTHOR,
+    anchor_year: int | None = None,
+    repo_root: Path | None = None,
+) -> ComposeReport:
+    """Compose and offline-validate ``zz_ETS2_Realism_ComboPatch_{Summer|Winter}.scs``."""
+    ctx = _prepare_compose_context(
+        edition,
+        out_dir=out_dir,
+        game_log=game_log,
+        profile=profile,
+        modlist=modlist,
+        modlist_order=modlist_order,
+        mod_dir=mod_dir,
+        workshop_dir=workshop_dir,
+        game_dir=game_dir,
+        snapshot_path=snapshot_path,
+        checksums_path=checksums_path,
+        aliases_path=aliases_path,
+        user_aliases_path=user_aliases_path,
+        dry_run=dry_run,
+        laws_dir=laws_dir,
+        mappings_path=mappings_path,
+        baseline_dir=baseline_dir,
+        prices_lock_path=prices_lock_path,
+        package_version=package_version,
+        anchor_year=anchor_year,
+        repo_root=repo_root,
+    )
+
+    warnings: list[str] = list(ctx.initial_warnings)
 
     with build_combo_vfs_stack(
-        entries,
-        mod_dir=effective_mod_dir,
-        workshop_dir=effective_workshop_dir,
+        ctx.entries,
+        mod_dir=ctx.effective_mod_dir,
+        workshop_dir=ctx.effective_workshop_dir,
         game_dir=game_dir,
-        baseline_dir=resolved_baseline_dir,
-        snapshot=snapshot,
+        baseline_dir=ctx.resolved_baseline_dir,
+        snapshot=ctx.snapshot,
         unpacked_defs=unpacked_defs,
         exclude_self=exclude_self,
     ) as vfs_result:
-        unsubstituted_protected = [
-            diag for diag in vfs_result.protected_archives if diag.substituted_by is None
-        ]
-        for diag in unsubstituted_protected:
-            warnings.append(
-                f"Protected archive {diag.archive_path.name!r} ({diag.protection_kind}): "
-                f"{diag.hint}"
-            )
+        early_abort = _build_protected_abort_report(
+            ctx,
+            vfs_result,
+            dry_run=dry_run,
+            strict_protected=strict_protected,
+            no_totems=no_totems,
+            patch_hardcoded_totems=patch_hardcoded_totems,
+            warnings=warnings,
+            report_json_path=report_json_path,
+        )
+        if early_abort is not None:
+            return early_abort
 
-        if strict_protected and unsubstituted_protected:
-            for diag in unsubstituted_protected:
-                errors.append(
-                    f"--strict-protected refused unsubstituted protected archive "
-                    f"{diag.archive_path.name!r} ({diag.protection_kind})"
-                )
-            failed_report = ComposeReport(
-                ok=False,
-                edition=edition,
-                dry_run=dry_run,
-                strict_protected=strict_protected,
-                load_order_source=source_kind,
-                modlist_order=modlist_order if source_kind == "modlist" else None,
-                base_layer_name=vfs_result.base_layer_name,
-                package_version=resolved_version,
-                output_path=None,
-                output_sha256=None,
-                output_entry_count=0,
-                validation_ok=None,
-                active_layers_mounted=len(vfs_result.stack.layers),
-                countries_scanned=0,
-                countries_patched=0,
-                countries_unmatched=0,
-                speed_limits_patched=0,
-                totems_enabled=not no_totems,
-                hardcoded_totems_enabled=patch_hardcoded_totems and not no_totems,
-                excluded_self_packages=vfs_result.excluded_self_packages,
-                missing_load_order_entries=vfs_result.missing_entries,
-                protected_archives=vfs_result.protected_archives,
-                warnings=warnings,
-                errors=errors,
-            )
-            if report_json_path is not None:
-                _write_report_json(failed_report, report_json_path)
-            return failed_report
-
-        scan_result = scan_active_countries(vfs_result.stack)
+        vfs_stack: VfsStack = vfs_result.stack
+        scan_result: ComboScanResult = scan_active_countries(vfs_stack)
 
         payloads: dict[str, bytes] = {
-            "manifest.sii": render_combo_manifest_sii(edition, resolved_version, author=author),
-            "mod_icon.jpg": render_combo_icon_bytes(edition),
-            "description.txt": render_combo_description_txt(edition),
+            "manifest.sii": render_combo_manifest_sii(
+                ctx.edition,
+                ctx.package_version,
+                author=author,
+            ),
+            "mod_icon.jpg": render_combo_icon_bytes(ctx.edition),
+            "description.txt": render_combo_description_txt(ctx.edition),
         }
 
         country_audits: list[ComposeCountryAudit] = []
@@ -391,7 +541,7 @@ def compose_local(
         speed_limits_patched = 0
 
         for scanned in scan_result.countries:
-            resolution = resolver.resolve(scanned.slug, scanned.country_data)
+            resolution = ctx.resolver.resolve(scanned.slug, scanned.country_data)
             if resolution.country is None:
                 countries_unmatched += 1
                 country_audits.append(
@@ -437,8 +587,8 @@ def compose_local(
                     resolution.country,
                     policy=policy,
                     iana_timezone_override=resolution.iana_timezone_override,
-                    ref_date=ref_date,
-                    supported_tz_keys=bl_locales.tz_keys,
+                    ref_date=ctx.ref_date,
+                    supported_tz_keys=ctx.bl_locales.tz_keys,
                     rel_path=scanned.fragment_path,
                 )
             except ValueError as exc:
@@ -513,6 +663,14 @@ def compose_local(
                 )
             )
 
+        patch_res = _CountryPatchResult(
+            payloads=payloads,
+            country_audits=country_audits,
+            countries_patched=countries_patched,
+            countries_unmatched=countries_unmatched,
+            speed_limits_patched=speed_limits_patched,
+        )
+
         # Fuel totems (D-16): self-contained Vanilla Option 4b + detected ProMods pm*_fuel
         vanilla_boards_emitted = 0
         pm_modules_emitted: list[str] = []
@@ -521,55 +679,67 @@ def compose_local(
         hardcoded_actions: list[HardcodedTotemBoardAction] = []
 
         if not no_totems:
-            totem_lockfile = snapshot_to_totem_lockfile(snapshot)
-            compiled_totems = compile_totem_payloads(bl_fuel_boards, bl_locales, totem_lockfile)
+            totem_lockfile = snapshot_to_totem_lockfile(ctx.snapshot)
+            compiled_totems = compile_totem_payloads(
+                ctx.bl_fuel_boards,
+                ctx.bl_locales,
+                totem_lockfile,
+            )
             for rel_path, raw in compiled_totems.board_files.items():
-                payloads[validate_rel_path(rel_path)] = raw
+                patch_res.payloads[validate_rel_path(rel_path)] = raw
             vanilla_boards_emitted = len(compiled_totems.board_files)
 
             merged_tokens = dict(compiled_totems.token_values)
             if hardcoded_enabled:
                 hc_result = patch_hardcoded_numeric_totems(
-                    vfs_result.stack,
-                    snapshot,
-                    bl_fuel_boards,
+                    vfs_stack,
+                    ctx.snapshot,
+                    ctx.bl_fuel_boards,
                 )
                 hardcoded_actions = hc_result.actions
                 hardcoded_patched = len(hc_result.board_files)
                 for rel_path, raw in hc_result.board_files.items():
-                    payloads[validate_rel_path(rel_path)] = raw
+                    patch_res.payloads[validate_rel_path(rel_path)] = raw
                 merged_tokens.update(hc_result.extra_locale_tokens)
 
             if merged_tokens != compiled_totems.token_values:
                 locale_payload = synthesize_fuel_locale_module_sii(merged_tokens)
-                for lang in sorted(bl_locales.active_locales):
+                for lang in sorted(ctx.bl_locales.active_locales):
                     rel_loc = validate_rel_path(f"locale/{lang}/{FUEL_LOCALE_FILENAME}")
-                    payloads[rel_loc] = locale_payload
+                    patch_res.payloads[rel_loc] = locale_payload
             else:
                 for rel_path, raw in compiled_totems.locale_files.items():
-                    payloads[validate_rel_path(rel_path)] = raw
+                    patch_res.payloads[validate_rel_path(rel_path)] = raw
 
             compiled_pm_fuel = compile_promods_fuel_locales(
-                vfs_result.stack,
-                bl_locales,
-                snapshot,
+                vfs_stack,
+                ctx.bl_locales,
+                ctx.snapshot,
             )
             for rel_path, raw in compiled_pm_fuel.locale_files.items():
-                payloads[validate_rel_path(rel_path)] = raw
+                patch_res.payloads[validate_rel_path(rel_path)] = raw
             pm_modules_emitted = [str(name) for name in sorted(compiled_pm_fuel.modules)]
+
+        totem_res = _TotemStageResult(
+            vanilla_boards_emitted=vanilla_boards_emitted,
+            promods_fuel_modules_emitted=pm_modules_emitted,
+            hardcoded_enabled=hardcoded_enabled,
+            hardcoded_patched=hardcoded_patched,
+            hardcoded_actions=hardcoded_actions,
+        )
 
         output_path: Path | None = None
         output_sha256: str | None = None
         validation_ok: bool | None = None
 
         if not dry_run:
-            final_path = effective_out_dir / COMBO_SCS_FILENAMES[edition]
-            ensure_contained(final_path, effective_out_dir)
-            effective_out_dir.mkdir(parents=True, exist_ok=True)
+            final_path = ctx.effective_out_dir / COMBO_SCS_FILENAMES[ctx.edition]
+            ensure_contained(final_path, ctx.effective_out_dir)
+            ctx.effective_out_dir.mkdir(parents=True, exist_ok=True)
 
             # Stage to temp file in target directory, hard-gate with Offline Validator, then replace
             with tempfile.NamedTemporaryFile(
-                dir=effective_out_dir,
+                dir=ctx.effective_out_dir,
                 prefix=".tmp_ets2r_combo_",
                 suffix=".scs",
                 delete=False,
@@ -577,10 +747,10 @@ def compose_local(
                 staged_path = Path(tmp_fh.name)
 
             try:
-                output_sha256 = write_deterministic_zip(staged_path, payloads)
+                output_sha256 = write_deterministic_zip(staged_path, patch_res.payloads)
                 val_report = validate_local_zip(
                     staged_path,
-                    baseline_dir=resolved_baseline_dir,
+                    baseline_dir=ctx.resolved_baseline_dir,
                     profile="combo",
                 )
                 if not val_report.ok:
@@ -601,36 +771,36 @@ def compose_local(
 
         report = ComposeReport(
             ok=True,
-            edition=edition,
+            edition=ctx.edition,
             dry_run=dry_run,
             strict_protected=strict_protected,
-            load_order_source=source_kind,
-            modlist_order=modlist_order if source_kind == "modlist" else None,
+            load_order_source=ctx.source_kind,
+            modlist_order=ctx.modlist_order,
             base_layer_name=vfs_result.base_layer_name,
-            package_version=resolved_version,
+            package_version=ctx.package_version,
             output_path=output_path,
             output_sha256=output_sha256,
-            output_entry_count=len(payloads),
+            output_entry_count=len(patch_res.payloads),
             validation_ok=validation_ok,
-            active_layers_mounted=len(vfs_result.stack.layers),
+            active_layers_mounted=len(vfs_stack.layers),
             countries_scanned=len(scan_result.countries),
-            countries_patched=countries_patched,
-            countries_unmatched=countries_unmatched,
-            speed_limits_patched=speed_limits_patched,
+            countries_patched=patch_res.countries_patched,
+            countries_unmatched=patch_res.countries_unmatched,
+            speed_limits_patched=patch_res.speed_limits_patched,
             totems_enabled=not no_totems,
-            vanilla_totem_boards_emitted=vanilla_boards_emitted,
-            promods_fuel_modules_emitted=pm_modules_emitted,
-            hardcoded_totems_enabled=hardcoded_enabled,
-            hardcoded_totems_patched=hardcoded_patched,
-            hardcoded_totem_actions=hardcoded_actions,
+            vanilla_totem_boards_emitted=totem_res.vanilla_boards_emitted,
+            promods_fuel_modules_emitted=totem_res.promods_fuel_modules_emitted,
+            hardcoded_totems_enabled=totem_res.hardcoded_enabled,
+            hardcoded_totems_patched=totem_res.hardcoded_patched,
+            hardcoded_totem_actions=totem_res.hardcoded_actions,
             excluded_self_packages=vfs_result.excluded_self_packages,
             missing_load_order_entries=vfs_result.missing_entries,
             protected_archives=vfs_result.protected_archives,
             suppressed_registration_files=scan_result.suppressed_registration_files,
             scan_diagnostics=scan_result.diagnostics,
-            countries=country_audits,
+            countries=patch_res.country_audits,
             warnings=warnings,
-            errors=errors,
+            errors=[],
         )
 
     if report_json_path is not None:

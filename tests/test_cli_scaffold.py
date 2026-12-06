@@ -19,6 +19,11 @@ from ets2_realism.cli import build_parser, main
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
+_COPYLEFT_LICENSE_RE = re.compile(
+    r"\b(?:A|L)?GPL(?:v?\d|\b)|GNU\s+(?:Affero\s+|Lesser\s+)?General\s+Public\s+License",
+    re.IGNORECASE,
+)
+
 
 def _as_table(value: object) -> dict[str, object]:
     assert isinstance(value, dict)
@@ -225,6 +230,97 @@ def test_uv_lock_contains_verified_packages() -> None:
         "types-openpyxl",
     }
     assert expected <= package_names
+
+
+def test_copyleft_license_matcher_rejects_gpl_variants_and_accepts_permissive() -> None:
+    """Verify _COPYLEFT_LICENSE_RE rejects GPL/LGPL/AGPL variants and allows permissive strings."""
+    copyleft_samples = (
+        "GPL",
+        "GPL-3.0",
+        "GPL-3.0-only",
+        "GPLv3",
+        "LGPL",
+        "LGPLv2.1",
+        "AGPL-3.0-only",
+        "AGPLv3",
+        "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
+        "License :: OSI Approved :: GNU Lesser General Public License v2 (LGPLv2)",
+        "GNU Lesser General Public License v2",
+        "GNU Affero General Public License v3",
+    )
+    for sample in copyleft_samples:
+        assert _COPYLEFT_LICENSE_RE.search(sample) is not None, (
+            f"Expected copyleft license matcher to reject: {sample!r}"
+        )
+
+    permissive_samples = (
+        "MIT",
+        "MIT-CMU",
+        "Apache-2.0",
+        "Apache-2.0 OR BSD-2-Clause",
+        "BSD-3-Clause",
+        "MPL-2.0",
+        "PSF-2.0",
+        "License :: OSI Approved :: MIT License",
+        "License :: OSI Approved :: Mozilla Public License 2.0 (MPL 2.0)",
+        "License :: OSI Approved :: Apache Software License",
+    )
+    for sample in permissive_samples:
+        assert _COPYLEFT_LICENSE_RE.search(sample) is None, (
+            f"Unexpected copyleft false positive on permissive license: {sample!r}"
+        )
+
+
+def test_zero_gpl_dependencies_in_lockfile_and_metadata() -> None:
+    """Audit all uv.lock packages across all 3 metadata headers for zero copyleft (D-06)."""
+    pyproject_raw: dict[str, object] = tomllib.loads(
+        (REPO_ROOT / "pyproject.toml").read_text("utf-8")
+    )
+    project = _as_table(pyproject_raw["project"])
+    direct_runtime = {_normalize_dep_name(spec) for spec in _as_str_list(project["dependencies"])}
+    assert len(direct_runtime) >= 5
+
+    lock_data: dict[str, object] = tomllib.loads((REPO_ROOT / "uv.lock").read_text("utf-8"))
+    raw_packages = lock_data.get("package")
+    assert isinstance(raw_packages, list)
+
+    locked_names = sorted(
+        {
+            name
+            for entry in cast(list[object], raw_packages)
+            if isinstance((name := _as_table(entry).get("name")), str)
+        }
+    )
+    assert len(locked_names) >= 11
+
+    audited_direct: set[str] = set()
+    for pkg_name in locked_names:
+        norm = _normalize_dep_name(pkg_name)
+        try:
+            meta = importlib.metadata.metadata(pkg_name)
+        except importlib.metadata.PackageNotFoundError:
+            assert norm not in direct_runtime, f"Direct runtime dependency missing: {pkg_name}"
+            continue
+
+        if norm in direct_runtime:
+            audited_direct.add(norm)
+
+        license_expr = (meta.get("License-Expression") or "").strip()
+        license_hdr = (meta.get("License") or "").strip()
+        raw_classifiers = meta.get_all("Classifier") or []
+        license_classifiers = [
+            classifier.strip()
+            for classifier in raw_classifiers
+            if classifier.startswith("License ::")
+        ]
+        all_fields = [val for val in (license_expr, license_hdr, *license_classifiers) if val]
+        assert all_fields, f"Package {pkg_name!r} has empty license metadata across all 3 headers"
+        for field_val in all_fields:
+            assert _COPYLEFT_LICENSE_RE.search(field_val) is None, (
+                f"Forbidden copyleft license in {pkg_name!r}: {field_val!r}"
+            )
+
+    assert direct_runtime <= audited_direct
 
 
 def test_ci_workflow_configuration() -> None:

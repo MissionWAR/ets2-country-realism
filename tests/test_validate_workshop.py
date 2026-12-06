@@ -1503,3 +1503,54 @@ def test_validate_internal_dag_and_public_constants() -> None:
 
     for target in contents_imports:
         assert "workshop" not in target.split("."), f"_contents.py must not import {target}"
+
+
+def test_rogue_and_duplicate_3nk_or_invalid_utf8_sii_still_emit_00003(
+    session_minimal_workshop_summer: pathlib.Path,
+    tmp_path: pathlib.Path,
+) -> None:
+    """WR-02: 3nK/invalid-UTF-8 rogue and duplicate country SII files still emit 00003."""
+    for label, bad_payload in (
+        ("3nk", b"3nK\x01obfuscated"),
+        ("invalid_utf8", b"\xff\xfeinvalid"),
+    ):
+        ws = clone_workshop(session_minimal_workshop_summer, tmp_path / f"ws_rogue_{label}")
+        rogue_def = ws / "universal" / "def" / "economy_data.sii"
+        rogue_def.write_bytes(bad_payload)
+        rogue_loc = ws / "universal" / "locale" / "en_gb" / "local_module.rogue.sii"
+        rogue_loc.parent.mkdir(parents=True, exist_ok=True)
+        rogue_loc.write_bytes(bad_payload)
+
+        report = validate_workshop_package(ws, baseline_dir=None)
+        assert report.ok is False
+
+        def_codes = {
+            issue.code for issue in report.issues if issue.path == "universal/def/economy_data.sii"
+        }
+        assert {"00003", "00004"} <= def_codes
+        assert "00008" not in def_codes
+
+        loc_codes = {
+            issue.code
+            for issue in report.issues
+            if issue.path == "universal/locale/en_gb/local_module.rogue.sii"
+        }
+        assert {"00003", "00004"} <= loc_codes
+        assert "00008" not in loc_codes
+
+        # Duplicate country slug in promods/combo profile where the second file is 3nK/invalid UTF-8
+        ws_dup = clone_workshop(session_minimal_workshop_summer, tmp_path / f"ws_dup_{label}")
+        dup_sii = ws_dup / "universal" / "def" / "country" / "germany.sii"
+        dup_sii.write_bytes(bad_payload)
+        dup_report = validate_workshop_package(ws_dup, baseline_dir=None, profile="combo")
+        assert dup_report.ok is False
+        dup_issues = [
+            issue
+            for issue in dup_report.issues
+            if issue.path
+            in {"universal/def/country/germany.sii", "universal/def/country/germany.sui"}
+        ]
+        dup_codes = {issue.code for issue in dup_issues}
+        assert {"00003", "00004"} <= dup_codes
+        assert any("Duplicate country definition" in issue.detail for issue in dup_issues)
+        assert "00008" not in dup_codes

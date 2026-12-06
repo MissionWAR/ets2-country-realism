@@ -306,10 +306,7 @@ def _validate_sii_entry(
         require_siinunit=require_siinunit,
         collector=collector,
     )
-    if doc is None:
-        return
-
-    if doc.find_units(class_name="mod_package"):
+    if doc is not None and doc.find_units(class_name="mod_package"):
         collector.error(
             "00003",
             display_path,
@@ -329,6 +326,8 @@ def _validate_sii_entry(
             )
             return
         seen_country_slugs[slug] = vfs_path
+        if doc is None:
+            return
         try:
             country_model = parse_country_data(doc)
         except (SiiEncodingError, ValueError, ValidationError) as exc:
@@ -349,6 +348,8 @@ def _validate_sii_entry(
 
     spd_match = _SPEED_LIMITS_RE.fullmatch(vfs_path)
     if spd_match is not None:
+        if doc is None:
+            return
         slug = spd_match.group(1)
         try:
             speed_model = parse_speed_limits(doc)
@@ -370,6 +371,8 @@ def _validate_sii_entry(
 
     board_match = _SIGN_BOARD_RE.fullmatch(vfs_path)
     if board_match is not None:
+        if doc is None:
+            return
         board_name = board_match.group(1)
         try:
             board_model = parse_sign_board(doc)
@@ -385,6 +388,8 @@ def _validate_sii_entry(
 
     fuel_loc_match = _FUEL_LOCALE_RE.fullmatch(vfs_path)
     if fuel_loc_match is not None:
+        if doc is None:
+            return
         locale_code = fuel_loc_match.group(1)
         try:
             loc_entries = parse_localization_db(doc)
@@ -401,6 +406,8 @@ def _validate_sii_entry(
     if profile != "core":
         pm_loc_match = _PROMODS_FUEL_LOCALE_RE.fullmatch(vfs_path)
         if pm_loc_match is not None:
+            if doc is None:
+                return
             locale_code = pm_loc_match.group(1)
             module_name = pm_loc_match.group(2)
             try:

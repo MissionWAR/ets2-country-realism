@@ -1554,3 +1554,41 @@ def test_rogue_and_duplicate_3nk_or_invalid_utf8_sii_still_emit_00003(
         assert {"00003", "00004"} <= dup_codes
         assert any("Duplicate country definition" in issue.detail for issue in dup_issues)
         assert "00008" not in dup_codes
+
+
+def test_extraneous_root_scs_symlink_is_not_opened_for_magic_peek(
+    session_minimal_workshop_summer: pathlib.Path,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """WR-03: extraneous .scs symlink at Workshop root emits 00003 without opening target."""
+    ws = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws_scs_symlink")
+    evil_scs = ws / "evil.scs"
+    evil_scs.write_bytes(b"SCS#\x02\x00\x00\x00")
+    evil_resolved = evil_scs.resolve()
+
+    orig_is_symlink = pathlib.Path.is_symlink
+    orig_open = pathlib.Path.open
+    opened_evil = False
+
+    def _fake_is_symlink(self: pathlib.Path) -> bool:
+        if self.name == "evil.scs" and self.parent.resolve() == ws.resolve():
+            return True
+        return orig_is_symlink(self)
+
+    def _spy_open(self: pathlib.Path, *args: object, **kwargs: object) -> object:
+        nonlocal opened_evil
+        if self.name == "evil.scs" and self.resolve() == evil_resolved:
+            opened_evil = True
+            raise AssertionError("Validator must not open extraneous .scs symlink")
+        return orig_open(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(pathlib.Path, "is_symlink", _fake_is_symlink)
+    monkeypatch.setattr(pathlib.Path, "open", _spy_open)
+
+    report = validate_workshop_package(ws, baseline_dir=None)
+    assert report.ok is False
+    assert opened_evil is False
+    evil_codes = {issue.code for issue in report.issues if issue.path == "evil.scs"}
+    assert "00003" in evil_codes
+    assert "00007" not in evil_codes

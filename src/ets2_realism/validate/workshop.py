@@ -374,6 +374,7 @@ def _validate_declared_package_target(
 
 def _validate_workshop_root_entries(
     workshop_dir: Path,
+    resolved_workshop_root: Path,
     declared_root_names: set[str],
     collector: ValidationCollector,
 ) -> None:
@@ -391,13 +392,18 @@ def _validate_workshop_root_entries(
                 entry.name,
                 f"Extraneous root entry {entry.name!r} not allowed in Workshop root",
             )
-            if entry.is_file() and entry.suffix.lower() in FORBIDDEN_TOTEM_EXTENSIONS:
+            unsafe_link = _is_unsafe_root_link(entry, resolved_workshop_root)
+            if (
+                not unsafe_link
+                and entry.is_file()
+                and entry.suffix.lower() in FORBIDDEN_TOTEM_EXTENSIONS
+            ):
                 collector.error(
                     "ETS2R-INV-ZERO-DDS",
                     entry.name,
                     f"Zero-DDS policy forbids {entry.suffix.lower()!r} assets at Workshop root",
                 )
-            if entry.is_file() and entry.suffix.lower() == ".scs":
+            if not unsafe_link and entry.is_file() and entry.suffix.lower() == ".scs":
                 try:
                     with entry.open("rb") as fh:
                         magic = fh.read(4)
@@ -492,7 +498,9 @@ def validate_workshop_package(
             collector=collector,
         )
 
-    _validate_workshop_root_entries(workshop_dir, declared_root_names, collector)
+    _validate_workshop_root_entries(
+        workshop_dir, resolved_workshop_root, declared_root_names, collector
+    )
     return collector.build_report(workshop_dir, "workshop")
 
 

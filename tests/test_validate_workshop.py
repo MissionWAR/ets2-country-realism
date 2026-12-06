@@ -1396,3 +1396,65 @@ def test_license_taint_gate_rejects_forbidden_markers_across_all_profiles(
     r_combo = validate_local_zip(combo_tainted_zip, baseline_dir=BASELINE_DIR, profile="combo")
     assert r_combo.ok is False
     assert "ETS2R-INV-LICENSE-TAINT" in _issue_codes(r_combo)
+
+
+# ---------------------------------------------------------------------------
+# Phase 9 (ARCH-01 / D-02): Single-pass SII scan count & short-circuit tests
+# ---------------------------------------------------------------------------
+
+
+def test_single_pass_sii_scan_count_core_workshop_and_local_zip(
+    built_editions: dict[str, BuiltEditionPaths],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Full Core validation executes strictly 1 scan_sii_structure() per .sii/.sui file."""
+    import ets2_realism.sii.document as doc_mod
+    import ets2_realism.sii.hygiene as hygiene_mod
+    from ets2_realism.sii.lexer import SiiScanResult
+    from ets2_realism.sii.lexer import scan_sii_structure as real_scan
+
+    scan_calls = 0
+
+    def _counting_scan(text: str, *, require_siinunit: bool = False) -> SiiScanResult:
+        nonlocal scan_calls
+        scan_calls += 1
+        return real_scan(text, require_siinunit=require_siinunit)
+
+    monkeypatch.setattr(doc_mod, "scan_sii_structure", _counting_scan)
+    monkeypatch.setattr(hygiene_mod, "scan_sii_structure", _counting_scan)
+
+    ws_report = validate_workshop_package(
+        built_editions["summer"].workshop_dir,
+        baseline_dir=BASELINE_DIR,
+    )
+    assert ws_report.ok is True, ws_report.issues
+    assert scan_calls == 577
+
+    scan_calls = 0
+    zip_report = validate_local_zip(
+        built_editions["summer"].local_zip_path,
+        baseline_dir=BASELINE_DIR,
+    )
+    assert zip_report.ok is True, zip_report.issues
+    assert scan_calls == 576
+
+
+def test_single_pass_short_circuits_domain_parsers_on_invalid_utf8_and_3nk(
+    built_editions: dict[str, BuiltEditionPaths],
+    tmp_path: pathlib.Path,
+) -> None:
+    """Invalid UTF-8 or 3nK payloads emit 00004 and skip secondary domain parsers (no 00008)."""
+    target_rel = "universal/def/country/germany.sui"
+
+    for label, bad_payload in (
+        ("invalid_utf8", b"\xff\xfeinvalid"),
+        ("3nk", b"3nK\x01payload"),
+    ):
+        ws = _clone_workshop(built_editions["summer"].workshop_dir, tmp_path / f"ws_{label}")
+        (ws / target_rel).write_bytes(bad_payload)
+
+        report = validate_workshop_package(ws, baseline_dir=None)
+        assert report.ok is False
+        germany_codes = {issue.code for issue in report.issues if issue.path == target_rel}
+        assert "00004" in germany_codes
+        assert "00008" not in germany_codes

@@ -10,6 +10,8 @@ from ets2_realism import __version__
 from ets2_realism.cli._common import CommandHandler
 from ets2_realism.cli._legacy import register_legacy_parsers
 from ets2_realism.cli.audit_cmd import register_audit_parser
+from ets2_realism.cli.baseline_cmd import register_baseline_parser
+from ets2_realism.cli.vfs_cmd import register_vfs_parser
 from ets2_realism.fetch import run_price_fetch
 from ets2_realism.paths import resolve_bundled_path
 from ets2_realism.registry import validate_law_registry
@@ -28,6 +30,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     subparsers = parser.add_subparsers(dest="command", metavar="COMMAND")
 
+    register_vfs_parser(subparsers)
+    register_baseline_parser(subparsers)
     register_legacy_parsers(subparsers)
     register_audit_parser(subparsers)
 

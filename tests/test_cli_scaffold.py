@@ -200,6 +200,15 @@ def test_pyproject_metadata_and_quality_gates() -> None:
     cov_report = _as_table(coverage_cfg["report"])
     assert cov_report["show_missing"] is True
     assert cov_report["skip_covered"] is True
+    exclude_also = _as_str_list(cov_report["exclude_also"])
+    assert r"\.\.\." not in exclude_also
+    assert r"^\s*\.\.\.\s*$" in exclude_also
+    assert r":\s*\.\.\.\s*$" in exclude_also
+    # Stub-anchored patterns must match Protocol stubs but not executable lines containing "...".
+    stub_patterns = [re.compile(pat) for pat in exclude_also]
+    assert any(pat.search("        ...") for pat in stub_patterns)
+    assert any(pat.search("    def foo(self) -> None: ...") for pat in stub_patterns)
+    assert not any(pat.search('f"sha256={info.local_zip_sha256[:12]}..."') for pat in stub_patterns)
 
 
 def test_uv_lock_contains_verified_packages() -> None:

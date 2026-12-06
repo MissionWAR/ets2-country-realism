@@ -85,3 +85,18 @@ markers = [
     "local_promods: tests requiring local ProMods or user map-combo archives",
     "live_network: opt-in live HTTPS canary tests against upstream FX/fuel/OSM endpoints (deselected by default)",
 ]
+
+[tool.coverage.run]
+source = ["ets2_realism"]
+branch = false
+core = "sysmon"
+omit = ["*/__main__.py"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+exclude_also = [
+    "if __name__ == .__main__.:",
+    "if TYPE_CHECKING:",
+    "\\.\\.\\.",
+]

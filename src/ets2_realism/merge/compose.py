@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import tempfile
@@ -196,18 +197,21 @@ def _write_report_json(report: ComposeReport, report_path: Path) -> None:
     rendered = (json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode(
         "utf-8"
     )
-    with tempfile.NamedTemporaryFile(
-        dir=report_path.parent,
-        prefix=".tmp_ets2r_report_",
-        suffix=".json",
-        delete=False,
-    ) as tmp_fh:
-        tmp_path = Path(tmp_fh.name)
-        tmp_fh.write(rendered)
+    tmp_path: Path | None = None
     try:
+        with tempfile.NamedTemporaryFile(
+            dir=report_path.parent,
+            prefix=".tmp_ets2r_report_",
+            suffix=".json",
+            delete=False,
+        ) as tmp_fh:
+            tmp_path = Path(tmp_fh.name)
+            tmp_fh.write(rendered)
         os.replace(tmp_path, report_path)
-    except Exception:
-        tmp_path.unlink(missing_ok=True)
+    except BaseException:
+        if tmp_path is not None:
+            with contextlib.suppress(OSError):
+                tmp_path.unlink(missing_ok=True)
         raise
 
 
@@ -675,15 +679,15 @@ def _stage_validate_and_emit_combo_scs(
     ensure_contained(final_path, ctx.effective_out_dir)
     ctx.effective_out_dir.mkdir(parents=True, exist_ok=True)
 
-    with tempfile.NamedTemporaryFile(
-        dir=ctx.effective_out_dir,
-        prefix=".tmp_ets2r_combo_",
-        suffix=".scs",
-        delete=False,
-    ) as tmp_fh:
-        staged_path = Path(tmp_fh.name)
-
+    staged_path: Path | None = None
     try:
+        with tempfile.NamedTemporaryFile(
+            dir=ctx.effective_out_dir,
+            prefix=".tmp_ets2r_combo_",
+            suffix=".scs",
+            delete=False,
+        ) as tmp_fh:
+            staged_path = Path(tmp_fh.name)
         output_sha256 = write_deterministic_zip(staged_path, payloads)
         val_report = validate_local_zip(
             staged_path,
@@ -698,8 +702,10 @@ def _stage_validate_and_emit_combo_scs(
                 f"ComboPatch pre-write validation failed for {final_path.name}: {details}"
             )
         os.replace(staged_path, final_path)
-    except Exception:
-        staged_path.unlink(missing_ok=True)
+    except BaseException:
+        if staged_path is not None:
+            with contextlib.suppress(OSError):
+                staged_path.unlink(missing_ok=True)
         raise
 
     return final_path, output_sha256

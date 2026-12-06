@@ -1302,3 +1302,89 @@ def test_local_combo_dry_run_audit(tmp_path: Path) -> None:
     assert report.countries_scanned >= 36
     assert report.countries_patched >= 36
     assert report_path.is_file()
+
+
+def test_compose_atomic_writers_cleanup_temp_files_on_write_error_and_keyboard_interrupt(
+    synthetic_combo_fixture: tuple[Path, Path, Path, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """WR-01: atomic report/combo writers unlink temp artifacts on OSError & BaseException."""
+    import ets2_realism.merge.compose as compose_mod
+
+    mod_dir, modlist_path, snap_path, _ = synthetic_combo_fixture
+    report = compose_local(
+        "summer",
+        out_dir=tmp_path / "seed_dry",
+        modlist=modlist_path,
+        mod_dir=mod_dir,
+        snapshot_path=snap_path,
+        no_totems=True,
+        dry_run=True,
+    )
+
+    # 1. _write_report_json() cleans up temp file when tmp_fh.write() raises OSError.
+    report_dir = tmp_path / "report_err"
+    report_path = report_dir / "compose_report.json"
+
+    class _FailingWriteFile:
+        def __init__(self, path: Path) -> None:
+            self._path = path
+            self.name = str(path)
+            self._fh = path.open("wb")
+
+        def __enter__(self) -> _FailingWriteFile:
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            self._fh.close()
+
+        def write(self, _data: bytes) -> int:
+            raise OSError("Simulated disk full during report write")
+
+    def _failing_ntf(
+        *,
+        dir: Path,
+        prefix: str = "",
+        suffix: str = "",
+        delete: bool = True,
+    ) -> _FailingWriteFile:
+        assert delete is False
+        return _FailingWriteFile(dir / f"{prefix}sim{suffix}")
+
+    monkeypatch.setattr(compose_mod.tempfile, "NamedTemporaryFile", _failing_ntf)
+    with pytest.raises(OSError, match="Simulated disk full"):
+        compose_mod._write_report_json(report, report_path)  # pyright: ignore[reportPrivateUsage]
+    assert list(report_dir.glob(".tmp_ets2r_report_*.json")) == []
+    assert not report_path.exists()
+    monkeypatch.undo()
+
+    # 2. _write_report_json() cleans up temp file on KeyboardInterrupt during os.replace().
+    def _raise_kbd_replace(_src: object, _dst: object) -> None:
+        raise KeyboardInterrupt("Simulated Ctrl+C during report replace")
+
+    monkeypatch.setattr(compose_mod.os, "replace", _raise_kbd_replace)
+    with pytest.raises(KeyboardInterrupt, match="Simulated Ctrl\\+C during report replace"):
+        compose_mod._write_report_json(report, report_path)  # pyright: ignore[reportPrivateUsage]
+    assert list(report_dir.glob(".tmp_ets2r_report_*.json")) == []
+    assert not report_path.exists()
+    monkeypatch.undo()
+
+    # 3. _stage_validate_and_emit_combo_scs() cleans up .tmp_ets2r_combo_*.scs on KeyboardInterrupt.
+    combo_out = tmp_path / "combo_kbd"
+
+    def _raise_kbd_zip(_path: Path, _payloads: dict[str, bytes]) -> str:
+        raise KeyboardInterrupt("Simulated Ctrl+C during combo staging")
+
+    monkeypatch.setattr(compose_mod, "write_deterministic_zip", _raise_kbd_zip)
+    with pytest.raises(KeyboardInterrupt, match="Simulated Ctrl\\+C during combo staging"):
+        compose_local(
+            "summer",
+            out_dir=combo_out,
+            modlist=modlist_path,
+            mod_dir=mod_dir,
+            snapshot_path=snap_path,
+            no_totems=True,
+        )
+    assert list(combo_out.glob(".tmp_ets2r_combo_*.scs")) == []
+    assert not (combo_out / COMBO_SCS_FILENAMES["summer"]).exists()

@@ -1,4 +1,4 @@
-"""Contract & security tests for .github/workflows/phase-a-release.yml and ci.yml."""
+"""Contract & security tests for GitHub Actions workflows under .github/workflows/."""
 
 from __future__ import annotations
 
@@ -7,9 +7,15 @@ import textwrap
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-WORKFLOW_PATH = REPO_ROOT / ".github" / "workflows" / "phase-a-release.yml"
-CI_WORKFLOW_PATH = REPO_ROOT / ".github" / "workflows" / "ci.yml"
-OSM_AUDIT_WORKFLOW_PATH = REPO_ROOT / ".github" / "workflows" / "osm-speed-audit.yml"
+WORKFLOWS_DIR = REPO_ROOT / ".github" / "workflows"
+WORKFLOW_PATH = WORKFLOWS_DIR / "phase-a-release.yml"
+CI_WORKFLOW_PATH = WORKFLOWS_DIR / "ci.yml"
+OSM_AUDIT_WORKFLOW_PATH = WORKFLOWS_DIR / "osm-speed-audit.yml"
+
+_USES_LINE_RE = re.compile(r"^\s*(?:-\s+)?uses:\s*(.+?)\s*$")
+_PINNED_SHA_RE = re.compile(
+    r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_./-]+)?@[0-9a-f]{40}(?:\s+#.*)?$"
+)
 
 
 def _extract_run_blocks(yaml_text: str) -> list[str]:
@@ -44,6 +50,100 @@ def _extract_run_blocks(yaml_text: str) -> list[str]:
             blocks.append(remainder)
             idx += 1
     return blocks
+
+
+def _extract_embedded_python_snippets(run_blocks: list[str]) -> list[str]:
+    """Extract embedded heredoc, ``python -c``, and ``python -`` snippets from ``run:`` blocks."""
+    snippets: list[str] = []
+    heredoc_re = re.compile(
+        r"python(?:3)?\s+-\s+<<-?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?\s*\n"
+        r"(.*?)\n[ \t]*\1(?:\s|$)",
+        re.DOTALL,
+    )
+    inline_c_re = re.compile(r"""python(?:3)?\s+-c\s+(?:'(.*?)'|"(.*?)")""", re.DOTALL)
+    stdin_dash_re = re.compile(r"\bpython(?:3)?\s+-(?=\s|$)(?!\s*<<)")
+    for block in run_blocks:
+        dedented = textwrap.dedent(block)
+        for match in heredoc_re.finditer(dedented):
+            snippets.append(textwrap.dedent(match.group(2)))
+        for match in inline_c_re.finditer(dedented):
+            body = match.group(1) if match.group(1) is not None else match.group(2)
+            assert body is not None
+            snippets.append(textwrap.dedent(body))
+        for match in stdin_dash_re.finditer(dedented):
+            snippets.append(match.group(0))
+    return snippets
+
+
+def test_extract_embedded_python_snippets_catches_heredoc_and_inline_python() -> None:
+    """Prove the zero-inline-Python gate catches heredocs, single/double -c, and stdin -."""
+    samples = [
+        "uv run --offline python - <<'PY'\nprint('heredoc')\nPY\n",
+        "uv run --offline python -c 'print(1)'",
+        'uv run --offline python3 -c "print(2)"',
+        "echo 'print(3)' | python -",
+    ]
+    extracted = _extract_embedded_python_snippets(samples)
+    assert len(extracted) == 4
+    assert "print('heredoc')" in extracted[0]
+    assert extracted[1] == "print(1)"
+    assert extracted[2] == "print(2)"
+    assert extracted[3] == "python -"
+
+    clean_blocks = [
+        'uv venv "$TMP_SMOKE_DIR/venv" --python 3.12',
+        "uv run --offline ets2-realism publish format-summary --mode pr-body",
+        "uv run --offline ets2-realism audit format-summary --mode step-summary",
+    ]
+    assert _extract_embedded_python_snippets(clean_blocks) == []
+
+
+def test_all_workflows_pin_actions_to_full_sha_zero_inline_python_and_checkout_hygiene() -> None:
+    """Enforce universal 40-char SHA pinning, zero inline Python, and checkout hygiene (D-09)."""
+    workflow_paths = sorted(WORKFLOWS_DIR.glob("*.y*ml"))
+    assert workflow_paths, "Expected at least one GitHub Actions workflow under .github/workflows/"
+    workflow_names = {p.name for p in workflow_paths}
+    assert workflow_names >= {"ci.yml", "phase-a-release.yml", "osm-speed-audit.yml"}
+
+    for wf_path in workflow_paths:
+        raw = wf_path.read_bytes()
+        assert not raw.startswith(b"\xef\xbb\xbf"), f"{wf_path.name} must not have a UTF-8 BOM"
+        assert b"\r\n" not in raw, f"{wf_path.name} must use LF line endings only"
+        assert b"\r" not in raw, f"{wf_path.name} must not contain bare CR characters"
+        text = raw.decode("utf-8")
+
+        uses_refs: list[str] = []
+        for line in text.splitlines():
+            match = _USES_LINE_RE.match(line)
+            if match is not None:
+                uses_refs.append(match.group(1))
+        assert uses_refs, f"{wf_path.name} must declare at least one pinned `uses:` action"
+        for ref in uses_refs:
+            assert _PINNED_SHA_RE.match(ref) is not None, (
+                f"{wf_path.name} uses unpinned or invalid action reference: {ref!r}"
+            )
+
+        run_blocks = _extract_run_blocks(text)
+        for block in run_blocks:
+            assert "${{" not in block, (
+                f"Unsafe GitHub Actions expression inside run: block in {wf_path.name}:\n{block}"
+            )
+        snippets = _extract_embedded_python_snippets(run_blocks)
+        assert snippets == [], (
+            f"{wf_path.name} must contain zero inline Python; found: {snippets!r}"
+        )
+
+    # Read-only checkouts MUST set persist-credentials: false and MUST NOT grant contents: write
+    for ro_path in (CI_WORKFLOW_PATH, OSM_AUDIT_WORKFLOW_PATH):
+        ro_text = ro_path.read_text("utf-8")
+        assert "persist-credentials: false" in ro_text, (
+            f"{ro_path.name} must set persist-credentials: false on actions/checkout"
+        )
+        assert "contents: write" not in ro_text, f"{ro_path.name} must not grant contents: write"
+
+    # phase-a-release.yml pushes release/phase-a-weekly via git push --force (D-08)
+    release_text = WORKFLOW_PATH.read_text("utf-8")
+    assert "persist-credentials: false" not in release_text
 
 
 def test_phase_a_workflow_exists_and_uses_utf8_lf_hygiene() -> None:
@@ -89,11 +189,13 @@ def test_phase_a_workflow_pinned_actions_commands_and_persistent_pr() -> None:
         "timeout-minutes: 20",
         "group: phase-a-release",
         "cancel-in-progress: false",
-        "actions/checkout@v4",
-        "astral-sh/setup-uv@v5",
-        "actions/upload-artifact@v4",
+        "actions/checkout@",
+        "astral-sh/setup-uv@",
+        "actions/upload-artifact@",
         "uv sync --locked",
+        "uv run --offline pytest -q --tb=short",
         "ets2-realism publish release",
+        "ets2-realism publish format-summary",
         "ets2-realism validate workshop",
         "ets2-realism validate local",
         "release/phase-a-weekly",
@@ -108,6 +210,12 @@ def test_phase_a_workflow_pinned_actions_commands_and_persistent_pr() -> None:
     )
     for fragment in required_fragments:
         assert fragment in text, f"Missing required workflow fragment: {fragment!r}"
+
+    # Weekly release pytest remains fast and un-instrumented (D-05)
+    assert "--cov" not in text
+
+    # Checkout credentials stay enabled for bot branch push (D-08)
+    assert "persist-credentials: false" not in text
 
     # No third-party PR actions (T-02-SC)
     assert "peter-evans/create-pull-request" not in text
@@ -158,33 +266,6 @@ def test_phase_a_workflow_injection_safety_and_job_level_force_run() -> None:
         assert "${{" not in block, f"Unsafe GitHub Actions expression inside run: block:\n{block}"
 
 
-def _extract_embedded_python_snippets(run_blocks: list[str]) -> list[str]:
-    """Extract embedded heredoc and ``python -c '...'`` snippets from workflow ``run:`` blocks."""
-    snippets: list[str] = []
-    heredoc_re = re.compile(
-        r"python(?:3)?\s+-\s+<<-?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?\s*\n"
-        r"(.*?)\n[ \t]*\1(?:\s|$)",
-        re.DOTALL,
-    )
-    inline_c_re = re.compile(r"python(?:3)?\s+-c\s+'(.*?)'", re.DOTALL)
-    for block in run_blocks:
-        dedented = textwrap.dedent(block)
-        for match in heredoc_re.finditer(dedented):
-            snippets.append(textwrap.dedent(match.group(2)))
-        for match in inline_c_re.finditer(dedented):
-            snippets.append(textwrap.dedent(match.group(1)))
-    return snippets
-
-
-def test_phase_a_workflow_embedded_python_snippets_compile_cleanly() -> None:
-    text = WORKFLOW_PATH.read_text("utf-8")
-    run_blocks = _extract_run_blocks(text)
-    snippets = _extract_embedded_python_snippets(run_blocks)
-    assert len(snippets) >= 2, "Expected embedded Python snippets for outputs and PR alerts"
-    for idx, snippet in enumerate(snippets):
-        compile(snippet, f"phase-a-release.yml:snippet-{idx}", "exec")
-
-
 def test_phase_a_workflow_d03_d05_d08_fetch_step_and_prices_lock_pr_staging() -> None:
     text = WORKFLOW_PATH.read_text("utf-8")
 
@@ -207,12 +288,18 @@ def test_phase_a_workflow_d03_d05_d08_fetch_step_and_prices_lock_pr_staging() ->
         "for f in state/published.json state/prices.lock.json "
         "CHANGELOG_SUMMER.md CHANGELOG_WINTER.md; do" in text
     )
-    assert "Circuit-Breaker & Staleness Alerts" in text
-    # IN-03 + MD-05: Unconditional GITHUB_STEP_SUMMARY alert reporting & Markdown sanitization
+
+    # Guarded step summary and PR body delegate to `ets2-realism publish format-summary` (D-02)
     assert "GITHUB_STEP_SUMMARY" in text
-    assert "def _sanitize(" in text
-    assert text.count("def _sanitize(") >= 2
-    assert 'replace("<", "&lt;")' in text
+    assert '[ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ -f dist/fetch_summary.json ]' in text
+    assert (
+        "uv run --offline ets2-realism publish format-summary --mode step-summary "
+        '--fetch-summary dist/fetch_summary.json --out "$GITHUB_STEP_SUMMARY" --append' in text
+    )
+    assert (
+        "PR_BODY=$(uv run --offline ets2-realism publish format-summary --mode pr-body "
+        "--fetch-summary dist/fetch_summary.json)" in text
+    )
 
     # ci.yml remains read-only and never runs ets2-realism fetch or reads live API secrets
     ci_text = CI_WORKFLOW_PATH.read_text("utf-8")
@@ -253,7 +340,8 @@ def test_phase_a_workflow_verifies_and_publishes_rolling_snapshots_latest_releas
         'gh release upload "$TAG" "${ASSETS[@]}" --clobber',
         'gh release create "$TAG" "${ASSETS[@]}"',
         "GH_TOKEN: ${{ github.token }}",
-        "snapshots_changed={str(summary['snapshots_changed']).lower()}",
+        "uv run --offline ets2-realism publish format-summary --mode github-output "
+        '--release-summary dist/release_summary.json --out "$GITHUB_OUTPUT" --append',
         "(steps.release.outputs.any_changed == 'true' "
         "|| steps.release.outputs.snapshots_changed == 'true' "
         "|| env.FORCE_RUN == 'true' "
@@ -274,44 +362,28 @@ def test_phase_a_workflow_verifies_and_publishes_rolling_snapshots_latest_releas
     assert text.index(verify_winter) < text.index('TAG="snapshots-latest"')
 
 
-def test_phase_a_workflow_wires_optional_global_tier1_secrets_and_eu_vs_global_counters() -> None:
+def test_phase_a_workflow_wires_optional_global_tier1_secrets_and_format_summary_cli() -> None:
     text = WORKFLOW_PATH.read_text("utf-8")
 
-    # Optional non-EU Tier 1 secrets passed strictly via step-level env: (D-01)
+    # Optional non-EU Tier 1 secrets passed strictly via step-level env: (D-01, T-10-16)
     assert "EIA_API_KEY: ${{ secrets.EIA_API_KEY }}" in text
     assert "OPINET_API_KEY: ${{ secrets.OPINET_API_KEY }}" in text
     assert "CNE_API_TOKEN: ${{ secrets.CNE_API_TOKEN }}" in text
 
-    # Step summary reports separated EU Core Tier 1 vs Global Tier 1 counters (D-02)
-    assert "eu_tier1_feeds_succeeded" in text
-    assert "eu_tier1_feeds_failed" in text
-    assert "global_tier1_feeds_succeeded" in text
-    assert "global_tier1_feeds_failed" in text
-
-    # ci.yml remains strictly free of global API secrets
-    ci_text = CI_WORKFLOW_PATH.read_text("utf-8")
-    assert "EIA_API_KEY" not in ci_text
-    assert "OPINET_API_KEY" not in ci_text
-    assert "CNE_API_TOKEN" not in ci_text
-
-
-def test_phase_a_workflow_reports_tier2_counters_and_rolls_up_tier3_staleness() -> None:
-    text = WORKFLOW_PATH.read_text("utf-8")
-    assert "tier2_feeds_succeeded" in text
-    assert "tier2_feeds_failed" in text
-    assert text.count("stale_tier3_curated") >= 2
-    assert text.count("extended_fx_alerts") >= 2
-    assert text.count("EXTENDED_GLOBAL_CURRENCIES") >= 2
-    assert text.count("def _sanitize(") >= 2
-
-    # Compile every embedded Python snippet and confirm zero ${{ inside run: blocks
+    # All 3 summary/output modes delegate to `publish format-summary` with zero inline Python
+    assert text.count("ets2-realism publish format-summary") == 3
     run_blocks = _extract_run_blocks(text)
     for block in run_blocks:
         assert "${{" not in block
-    snippets = _extract_embedded_python_snippets(run_blocks)
-    assert len(snippets) >= 3
-    for idx, snippet in enumerate(snippets):
-        compile(snippet, f"phase-a-release.yml:tier2-snippet-{idx}", "exec")
+    assert _extract_embedded_python_snippets(run_blocks) == []
+
+    # ci.yml and osm-speed-audit.yml remain strictly free of live API secrets
+    for other_path in (CI_WORKFLOW_PATH, OSM_AUDIT_WORKFLOW_PATH):
+        other_text = other_path.read_text("utf-8")
+        assert "TANKERKOENIG_API_KEY" not in other_text
+        assert "EIA_API_KEY" not in other_text
+        assert "OPINET_API_KEY" not in other_text
+        assert "CNE_API_TOKEN" not in other_text
 
 
 def test_osm_speed_audit_workflow_exists_utf8_lf_and_zero_git_writes() -> None:
@@ -339,6 +411,13 @@ def test_osm_speed_audit_workflow_exists_utf8_lf_and_zero_git_writes() -> None:
     assert "issues: write" in text
     assert "contents: write" not in text
 
+    # Concurrency group prevents interleaved issue updates
+    assert "group: osm-speed-audit" in text
+    assert "cancel-in-progress: false" in text
+
+    # Read-only checkout hardening (D-08)
+    assert "persist-credentials: false" in text
+
     # Physically zero Git write commands anywhere in the workflow (D-14)
     for forbidden_git_cmd in ("git add", "git commit", "git push"):
         assert forbidden_git_cmd not in text, (
@@ -347,14 +426,15 @@ def test_osm_speed_audit_workflow_exists_utf8_lf_and_zero_git_writes() -> None:
 
 
 def test_osm_speed_audit_workflow_injection_safety_actions_and_rolling_issue() -> None:
-    """Verify env-only inputs, zero ${{ in run:, pinned actions, artifacts, and rolling issue."""
+    """Verify env-only inputs, zero ${{ in run:, pinned actions, CLI format-summary, and issue."""
     text = OSM_AUDIT_WORKFLOW_PATH.read_text("utf-8")
 
     required_fragments = (
         "runs-on: ubuntu-latest",
-        "actions/checkout@v4",
-        "astral-sh/setup-uv@v5",
-        "actions/upload-artifact@v4",
+        "actions/checkout@",
+        "persist-credentials: false",
+        "astral-sh/setup-uv@",
+        "actions/upload-artifact@",
         "uv sync --locked",
         "AUDIT_ISO2: ${{ inputs.iso2 }}",
         "AUDIT_OVERPASS: ${{ inputs.overpass }}",
@@ -363,7 +443,15 @@ def test_osm_speed_audit_workflow_injection_safety_actions_and_rolling_issue() -
         "dist/audit/osm_speed_drift_report.md",
         "dist/audit/osm_speed_drift_report.json",
         "dist/audit/osm_issue_body.md",
-        "truncate_markdown_for_github_issue",
+        "uv run --offline ets2-realism audit format-summary --mode github-output "
+        '--report-json dist/audit/osm_speed_drift_report.json --out "$GITHUB_OUTPUT" --append',
+        '[ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ -f dist/audit/osm_speed_drift_report.json ]',
+        "uv run --offline ets2-realism audit format-summary --mode step-summary "
+        "--report-json dist/audit/osm_speed_drift_report.json "
+        '--out "$GITHUB_STEP_SUMMARY" --append',
+        "uv run --offline ets2-realism audit format-summary --mode issue-body "
+        "--report-md dist/audit/osm_speed_drift_report.md --max-chars 58000 "
+        '--artifact-name osm-speed-drift-report --out "$ISSUE_BODY_FILE"',
         "osm-speed-drift-report",
         "GITHUB_STEP_SUMMARY",
         "osm-audit",
@@ -372,23 +460,19 @@ def test_osm_speed_audit_workflow_injection_safety_actions_and_rolling_issue() -
         "gh issue create",
         "gh issue close",
         "unacknowledged_drift_count",
-        "def _sanitize(",
     )
     for fragment in required_fragments:
         assert fragment in text, f"Missing required osm-speed-audit.yml fragment: {fragment!r}"
+
+    assert text.count("ets2-realism audit format-summary") == 3
 
     # Zero third-party GitHub Issue actions (T-05-SC)
     assert "actions/github-script" not in text
     assert "JasonEtco/create-an-issue" not in text
 
-    # Zero GitHub Actions expression interpolation inside any run: block (T-05-15)
+    # Zero GitHub Actions expression interpolation and zero inline Python inside run: blocks
     run_blocks = _extract_run_blocks(text)
     assert len(run_blocks) >= 3
     for block in run_blocks:
         assert "${{" not in block, f"Unsafe GitHub Actions expression inside run: block:\n{block}"
-
-    # Every embedded Python snippet compiles cleanly
-    snippets = _extract_embedded_python_snippets(run_blocks)
-    assert len(snippets) >= 1
-    for idx, snippet in enumerate(snippets):
-        compile(snippet, f"osm-speed-audit.yml:snippet-{idx}", "exec")
+    assert _extract_embedded_python_snippets(run_blocks) == []

@@ -344,23 +344,60 @@ def test_ci_workflow_configuration() -> None:
     raw_bytes = ci_path.read_bytes()
     assert not raw_bytes.startswith(b"\xef\xbb\xbf")
     assert b"\r\n" not in raw_bytes
+    assert b"\r" not in raw_bytes
 
     ci_text = raw_bytes.decode("utf-8")
+
+    uses_line_re = re.compile(r"^\s*(?:-\s+)?uses:\s*(.+?)\s*$")
+    pinned_sha_re = re.compile(
+        r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_./-]+)?@[0-9a-f]{40}(?:\s+#.*)?$"
+    )
+    uses_values = [
+        match.group(1) for line in ci_text.splitlines() if (match := uses_line_re.match(line))
+    ]
+    assert len(uses_values) >= 2, f"Expected >= 2 pinned uses: entries, got {uses_values!r}"
+    for uses_value in uses_values:
+        assert pinned_sha_re.match(uses_value) is not None, (
+            f"Unpinned or malformed action reference in ci.yml: {uses_value!r}"
+        )
+
     required_fragments = (
         "permissions:",
         "contents: read",
+        "persist-credentials: false",
         "ubuntu-latest",
         "timeout-minutes: 15",
-        "actions/checkout@v4",
-        "astral-sh/setup-uv@v5",
+        "actions/checkout@",
+        "astral-sh/setup-uv@",
         "uv sync --locked",
         "uv run ruff check",
         "uv run ruff format --check",
         "uv run basedpyright",
-        "uv run pytest",
+        "COVERAGE_CORE: sysmon",
+        "not live_network and not local_ets2 and not local_promods",
+        "--cov=ets2_realism",
+        "--cov-report=term-missing:skip-covered",
+        "--cov-fail-under=85",
+        "--no-cov-on-fail",
+        "ets2-realism audit taint",
+        "uv build --wheel --no-build-isolation --offline",
+        "--out-dir dist-wheel",
+        "uv venv",
+        "uv pip install",
+        "ets2-realism --version",
+        "ets2-realism registry validate --json",
+        "ets2-realism package build --edition summer --out-dir out",
+        "ets2-realism validate local out/local/ETS2_Country_Realism_Core_Summer.zip",
+        (
+            "ets2-realism compose-local --season summer --modlist empty_modlist.txt "
+            "--mod-dir empty_mod --dry-run --json"
+        ),
     )
     for fragment in required_fragments:
-        assert fragment in ci_text
+        assert fragment in ci_text, f"Missing required ci.yml fragment: {fragment!r}"
+
+    assert "contents: write" not in ci_text
+    assert "pull-requests: write" not in ci_text
 
 
 def test_pydantic_distribution_metadata() -> None:

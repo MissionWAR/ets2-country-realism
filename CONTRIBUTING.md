@@ -1,7 +1,7 @@
 <!-- generated-by: gsd-doc-writer -->
 # Contributing to ETS2 Country Realism
 
-Thank you for contributing to **ETS2 Country Realism** (`MissionWAR/ets2-country-realism`). See [README.md](README.md) for a high-level project overview and common CLI usage.
+Thank you for contributing to **ETS2 Country Realism** (`MissionWAR/ets2-country-realism`). See [README.md](README.md) for a high-level project overview, standalone installation, and common CLI usage.
 
 ## Development Environment Setup
 
@@ -22,7 +22,7 @@ uv run --offline ets2-realism --version
 
 ## Coding Standards & Mandatory Quality Gates
 
-All pull requests are checked by `.github/workflows/ci.yml` on pushes to `master`/`main` and on pull requests (`ruff check`, `ruff format --check`, `basedpyright`, and `pytest`). Run the full local gate suite before opening a PR:
+All pull requests are checked by [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on pushes to `master`/`main` and on pull requests (`ruff check`, `ruff format --check`, `basedpyright`, Python 3.12 `COVERAGE_CORE=sysmon` pytest with `--cov=ets2_realism --cov-fail-under=85 --no-cov-on-fail`, `ets2-realism audit taint`, and offline standalone wheel build + isolated external-CWD smoke test). Run the full local gate suite before opening a PR:
 
 - **Linting (`ruff`, `line-length = 100`, rules `E`, `F`, `I`, `UP`, `B`, `SIM`, `RUF` in `pyproject.toml`):**
   ```bash
@@ -36,14 +36,17 @@ All pull requests are checked by `.github/workflows/ci.yml` on pushes to `master
   ```bash
   uv run --offline basedpyright
   ```
-- **Test suite (`pytest` with `--strict-markers`):**
+- **Test suite & line-coverage gate (`pytest` with `--strict-markers` and Python 3.12 PEP 669 `sysmon`):**
   ```bash
-  # Default offline / CI-safe suite (excludes tests needing local game/map archives)
-  uv run --offline pytest -q --tb=short -m "not local_ets2 and not local_promods"
+  # Default offline / CI-safe suite with >=85% line coverage gate
+  COVERAGE_CORE=sysmon uv run --offline pytest -m "not live_network and not local_ets2 and not local_promods" --cov=ets2_realism --cov-report=term-missing:skip-covered --cov-fail-under=85 --no-cov-on-fail
   ```
+  - Passing `-m` on the CLI overrides `pyproject.toml`'s `[tool.pytest.ini_options].addopts` (`-m "not live_network"`), so `not live_network` **must** remain in the `-m` expression to keep CI and local gate runs strictly offline.
+  - `[tool.coverage.run]` sets `branch = false` and `core = "sysmon"` for fast, warning-free Python 3.12 PEP 669 line coverage (branch coverage under `sysmon` is deferred to Python 3.14+).
   - Custom `pytest` markers declared in `pyproject.toml`:
     - `local_ets2`: tests requiring local ETS2 `1.62.3.3s` archives.
     - `local_promods`: tests requiring local ProMods or user map-combo archives.
+    - `live_network`: opt-in live HTTPS canary tests against upstream FX/fuel/OSM endpoints (deselected by default via `addopts`; run explicitly online with `uv run pytest -m live_network tests/test_live_canaries.py`).
 - **Canonical country law & mapping registry validation:**
   ```bash
   uv run --offline ets2-realism registry validate
@@ -53,6 +56,12 @@ All pull requests are checked by `.github/workflows/ci.yml` on pushes to `master
   uv run --offline ets2-realism audit taint
   ```
   (Add `--json` for machine-readable `TaintScanReport` output, or `--snapshot <path>` / `--package <path>` to also scan generated artifacts.)
+- **Offline standalone wheel build & smoke verification:**
+  ```bash
+  uv build --wheel --no-build-isolation --offline --out-dir dist-wheel
+  uv run --offline pytest tests/test_wheel_packaging.py
+  ```
+  CI mirrors this step by building the standalone `.whl` offline, installing it into an isolated temporary virtualenv, changing to an external working directory outside the repository, and running 5 pure-CLI smoke commands (`--version`, `registry validate --json`, `package build --edition summer --out-dir out`, `validate local ...`, and `compose-local ... --dry-run --json`).
 
 ## Clean-Room IP & Licensing Rules
 
@@ -64,16 +73,21 @@ To keep all code MIT-licensed and all curated data cleanly redistributable under
 
 - **Proprietary map-mod files:** Never commit ProMods `.scs`, `.sii`, `.sui`, or extracted `def/` dumps from ProMods or any third-party map mod. ProMods Companion Editions are always compiled locally from a user's own installed archives.
 - **Encrypted/protected archive cracking:** Never add decryption, key-extraction, or cracking code for `3nK`, `AEM!`, `ScsC`, or password-protected archives. The local composer reports protected archives transparently and accepts user-supplied `--unpacked-defs` directories instead.
-- **`CC BY-SA` / `ODbL` / OpenStreetMap data in registries or mod outputs:** Never copy speed limits, notes, or URLs from OpenStreetMap, `westnordost/osm-legal-default-speeds`, or `CC BY-SA` / `ODbL` sources into `data/laws/`, `data/mappings/`, `data/curated/`, snapshots, or built mod packages. The internal `ets2-realism audit osm-speeds` command is strictly a read-only drift detector; every change to `data/laws/` must be verified against an official national statute or government portal.
+- **`CC BY-SA` / `ODbL` / OpenStreetMap data in registries or mod outputs:** Never copy speed limits, notes, or URLs from OpenStreetMap, `westnordost/osm-legal-default-speeds`, or `CC BY-SA` / `ODbL` sources into `data/laws/`, `data/mappings/`, `data/curated/`, snapshots, or built mod packages. The internal `ets2-realism audit osm-speeds` command is strictly a read-only drift detector and is never an input to mod builds; every change to `data/laws/` must be verified against an official national statute or government portal.
 - **`CC BY-NC-ND` and restricted fuel scrapers:** Never add scrapers, URLs, or data from `CC BY-NC-ND` or restricted aggregators such as `GlobalPetrolPrices`, `MyLPG`, or `IEA` (International Energy Agency).
-- **GPL / strong-copyleft dependencies:** Do not introduce GPL or incompatible copyleft dependencies into `pyproject.toml` or `uv.lock`.
+- **GPL / strong-copyleft dependencies:** Do not introduce GPL or incompatible copyleft dependencies into `pyproject.toml` or `uv.lock`. `tests/test_cli_scaffold.py::test_zero_gpl_dependencies_in_lockfile_and_metadata` automatically audits every package in `uv.lock` across all three metadata headers (`License-Expression`, `License`, and `Classifier`) on every CI run.
 
-### Automated Enforcement (`ETS2R-INV-LICENSE-TAINT`)
+### Automated Enforcement (`ETS2R-INV-LICENSE-TAINT` & AST Quarantine Walls)
 
-Clean-room provenance is enforced automatically in two places using `FORBIDDEN_LICENSE_TAINT_PATTERNS` (`src/ets2_realism/audit/taint.py` and `src/ets2_realism/validate/invariants.py`):
+Clean-room provenance and architectural isolation are enforced automatically on every CI run:
 
-1. **`ets2-realism audit taint`** scans text files (`.sii`, `.sui`, `.txt`, `.json`, `.md`, `.csv`, `.xml`, `.yml`, `.yaml`, `.toml`) under `data/laws/`, `data/curated/`, `data/mappings/`, `state/prices.lock.json`, `CHANGELOG_SUMMER.md`, `CHANGELOG_WINTER.md`, plus any `--snapshot` or `--package` targets.
+1. **`ets2-realism audit taint`** scans text files (`.sii`, `.sui`, `.txt`, `.json`, `.md`, `.csv`, `.xml`, `.yml`, `.yaml`, `.toml`) under `data/laws/`, `data/curated/`, `data/mappings/`, `state/prices.lock.json`, `CHANGELOG_SUMMER.md`, `CHANGELOG_WINTER.md`, plus any `--snapshot` or `--package` targets using `FORBIDDEN_LICENSE_TAINT_PATTERNS` (`src/ets2_realism/audit/taint.py` and `src/ets2_realism/validate/invariants.py`).
 2. **Offline SCS Workshop Validator (`ets2-realism validate workshop` / `validate local`)** runs `check_license_taint_bytes` over package text files and fails validation with error code `ETS2R-INV-LICENSE-TAINT` on any forbidden marker (`CC BY-SA`, `ODbL`, `OpenStreetMap`, `osm-legal-default-speeds`, `GlobalPetrolPrices`, `CC BY-NC-ND`, `MyLPG`, `IEA` / `International Energy Agency`).
+3. **Dynamic AST DAG & Modular `cli/` Quarantine (`tests/test_cli_scaffold.py`):**
+   - `src/ets2_realism/cli/` sits strictly at the top of the import DAG (no domain subpackage or `__init__.py` may import `ets2_realism.cli`), and `src/ets2_realism/cli/audit_cmd.py` is enforced as the **sole** repository importer of `ets2_realism.audit`.
+   - `src/ets2_realism/paths.py` is enforced as a stdlib-only leaf module (`test_paths_module_is_stdlib_only_leaf`) so wheel data discovery and cross-platform ETS2/Steam path resolution introduce zero cyclic or third-party dependencies.
+   - GitHub Actions workflow summary renderers are strictly quarantined in `src/ets2_realism/publish/workflow_summary.py` (`ets2-realism publish format-summary`) and `src/ets2_realism/audit/workflow_summary.py` (`ets2-realism audit format-summary`) with zero cross-imports (`publish/` <-> `audit/`).
+4. **Workflow Supply-Chain Contract (`tests/test_publish_workflow.py` & `tests/test_cli_scaffold.py`):** Enforces immutable 40-character commit SHA pinning on every `uses:` step across `.github/workflows/*.yml`, `persist-credentials: false` on read-only checkouts (`ci.yml`, `osm-speed-audit.yml`), zero `${{ ... }}` interpolation in `run:` blocks, and zero inline Python heredocs or `python -c` scripts in `.github/workflows/`.
 
 ## How to Contribute Data Updates
 
@@ -130,7 +144,14 @@ When a verified national statute intentionally differs from OSM's single-season 
 - Branch from `master` and open your pull request targeting `master`.
 - Follow Conventional Commits (e.g., `feat(laws): ...`, `fix(fetch): ...`, `docs: ...`, `chore(release): ...`).
 - Keep changes focused and include unit tests under `tests/` for behavioral changes.
-- Ensure all quality gates (`ruff check`, `ruff format --check`, `basedpyright`, `pytest`, `ets2-realism registry validate`, `ets2-realism audit taint`) pass locally before requesting review.
+- Ensure all quality gates pass locally before requesting review:
+  - `uv run --offline ruff check`
+  - `uv run --offline ruff format --check`
+  - `uv run --offline basedpyright`
+  - `COVERAGE_CORE=sysmon uv run --offline pytest -m "not live_network and not local_ets2 and not local_promods" --cov=ets2_realism --cov-report=term-missing:skip-covered --cov-fail-under=85 --no-cov-on-fail`
+  - `uv run --offline ets2-realism registry validate`
+  - `uv run --offline ets2-realism audit taint`
+  - When touching packaging, `paths.py`, or bundled data paths: `uv build --wheel --no-build-isolation --offline --out-dir dist-wheel` and `uv run --offline pytest tests/test_wheel_packaging.py`
 - For statutory or pricing-source changes, include official primary source URLs in the PR description.
 
 ## Issue Reporting
@@ -144,11 +165,11 @@ Report bugs, statutory law updates, or map-mod alias requests on [GitHub Issues]
 
 ## Maintainer Operations (Phase A Semi-Auto Weekly Release)
 
-Weekly Core releases are orchestrated by `.github/workflows/phase-a-release.yml` (scheduled Fridays at `06:00 UTC` and manually triggerable via `workflow_dispatch` with optional `force_run`).
+Weekly Core releases are orchestrated by [`.github/workflows/phase-a-release.yml`](.github/workflows/phase-a-release.yml) (scheduled Fridays at `06:00 UTC` and manually triggerable via `workflow_dispatch` with optional `force_run`). Workflow summaries, PR handoff bodies, and `GITHUB_OUTPUT` lines are rendered via `ets2-realism publish format-summary` (`src/ets2_realism/publish/workflow_summary.py`) with zero inline Python in YAML.
 
 ### Optional GitHub Actions Secrets
 
-Configure these optional repository secrets under **Settings → Secrets and variables → Actions** to enable API-key-authenticated Tier 1 fuel feeds during `ets2-realism fetch` (the pipeline falls back gracefully if omitted):
+Configure these optional repository secrets under **Settings → Secrets and variables → Actions** to enable API-key-authenticated Tier 1 fuel feeds during `ets2-realism fetch` (`--max-workers` accepts `1..16`, default `8`; the pipeline falls back gracefully if omitted):
 
 | Secret | Feed |
 | --- | --- |
@@ -171,16 +192,16 @@ Under **Settings → Actions → General → Workflow permissions**, enable **Re
 4. **Merge the persistent Release PR:** Merge the `release/phase-a-weekly` PR into `master` **only after** Workshop uploads succeed so `state/published.json`, `state/prices.lock.json`, `CHANGELOG_SUMMER.md`, and `CHANGELOG_WINTER.md` advance atomically on `master`.
 5. **Locally compile & upload ProMods Editions from `snapshots-latest`:**
    - Download `realism-snapshot-summer.json`, `realism-snapshot-winter.json`, and `SHA256SUMS.txt` from the rolling `snapshots-latest` GitHub Release (e.g., `gh release download snapshots-latest --dir dist/snapshots --clobber`).
-   - Compile both seasonal ProMods Editions offline against your local ProMods archives:
+   - Compile both seasonal ProMods Editions offline against your local ProMods archives (omit `--snapshot` to use `--anchor-year` in `1970..2100`, default current UTC year):
      ```bash
-     uv run --offline ets2-realism package promods --edition summer --mod-dir "<ETS2_MOD_DIR>" --snapshot dist/snapshots/realism-snapshot-summer.json --checksums dist/snapshots/SHA256SUMS.txt --out-dir dist
-     uv run --offline ets2-realism package promods --edition winter --mod-dir "<ETS2_MOD_DIR>" --snapshot dist/snapshots/realism-snapshot-winter.json --checksums dist/snapshots/SHA256SUMS.txt --out-dir dist
+     ets2-realism package promods --edition summer --mod-dir "<ETS2_MOD_DIR>" --snapshot dist/snapshots/realism-snapshot-summer.json --checksums dist/snapshots/SHA256SUMS.txt --out-dir dist
+     ets2-realism package promods --edition winter --mod-dir "<ETS2_MOD_DIR>" --snapshot dist/snapshots/realism-snapshot-winter.json --checksums dist/snapshots/SHA256SUMS.txt --out-dir dist
      ```
    - Upload `dist/workshop/promods-summer/` and `dist/workshop/promods-winter/` via **SCS Workshop Uploader** (`AppID 421800`).
 
 ### Reviewing Monthly `osm-audit` GitHub Issues
 
-`.github/workflows/osm-speed-audit.yml` runs read-only on the first Monday of each month at `07:00 UTC` (`cron: "0 7 1-7 * 1"`, or on demand via `workflow_dispatch` with optional `iso2` and `overpass` inputs). It writes zero files to Git, uploads `osm-speed-drift-report`, and opens or updates a rolling issue titled **`Monthly OSM Speed-Limit Drift Review`** labeled `osm-audit` whenever unacknowledged drift findings exist:
+[`.github/workflows/osm-speed-audit.yml`](.github/workflows/osm-speed-audit.yml) runs read-only (`persist-credentials: false`) on the first Monday of each month at `07:00 UTC` (`cron: "0 7 1-7 * 1"`, or on demand via `workflow_dispatch` with optional `iso2` and `overpass` inputs). It writes zero files to Git, renders outputs and rolling issue bodies via `ets2-realism audit format-summary` (`src/ets2_realism/audit/workflow_summary.py`), uploads `osm-speed-drift-report`, and opens or updates a rolling issue titled **`Monthly OSM Speed-Limit Drift Review`** labeled `osm-audit` whenever unacknowledged drift findings exist:
 
 1. Inspect each flagged `(iso2, vehicle_class, lane_speed_class, field)` finding in the issue or downloaded `osm-speed-drift-report` artifact.
 2. Verify the actual rule against an **official national statute or government road-safety portal** (never copy OSM values directly).

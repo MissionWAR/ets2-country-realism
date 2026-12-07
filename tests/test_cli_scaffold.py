@@ -5,8 +5,10 @@ from __future__ import annotations
 import argparse
 import ast
 import importlib.metadata
+import importlib.util
 import pathlib
 import re
+import subprocess
 import sys
 import tomllib
 from typing import cast
@@ -15,7 +17,15 @@ import pydantic
 import pytest
 
 import ets2_realism
+import ets2_realism.cli as cli_pkg
 from ets2_realism.cli import build_parser, main
+from ets2_realism.paths import (
+    DEFAULT_ALLOWLIST_REL,
+    DEFAULT_BASELINE_REL,
+    DEFAULT_LAWS_REL,
+    DEFAULT_MAPPINGS_REL,
+    resolve_bundled_path,
+)
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -90,6 +100,163 @@ def test_cli_help(capsys: pytest.CaptureFixture[str]) -> None:
     assert exit_code == 0
     assert "ets2-realism" in captured.out
     assert "--version" in captured.out
+
+
+def test_cli_module_entrypoint_version_and_legacy_removal() -> None:
+    """Verify ``python -m ets2_realism.cli --version`` and permanent removal of ``_legacy.py``."""
+    cli_dir = REPO_ROOT / "src" / "ets2_realism" / "cli"
+    assert cli_dir.is_dir()
+    assert not (REPO_ROOT / "src" / "ets2_realism" / "cli.py").exists()
+    assert not (cli_dir / "_legacy.py").exists()
+    assert importlib.util.find_spec("ets2_realism.cli._legacy") is None
+
+    expected_cli_files = {
+        "__init__.py",
+        "__main__.py",
+        "_common.py",
+        "vfs_cmd.py",
+        "baseline_cmd.py",
+        "registry_cmd.py",
+        "package_cmd.py",
+        "validate_cmd.py",
+        "publish_cmd.py",
+        "fetch_cmd.py",
+        "compose_cmd.py",
+        "audit_cmd.py",
+    }
+    actual_cli_files = {entry.name for entry in cli_dir.iterdir() if entry.is_file()}
+    assert expected_cli_files <= actual_cli_files
+
+    completed = subprocess.run(
+        [sys.executable, "-m", "ets2_realism.cli", "--version"],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert completed.stderr == ""
+    assert completed.stdout.strip() == f"ets2-realism {_pyproject_version()}"
+
+
+def test_cli_build_parser_subcommand_registration_order() -> None:
+    """Verify exact 9-subcommand registration order in ``build_parser()`` and ``--help``."""
+    expected_order = (
+        "vfs",
+        "baseline",
+        "registry",
+        "package",
+        "validate",
+        "publish",
+        "fetch",
+        "compose-local",
+        "audit",
+    )
+    parser = build_parser()
+    actions_obj: object = getattr(parser, "_actions", None)
+    assert isinstance(actions_obj, list)
+
+    registered_choices: list[tuple[str, ...]] = []
+    for action in cast(list[argparse.Action], actions_obj):
+        if isinstance(action.choices, dict):
+            choices_map = cast(dict[str, object], action.choices)
+            registered_choices.append(tuple(choices_map.keys()))
+
+    assert len(registered_choices) == 1
+    assert registered_choices[0] == expected_order
+
+    help_text = parser.format_help()
+    help_subcommands = tuple(re.findall(r"^    ([a-z][a-z0-9-]*)\b", help_text, re.MULTILINE))
+    assert help_subcommands == expected_order
+
+
+def test_cli_resolve_bundled_path_monkeypatch_seam_is_live(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Verify registry/validate/audit dynamically observe ``cli.resolve_bundled_path``."""
+    assert "resolve_bundled_path" in cli_pkg.__all__
+    assert cli_pkg.resolve_bundled_path is resolve_bundled_path
+
+    calls: list[tuple[str, pathlib.Path | str | None]] = []
+    stop_on: set[str] = set()
+
+    def _fake_resolve(
+        rel_posix: str,
+        *,
+        explicit: pathlib.Path | str | None = None,
+    ) -> pathlib.Path:
+        calls.append((rel_posix, explicit))
+        if rel_posix in stop_on:
+            raise ValueError(f"sentinel-resolve-seam:{rel_posix}")
+        return pathlib.Path(f"sentinel-{rel_posix.replace('/', '-')}")
+
+    monkeypatch.setattr(cli_pkg, "resolve_bundled_path", _fake_resolve)
+
+    # 1. registry validate resolves laws, mappings, and baseline via cli_pkg.resolve_bundled_path.
+    calls.clear()
+    stop_on = {DEFAULT_BASELINE_REL}
+    exit_code = main(["registry", "validate"])
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert calls == [
+        (DEFAULT_LAWS_REL, None),
+        (DEFAULT_MAPPINGS_REL, None),
+        (DEFAULT_BASELINE_REL, None),
+    ]
+    assert f"sentinel-resolve-seam:{DEFAULT_BASELINE_REL}" in captured.err
+
+    # 2. registry snapshot resolves all 3 bundled assets and forwards explicit overrides.
+    calls.clear()
+    stop_on = {DEFAULT_BASELINE_REL}
+    explicit_laws = pathlib.Path("nonexistent-sentinel-laws")
+    exit_code = main(
+        [
+            "registry",
+            "snapshot",
+            "--season",
+            "summer",
+            "--laws-dir",
+            str(explicit_laws),
+            "--out",
+            "nonexistent-sentinel-out.json",
+        ]
+    )
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert calls == [
+        (DEFAULT_LAWS_REL, explicit_laws),
+        (DEFAULT_MAPPINGS_REL, None),
+        (DEFAULT_BASELINE_REL, None),
+    ]
+    assert f"sentinel-resolve-seam:{DEFAULT_BASELINE_REL}" in captured.err
+
+    # 3. validate workshop resolves baseline via cli_pkg.resolve_bundled_path.
+    calls.clear()
+    stop_on = {DEFAULT_BASELINE_REL}
+    exit_code = main(["validate", "workshop", "nonexistent-workshop-target"])
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert calls == [(DEFAULT_BASELINE_REL, None)]
+    assert f"sentinel-resolve-seam:{DEFAULT_BASELINE_REL}" in captured.err
+
+    # 4. validate local resolves baseline via cli_pkg.resolve_bundled_path.
+    calls.clear()
+    stop_on = {DEFAULT_BASELINE_REL}
+    exit_code = main(["validate", "local", "nonexistent-local-target.zip"])
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert calls == [(DEFAULT_BASELINE_REL, None)]
+    assert f"sentinel-resolve-seam:{DEFAULT_BASELINE_REL}" in captured.err
+
+    # 5. audit osm-speeds resolves allowlist via cli_pkg.resolve_bundled_path (offline rules file).
+    calls.clear()
+    stop_on = {DEFAULT_ALLOWLIST_REL}
+    exit_code = main(["audit", "osm-speeds", "--rules-file", "nonexistent-rules.json"])
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert calls == [(DEFAULT_ALLOWLIST_REL, None)]
+    assert f"sentinel-resolve-seam:{DEFAULT_ALLOWLIST_REL}" in captured.err
 
 
 def test_pydantic_available() -> None:

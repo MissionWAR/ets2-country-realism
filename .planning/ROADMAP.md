@@ -26,7 +26,7 @@ Full phase details archived in [milestones/v1.0-ROADMAP.md](milestones/v1.0-ROAD
 - [x] **Phase 7: Standalone Wheel Packaging, Platform Discovery & Dynamic `anchor_year`** (4/4 plans) — completed 2026-12-02. Hatchling `_ets2_realism_data` wheel bundling (`576.0 KiB`, 240 clean-room files), stdlib leaf `paths.py`, unified version `1.1.0`, cross-platform Steam/ETS2 discovery, dynamic `default_anchor_year()`, `--anchor-year` CLI flags with `--snapshot` exclusion, and isolated `-S` 6-command wheel smoke suite.
 - [x] **Phase 8: Live-Feed & FX Reliability, Bounded Concurrency & Live Canaries** (6/6 plans) — completed 2026-12-02. All 6 PR `#1` feed fixes (`nl_cbs_80416ned`, `no_ssb_09654`, open `CC BY 4.0` `fuel_prices_eu` D2 `.csv.gz`, BFS DAM `ch_bfs_lik` `.xlsx`, `sa_aramco` 3-pass card parser, `ar_energia`), dual-regime FX `excluded_providers` (`SYP`/`KPW`) + `IRR`/`VES` bands, 5 defunct Tier 2 retirements + curated `RU`/Tier 3 refresh, live `ubuntu-latest` triage (`46903937109`) + clean D-07 demotion of `ar_energia`/`it_mimit`/`br_anp`/`jp_meti`, 6-stage concurrent `fetch/pipeline.py` with `_HostLimitedTransport(max_per_host=2)` & `--max-workers`, and 30 opt-in `@pytest.mark.live_network` canaries (`< 90s` SLA).
 - [x] **Phase 9: Core Module Decomposition, Shared Fast Fixtures & Coverage Architecture** - Split `validate/workshop.py` (single-pass SII parse), decompose `merge/compose.py` (5 stages), modularize `cli/` (`cli/audit_cmd.py` sole `audit/` importer), modernize AST/GPL-free contract tests, and add shared session fixtures + Python 3.12 `sysmon` coverage config. (completed 2026-12-06)
-- [ ] **Phase 10: CI Supply-Chain Hardening, Workflow CLI Summary Helpers & Release Docs** - Quarantined `publish`/`audit` workflow summary subcommands replacing all 6 inline Python heredocs, 40-char SHA-pinned GitHub Actions, CI `--cov-fail-under=85` + external-CWD wheel smoke test, and synchronized v1.1 docs & config.
+- [x] **Phase 10: CI Supply-Chain Hardening, Workflow CLI Summary Helpers & Release Docs** - Quarantined `publish`/`audit` workflow summary subcommands replacing all 6 inline Python heredocs, 40-char SHA-pinned GitHub Actions, CI `--cov-fail-under=85` + external-CWD wheel smoke test, and synchronized v1.1 docs & config. (completed 2026-12-07)
 
 ## Phase Details
 
@@ -117,7 +117,7 @@ Full phase details archived in [milestones/v1.0-ROADMAP.md](milestones/v1.0-ROAD
   2. Every third-party `uses:` reference across `.github/workflows/{ci,phase-a-release,osm-speed-audit}.yml` is pinned to a verified immutable 40-char commit SHA, and workflow contract tests enforce both universal SHA pinning and zero inline Python heredocs.
   3. `.github/workflows/ci.yml` enforces `COVERAGE_CORE=sysmon` `--cov=ets2_realism --cov-fail-under=85 --no-cov-on-fail` and runs an offline wheel build (`uv build --wheel --no-build-isolation --offline`) plus standalone external-CWD CLI smoke test.
   4. `README.md`, `CONTRIBUTING.md`, `docs/{USER_GUIDE,CLI_REFERENCE,ARCHITECTURE}.md`, and `.planning/config.json` (`"project_code": "ETS2R"`) accurately reflect standalone `uv tool install`/`pip install`, `--max-workers`, `--anchor-year`, the new workflow summary subcommands, and the v1.1 modular architecture.
-**Plans**: 6/6 plans executed
+**Plans**: 6/6 plans complete
 **Wave 1**
 - [x] 10-01-PLAN.md — Implement shared `_emit_text_output()` in `cli/_common.py`, quarantined `publish/workflow_summary.py` (`ets2-realism publish format-summary`), `publish/__init__.py` re-exports, and publish unit/CLI tests in `tests/test_workflow_summary.py` (`CI-01`).
 
@@ -145,7 +145,7 @@ Full phase details archived in [milestones/v1.0-ROADMAP.md](milestones/v1.0-ROAD
 | 7. Standalone Wheel Packaging, Platform Discovery & Dynamic `anchor_year` | v1.1 | 4/4 | Complete | 2026-12-02 |
 | 8. Live-Feed & FX Reliability, Bounded Concurrency & Live Canaries | v1.1 | 6/6 | Complete | 2026-12-02 |
 | 9. Core Module Decomposition, Shared Fast Fixtures & Coverage Architecture | v1.1 | 8/8 | Complete    | 2026-12-06 |
-| 10. CI Supply-Chain Hardening, Workflow CLI Summary Helpers & Release Docs | v1.1 | 6/6 | In Progress | - |
+| 10. CI Supply-Chain Hardening, Workflow CLI Summary Helpers & Release Docs | v1.1 | 6/6 | Complete    | 2026-12-07 |
 
 ## Future Milestone Scope (Deferred Candidates)
 

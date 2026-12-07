@@ -695,3 +695,184 @@ def test_cli_publish_format_summary_out_atomic_overwrite_and_append_without_out_
     cap_bad_append = capsys.readouterr()
     assert rc_bad_append == 1
     assert cap_bad_append.err.strip() == "error: --append requires --out"
+
+
+def _sample_osm_audit_report_payload() -> dict[str, object]:
+    return {
+        "schema_version": 1,
+        "generated_at": "2026-12-07T00:00:00Z",
+        "rules_source": (
+            "https://westnordost.github.io/osm-legal-default-speeds/legal_default_speeds.json"
+        ),
+        "allowlist_path": "data/laws/speed_audit_allowlist.json",
+        "countries_checked": 50,
+        "countries_matched_in_osm": 48,
+        "countries_missing_in_osm": ["IS", "MD"],
+        "unacknowledged_drift_count": 2,
+        "acknowledged_difference_count": 1,
+        "unacknowledged_drifts": [
+            {
+                "iso2": "DE",
+                "country_name": "Germany",
+                "vehicle_class": "truck",
+                "lane_speed_class": "motorway",
+                "field": "limit",
+                "speed_unit": "kmh",
+                "law_value": 80,
+                "osm_value": 90,
+                "osm_raw": "90",
+                "acknowledged": False,
+                "statutory_rationale": None,
+                "verified_date": None,
+            },
+            {
+                "iso2": "FR",
+                "country_name": "France",
+                "vehicle_class": "car",
+                "lane_speed_class": "local_road",
+                "field": "urban_limit",
+                "speed_unit": "kmh",
+                "law_value": 50,
+                "osm_value": 30,
+                "osm_raw": "30",
+                "acknowledged": False,
+                "statutory_rationale": None,
+                "verified_date": None,
+            },
+        ],
+        "acknowledged_differences": [
+            {
+                "iso2": "AT",
+                "country_name": "Austria",
+                "vehicle_class": "truck",
+                "lane_speed_class": "expressway",
+                "field": "limit",
+                "speed_unit": "kmh",
+                "law_value": 70,
+                "osm_value": 80,
+                "osm_raw": "80",
+                "acknowledged": True,
+                "statutory_rationale": "Statutory HGV expressway limit verified.",
+                "verified_date": "2026-01-15",
+            }
+        ],
+        "overpass_spot_checks": [],
+        "taginfo_distributions": [],
+    }
+
+
+def test_cli_audit_format_summary_github_output_append_happy_path(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    report_path = tmp_path / "osm_speed_drift_report.json"
+    report_path.write_text(json.dumps(_sample_osm_audit_report_payload()), encoding="utf-8")
+
+    out_file = tmp_path / "github_output.txt"
+    out_file.write_bytes(b"existing_key=existing_val\n")
+    before_inode = out_file.stat().st_ino
+
+    rc = main(
+        [
+            "audit",
+            "format-summary",
+            "--mode",
+            "github-output",
+            "--report-json",
+            str(report_path),
+            "--out",
+            str(out_file),
+            "--append",
+        ]
+    )
+    captured = capsys.readouterr()
+    assert rc == 0
+    assert captured.out == ""
+    assert captured.err == ""
+    assert out_file.stat().st_ino == before_inode
+    raw = out_file.read_bytes()
+    assert not raw.startswith(b"\xef\xbb\xbf")
+    assert b"\r" not in raw
+    assert raw.decode("utf-8") == (
+        "existing_key=existing_val\nunacknowledged_drift_count=2\nacknowledged_difference_count=1\n"
+    )
+
+
+def test_cli_audit_format_summary_step_summary_happy_path(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    report_path = tmp_path / "osm_speed_drift_report.json"
+    report_path.write_text(json.dumps(_sample_osm_audit_report_payload()), encoding="utf-8")
+
+    rc = main(
+        [
+            "audit",
+            "format-summary",
+            "--mode",
+            "step-summary",
+            "--report-json",
+            str(report_path),
+        ]
+    )
+    captured = capsys.readouterr()
+    assert rc == 0
+    assert captured.err == ""
+    assert captured.out.endswith("\n")
+    assert "\r" not in captured.out
+    assert captured.out == (
+        "### Monthly OSM Speed-Limit Drift Audit Summary\n"
+        "\n"
+        "- **Countries Checked / Matched:** `50` / `48`\n"
+        "- **Unacknowledged Drift Findings:** `2`\n"
+        "- **Acknowledged Statutory Differences:** `1`\n"
+        "\n"
+        "#### Top Unacknowledged Drift Items (verify against official statutes)\n"
+        "- `DE` `truck`.`motorway`.`limit`: law=`80` vs osm=`90`\n"
+        "- `FR` `car`.`local_road`.`urban_limit`: law=`50` vs osm=`30`\n"
+    )
+
+
+def test_cli_audit_format_summary_issue_body_happy_path(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    lines = ["# OSM Speed-Limit Drift Audit Report", ""]
+    lines.extend(
+        f"| `DE` | Germany | `truck` | `motorway` | `limit` | `kmh` | 80 | 90 | `row-{idx:04d}` |"
+        for idx in range(900)
+    )
+    report_md_path = tmp_path / "osm_speed_drift_report.md"
+    report_md_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    assert len(report_md_path.read_text(encoding="utf-8")) > 58_000
+
+    out_file = tmp_path / "osm_issue_body.md"
+    rc = main(
+        [
+            "audit",
+            "format-summary",
+            "--mode",
+            "issue-body",
+            "--report-md",
+            str(report_md_path),
+            "--max-chars",
+            "58000",
+            "--artifact-name",
+            "osm-speed-drift-report",
+            "--out",
+            str(out_file),
+        ]
+    )
+    captured = capsys.readouterr()
+    assert rc == 0
+    assert captured.out == ""
+    assert captured.err == ""
+    raw = out_file.read_bytes()
+    assert not raw.startswith(b"\xef\xbb\xbf")
+    assert b"\r" not in raw
+    assert raw.endswith(b"\n")
+    text = raw.decode("utf-8")
+    assert len(text) <= 58_000
+    assert text.startswith("# OSM Speed-Limit Drift Audit Report\n")
+    assert "> **Report truncated** at `<= 58,000` characters" in text
+    assert "`osm-speed-drift-report` workflow artifact." in text

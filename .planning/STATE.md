@@ -5,10 +5,10 @@ milestone_name: Standalone Distribution, Live-Feed Reliability, Concurrency & Ha
 current_phase: 10
 status: completed
 stopped_at: Phase 10 complete — all phases complete
-last_updated: "2026-12-07T10:42:46.254Z"
+last_updated: "2026-12-07T18:08:00.711Z"
 last_activity: 2026-12-07
 last_activity_desc: Phase 10 complete
-state_head: 7f6ef3ada33efc2292788ce781454c396fa7e875
+state_head: 6990430d5e68fcb2e283b93c609dded13dfa3216
 progress:
   total_phases: 5
   completed_phases: 5
@@ -28,30 +28,28 @@ See: [.planning/PROJECT.md](PROJECT.md), [.planning/REQUIREMENTS.md](REQUIREMENT
 
 ## Current Position
 
-Milestone: v1.1 — Standalone Distribution, Live-Feed Reliability, Concurrency & Hardening (In Progress; `v1.0` shipped & tagged `2026-11-26`)
+Milestone: v1.1 — Standalone Distribution, Live-Feed Reliability, Concurrency & Hardening (All Phases Complete — Ready for Closeout; `v1.0` shipped & tagged `2026-11-26`)
 Phase: 10
-Plan: Not started
+Plan: 6 of 6 complete (27/27 v1.1 plans complete)
 Status: All phases complete
-Last activity: 2026-12-07 — Phase 10 complete
+Last activity: 2026-12-07 - Completed quick task 261207-sv9: Fix fionnhughes_ec_wob long-format CSV and sync planning bookkeeping
 
-Progress (v1.1): [██████░░░░] 60%
+Progress (v1.1): [██████████] 100%
 
 ## Performance Metrics
 
 ### v1.1 Active Milestone
-- Total plans completed: 14
-- Average duration: ~25 min
-- Total execution time: ~5.4 hours
+- Total plans completed: 27
+- Average duration: ~21 min
+- Total execution time: ~9.4 hours
 
 | Phase | Plans | Total | Avg/Plan |
 |-------|-------|-------|----------|
 | 6. VFS/SII Performance Foundation & Shared Formatters | 3/3 | ~55m | ~18m |
 | 7. Standalone Wheel Packaging, Platform Discovery & Dynamic `anchor_year` | 4/4 | ~108m | ~27m |
 | 8. Live-Feed & FX Reliability, Bounded Concurrency & Live Canaries | 6/6 | ~160m | ~27m |
-| 9. Core Module Decomposition, Shared Fast Fixtures & Coverage Architecture | 0/TBD | - | - |
-| 10. CI Supply-Chain Hardening, Workflow CLI Summary Helpers & Release Docs | 0/TBD | - | - |
-| 09 | 8 | - | - |
-| 10 | 6 | - | - |
+| 9. Core Module Decomposition, Shared Fast Fixtures & Coverage Architecture | 8/8 | ~170m | ~21m |
+| 10. CI Supply-Chain Hardening, Workflow CLI Summary Helpers & Release Docs | 6/6 | ~72m | ~12m |
 
 ### v1.0 Shipped Baseline (Archived)
 - Total plans completed: 21 (`24/24` requirements, `~10.3h` total, `~29 min` avg/plan across Phases 1–5; archived in `.planning/milestones/v1.0-ROADMAP.md`)
@@ -98,15 +96,21 @@ Progress (v1.1): [██████░░░░] 60%
 
 ### Pending Pre-Plan Checks & Backlog
 
-- **Phase 8 Live Triage & Completion (2026-12-02):** Executed live `ubuntu-latest` run `46903937109` (all 4 FX providers 151/151 zero-alert, 5/5 active Tier 2 portals incl. BFS DAM `ch_bfs_lik` & `sa_aramco`, `nl_cbs_80416ned`, `no_ssb_09654`, `fuel_prices_eu` D2 `.csv.gz`), cleanly demoted persistently failing `{ar_energia, it_mimit, br_anp, jp_meti}` from default `run_price_fetch()` per `D-07` while keeping standalone helpers intact, verified `< 90s` concurrent dry-run SLA, and resolved all 8 `08-REVIEW.md` findings (`24082d3`). Observed live canary note: `fionnhughes_ec_wob` upstream CSV shifted to long-format columns (`date, country, fuel_type, price_eur_per_litre`) — conditional Stage 2b fallback only, tracked for future follow-up.
+- **Phase 8 Live Triage & Completion (2026-12-02):** Executed live `ubuntu-latest` run `46903937109` (all 4 FX providers 151/151 zero-alert, 5/5 active Tier 2 portals incl. BFS DAM `ch_bfs_lik` & `sa_aramco`, `nl_cbs_80416ned`, `no_ssb_09654`, `fuel_prices_eu` D2 `.csv.gz`), cleanly demoted persistently failing `{ar_energia, it_mimit, br_anp, jp_meti}` from default `run_price_fetch()` per `D-07` while keeping standalone helpers intact, verified `< 90s` concurrent dry-run SLA, and resolved all 8 `08-REVIEW.md` findings (`24082d3`). Follow-up resolved in quick fix `261207-sv9`: `fetch_fionnhughes_fallback()` now supports the upstream long-format CSV (`date, country, fuel_type, price_eur_per_litre`) as well as legacy tidy and wide-format EC WOB CSVs.
 - **Deferred v2.0 Backlog:** `PUB-V2-01` & `PUB-V2-02` (full-auto GitHub Actions `steamcmd` Steam Workshop publishing after Phase A semi-auto publishing is proven across consecutive live weekly cycles).
+
+### Quick Tasks Completed
+
+| # | Description | Date | Commit | Directory |
+|---|-------------|------|--------|-----------|
+| 261207-sv9 | Fix fionnhughes_ec_wob long-format CSV and sync planning bookkeeping | 2026-12-07 | 6990430 | [261207-sv9-fix-fionnhughes-ec-wob-long-format-csv-a](./quick/261207-sv9-fix-fionnhughes-ec-wob-long-format-csv-a/) |
 
 ## Session Continuity
 
 Last session: 2026-12-07T10:13:47.770Z
 Stopped at: Phase 10 complete — all phases complete
 Resume file: .planning/ROADMAP.md
-Next action: Run `/gsd-discuss-phase 9` or `/gsd-plan-phase 9`
+Next action: Reconcile `09-VALIDATION.md` via `/gsd-validate-phase 9` (optional), merge Phase 10 branch to `master`, and run `/gsd-complete-milestone v1.1`
 
 ## Decisions
 

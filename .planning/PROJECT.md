@@ -2,7 +2,7 @@
 
 ## What This Is
 
-A clean-room, open-source (**public GitHub repo**, `MIT` code / `CC BY 4.0` curated data) ETS2 `1.62+` country-realism data pipeline, mod compiler, and local map-combo composer written in Python `3.12+` (`uv`), maintained by **MissionWAR** (`ets2-country-realism` / package `ets2_realism` / CLI `ets2-realism`). Instead of manually merging incompatible Steam Workshop mods every week (such as *Updated WINTER speed limits* `3668352310` and *Real life fuel prices* `3249064596`), it collects verified real-world global fuel prices, FX rates, seasonal speed limits, DST timezones, mandatory daytime running light laws, and axle mass limits into one canonical snapshot — producing:
+A clean-room, open-source (**public GitHub repo**, `MIT` code / `CC BY 4.0` curated data) ETS2 `1.62+` country-realism data pipeline, mod compiler, and local map-combo composer written in Python `3.12+` (`uv`), maintained by **MissionWAR** (`ets2-country-realism` `1.1.0` / package `ets2_realism` / CLI `ets2-realism`). Installable standalone via `uv tool install` or `pip install` on Windows, Linux, and macOS (with bundled clean-room registries in `_ets2_realism_data` and cross-platform Steam/ETS2 path auto-discovery), it collects verified real-world global fuel prices, FX rates, seasonal speed limits, DST timezones, mandatory daytime running light laws, and axle mass limits into one canonical snapshot — producing:
 
 1. **Steam Workshop Vanilla + DLC Core Editions:** **Summer** and **Winter** (built automatically via CI from ETS2 `1.62.3.3s` clean baselines).
 2. **Steam Workshop ProMods Companion Editions:** **Summer (ProMods Edition)** and **Winter (ProMods Edition)** covering **ProMods Europe + ProMods Middle East + ProMods Maghreb + ProMods The Great Steppe** (compiled locally from the user's installed ProMods `def` packages so zero proprietary ProMods assets or copied `.scs` files are ever redistributed in the public repo).
@@ -12,42 +12,79 @@ A clean-room, open-source (**public GitHub repo**, `MIT` code / `CC BY 4.0` cura
 
 One public, open-source, reproducible pipeline generating bug-free **Summer** and **Winter** ETS2 country realism mods and multi-currency gas-station totems — preserving map-mod geometry, zones, and regions cleanly across Vanilla, ProMods, and arbitrary global Map Combos.
 
-## Current State (v1.0 Shipped — 2026-11-26)
+## Current State (v1.1 Shipped — 2026-12-07)
+
+- **Shipped Version:** `v1.1` (`1.1.0`, `tag: v1.1`, `20/20` v1.1 requirements satisfied across Phases 6–10, `27/27` plans, `84/84` must-haves, `5/5` phases verified & code-reviewed, `5/5` Nyquist validation docs compliant, `0` open ASVS L2 threats, `0` license-taint violations).
+- **Codebase:** `90` source Python modules (`28,097` LOC) + `56` test modules (`30,372` LOC) passing strict `ruff`, `basedpyright`, `843+` offline `pytest` tests (`90.54%` Python 3.12 `sysmon` line coverage vs `85%` CI floor), Offline SCS Workshop Validator, dynamic AST DAG isolation walls, 3-header `uv.lock` GPL-free gate, and `ETS2R-INV-LICENSE-TAINT`.
+- **Distribution & UX:** Offline-buildable Hatchling wheel (`ets2_country_realism-1.1.0-py3-none-any.whl`) bundling `240` clean-room data/asset files in non-shadowing sibling `_ets2_realism_data`, stdlib-only leaf `paths.py` with cross-platform Windows/Linux/macOS Steam & ETS2 auto-discovery, and dynamic `default_anchor_year()` + `--anchor-year` CLI support.
+- **Live Pipeline & CI Hardening:** All 6 PR `#1` broken feeds fixed (`nl_cbs_80416ned`, `no_ssb_09654`, open `CC BY 4.0` `fuel_prices_eu` D2 `.csv.gz`, BFS DAM `ch_bfs_lik`, `sa_aramco`, `ar_energia`) plus `fionnhughes_ec_wob` long/wide-format fallback support; dual-regime FX `excluded_providers` (`SYP`/`KPW`) & updated `IRR`/`VES` bands; 6-stage bounded concurrent `fetch/pipeline.py` (`_HostLimitedTransport(max_per_host=2)`, `--max-workers`, `< 90s` live dry-run SLA); 30 opt-in `@pytest.mark.live_network` canaries; 100% 40-char SHA-pinned GitHub Actions across all 3 workflows with zero inline Python heredocs (`publish format-summary` & `audit format-summary`).
+- **Archive:** [MILESTONES.md](MILESTONES.md), [v1.1-ROADMAP.md](milestones/v1.1-ROADMAP.md), [v1.1-REQUIREMENTS.md](milestones/v1.1-REQUIREMENTS.md), [v1.1-MILESTONE-AUDIT.md](milestones/v1.1-MILESTONE-AUDIT.md).
+
+<details>
+<summary>Previous State: v1.0 Shipped — 2026-11-26</summary>
 
 - **Shipped Version:** `v1.0` (`tag: v1.0`, `24/24` V1 requirements satisfied, `5/5` phases verified & code-reviewed, `5/5` Nyquist validation docs compliant).
 - **Codebase:** `73` source modules (`26,090` LOC) + `45` test modules (`21,978` LOC) passing strict `ruff`, `basedpyright`, `pytest`, Offline SCS Workshop Validator, and `ETS2R-INV-LICENSE-TAINT` gates.
 - **Data Coverage:** `225` countries/territories (`151` currencies, `119` map-mod aliases), `36` SCS `1.62.3.3s` Vanilla+DLC baselines, `460` Zero-DDS fuel sign boards across all `43` active locales.
-- **Operational Readiness:** Codebase, `README.md`, `LICENSE`, and all 3 GitHub Actions workflows (`ci.yml`, `phase-a-release.yml`, `osm-speed-audit.yml`) are ready for GitHub push, first live `workflow_dispatch` fuel/FX run, and initial manual Steam Workshop upload via **SCS Workshop Uploader (`AppID 421800`)**.
-- **Archive:** [MILESTONES.md](MILESTONES.md), [v1.0-ROADMAP.md](milestones/v1.0-ROADMAP.md), [v1.0-REQUIREMENTS.md](milestones/v1.0-REQUIREMENTS.md), [v1.0-MILESTONE-AUDIT.md](v1.0-MILESTONE-AUDIT.md).
+- **Archive:** [v1.0-ROADMAP.md](milestones/v1.0-ROADMAP.md), [v1.0-REQUIREMENTS.md](milestones/v1.0-REQUIREMENTS.md), [v1.0-MILESTONE-AUDIT.md](v1.0-MILESTONE-AUDIT.md).
 
-## Current Milestone: v1.1 — Standalone Distribution, Live-Feed Reliability, Concurrency & Hardening
+</details>
 
-**Goal:** Make `ets2-country-realism` effortless to install and run anywhere (`pip` / `uv tool install`), fix every live-network feed & FX bug surfaced by the first real GitHub Actions run (PR `#1`), eliminate Friday CI timeout risk via bounded concurrency, harden CI supply-chain security (SHA-pinned actions & CLI summary helpers), and pay down v1.0 architectural/test-coverage debt ahead of v2.0.
+## Next Milestone Goals (v2.0+)
 
-**Target features:**
-- Standalone non-editable wheel packaging (`importlib.resources` bundling of clean-room `data/` & `assets/`), cross-platform ETS2/Steam path auto-discovery, version sync (`1.1.0`), dynamic `anchor_year`, and updated end-user install docs.
-- Real-world live-feed & FX reliability fixes from PR `#1` (`NL` CBS latest-period sort, `NO` SSB v2 query, `CH` BFS PxWeb query, `fuel-prices.eu`, `IT` MIMIT, Global Tier 1/Tier 2 fixes or clean Tier 3 reclassification, and 6 live FX sanity bands), bounded concurrent HTTP fetching, and opt-in `@pytest.mark.live_network` canary tests.
-- Architectural refactor of oversized v1.0 functions (`cli.py`, `fetch/pipeline.py`, `merge/compose.py`, `validate/workshop.py`), deduplicated SII formatters, VFS/SII performance improvements (`VfsStack` prefix/lazy indexing, batched `speed_limits.py` edits, `ZipArchive` duplicate diagnostics), shared fast test fixtures, and enforced CI `--cov` gate.
-- Supply-chain & workflow polish: 40-char SHA-pinned GitHub Actions across all 3 workflows, tested CLI workflow-summary helpers replacing inline YAML Python heredocs, and minor config/scaffold cleanup.
+- **v2.0 Candidates:** Phase B full-auto SteamCMD Workshop publishing (`PUB-V2-01`, `PUB-V2-02`) after Phase A semi-auto publishing is proven across consecutive live weekly cycles.
+- **Deferred Follow-ups:** Re-evaluate Python 3.14+ `--cov-branch` under `sysmon` when runtime upgrades past 3.12; monitor `IN-03` (`ci.yml` `uv run` flags) if offline CI caching policy changes.
 
-## Future Milestone Goals (v2.0+)
+## Requirements
 
-- **v2.0 Candidates:** Phase B full-auto SteamCMD Workshop publishing (`PUB-V2-01`, `PUB-V2-02`) after Phase A semi-auto publishing is proven across consecutive weekly cycles.
+### Validated
+
+- ✓ **v1.0 Core Pipeline (24/24):** HashFS v1/v2 + ZIP/dir VFS, ETS2 `1.62.3.3s` baselines, comment-preserving SII engine, `225`-territory registry, Dual Summer/Winter Core & Option 4b Zero-DDS 43-locale totems, Offline SCS Workshop Validator, 3-tier global FX/fuel pipeline, ProMods Companion Builder, `compose-local` map combo composer, Phase A CI release workflow, and AST-quarantined OSM speed audit — v1.0
+- ✓ **PERF-01 / PERF-02 / PERF-03:** 64 KiB `read_stream_bounded()` across all 6 bounded read sites, `VfsStack` prefix/lazy indexing + `ZipArchive` duplicate diagnostics (`"00003"`), batched `SiiDocument.apply_edits()` (`<= 2` lex scans/file), single-pass SII hygiene diagnostics, and consolidated `sii/format.py` — v1.1
+- ✓ **PKG-01 / PKG-02 / PKG-03 / PKG-04:** Sibling `_ets2_realism_data` wheel bundle (`1.1.0`), stdlib-only leaf `paths.py`, cross-platform Windows/Linux/macOS Steam & ETS2 auto-discovery (0 hardcoded `D:\` defaults), dynamic `default_anchor_year()`, `--anchor-year` CLI flags, and external-CWD wheel smoke suite — v1.1
+- ✓ **FEED-01 / FEED-02 / FEED-03 / FEED-04 / FEED-05:** All 6 PR `#1` broken feeds fixed (+ `fionnhughes_ec_wob` long/wide CSV fallback), dual-regime FX `excluded_providers` (`SYP`/`KPW`) + `IRR`/`VES` bands, 5 defunct Tier 2 retirements + live `ubuntu-latest` triage/demotion, 6-stage bounded-concurrency `fetch/pipeline.py` (`_HostLimitedTransport(max_per_host=2)`, `--max-workers`), and 30 opt-in `@pytest.mark.live_network` canaries (`< 90s` SLA) — v1.1
+- ✓ **ARCH-01 / ARCH-02 / ARCH-03 / ARCH-04:** Decomposed `validate/{workshop,_manifest,_contents}.py` (3× fewer SII scans), 5-stage `merge/compose.py`, modular 12-file `src/ets2_realism/cli/` package (`cli/audit_cmd.py` sole `audit/` importer), dynamic AST DAG walls + 3-header `uv.lock` GPL-free gate, SHA-256 guarded session fixtures, and Python 3.12 `sysmon` coverage (`90.54%`) — v1.1
+- ✓ **CI-01 / CI-02 / CI-03 / CI-04:** Quarantined `publish format-summary` & `audit format-summary` CLI helpers removing all 6 inline YAML Python heredocs, 40-char immutable SHA-pinned Actions across all 3 workflows, CI `--cov-fail-under=85` + external-CWD offline wheel smoke gate, and synchronized v1.1 docs & `"ETS2R"` config — v1.1
+
+### Active
+
+- [ ] **PUB-V2-01**: Full-auto GitHub Actions `steamcmd +workshop_build_item` publishing with 30s TOTP, `steam-workshop-prod` Environment approval, isolated `summer`/`winter` jobs, and sanitized logging (v2.0 candidate)
+- [ ] **PUB-V2-02**: Multi-day hidden-item Workshop verification spike proving zero `config.vdf` token rot and clean ETS2 `1.62+` loading + SCS Workshop Uploader re-adoption (v2.0 candidate)
+
+### Out of Scope
+
+- Weakening TLS `verify=True` or installing non-public state root CAs (`ru_rosstat`) — security boundary violation; reclassified cleanly to Tier 3
+- Scraping `GlobalPetrolPrices.com` (`CC BY-NC-ND`), `MyLPG.eu`, paid `IEA`, or bundling `CC BY-SA` OSM data — license contamination / TOS violation (`ETS2R-INV-LICENSE-TAINT`)
+- Bumping `RealismSnapshot` past `schema_version: 1` or expanding Core beyond 36 Vanilla+DLC countries — preserves wire compatibility for offline `compose-local`
+- Python 3.12 `--cov-branch` under `sysmon` — CPython 3.12 `coverage.py` falls back to slow `ctrace` for branch coverage; revisit on Python 3.14+
+
+## Key Decisions
+
+| Decision | Rationale | Outcome |
+|----------|-----------|---------|
+| Sibling `_ets2_realism_data` Hatchling wheel data package | Avoids Hatchling 1.4+ editable-install (`uv sync`) shadowing while bundling 240 clean-room data/asset files for standalone wheels | ✓ Good |
+| Stdlib-only leaf `src/ets2_realism/paths.py` | Zero internal/third-party imports keeps AST DAG clean; uniform `explicit > env > auto-discovery > canonical` precedence across Windows/Linux/macOS | ✓ Good |
+| 64 KiB `read_stream_bounded()` across all 6 bounded read sites | Eliminates Windows 128 MiB per-file `VirtualAlloc` churn (~160× faster small-file reads) while keeping exact DoS byte limits | ✓ Good |
+| Two-stage `ThreadPoolExecutor` + `_HostLimitedTransport(max_per_host=2)` | Keeps sync `httpx.Client` architecture simple & deterministic while meeting `< 90s` live dry-run SLA without hammering upstream hosts | ✓ Good |
+| Clean Tier 3 reclassification + `D-07` triage demotion (strict TLS `verify=True`) | Eliminates permanent PR `#1` weekly alert noise from broken/Azure-blocked portals without ever weakening TLS verification | ✓ Good |
+| Modular `src/ets2_realism/cli/` with `cli/audit_cmd.py` as sole `audit/` importer | Replaces 1,996-line `cli.py` monolith while preserving `ets2_realism.cli:main`, monkeypatch seams, and `CC BY-SA` AST quarantine | ✓ Good |
+| Python 3.12 `COVERAGE_CORE=sysmon` (`branch = false`) + SHA-256 guarded session fixtures | Delivers near-native CI coverage speed (`90.54% >= 85%`) and ~2× faster heavy test suites with zero cross-test mutation bleed | ✓ Good |
+| Quarantined `publish`/`audit format-summary` CLIs + 40-char SHA Action pins | Removes 253 lines of untestable inline YAML Python heredocs and hardens all 3 workflows against upstream tag mutation | ✓ Good |
 
 ## Locked Architecture & Scope Decisions
 
-- **Clean Open-Source Rewrite:** Built from scratch in Python `3.12+` (`uv`, `src/ets2_realism/`, `MIT` / `CC BY 4.0`). Zero GPL dependency contamination and zero `3nK` decryption/copying.
-- **Target Game Version:** **ETS2 `1.62.3.3s`** (`D:\SteamLibrary\steamapps\common\Euro Truck Simulator 2`). Uses fresh clean-room JSON baselines from `def.scs` (36 countries incl. 5-axle 60t `iceland.sui`) and `locale.scs` (43 active locales, 12 supported `@@tz_*@@` keys).
+- **Clean Open-Source Rewrite:** Built from scratch in Python `3.12+` (`uv`, `src/ets2_realism/`, `MIT` / `CC BY 4.0`). Zero GPL dependency contamination (enforced by automated 3-header `uv.lock` gate) and zero `3nK` decryption/copying.
+- **Target Game Version:** **ETS2 `1.62.3.3s`**+ using bundled clean-room JSON baselines from `def.scs` (36 countries incl. 5-axle 60t `iceland.sui`) and `locale.scs` (43 active locales, 12 supported `@@tz_*@@` keys).
 - **Workshop Distribution & ProMods IP Boundary (Option C):** Public CI generates Vanilla+DLC Core (`Summer` & `Winter`) plus global `realism-snapshot-{summer|winter}.json` with zero ProMods `.scs`/def files in Git; ProMods Editions (`EU + ME + MA + TGS`) compile locally from user-installed ProMods archives.
 - **Map Combo Protection (`FieldOwnershipPolicy`):** Strict separation between realism overlays (`fuel_price`, `lights_mandatory`, `driving_tired_offence`, `speed_limits` `car`/`truck`/`bus`) and map-owned identity/geometry (`country_id`, `pos`, `regions[]`/`region_areas[]`, `train`/`tram`, `leftside_traffic`, `imperial_units`, `country_code` default), `max_of_map_and_real` axle weights, `patch_if_single_tz` seasonal DST shifting, explicit `AEM!`/`3nK`/encrypted-ZIP diagnostics + `--unpacked-defs`, and opt-in `--patch-hardcoded-totems`.
 - **Option 4b Zero-DDS Fuel Totems:** Namespaced `@@fp_*_ets2r@@` `def/sign/board/*.sii` rewrites + synchronized `locale/<lang>/local_module.ets2r_fuel.sii` across all 43 active ETS2 `1.62` locales (zero `.dds`/`.tobj`), plus `local_module.{pm_fuel,pm_me_fuel,pm_tgs_fuel}.sii` in ProMods Edition.
-- **Legally Clean 3-Tier Global Data Pipeline (`CC BY 4.0` Compatible):** Multi-provider FX (`Frankfurter v2`, `ECB`, `fawazahmed0`, `CBR`), Tier 1 open EU & Global government APIs, Tier 2 guarded national portals with per-country circuit breakers & `prices.lock.json`, Tier 3 curated baselines (`225` total territories), and an AST-quarantined monthly CI OSM (`CC BY-SA`) speed-limit drift audit that never writes into `CC BY 4.0` outputs.
+- **Legally Clean 3-Tier Global Data Pipeline (`CC BY 4.0` Compatible):** Multi-provider FX (`Frankfurter v2`, `ECB`, `fawazahmed0`, `CBR`) with dual-regime `excluded_providers`, Tier 1 open EU & Global government APIs, Tier 2 guarded national portals with per-country circuit breakers & `prices.lock.json`, Tier 3 curated baselines (`225` total territories), and an AST-quarantined monthly CI OSM (`CC BY-SA`) speed-limit drift audit that never writes into `CC BY 4.0` outputs.
 - **Phase A Semi-Auto Publishing:** Friday `06:00 UTC` CI build, Offline SCS Validator (`00001`–`00010` + `WARN 00001`/`00002`, `276x162` `.jpg`, `mp_mod_optional: true`), canonical SHA-256 diff gate (`state/published.json`), rolling `snapshots-latest` release, and persistent Release PR for 1-click GUI Workshop upload with zero Steam secrets in CI.
 
 ## Context
 
-- **Installed ETS2 baseline:** `D:\SteamLibrary\steamapps\common\Euro Truck Simulator 2\def.scs` & `locale.scs` (HashFS v2, ETS2 `1.62.3.3s`).
-- **User's local mod & combo directory:** `D:\ETS2Data\Euro Truck Simulator 2\mod` (audited 503 mods across ProMods EU/ME/TGS/MA, RusMap, TST, UMCF, GMC Beyond Fix, JRR, SEA, RoC, Project Japan Relocated, EAA Rescaled, SemEuropa).
+- **Codebase state (`v1.1`):** `90` Python source files (`28,097` LOC), `56` test files (`30,372` LOC), `843+` offline tests (`90.54%` `sysmon` line coverage), `30` opt-in `@pytest.mark.live_network` canaries.
+- **Tech stack:** Python `3.12+`, `uv`, `hatchling`, `httpx`, `openpyxl`, `tzdata`, `pytest`, `coverage` (`sysmon`), `ruff`, `basedpyright` (strict).
 - **Research synthesis:** Full technical forensics, license checks, and 503-mod census documented in [SUMMARY.md](research/SUMMARY.md).
 
 ## Constraints
@@ -55,7 +92,7 @@ One public, open-source, reproducible pipeline generating bug-free **Summer** an
 - **Zero Engine / Validator Errors:** Generated packages must pass every SCS Workshop Uploader rule (`00001`–`00010`, `WARN 00001`/`00002`, UTF-8 no-BOM LF, POSIX `/`, `<=12`-char unit segments) and load in ETS2 `1.62` `game.log.txt` with zero `[unit]` / `[mods]` errors.
 - **No Map Clobbering:** Never strip `regions[]`, `region_areas[]`, `secondary_time_zone*`, `train`/`tram` speed units, higher map axle limits, or `leftside_traffic`.
 - **Convoy Compatibility:** Always set `mp_mod_optional: true` in `manifest.sii`.
-- **Clean Provenance & Public License:** Public GitHub repo stays strictly free of ProMods `.scs`/def dumps, `CC BY-NC-ND` scrapers, `CC BY-SA` redistributed blobs, and GPL archive extractors.
+- **Clean Provenance & Supply Chain:** Public GitHub repo stays strictly free of ProMods `.scs`/def dumps, `CC BY-NC-ND` scrapers, `CC BY-SA` redistributed blobs, GPL archive extractors (`uv.lock` gate), inline YAML Python heredocs, and unpinned GitHub Actions.
 
 ---
-*Updated: 2026-11-27 — v1.1 milestone initialized (Standalone Distribution, Live-Feed Reliability, Concurrency & Hardening).*
+*Last updated: 2026-12-07 after v1.1 milestone*

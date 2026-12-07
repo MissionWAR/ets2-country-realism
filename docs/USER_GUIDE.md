@@ -56,12 +56,33 @@ In Euro Truck Simulator 2, **Mod Manager resolves priority from bottom (lowest) 
 
 If you only use the **Vanilla + DLC Core Edition** from Steam Workshop, you do not need Python or the CLI.
 
-To run the **Local Map Combo Auto-Composer** (`compose-local`), **ProMods Companion Builder** (`package promods`), or local Core builds (`package build`), install:
+To run the **Local Map Combo Auto-Composer** (`compose-local`), **ProMods Companion Builder** (`package promods`), or local Core builds (`package build`), install **Python `>= 3.12`** and either **[`uv`](https://docs.astral.sh/uv/)** (recommended) or `pip`.
 
-1. **Python `>= 3.12`**
-2. **[`uv`](https://docs.astral.sh/uv/)** package manager
+### Standalone Installation (Recommended — Runnable from Any Working Directory)
 
-Clone the repository and sync locked dependencies from the repository root:
+Install `ets2-realism` as a standalone CLI tool using `uv`, `pip`, or a local `.whl` package:
+
+```bash
+# Recommended: isolated standalone install via uv
+uv tool install git+https://github.com/MissionWAR/ets2-country-realism.git
+
+# Alternative: install with pip (inside your preferred virtualenv)
+pip install git+https://github.com/MissionWAR/ets2-country-realism.git
+
+# Alternative: install from a prebuilt local wheel (.whl)
+pip install ets2_country_realism-1.1.0-py3-none-any.whl
+# or: uv tool install ets2_country_realism-1.1.0-py3-none-any.whl
+
+# Verify from any working directory
+ets2-realism --version
+ets2-realism --help
+```
+
+Clean-room registries (`data/laws`, `data/mappings`, `data/curated`), ETS2 `1.62` virtual baselines, Workshop icons, and a read-only `prices.lock.json` are bundled inside `_ets2_realism_data` and resolve automatically using `explicit CLI flag > active source checkout > bundled wheel resources`. You can run `ets2-realism` from **any working directory**; all generated write outputs (`--out-dir`, `--report-json`, etc.) remain strictly relative to your current working directory (or the explicit path you pass).
+
+### From Source / Contributors
+
+If you are developing locally or contributing from a source checkout, clone the repository, sync the locked environment, and prefix CLI commands with `uv run --offline`:
 
 ```bash
 git clone https://github.com/MissionWAR/ets2-country-realism.git
@@ -70,7 +91,7 @@ uv sync --locked
 uv run --offline ets2-realism --version
 ```
 
-> **Tip:** Run `ets2-realism` commands from the **repository root** (or pass `uv run --directory <path-to-repo> --offline ets2-realism ...`) so default relative paths (`data/laws`, `data/mappings/`, `data/baselines/ets2_1.62_def`, `assets/icons`, `state/prices.lock.json`) resolve automatically.
+*(The examples below invoke standalone `ets2-realism` directly; from a source checkout, run them as `uv run --offline ets2-realism ...`.)*
 
 ---
 
@@ -102,7 +123,7 @@ gh release download snapshots-latest \
 Verify the downloaded snapshot offline against `SHA256SUMS.txt`:
 
 ```bash
-uv run --offline ets2-realism registry snapshot-verify \
+ets2-realism registry snapshot-verify \
   dist/snapshots/realism-snapshot-summer.json \
   --checksums dist/snapshots/SHA256SUMS.txt \
   --expected-edition summer
@@ -126,42 +147,53 @@ When using `--modlist`, control line ordering with `--modlist-order`:
 
 > **Encrypted `profile.sii` note:** By default, ETS2 saves `profile.sii` in encrypted `ScsC` format. If you pass an encrypted file to `--profile`, `ets2-realism` stops cleanly rather than decrypting it. Either switch to `--game-log "<ETS2_USER_DIR>/game.log.txt"`, or set `uset g_save_format "2"` in your ETS2 `config.cfg` and re-save your profile in-game.
 
-### Step 3: Including Local Mods & Steam Workshop `227300` Mods
+### Step 3: Cross-Platform Auto-Discovery for Local Mods & Steam Workshop `227300`
 
-- **`--mod-dir <path>`:** Your ETS2 local `mod/` directory containing `.scs`, `.zip`, or unpacked mod folders. If omitted, `ets2-realism` checks the `ETS2_MOD_DIR` environment variable, then platform defaults (`D:\ETS2Data\Euro Truck Simulator 2\mod` if present, else `%USERPROFILE%\Documents\Euro Truck Simulator 2\mod` on Windows; `~/.local/share/Euro Truck Simulator 2/mod` on Linux/macOS).
-- **`--workshop-dir <path>`:** Your Steam Workshop ETS2 directory (`.../steamapps/workshop/content/227300`). If omitted, `ets2-realism` checks `ETS2_WORKSHOP_DIR`, then checks relative to `--game-dir` (`../../workshop/content/227300`), then standard Steam library locations. Workshop packages are resolved via `versions.sii` (preferring `1.62`-compatible entries, then universal fallbacks).
-- **`--game-dir <path>` *(optional)*:** Your ETS2 install folder containing `def.scs`. If omitted, `compose-local` uses the bundled clean-room `1.62` virtual baseline (`data/baselines/ets2_1.62_def`) with zero game-archive extraction required.
+When `--mod-dir`, `--workshop-dir`, or `--game-dir` are omitted, `ets2-realism` resolves each directory using `paths.py` in strict precedence order: **explicit CLI flag > `ETS2_{MOD,WORKSHOP,GAME}_DIR` environment variable > cross-platform auto-discovery > platform canonical default**:
+
+- **`--mod-dir <ETS2_MOD_DIR>`:** Your ETS2 local `mod/` directory containing `.scs`, `.zip`, or unpacked mod folders.
+  - **Windows:** Resolves your real Documents folder via `SHGetKnownFolderPath` (`FOLDERID_Documents`, honoring OneDrive/custom folder redirection) -> `<Documents>\Euro Truck Simulator 2\mod`.
+  - **Linux:** Checks `$XDG_DATA_HOME/Euro Truck Simulator 2/mod` (or `~/.local/share/Euro Truck Simulator 2/mod`) first, then probes discovered Steam libraries for Proton compatdata (`steamapps/compatdata/227300/pfx/drive_c/users/steamuser/Documents/Euro Truck Simulator 2/mod`).
+  - **macOS:** `~/Library/Application Support/Euro Truck Simulator 2/mod`.
+- **`--workshop-dir <ETS2_WORKSHOP_DIR>`:** Your Steam Workshop ETS2 directory (`.../steamapps/workshop/content/227300`). After checking `ETS2_WORKSHOP_DIR` and sibling `../../workshop/content/227300` next to `--game-dir`, `ets2-realism` discovers Steam roots and parses `libraryfolders.vdf` (bounded to `1 MiB` and rejecting UNC network paths), prioritizing libraries containing AppID `227300`:
+  - **Windows:** Reads `winreg` (`HKCU\Software\Valve\Steam`, `HKLM\SOFTWARE\WOW6432Node\Valve\Steam`, `HKLM\SOFTWARE\Valve\Steam`) + standard `Program Files` Steam paths.
+  - **Linux:** Probes `$XDG_DATA_HOME/Steam`, `~/.local/share/Steam`, `~/.steam/steam`, `~/.steam/root`, Flatpak (`~/.var/app/com.valvesoftware.Steam/.local/share/Steam`), and Snap (`~/snap/steam/common/.local/share/Steam`).
+  - **macOS:** `~/Library/Application Support/Steam`.
+  Workshop packages are resolved via `versions.sii` (preferring `1.62`-compatible entries, then universal fallbacks).
+- **`--game-dir <ETS2_GAME_DIR>` *(optional)*:** Your ETS2 install folder containing `def.scs` (auto-discovered across Steam libraries via `libraryfolders.vdf` if needed). When omitted, `compose-local` uses the bundled clean-room `1.62` virtual baseline inside `_ets2_realism_data` with zero game-archive extraction required.
 - **Automatic self-exclusion:** Any previously generated `zz_ETS2_Realism_ComboPatch_*`, `ets2_country_realism_*`, or package containing `# ets2-realism:managed-package` in `manifest.sii` is automatically excluded from the scanned load order so re-runs always patch cleanly against your underlying map mods. (Pass `--no-self-exclude` only if you intentionally want to disable this safeguard.)
 
 ### Step 4: Run `compose-local`
 
-**Windows (PowerShell) — using `game.log.txt` and a downloaded snapshot:**
+**Windows (PowerShell) — using `game.log.txt` and a downloaded snapshot** *(omit `--mod-dir` / `--workshop-dir` to rely on automatic Windows discovery, or pass explicit paths)*:
 
 ```powershell
-uv run --offline ets2-realism compose-local `
+ets2-realism compose-local `
   --season summer `
-  --game-log "$HOME\Documents\Euro Truck Simulator 2\game.log.txt" `
-  --mod-dir "$HOME\Documents\Euro Truck Simulator 2\mod" `
-  --workshop-dir "C:\Program Files (x86)\Steam\steamapps\workshop\content\227300" `
+  --game-log "<ETS2_USER_DIR>\game.log.txt" `
+  --mod-dir "<ETS2_MOD_DIR>" `
+  --workshop-dir "<ETS2_WORKSHOP_DIR>" `
   --snapshot "dist\snapshots\realism-snapshot-summer.json" `
   --checksums "dist\snapshots\SHA256SUMS.txt" `
-  --out-dir "$HOME\Documents\Euro Truck Simulator 2\mod" `
+  --out-dir "<ETS2_MOD_DIR>" `
   --report-json "dist\compose-report-summer.json"
 ```
 
 **Linux / macOS — using `game.log.txt` and a downloaded snapshot:**
 
 ```bash
-uv run --offline ets2-realism compose-local \
+ets2-realism compose-local \
   --season summer \
-  --game-log "$HOME/.local/share/Euro Truck Simulator 2/game.log.txt" \
-  --mod-dir "$HOME/.local/share/Euro Truck Simulator 2/mod" \
-  --workshop-dir "$HOME/.local/share/Steam/steamapps/workshop/content/227300" \
+  --game-log "<ETS2_USER_DIR>/game.log.txt" \
+  --mod-dir "<ETS2_MOD_DIR>" \
+  --workshop-dir "<ETS2_WORKSHOP_DIR>" \
   --snapshot "dist/snapshots/realism-snapshot-summer.json" \
   --checksums "dist/snapshots/SHA256SUMS.txt" \
-  --out-dir "$HOME/.local/share/Euro Truck Simulator 2/mod" \
+  --out-dir "<ETS2_MOD_DIR>" \
   --report-json "dist/compose-report-summer.json"
 ```
+
+> **Note:** On a source checkout, prefix commands with `uv run --offline`. If you omit `--snapshot`, `compose-local` compiles directly from bundled clean-room laws, mappings, `1.62` baselines, and `prices.lock.json` using `--anchor-year` (default: current UTC year, valid `1970..2100`). Do **not** combine `--anchor-year` with `--snapshot` — prebuilt snapshots already lock their seasonal `anchor_date` and DST offsets, so combining both flags fails fast.
 
 When complete, `compose-local` atomically writes `zz_ETS2_Realism_ComboPatch_Summer.scs` (or `zz_ETS2_Realism_ComboPatch_Winter.scs`) into `--out-dir` (default: `dist/local`). Enable it at the **very top** of ETS2 Mod Manager.
 
@@ -208,7 +240,7 @@ If you have legitimately unpacked a protected map's `def/` files locally, pass `
 Pass `--strict-protected` if you want `compose-local` to exit non-zero **without writing a `.scs` file** whenever any protected archive in your load order remains unsubstituted:
 
 ```bash
-uv run --offline ets2-realism compose-local \
+ets2-realism compose-local \
   --season summer \
   --game-log "<ETS2_GAME_LOG>" \
   --mod-dir "<ETS2_MOD_DIR>" \
@@ -225,7 +257,8 @@ uv run --offline ets2-realism compose-local \
 | `--dry-run` | Off | Runs the entire load-order scan, policy merge, and audit without writing a `.scs` file. |
 | `--report-json <path>` | None | Writes the deterministic sorted JSON `ComposeReport` (per-country match tiers, timezone/axle/speed-limit actions, custom lanes preserved, protected archives, and totem actions) to `<path>`. |
 | `--json` | Off | Prints the `ComposeReport` JSON directly to stdout. |
-| `--aliases <path>` | None | Optional user `country_aliases.json` merged atop bundled `data/mappings/country_aliases.json` for custom map country slugs. |
+| `--aliases <path>` | None | Optional user `country_aliases.json` merged atop bundled `_ets2_realism_data` `country_aliases.json` for custom map country slugs. |
+| `--anchor-year <int>` | Current UTC year | Anchor year (`1970..2100`) for seasonal DST resolution when `--snapshot` is omitted. Strictly mutually exclusive with `--snapshot` (prebuilt snapshots already embed their seasonal `anchor_date` and DST offsets). |
 | `--package-version <str>` | Auto (`1.62-YYYY.WW`) | Optional explicit `package_version` override for `manifest.sii`. |
 | `--author <str>` | `MissionWAR` | Optional `author` override for `manifest.sii`. |
 
@@ -267,7 +300,7 @@ When you pass `--mod-dir` (or rely on `ETS2_MOD_DIR` / default ETS2 `mod/` folde
 **Build both Summer and Winter editions using auto-discovery:**
 
 ```bash
-uv run --offline ets2-realism package promods \
+ets2-realism package promods \
   --edition all \
   --mod-dir "<ETS2_MOD_DIR>" \
   --out-dir dist/promods
@@ -276,7 +309,7 @@ uv run --offline ets2-realism package promods \
 **Build a single season from a downloaded `snapshots-latest` snapshot (with `--require-all-packs`):**
 
 ```bash
-uv run --offline ets2-realism package promods \
+ets2-realism package promods \
   --edition summer \
   --mod-dir "<ETS2_MOD_DIR>" \
   --snapshot dist/snapshots/realism-snapshot-summer.json \
@@ -285,20 +318,20 @@ uv run --offline ets2-realism package promods \
   --out-dir dist/promods
 ```
 
-> **Note:** When using `--snapshot` with `package promods`, you must specify a single season (`--edition summer` or `--edition winter`), because each snapshot file targets one season. When `--snapshot` is omitted, `package promods` builds from the repository's `data/laws/`, `data/mappings/`, `data/baselines/ets2_1.62_def/`, and `state/prices.lock.json` (`--prices-lock`).
+> **Note:** When using `--snapshot` with `package promods`, you must specify a single season (`--edition summer` or `--edition winter`) and omit `--anchor-year`, because each snapshot file already targets one season and locks its seasonal `anchor_date` and DST offsets. When `--snapshot` is omitted, `package promods` builds from bundled clean-room laws, mappings, `1.62` baselines, and `prices.lock.json` (`--prices-lock`), accepting `--anchor-year <int>` (`1970..2100`, default: current UTC year).
 
 **Explicit archive overrides (useful if your archives are stored outside `mod/`):**
 
 ```bash
-uv run --offline ets2-realism package promods \
+ets2-realism package promods \
   --edition summer \
-  --promods-eu "/path/to/promods-def-v285.scs" \
-  --promods-eu-assets "/path/to/promods-assets-v285.scs" \
-  --promods-me "/path/to/promods-me-defmap-v285.scs" \
-  --promods-me-assets "/path/to/promods-me-assets-v285.scs" \
-  --promods-ma "/path/to/promods-ma-defmap-v105.scs" \
-  --promods-tgs "/path/to/promods-tgs-defmap-v171.scs" \
-  --promods-tgs-assets "/path/to/promods-tgs-assets-v171.scs" \
+  --promods-eu "<ETS2_MOD_DIR>/promods-def-v285.scs" \
+  --promods-eu-assets "<ETS2_MOD_DIR>/promods-assets-v285.scs" \
+  --promods-me "<ETS2_MOD_DIR>/promods-me-defmap-v285.scs" \
+  --promods-me-assets "<ETS2_MOD_DIR>/promods-me-assets-v285.scs" \
+  --promods-ma "<ETS2_MOD_DIR>/promods-ma-defmap-v105.scs" \
+  --promods-tgs "<ETS2_MOD_DIR>/promods-tgs-defmap-v171.scs" \
+  --promods-tgs-assets "<ETS2_MOD_DIR>/promods-tgs-assets-v171.scs" \
   --out-dir dist/promods
 ```
 
@@ -315,21 +348,22 @@ Every build runs the Offline SCS Workshop Validator (`profile="promods"`) on bot
 
 Copy **one** seasonal `.zip` into your ETS2 `mod/` folder and place it **above** ProMods Def in Mod Manager (with Vanilla Core disabled).
 
-*(If you also want to build the Vanilla + DLC Core Edition locally offline, run `uv run --offline ets2-realism package build --edition all --out-dir dist`, which produces `dist/workshop/{summer,winter}/` and `dist/local/ETS2_Country_Realism_Core_{Summer,Winter}.zip`.)*
+*(If you also want to build the Vanilla + DLC Core Edition locally offline, run `ets2-realism package build --edition all --out-dir dist`, which produces `dist/workshop/{summer,winter}/` and `dist/local/ETS2_Country_Realism_Core_{Summer,Winter}.zip`.)*
 
 ---
 
 ## 6. Troubleshooting Common Issues
 
-### External Working Directory (CWD) & Tracked Output Directory Guards
+### Working Directory Resolution, Auto-Discovery & Tracked Output Directory Guards
 
-- **Missing `data/baselines/...` or `data/mappings/...` errors when running outside the repo:**
-  Default CLI paths (`--laws-dir`, `--mappings`, `--aliases`, `--baseline-dir`, `--icons-dir`, `--prices-lock`) are relative to the current working directory. Run commands from the repository root (`cd ets2-country-realism`), or invoke `uv` with `--directory`:
-  ```bash
-  uv run --directory /path/to/ets2-country-realism --offline ets2-realism compose-local ...
-  ```
+- **Running `ets2-realism` from any working directory:**
+  All read-only clean-room inputs (`--laws-dir`, `--mappings`, `--aliases`, `--baseline-dir`, `--icons-dir`, `--prices-lock`) default to `None` and automatically resolve via `explicit CLI flag > active source checkout > bundled _ets2_realism_data wheel resources`. Write outputs (`--out-dir`, `--report-json`) stay strictly relative to your current working directory (or the explicit path you pass).
+- **Custom ETS2 / Steam paths not found by auto-discovery:**
+  If ETS2 or your `mod/` folder lives on a non-standard drive or custom Steam library not listed in `libraryfolders.vdf`, set `ETS2_MOD_DIR`, `ETS2_WORKSHOP_DIR`, or `ETS2_GAME_DIR` in your environment — or pass `--mod-dir <ETS2_MOD_DIR>`, `--workshop-dir <ETS2_WORKSHOP_DIR>`, or `--game-dir <ETS2_GAME_DIR>` explicitly. Note that UNC network paths in `libraryfolders.vdf` are intentionally ignored for security.
+- **`Cannot combine --snapshot with --anchor-year`:**
+  Prebuilt snapshots already lock their seasonal `anchor_date` and DST offsets. Omit `--anchor-year` when passing `--snapshot`, or omit `--snapshot` to compile from bundled data with a custom `--anchor-year` (`1970..2100`).
 - **`Refusing to write ProMods/Combo output directly into repository root` or `inside tracked/unignored repository directory`:**
-  Both `package promods` and `compose-local` block writing outputs to the repository root or git-tracked directories so third-party derived mods are never accidentally committed. Point `--out-dir` to a gitignored subdirectory inside the repo (`dist`, `out`, `build`, `raw`, `vendor`) or directly to an external path such as your ETS2 `mod/` folder.
+  When running inside a Git source checkout, both `package promods` and `compose-local` block writing outputs to the checkout root or git-tracked directories so third-party derived mods are never accidentally committed. Point `--out-dir` to a gitignored subdirectory (`dist`, `out`, `build`, `raw`, `vendor`) or directly to an external path such as `<ETS2_MOD_DIR>`.
 
 ### `ScsC`-Encrypted `profile.sii` Refused
 
@@ -366,8 +400,9 @@ Choose either fix:
 After enabling your generated mod in ETS2 Mod Manager and loading into the truck cabin:
 
 1. Open your ETS2 `game.log.txt`:
-   - **Windows:** `%USERPROFILE%\Documents\Euro Truck Simulator 2\game.log.txt`
-   - **Linux:** `~/.local/share/Euro Truck Simulator 2/game.log.txt`
+   - **Windows:** `<Documents>\Euro Truck Simulator 2\game.log.txt` (resolved via Windows Known Folders, typically `%USERPROFILE%\Documents\Euro Truck Simulator 2\game.log.txt`)
+   - **Linux:** `~/.local/share/Euro Truck Simulator 2/game.log.txt` (or `$XDG_DATA_HOME/Euro Truck Simulator 2/game.log.txt`, or the Proton `compatdata/227300` Documents folder)
+   - **macOS:** `~/Library/Application Support/Euro Truck Simulator 2/game.log.txt`
 2. Verify the `[mod_package_manager]` lines show your ETS2 Country Realism package mounted **last** (highest priority) and no other conflicting speed-limit/fuel-price mods mounted above it.
 3. Search `game.log.txt` for `<ERROR>` or `ets2r` / `country`:
    - Confirm zero `[unit]` parse errors in `def/country/` or `def/sign/board/`.
@@ -376,11 +411,11 @@ After enabling your generated mod in ETS2 Mod Manager and loading into the truck
 4. You can also run the Offline SCS Validator manually on any local `.zip` or `.scs` package at any time:
    ```bash
    # Validate a composed ComboPatch archive
-   uv run --offline ets2-realism validate local "<ETS2_MOD_DIR>/zz_ETS2_Realism_ComboPatch_Summer.scs" --profile combo
+   ets2-realism validate local "<ETS2_MOD_DIR>/zz_ETS2_Realism_ComboPatch_Summer.scs" --profile combo
 
    # Validate a ProMods Companion local ZIP
-   uv run --offline ets2-realism validate local dist/promods/local/ETS2_Country_Realism_ProMods_Summer.zip --profile promods
+   ets2-realism validate local dist/promods/local/ETS2_Country_Realism_ProMods_Summer.zip --profile promods
 
    # Validate a Vanilla+DLC Core local ZIP
-   uv run --offline ets2-realism validate local dist/local/ETS2_Country_Realism_Core_Summer.zip --profile core
+   ets2-realism validate local dist/local/ETS2_Country_Realism_Core_Summer.zip --profile core
    ```

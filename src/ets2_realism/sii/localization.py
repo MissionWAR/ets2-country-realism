@@ -42,9 +42,9 @@ def _collect_pairs(attrs: Sequence[SiiAttributeSpan]) -> list[LocalizationEntry]
     ]
 
 
-def parse_localization_db(source: str | bytes) -> list[LocalizationEntry]:
+def parse_localization_db(source: str | bytes | SiiDocument) -> list[LocalizationEntry]:
     """Parse ``key[]`` / ``val[]`` pairs from wrapped ``localization_db`` or headerless ``.sui``."""
-    doc = SiiDocument.parse(source)
+    doc = source if isinstance(source, SiiDocument) else SiiDocument.parse(source)
     if doc.units:
         loc_units = doc.find_units(class_name="localization_db")
         if not loc_units:

@@ -7,6 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from ets2_realism.paths import DEFAULT_ALIASES_REL, resolve_bundled_path
 from ets2_realism.registry.loader import load_country_aliases
 from ets2_realism.registry.models import CountryAliasEntry, CountryAliasRegistry
 from ets2_realism.registry.snapshot import RealismSnapshot, RealismSnapshotCountry
@@ -71,11 +72,12 @@ class CountryResolver:
         cls,
         snapshot: RealismSnapshot,
         *,
-        bundled_aliases_path: Path = Path("data/mappings/country_aliases.json"),
+        bundled_aliases_path: Path | None = None,
         user_aliases_path: Path | None = None,
     ) -> CountryResolver:
         """Build a ``CountryResolver`` loading bundled aliases and optional ``--aliases`` JSON."""
-        bundled = load_country_aliases(bundled_aliases_path)
+        resolved_bundled = resolve_bundled_path(DEFAULT_ALIASES_REL, explicit=bundled_aliases_path)
+        bundled = load_country_aliases(resolved_bundled)
         user_override = (
             load_country_aliases(user_aliases_path) if user_aliases_path is not None else None
         )

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from pathlib import Path
-from typing import Literal, Protocol, Self, runtime_checkable
+from typing import Final, Literal, Protocol, Self, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict
+
+DEFAULT_STREAM_CHUNK_BYTES: Final[int] = 65536
 
 DiagnosticKind = Literal[
     "three_nk_obfuscated",
@@ -17,6 +19,7 @@ DiagnosticKind = Literal[
     "unsupported_metadata",
     "corrupt_archive",
     "path_traversal",
+    "duplicate_entry",
 ]
 
 CompressionKind = Literal["none", "zlib", "unknown"]
@@ -33,6 +36,42 @@ class UnsupportedCompressionError(RuntimeError):
 def detect_3nk(data: bytes) -> bool:
     """Return True when ``data`` starts with an SCS ``3nK\\x01`` obfuscation header."""
     return data.startswith(b"3nK\x01")
+
+
+class _ReadableBinaryStream(Protocol):
+    """Minimal structural protocol accepted by ``read_stream_bounded()``."""
+
+    def read(self, size: int = ..., /) -> bytes: ...
+
+
+def read_stream_bounded(
+    stream: _ReadableBinaryStream,
+    max_bytes: int,
+    *,
+    chunk_size: int = DEFAULT_STREAM_CHUNK_BYTES,
+    error_message: str | None = None,
+) -> bytes:
+    """Read a binary stream in bounded chunks, raising ``ValueError`` above ``max_bytes``."""
+    if max_bytes < 0:
+        raise ValueError(f"max_bytes must be non-negative, got {max_bytes}")
+    if chunk_size <= 0:
+        raise ValueError(f"chunk_size must be positive, got {chunk_size}")
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        read_size = min(chunk_size, (max_bytes - total) + 1)
+        chunk = stream.read(read_size)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise ValueError(
+                error_message
+                if error_message is not None
+                else f"Stream exceeded maximum allowed size ({max_bytes} bytes)"
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 
 class ArchiveDiagnostic(BaseModel):

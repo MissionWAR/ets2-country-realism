@@ -10,9 +10,9 @@
     "AE": {
       "clamped_to_floor": false,
       "diesel_eur_per_liter": 0.67,
-      "petrol_95_eur_per_liter": 0.69,
-      "source_note": "UAE Ministry of Energy and Infrastructure monthly fuel tariff.",
-      "verified_date": "2026-11-25"
+      "petrol_95_eur_per_liter": 0.66,
+      "source_note": "UAE Ministry of Energy and Infrastructure monthly fuel tariff curated baseline (reclassified to Tier 3).",
+      "verified_date": "2026-12-02"
     },
     "AF": {
       "clamped_to_floor": false,
@@ -44,10 +44,10 @@
     },
     "AR": {
       "clamped_to_floor": false,
-      "diesel_eur_per_liter": 1.05,
-      "petrol_95_eur_per_liter": 1.02,
-      "source_note": "Argentina Secretaria de Energia pump price seed baseline.",
-      "verified_date": "2026-11-25"
+      "diesel_eur_per_liter": 1.06,
+      "petrol_95_eur_per_liter": 1.03,
+      "source_note": "Argentina Secretaria de Energia pump price curated baseline (demoted from default CI schedule; standalone fetcher retained).",
+      "verified_date": "2026-12-02"
     },
     "AU": {
       "clamped_to_floor": false,
@@ -142,10 +142,10 @@
     },
     "BR": {
       "clamped_to_floor": false,
-      "diesel_eur_per_liter": 0.99,
+      "diesel_eur_per_liter": 0.98,
       "petrol_95_eur_per_liter": 1.01,
-      "source_note": "Brazil ANP weekly national retail price seed baseline.",
-      "verified_date": "2026-11-25"
+      "source_note": "Brazil ANP weekly national retail price curated baseline (demoted from default CI schedule; standalone fetcher retained).",
+      "verified_date": "2026-12-02"
     },
     "BS": {
       "clamped_to_floor": false,
@@ -500,9 +500,9 @@
     "IL": {
       "clamped_to_floor": false,
       "diesel_eur_per_liter": 1.92,
-      "petrol_95_eur_per_liter": 1.978,
-      "source_note": "Israel Ministry of Energy monthly motor fuel benchmark.",
-      "verified_date": "2026-11-25"
+      "petrol_95_eur_per_liter": 1.88,
+      "source_note": "Israel Ministry of Energy monthly motor fuel benchmark curated baseline (reclassified to Tier 3).",
+      "verified_date": "2026-12-02"
     },
     "IM": {
       "clamped_to_floor": false,
@@ -555,10 +555,10 @@
     },
     "JP": {
       "clamped_to_floor": false,
-      "diesel_eur_per_liter": 0.94,
-      "petrol_95_eur_per_liter": 1.06,
-      "source_note": "Japan METI / ANRE weekly national retail price seed baseline.",
-      "verified_date": "2026-11-25"
+      "diesel_eur_per_liter": 0.95,
+      "petrol_95_eur_per_liter": 1.07,
+      "source_note": "Japan METI / ANRE weekly national retail price curated baseline (demoted from default CI schedule; standalone fetcher retained).",
+      "verified_date": "2026-12-02"
     },
     "KE": {
       "clamped_to_floor": false,
@@ -835,10 +835,10 @@
     },
     "NG": {
       "clamped_to_floor": false,
-      "diesel_eur_per_liter": 0.82,
-      "petrol_95_eur_per_liter": 0.58,
-      "source_note": "Nigeria NBS national AGO diesel & PMS petrol watch baseline.",
-      "verified_date": "2026-11-25"
+      "diesel_eur_per_liter": 0.85,
+      "petrol_95_eur_per_liter": 0.62,
+      "source_note": "Nigeria NBS national AGO diesel & PMS petrol watch curated baseline (reclassified to Tier 3).",
+      "verified_date": "2026-12-02"
     },
     "NI": {
       "clamped_to_floor": false,
@@ -965,6 +965,13 @@
       "petrol_95_eur_per_liter": 1.68,
       "source_note": "Prefecture de La Reunion monthly maximum retail fuel decree.",
       "verified_date": "2026-11-25"
+    },
+    "RU": {
+      "clamped_to_floor": false,
+      "diesel_eur_per_liter": 0.74,
+      "petrol_95_eur_per_liter": 0.67,
+      "source_note": "Russia Rosstat weekly consumer fuel bulletin curated baseline (reclassified to Tier 3; non-public state TLS root CA).",
+      "verified_date": "2026-12-02"
     },
     "RW": {
       "clamped_to_floor": false,
@@ -1283,10 +1290,10 @@
     },
     "ZA": {
       "clamped_to_floor": false,
-      "diesel_eur_per_liter": 1.04,
-      "petrol_95_eur_per_liter": 1.14,
-      "source_note": "South Africa DMRE / CEF Gauteng monthly retail fuel baseline.",
-      "verified_date": "2026-11-25"
+      "diesel_eur_per_liter": 1.06,
+      "petrol_95_eur_per_liter": 1.16,
+      "source_note": "South Africa DMRE / CEF Gauteng monthly retail fuel curated baseline (reclassified to Tier 3).",
+      "verified_date": "2026-12-02"
     },
     "ZM": {
       "clamped_to_floor": false,
@@ -1306,5 +1313,5 @@
   "license": "CC BY 4.0",
   "provenance": "Clean-room curated retail diesel and petrol_95 EUR/L reference baselines from public national ministry schedules and central-bank statistical bulletins.",
   "schema_version": 1,
-  "verified_date": "2026-11-25"
+  "verified_date": "2026-12-02"
 }

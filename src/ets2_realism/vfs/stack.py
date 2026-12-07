@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Self
 
@@ -19,6 +19,7 @@ from ets2_realism.vfs.types import (
     deduplicate_diagnostics,
     detect_3nk,
     filter_paths_by_prefixes,
+    matches_prefixes,
     normalize_vfs_path,
 )
 
@@ -158,6 +159,18 @@ class EffectiveVfsEntry:
         return self.layer_name
 
 
+@dataclass(frozen=True, slots=True)
+class _IndexSlot:
+    """Lightweight winning layer slot stored in ``VfsStack._slots`` without eager ``get_meta``."""
+
+    canonical_path: str
+    raw_path: str
+    layer_name: str
+    priority: int
+    mount_scope: str
+    archive: VfsArchive
+
+
 class VfsStack:
     """Priority-ordered multi-layer VFS overlay across HashFS, ZIP, and directory archives."""
 
@@ -167,15 +180,28 @@ class VfsStack:
         *,
         seeded_prefixes: Sequence[str] = DEFAULT_SEEDED_PREFIXES,
         enabled_dlcs: Iterable[str] | None = None,
+        index_prefixes: Sequence[str] | None = None,
     ) -> None:
         del seeded_prefixes  # Retained for call-site compatibility; layers own their seeds.
         self._enabled_dlcs: set[str] | None = (
             set(enabled_dlcs) if enabled_dlcs is not None else None
         )
+        if index_prefixes is None:
+            self._index_prefixes: tuple[str, ...] | None = None
+        elif isinstance(index_prefixes, str):
+            raise TypeError(
+                "index_prefixes must be a sequence of prefix strings (e.g. ('def', 'locale')), "
+                "not a bare str"
+            )
+        else:
+            norm_prefixes = [normalize_vfs_path(p, allow_empty=True) for p in index_prefixes]
+            self._index_prefixes = (
+                None if "" in norm_prefixes else tuple(dict.fromkeys(norm_prefixes))
+            )
         self._layers: list[tuple[int, VfsLayer]] = []
         self._seq_counter = 0
-        self._index: dict[str, EffectiveVfsEntry] = {}
-        self._stub_cache: dict[str, bool] = {}
+        self._slots: dict[str, _IndexSlot] = {}
+        self._resolved_cache: dict[str, EffectiveVfsEntry] = {}
         self._dirty = True
         for layer in layers:
             self._layers.append((self._seq_counter, layer))
@@ -188,9 +214,10 @@ class VfsStack:
         *,
         seeded_prefixes: Sequence[str] = DEFAULT_SEEDED_PREFIXES,
         enabled_dlcs: Iterable[str] | None = None,
+        index_prefixes: Sequence[str] | None = None,
     ) -> VfsStack:
         """Build a ``VfsStack`` from ordered paths (later paths take higher priority)."""
-        stack = cls(enabled_dlcs=enabled_dlcs)
+        stack = cls(enabled_dlcs=enabled_dlcs, index_prefixes=index_prefixes)
         for idx, item in enumerate(paths):
             if isinstance(item, tuple):
                 name, path = item
@@ -242,83 +269,113 @@ class VfsStack:
             return
         ordered = sorted(self._layers, key=lambda pair: (pair[1].priority, pair[0]))
         winner_ranks: dict[str, tuple[int, int, int]] = {}
-        new_index: dict[str, EffectiveVfsEntry] = {}
+        new_slots: dict[str, _IndexSlot] = {}
 
-        for seq, layer in ordered:
-            for raw_path in layer.archive.list_paths():
-                canonical_path, mount_scope = classify_mount_path(
-                    raw_path,
-                    enabled_dlcs=self._enabled_dlcs,
+        query_prefixes: list[str] | None = None
+        if self._index_prefixes is not None and len(self._index_prefixes) > 0:
+            raw_query_prefixes: list[str] = []
+            for pref in self._index_prefixes:
+                raw_query_prefixes.append(pref)
+                raw_query_prefixes.append(f"base/{pref}")
+                if self._enabled_dlcs:
+                    for dlc in sorted(self._enabled_dlcs):
+                        dlc_root = dlc if dlc.startswith("dlc_") else f"dlc_{dlc}"
+                        raw_query_prefixes.append(f"{dlc_root}/{pref}")
+            query_prefixes = list(dict.fromkeys(raw_query_prefixes))
+
+        if self._index_prefixes != ():
+            for seq, layer in ordered:
+                raw_paths = (
+                    layer.archive.list_paths()
+                    if query_prefixes is None
+                    else layer.archive.list_paths(query_prefixes)
                 )
-                rank = (layer.priority, seq, _intra_layer_rank(mount_scope))
-                prev_rank = winner_ranks.get(canonical_path)
-                if prev_rank is not None and prev_rank > rank:
-                    continue
+                for raw_path in raw_paths:
+                    canonical_path, mount_scope = classify_mount_path(
+                        raw_path,
+                        enabled_dlcs=self._enabled_dlcs,
+                    )
+                    if self._index_prefixes is not None and not matches_prefixes(
+                        canonical_path,
+                        self._index_prefixes,
+                    ):
+                        continue
+                    rank = (layer.priority, seq, _intra_layer_rank(mount_scope))
+                    prev_rank = winner_ranks.get(canonical_path)
+                    if prev_rank is not None and prev_rank > rank:
+                        continue
 
-                meta = layer.archive.get_meta(raw_path) or VfsEntryMeta(path=raw_path)
-                winner_ranks[canonical_path] = rank
-                new_index[canonical_path] = EffectiveVfsEntry(
-                    canonical_path=canonical_path,
-                    raw_path=raw_path,
-                    layer_name=layer.name,
-                    priority=layer.priority,
-                    mount_scope=mount_scope,
-                    archive=layer.archive,
-                    meta=meta,
-                    is_empty_stub=False,
-                )
+                    winner_ranks[canonical_path] = rank
+                    new_slots[canonical_path] = _IndexSlot(
+                        canonical_path=canonical_path,
+                        raw_path=raw_path,
+                        layer_name=layer.name,
+                        priority=layer.priority,
+                        mount_scope=mount_scope,
+                        archive=layer.archive,
+                    )
 
-        self._index = new_index
-        self._stub_cache.clear()
+        self._slots = new_slots
+        self._resolved_cache.clear()
         self._dirty = False
 
-    def _with_stub_status(self, entry: EffectiveVfsEntry) -> EffectiveVfsEntry:
-        cached = self._stub_cache.get(entry.canonical_path)
-        if cached is not None:
-            meta = entry.archive.get_meta(entry.raw_path) or entry.meta
-            return replace(entry, meta=meta, is_empty_stub=cached)
-
-        is_stub = False
-        meta = entry.meta
-        if (
-            entry.canonical_path.lower().endswith((".sii", ".sui"))
-            and not entry.meta.encrypted
-            and entry.meta.compression != "unknown"
-            and 0 <= entry.meta.size <= MAX_STUB_INSPECT_BYTES
-        ):
-            try:
-                payload = entry.archive.read_bytes(entry.raw_path)
-                is_stub = is_empty_sii_stub(payload)
-            except (ProtectedPayloadError, UnsupportedCompressionError, OSError, ValueError):
-                is_stub = False
-            meta = entry.archive.get_meta(entry.raw_path) or entry.meta
-
-        updated = replace(entry, meta=meta, is_empty_stub=is_stub)
-        self._stub_cache[entry.canonical_path] = is_stub
-        self._index[entry.canonical_path] = updated
-        return updated
+    def _lookup_slot(self, norm: str) -> _IndexSlot | None:
+        slot = self._slots.get(norm)
+        if slot is None and norm.startswith("base/"):
+            stripped = norm[len("base/") :]
+            if stripped:
+                slot = self._slots.get(stripped)
+        return slot
 
     def resolve(self, path: str) -> EffectiveVfsEntry | None:
         """Resolve the highest-priority ``EffectiveVfsEntry`` for ``path``."""
         norm = normalize_vfs_path(path)
         self._ensure_index()
-        entry = self._index.get(norm)
-        if entry is None and norm.startswith("base/"):
-            stripped = norm[len("base/") :]
-            if stripped:
-                entry = self._index.get(stripped)
-        if entry is None:
+        slot = self._lookup_slot(norm)
+        if slot is None:
             return None
-        return self._with_stub_status(entry)
+        cached = self._resolved_cache.get(slot.canonical_path)
+        if cached is not None:
+            return cached
+
+        meta = slot.archive.get_meta(slot.raw_path) or VfsEntryMeta(path=slot.raw_path)
+        is_stub = False
+        if (
+            slot.canonical_path.lower().endswith((".sii", ".sui"))
+            and not meta.encrypted
+            and meta.compression != "unknown"
+            and 0 <= meta.size <= MAX_STUB_INSPECT_BYTES
+        ):
+            try:
+                payload = slot.archive.read_bytes(slot.raw_path)
+                is_stub = is_empty_sii_stub(payload)
+            except (ProtectedPayloadError, UnsupportedCompressionError, OSError, ValueError):
+                is_stub = False
+            meta = slot.archive.get_meta(slot.raw_path) or meta
+
+        entry = EffectiveVfsEntry(
+            canonical_path=slot.canonical_path,
+            raw_path=slot.raw_path,
+            layer_name=slot.layer_name,
+            priority=slot.priority,
+            mount_scope=slot.mount_scope,
+            archive=slot.archive,
+            meta=meta,
+            is_empty_stub=is_stub,
+        )
+        self._resolved_cache[slot.canonical_path] = entry
+        return entry
 
     def exists(self, path: str) -> bool:
         """Return True if ``path`` resolves to a winning entry in the stack."""
-        return self.resolve(path) is not None
+        norm = normalize_vfs_path(path)
+        self._ensure_index()
+        return self._lookup_slot(norm) is not None
 
     def list_paths(self, prefix: str = "") -> list[str]:
         """List sorted canonical POSIX paths in the effective overlay."""
         self._ensure_index()
-        return filter_paths_by_prefixes(self._index, [prefix])
+        return filter_paths_by_prefixes(self._slots, [prefix])
 
     def empty_stub_paths(self, prefix: str = "") -> list[str]:
         """Return sorted canonical paths whose winning payload is an empty ``SiiNunit {}`` stub."""
@@ -336,7 +393,10 @@ class VfsStack:
         entry = self.resolve(path)
         if entry is None:
             raise FileNotFoundError(f"{path!r} not found in VfsStack")
-        return entry.archive.read_bytes(entry.raw_path)
+        data = entry.archive.read_bytes(entry.raw_path)
+        if not entry.meta.three_nk and detect_3nk(data):
+            self._resolved_cache.pop(entry.canonical_path, None)
+        return data
 
     def read_text(self, path: str, encoding: str = "utf-8") -> str:
         """Read and decode UTF-8 text from the highest-priority layer owning ``path``."""

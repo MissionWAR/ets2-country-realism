@@ -1,0 +1,1465 @@
+"""Unit and CLI tests for quarantined workflow summary helpers."""
+
+from __future__ import annotations
+
+import ast
+import json
+from pathlib import Path
+from typing import cast
+
+import pytest
+
+import ets2_realism.audit as audit_pkg
+import ets2_realism.publish as publish_pkg
+from ets2_realism.audit import (
+    OsmSpeedAuditReport,
+    SpeedDriftFinding,
+    render_osm_audit_github_outputs,
+    render_osm_audit_issue_body,
+    render_osm_audit_step_summary_markdown,
+)
+from ets2_realism.audit.workflow_summary import (
+    _format_github_output_line as _audit_format_github_output_line,  # pyright: ignore[reportPrivateUsage]
+)
+from ets2_realism.cli import main
+from ets2_realism.cli._common import _emit_text_output
+from ets2_realism.normalize.currencies import EXTENDED_GLOBAL_CURRENCIES
+from ets2_realism.publish import (
+    EditionReleaseResult,
+    PhaseAReleaseSummary,
+    render_fetch_step_summary_markdown,
+    render_release_github_outputs,
+    render_release_pr_body_markdown,
+)
+from ets2_realism.publish.workflow_summary import (
+    _format_github_output_line,  # pyright: ignore[reportPrivateUsage]
+    load_fetch_summary_json,
+)
+from ets2_realism.registry.models import Season
+
+
+def _sample_fetch_summary_payload() -> dict[str, object]:
+    return {
+        "eu_tier1_feeds_succeeded": 9,
+        "eu_tier1_feeds_failed": 1,
+        "global_tier1_feeds_succeeded": 5,
+        "global_tier1_feeds_failed": 0,
+        "tier2_feeds_succeeded": 5,
+        "tier2_feeds_failed": 0,
+        "countries_updated": 180,
+        "countries_fallback": 45,
+        "alerts": [
+            {
+                "severity": "warning",
+                "code": "feed_timeout",
+                "scope": "DE",
+                "detail": "Upstream HTTP 503 retained previous lock value",
+            },
+            {
+                "severity": "warning",
+                "code": "stale_tier3_curated",
+                "scope": "AF",
+                "detail": "Overdue >180d",
+            },
+        ],
+    }
+
+
+def _sample_release_summary_payload(
+    *,
+    any_changed: bool = True,
+    snapshots_changed: bool = True,
+    summer_changed: bool = True,
+    winter_changed: bool = False,
+    changed_editions: list[str] | None = None,
+    force_run: bool = False,
+) -> dict[str, object]:
+    editions_list = ["summer"] if changed_editions is None else changed_editions
+    sha_a = "a" * 64
+    sha_b = "b" * 64
+    sha_c = "c" * 64
+    sha_d = "d" * 64
+    return {
+        "build_date": "2026-12-04",
+        "force_run": force_run,
+        "any_changed": any_changed,
+        "snapshots_changed": snapshots_changed,
+        "summer_changed": summer_changed,
+        "winter_changed": winter_changed,
+        "changed_editions": editions_list,
+        "editions": {
+            "summer": {
+                "edition": "summer",
+                "changed": summer_changed,
+                "snapshot_changed": snapshots_changed,
+                "package_version": "1.62-2026.49",
+                "previous_package_version": "1.62-2026.48",
+                "payload_sha256": sha_a,
+                "snapshot_sha256": sha_b,
+                "workshop_dir": "dist/workshop/summer",
+                "local_zip_path": "dist/local/ETS2_Country_Realism_Core_Summer.zip",
+                "snapshot_path": "dist/snapshots/realism-snapshot-summer.json",
+                "changelog_path": "CHANGELOG_SUMMER.md",
+                "validation_ok": True,
+            },
+            "winter": {
+                "edition": "winter",
+                "changed": winter_changed,
+                "snapshot_changed": False,
+                "package_version": "1.62-2026.48",
+                "previous_package_version": "1.62-2026.48",
+                "payload_sha256": sha_c,
+                "snapshot_sha256": sha_d,
+                "workshop_dir": "dist/workshop/winter",
+                "local_zip_path": "dist/local/ETS2_Country_Realism_Core_Winter.zip",
+                "snapshot_path": "dist/snapshots/realism-snapshot-winter.json",
+                "changelog_path": None,
+                "validation_ok": True,
+            },
+        },
+    }
+
+
+def _sample_release_summary_model(
+    *,
+    any_changed: bool = True,
+    snapshots_changed: bool = True,
+    summer_changed: bool = True,
+    winter_changed: bool = False,
+    changed_editions: list[Season] | None = None,
+    force_run: bool = False,
+) -> PhaseAReleaseSummary:
+    editions_list: list[Season] = ["summer"] if changed_editions is None else changed_editions
+    return PhaseAReleaseSummary(
+        build_date="2026-12-04",
+        force_run=force_run,
+        any_changed=any_changed,
+        snapshots_changed=snapshots_changed,
+        summer_changed=summer_changed,
+        winter_changed=winter_changed,
+        changed_editions=editions_list,
+        editions={
+            "summer": EditionReleaseResult(
+                edition="summer",
+                changed=summer_changed,
+                snapshot_changed=snapshots_changed,
+                package_version="1.62-2026.49",
+                previous_package_version="1.62-2026.48",
+                payload_sha256="a" * 64,
+                snapshot_sha256="b" * 64,
+                workshop_dir=Path("dist/workshop/summer"),
+                local_zip_path=Path("dist/local/ETS2_Country_Realism_Core_Summer.zip"),
+                snapshot_path=Path("dist/snapshots/realism-snapshot-summer.json"),
+                changelog_path=Path("CHANGELOG_SUMMER.md"),
+                validation_ok=True,
+            ),
+            "winter": EditionReleaseResult(
+                edition="winter",
+                changed=winter_changed,
+                snapshot_changed=False,
+                package_version="1.62-2026.48",
+                previous_package_version="1.62-2026.48",
+                payload_sha256="c" * 64,
+                snapshot_sha256="d" * 64,
+                workshop_dir=Path("dist/workshop/winter"),
+                local_zip_path=Path("dist/local/ETS2_Country_Realism_Core_Winter.zip"),
+                snapshot_path=Path("dist/snapshots/realism-snapshot-winter.json"),
+                changelog_path=None,
+                validation_ok=True,
+            ),
+        },
+    )
+
+
+def test_publish_barrel_exports_workflow_summary_renderers() -> None:
+    expected = {
+        "render_fetch_step_summary_markdown",
+        "render_release_github_outputs",
+        "render_release_pr_body_markdown",
+    }
+    assert expected <= set(publish_pkg.__all__)
+    assert publish_pkg.__all__ == sorted(publish_pkg.__all__)
+
+
+def test_render_fetch_step_summary_legacy_fallback_keys_and_empty_alerts() -> None:
+    payload: dict[str, object] = {
+        "tier1_feeds_succeeded": 7,
+        "tier1_feeds_failed": 2,
+        "countries_updated": 30,
+        "countries_fallback": 6,
+        "alerts": [],
+        "extra_unknown_field": {"ignored": True},
+    }
+    rendered = render_fetch_step_summary_markdown(payload)
+    assert rendered == (
+        "### Phase A Fetch Summary\n"
+        "\n"
+        "- **EU Core Tier 1 Feeds Succeeded / Failed:** `7` / `2`\n"
+        "- **Global Tier 1 Feeds Succeeded / Failed:** `0` / `0`\n"
+        "- **Tier 2 National Portals Succeeded / Failed:** `0` / `0`\n"
+        "- **Countries Updated / Fallback:** `30` / `6`\n"
+        "- **Alerts:** `0`\n"
+    )
+    assert "Circuit-Breaker & Staleness Alerts" not in rendered
+
+
+def test_render_fetch_step_summary_rejects_invalid_counter_and_alerts_types() -> None:
+    with pytest.raises(ValueError, match="Expected integer"):
+        render_fetch_step_summary_markdown({"eu_tier1_feeds_succeeded": True})
+
+    with pytest.raises(ValueError, match="Expected integer"):
+        render_fetch_step_summary_markdown({"countries_updated": "10"})
+
+    with pytest.raises(ValueError, match="Expected list for 'alerts'"):
+        render_fetch_step_summary_markdown({"alerts": "not-a-list"})
+
+    with pytest.raises(ValueError, match=r"Expected mapping for alerts\[0\]"):
+        render_fetch_step_summary_markdown({"alerts": ["bad-item"]})
+
+
+def test_render_fetch_step_summary_extended_fx_rollup_boundary_5_vs_6_and_stale_tier3() -> None:
+    ext_ccys = sorted(EXTENDED_GLOBAL_CURRENCIES)
+    assert len(ext_ccys) >= 6
+
+    five_alerts: list[dict[str, object]] = [
+        {
+            "severity": "warning",
+            "code": "fx_missing_rate" if i % 2 == 0 else "fx_fallback_retained",
+            "scope": ext_ccys[i],
+            "detail": f"Extended FX warning {i}",
+        }
+        for i in range(5)
+    ]
+    rendered_5 = render_fetch_step_summary_markdown({"alerts": five_alerts})
+    assert "#### Circuit-Breaker & Staleness Alerts\n" in rendered_5
+    assert "extended_fx_alerts" not in rendered_5
+    for i in range(5):
+        assert f"(`{ext_ccys[i]}`):*".rstrip("*") in rendered_5
+        assert f"Extended FX warning {i}" in rendered_5
+
+    six_alerts: list[dict[str, object]] = [
+        *five_alerts,
+        {
+            "severity": "warning",
+            "code": "fx_fallback_retained",
+            "scope": ext_ccys[5],
+            "detail": "Extended FX warning 5",
+        },
+        {
+            "severity": "error",
+            "code": "fx_provider_down",
+            "scope": ext_ccys[0],
+            "detail": "Error severity stays itemized",
+        },
+        {
+            "severity": "warning",
+            "code": "stale_tier3_curated",
+            "scope": "AF",
+            "detail": "Overdue 1",
+        },
+        {
+            "severity": "warning",
+            "code": "stale_tier3_curated",
+            "scope": "LY",
+            "detail": "Overdue 2",
+        },
+    ]
+    rendered_6 = render_fetch_step_summary_markdown({"alerts": six_alerts})
+    assert (
+        "- **[WARNING] `extended_fx_alerts` (`extended_fx`):** "
+        "`6` extended global FX warning alerts "
+        "(`fx_fallback_retained`=3, `fx_missing_rate`=3).\n" in rendered_6
+    )
+    assert (
+        "- **[ERROR] `fx_provider_down` (`"
+        f"{ext_ccys[0]}`):** Error severity stays itemized\n" in rendered_6
+    )
+    assert (
+        "- **[WARNING] `stale_tier3_curated` (`tier3`):** `2` "
+        "Tier 3 curated baseline territories overdue (>180d).\n" in rendered_6
+    )
+    assert "Extended FX warning 0" not in rendered_6
+
+
+def test_render_markdown_neutralizes_injection_payloads_and_caps_lengths() -> None:
+    payload: dict[str, object] = {
+        "alerts": [
+            {
+                "severity": "warn<script>alert(1)</script>`|[]\nnext",
+                "code": "bad`code|<img src=x>[link](https://evil.example)",
+                "scope": "![px](https://evil.example/a.png)",
+                "detail": (
+                    "<script>alert(1)</script> ![px](https://evil.example/a.png) "
+                    "[click](https://evil.example) a|b `code`\r\nsecond line " + ("x" * 300)
+                ),
+            }
+        ]
+    }
+    rendered = render_fetch_step_summary_markdown(payload)
+    assert "<script>" not in rendered
+    assert "&lt;script&gt;" in rendered
+    assert "![px](" not in rendered
+    assert "!\\[px\\](" in rendered
+    assert "[click](" not in rendered
+    assert "\\[click\\](" in rendered
+    assert "a\\|b" in rendered
+    assert "'code'" in rendered
+    assert "\r" not in rendered
+    alert_lines = [line for line in rendered.splitlines() if line.startswith("- **[")]
+    assert len(alert_lines) == 1
+    assert "second line" in alert_lines[0]
+    assert len(alert_lines[0]) < 420
+
+
+def test_render_release_pr_body_none_empty_and_populated_alerts() -> None:
+    none_body = render_release_pr_body_markdown(None)
+    assert none_body.endswith("\n")
+    assert "### Maintainer Handoff Checklist (Manual SCS Workshop Uploader — AppID 421800)" in (
+        none_body
+    )
+    assert "Circuit-Breaker & Staleness Alerts" not in none_body
+
+    empty_body = render_release_pr_body_markdown({"alerts": []})
+    assert empty_body == none_body
+
+    populated_body = render_release_pr_body_markdown(
+        {
+            "alerts": [
+                {
+                    "severity": "warning",
+                    "code": "feed_timeout",
+                    "scope": "NO",
+                    "detail": "<script>x</script>",
+                }
+            ]
+        }
+    )
+    assert "\n### Circuit-Breaker & Staleness Alerts\n" in populated_body
+    assert "#### Circuit-Breaker & Staleness Alerts" not in populated_body
+    assert "- **[WARNING] `feed_timeout` (`NO`):** &lt;script&gt;x&lt;/script&gt;\n" in (
+        populated_body
+    )
+
+
+def test_render_release_github_outputs_order_empty_editions_and_guards() -> None:
+    both_changed = _sample_release_summary_model(
+        any_changed=True,
+        snapshots_changed=True,
+        summer_changed=True,
+        winter_changed=True,
+        changed_editions=["summer", "winter"],
+        force_run=True,
+    )
+    assert render_release_github_outputs(both_changed) == (
+        "any_changed=true\n"
+        "snapshots_changed=true\n"
+        "summer_changed=true\n"
+        "winter_changed=true\n"
+        "changed_editions=summer,winter\n"
+        "force_run=true\n"
+    )
+
+    none_changed = _sample_release_summary_model(
+        any_changed=False,
+        snapshots_changed=False,
+        summer_changed=False,
+        winter_changed=False,
+        changed_editions=[],
+        force_run=False,
+    )
+    assert render_release_github_outputs(none_changed) == (
+        "any_changed=false\n"
+        "snapshots_changed=false\n"
+        "summer_changed=false\n"
+        "winter_changed=false\n"
+        "changed_editions=\n"
+        "force_run=false\n"
+    )
+
+    with pytest.raises(ValueError, match="Invalid GITHUB_OUTPUT key"):
+        _format_github_output_line("", "val")
+    with pytest.raises(ValueError, match="Invalid GITHUB_OUTPUT key"):
+        _format_github_output_line("bad=key", "val")
+    with pytest.raises(ValueError, match="Invalid GITHUB_OUTPUT key"):
+        _format_github_output_line("bad\nkey", "val")
+    with pytest.raises(ValueError, match="Invalid GITHUB_OUTPUT key"):
+        _format_github_output_line("bad\rkey", "val")
+    with pytest.raises(ValueError, match="must be single-line"):
+        _format_github_output_line("any_changed", "true\ninjected=1")
+    with pytest.raises(ValueError, match="must be single-line"):
+        _format_github_output_line("any_changed", "true\rinjected=1")
+
+    forged_lf = PhaseAReleaseSummary.model_construct(
+        build_date="2026-12-04",
+        force_run=False,
+        any_changed=True,
+        snapshots_changed=True,
+        summer_changed=True,
+        winter_changed=False,
+        changed_editions=cast(list[Season], ["summer\nevil=true"]),
+        editions={},
+    )
+    with pytest.raises(ValueError, match="must be single-line"):
+        render_release_github_outputs(forged_lf)
+
+    forged_cr = PhaseAReleaseSummary.model_construct(
+        build_date="2026-12-04",
+        force_run=False,
+        any_changed=True,
+        snapshots_changed=True,
+        summer_changed=True,
+        winter_changed=False,
+        changed_editions=cast(list[Season], ["summer\revil=true"]),
+        editions={},
+    )
+    with pytest.raises(ValueError, match="must be single-line"):
+        render_release_github_outputs(forged_cr)
+
+
+@pytest.mark.parametrize("raw_content", ["[]", '"string"', "123", "null", "{bad"])
+def test_load_fetch_summary_json_rejects_non_object_and_corrupt_json(
+    tmp_path: Path,
+    raw_content: str,
+) -> None:
+    bad_file = tmp_path / "fetch_summary.json"
+    bad_file.write_text(raw_content, encoding="utf-8")
+    with pytest.raises(ValueError):
+        load_fetch_summary_json(bad_file)
+
+
+def test_emit_text_output_normalizes_crlf_and_cr_to_lf(tmp_path: Path) -> None:
+    out_file = tmp_path / "nested" / "out.txt"
+    _emit_text_output("line1\r\nline2\rline3", out_path=out_file, append=False)
+    raw = out_file.read_bytes()
+    assert not raw.startswith(b"\xef\xbb\xbf")
+    assert b"\r" not in raw
+    assert raw == b"line1\nline2\nline3\n"
+
+
+def test_cli_publish_format_summary_step_summary_happy_path(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    fetch_path = tmp_path / "fetch_summary.json"
+    fetch_path.write_text(json.dumps(_sample_fetch_summary_payload()), encoding="utf-8")
+
+    rc = main(
+        [
+            "publish",
+            "format-summary",
+            "--mode",
+            "step-summary",
+            "--fetch-summary",
+            str(fetch_path),
+        ]
+    )
+    captured = capsys.readouterr()
+    assert rc == 0
+    assert captured.err == ""
+    assert captured.out.endswith("\n")
+    assert "\r" not in captured.out
+    assert captured.out == (
+        "### Phase A Fetch Summary\n"
+        "\n"
+        "- **EU Core Tier 1 Feeds Succeeded / Failed:** `9` / `1`\n"
+        "- **Global Tier 1 Feeds Succeeded / Failed:** `5` / `0`\n"
+        "- **Tier 2 National Portals Succeeded / Failed:** `5` / `0`\n"
+        "- **Countries Updated / Fallback:** `180` / `45`\n"
+        "- **Alerts:** `2`\n"
+        "\n"
+        "#### Circuit-Breaker & Staleness Alerts\n"
+        "- **[WARNING] `feed_timeout` (`DE`):** Upstream HTTP 503 retained previous lock value\n"
+        "- **[WARNING] `stale_tier3_curated` (`tier3`):** `1` "
+        "Tier 3 curated baseline territories overdue (>180d).\n"
+    )
+
+
+def test_cli_publish_format_summary_pr_body_happy_path(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    fetch_path = tmp_path / "fetch_summary.json"
+    fetch_path.write_text(json.dumps(_sample_fetch_summary_payload()), encoding="utf-8")
+
+    rc = main(
+        [
+            "publish",
+            "format-summary",
+            "--mode",
+            "pr-body",
+            "--fetch-summary",
+            str(fetch_path),
+        ]
+    )
+    captured = capsys.readouterr()
+    assert rc == 0
+    assert captured.err == ""
+    assert captured.out.endswith("\n")
+    assert "\r" not in captured.out
+    assert (
+        "### Maintainer Handoff Checklist (Manual SCS Workshop Uploader — AppID 421800)\n"
+        in captured.out
+    )
+    assert "\n### Circuit-Breaker & Staleness Alerts\n" in captured.out
+    assert (
+        "- **[WARNING] `feed_timeout` (`DE`):** Upstream HTTP 503 retained previous lock value\n"
+        in captured.out
+    )
+    assert (
+        "- **[WARNING] `stale_tier3_curated` (`tier3`):** `1` "
+        "Tier 3 curated baseline territories overdue (>180d).\n" in captured.out
+    )
+
+
+def test_cli_publish_format_summary_github_output_append_happy_path(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    release_path = tmp_path / "release_summary.json"
+    release_path.write_text(json.dumps(_sample_release_summary_payload()), encoding="utf-8")
+
+    out_file = tmp_path / "github_output.txt"
+    out_file.write_bytes(b"existing_key=existing_val\n")
+    before_inode = out_file.stat().st_ino
+
+    rc = main(
+        [
+            "publish",
+            "format-summary",
+            "--mode",
+            "github-output",
+            "--release-summary",
+            str(release_path),
+            "--out",
+            str(out_file),
+            "--append",
+        ]
+    )
+    captured = capsys.readouterr()
+    assert rc == 0
+    assert captured.out == ""
+    assert captured.err == ""
+    assert out_file.stat().st_ino == before_inode
+    raw = out_file.read_bytes()
+    assert not raw.startswith(b"\xef\xbb\xbf")
+    assert b"\r" not in raw
+    assert raw.decode("utf-8") == (
+        "existing_key=existing_val\n"
+        "any_changed=true\n"
+        "snapshots_changed=true\n"
+        "summer_changed=true\n"
+        "winter_changed=false\n"
+        "changed_editions=summer\n"
+        "force_run=false\n"
+    )
+
+
+def test_cli_publish_format_summary_pr_body_missing_fetch_summary_degrades_gracefully(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    rc = main(
+        [
+            "publish",
+            "format-summary",
+            "--mode",
+            "pr-body",
+            "--fetch-summary",
+            str(tmp_path / "does_not_exist.json"),
+        ]
+    )
+    captured = capsys.readouterr()
+    assert rc == 0
+    assert captured.err == ""
+    assert "### Maintainer Handoff Checklist (Manual SCS Workshop Uploader — AppID 421800)" in (
+        captured.out
+    )
+    assert "Circuit-Breaker & Staleness Alerts" not in captured.out
+
+
+def test_cli_publish_format_summary_pr_body_directory_fetch_summary_fails_fast(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    dir_path = tmp_path / "fetch_summary_dir"
+    dir_path.mkdir()
+    rc = main(
+        [
+            "publish",
+            "format-summary",
+            "--mode",
+            "pr-body",
+            "--fetch-summary",
+            str(dir_path),
+        ]
+    )
+    captured = capsys.readouterr()
+    assert rc == 1
+    assert "error:" in captured.err
+
+
+def test_cli_publish_format_summary_missing_required_inputs_fail_fast(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    rc_step = main(
+        [
+            "publish",
+            "format-summary",
+            "--mode",
+            "step-summary",
+            "--fetch-summary",
+            str(tmp_path / "missing_fetch.json"),
+        ]
+    )
+    cap_step = capsys.readouterr()
+    assert rc_step == 1
+    assert "error:" in cap_step.err
+
+    rc_gh = main(
+        [
+            "publish",
+            "format-summary",
+            "--mode",
+            "github-output",
+            "--release-summary",
+            str(tmp_path / "missing_release.json"),
+        ]
+    )
+    cap_gh = capsys.readouterr()
+    assert rc_gh == 1
+    assert "error:" in cap_gh.err
+
+
+@pytest.mark.parametrize("raw_content", ["[]", "{bad"])
+def test_cli_publish_format_summary_corrupt_or_non_object_json_fails_fast(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    raw_content: str,
+) -> None:
+    bad_path = tmp_path / "bad.json"
+    bad_path.write_text(raw_content, encoding="utf-8")
+
+    for mode, flag in (
+        ("step-summary", "--fetch-summary"),
+        ("pr-body", "--fetch-summary"),
+        ("github-output", "--release-summary"),
+    ):
+        rc = main(
+            [
+                "publish",
+                "format-summary",
+                "--mode",
+                mode,
+                flag,
+                str(bad_path),
+            ]
+        )
+        captured = capsys.readouterr()
+        assert rc == 1
+        assert "error:" in captured.err
+
+
+def test_cli_publish_format_summary_out_atomic_overwrite_and_append_without_out_rejection(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    fetch_path = tmp_path / "fetch_summary.json"
+    fetch_path.write_text(json.dumps({"alerts": []}), encoding="utf-8")
+
+    out_file = tmp_path / "summary.md"
+    out_file.write_bytes(b"stale content\r\n")
+
+    rc_write = main(
+        [
+            "publish",
+            "format-summary",
+            "--mode",
+            "step-summary",
+            "--fetch-summary",
+            str(fetch_path),
+            "--out",
+            str(out_file),
+        ]
+    )
+    cap_write = capsys.readouterr()
+    assert rc_write == 0
+    assert cap_write.out == ""
+    assert cap_write.err == ""
+    raw = out_file.read_bytes()
+    assert not raw.startswith(b"\xef\xbb\xbf")
+    assert b"\r" not in raw
+    assert raw.endswith(b"\n")
+    assert b"stale content" not in raw
+    assert raw.decode("utf-8").startswith("### Phase A Fetch Summary\n")
+
+    rc_bad_append = main(
+        [
+            "publish",
+            "format-summary",
+            "--mode",
+            "step-summary",
+            "--fetch-summary",
+            str(fetch_path),
+            "--append",
+        ]
+    )
+    cap_bad_append = capsys.readouterr()
+    assert rc_bad_append == 1
+    assert cap_bad_append.err.strip() == "error: --append requires --out"
+
+
+def _sample_osm_audit_report_payload() -> dict[str, object]:
+    return {
+        "schema_version": 1,
+        "generated_at": "2026-12-07T00:00:00Z",
+        "rules_source": (
+            "https://westnordost.github.io/osm-legal-default-speeds/legal_default_speeds.json"
+        ),
+        "allowlist_path": "data/laws/speed_audit_allowlist.json",
+        "countries_checked": 50,
+        "countries_matched_in_osm": 48,
+        "countries_missing_in_osm": ["IS", "MD"],
+        "unacknowledged_drift_count": 2,
+        "acknowledged_difference_count": 1,
+        "unacknowledged_drifts": [
+            {
+                "iso2": "DE",
+                "country_name": "Germany",
+                "vehicle_class": "truck",
+                "lane_speed_class": "motorway",
+                "field": "limit",
+                "speed_unit": "kmh",
+                "law_value": 80,
+                "osm_value": 90,
+                "osm_raw": "90",
+                "acknowledged": False,
+                "statutory_rationale": None,
+                "verified_date": None,
+            },
+            {
+                "iso2": "FR",
+                "country_name": "France",
+                "vehicle_class": "car",
+                "lane_speed_class": "local_road",
+                "field": "urban_limit",
+                "speed_unit": "kmh",
+                "law_value": 50,
+                "osm_value": 30,
+                "osm_raw": "30",
+                "acknowledged": False,
+                "statutory_rationale": None,
+                "verified_date": None,
+            },
+        ],
+        "acknowledged_differences": [
+            {
+                "iso2": "AT",
+                "country_name": "Austria",
+                "vehicle_class": "truck",
+                "lane_speed_class": "expressway",
+                "field": "limit",
+                "speed_unit": "kmh",
+                "law_value": 70,
+                "osm_value": 80,
+                "osm_raw": "80",
+                "acknowledged": True,
+                "statutory_rationale": "Statutory HGV expressway limit verified.",
+                "verified_date": "2026-01-15",
+            }
+        ],
+        "overpass_spot_checks": [],
+        "taginfo_distributions": [],
+    }
+
+
+def test_cli_audit_format_summary_github_output_append_happy_path(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    report_path = tmp_path / "osm_speed_drift_report.json"
+    report_path.write_text(json.dumps(_sample_osm_audit_report_payload()), encoding="utf-8")
+
+    out_file = tmp_path / "github_output.txt"
+    out_file.write_bytes(b"existing_key=existing_val\n")
+    before_inode = out_file.stat().st_ino
+
+    rc = main(
+        [
+            "audit",
+            "format-summary",
+            "--mode",
+            "github-output",
+            "--report-json",
+            str(report_path),
+            "--out",
+            str(out_file),
+            "--append",
+        ]
+    )
+    captured = capsys.readouterr()
+    assert rc == 0
+    assert captured.out == ""
+    assert captured.err == ""
+    assert out_file.stat().st_ino == before_inode
+    raw = out_file.read_bytes()
+    assert not raw.startswith(b"\xef\xbb\xbf")
+    assert b"\r" not in raw
+    assert raw.decode("utf-8") == (
+        "existing_key=existing_val\nunacknowledged_drift_count=2\nacknowledged_difference_count=1\n"
+    )
+
+
+def test_cli_audit_format_summary_step_summary_happy_path(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    report_path = tmp_path / "osm_speed_drift_report.json"
+    report_path.write_text(json.dumps(_sample_osm_audit_report_payload()), encoding="utf-8")
+
+    rc = main(
+        [
+            "audit",
+            "format-summary",
+            "--mode",
+            "step-summary",
+            "--report-json",
+            str(report_path),
+        ]
+    )
+    captured = capsys.readouterr()
+    assert rc == 0
+    assert captured.err == ""
+    assert captured.out.endswith("\n")
+    assert "\r" not in captured.out
+    assert captured.out == (
+        "### Monthly OSM Speed-Limit Drift Audit Summary\n"
+        "\n"
+        "- **Countries Checked / Matched:** `50` / `48`\n"
+        "- **Unacknowledged Drift Findings:** `2`\n"
+        "- **Acknowledged Statutory Differences:** `1`\n"
+        "\n"
+        "#### Top Unacknowledged Drift Items (verify against official statutes)\n"
+        "- `DE` `truck`.`motorway`.`limit`: law=`80` vs osm=`90`\n"
+        "- `FR` `car`.`local_road`.`urban_limit`: law=`50` vs osm=`30`\n"
+    )
+
+
+def test_cli_audit_format_summary_issue_body_happy_path(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    lines = ["# OSM Speed-Limit Drift Audit Report", ""]
+    lines.extend(
+        f"| `DE` | Germany | `truck` | `motorway` | `limit` | `kmh` | 80 | 90 | `row-{idx:04d}` |"
+        for idx in range(900)
+    )
+    report_md_path = tmp_path / "osm_speed_drift_report.md"
+    report_md_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    assert len(report_md_path.read_text(encoding="utf-8")) > 58_000
+
+    out_file = tmp_path / "osm_issue_body.md"
+    rc = main(
+        [
+            "audit",
+            "format-summary",
+            "--mode",
+            "issue-body",
+            "--report-md",
+            str(report_md_path),
+            "--max-chars",
+            "58000",
+            "--artifact-name",
+            "osm-speed-drift-report",
+            "--out",
+            str(out_file),
+        ]
+    )
+    captured = capsys.readouterr()
+    assert rc == 0
+    assert captured.out == ""
+    assert captured.err == ""
+    raw = out_file.read_bytes()
+    assert not raw.startswith(b"\xef\xbb\xbf")
+    assert b"\r" not in raw
+    assert raw.endswith(b"\n")
+    text = raw.decode("utf-8")
+    assert len(text) <= 58_000
+    assert text.startswith("# OSM Speed-Limit Drift Audit Report\n")
+    assert "> **Report truncated** at `<= 58,000` characters" in text
+    assert "`osm-speed-drift-report` workflow artifact." in text
+
+
+def _make_drift_finding(
+    iso2: str,
+    *,
+    law_value: int = 80,
+    osm_value: int = 90,
+) -> SpeedDriftFinding:
+    return SpeedDriftFinding(
+        iso2=iso2,
+        country_name=f"Country {iso2}",
+        vehicle_class="truck",
+        lane_speed_class="motorway",
+        field="limit",
+        speed_unit="kmh",
+        law_value=law_value,
+        osm_value=osm_value,
+        osm_raw=str(osm_value),
+        acknowledged=False,
+        statutory_rationale=None,
+        verified_date=None,
+    )
+
+
+def _sample_osm_audit_report_model(
+    *,
+    unacknowledged_drifts: list[SpeedDriftFinding] | None = None,
+    acknowledged_difference_count: int = 1,
+) -> OsmSpeedAuditReport:
+    drifts = [] if unacknowledged_drifts is None else unacknowledged_drifts
+    return OsmSpeedAuditReport(
+        schema_version=1,
+        generated_at="2026-12-07T00:00:00Z",
+        rules_source="https://westnordost.github.io/osm-legal-default-speeds/legal_default_speeds.json",
+        allowlist_path="data/laws/speed_audit_allowlist.json",
+        countries_checked=50,
+        countries_matched_in_osm=48,
+        countries_missing_in_osm=["IS", "MD"],
+        unacknowledged_drift_count=len(drifts),
+        acknowledged_difference_count=acknowledged_difference_count,
+        unacknowledged_drifts=drifts,
+        acknowledged_differences=[],
+        overpass_spot_checks=[],
+        taginfo_distributions=[],
+    )
+
+
+def test_audit_barrel_exports_and_workflow_summary_ast_quarantine() -> None:
+    expected = {
+        "render_osm_audit_github_outputs",
+        "render_osm_audit_issue_body",
+        "render_osm_audit_step_summary_markdown",
+    }
+    assert expected <= set(audit_pkg.__all__)
+
+    workflow_summary_path = (
+        Path(__file__).resolve().parents[1]
+        / "src"
+        / "ets2_realism"
+        / "audit"
+        / "workflow_summary.py"
+    )
+    tree = ast.parse(workflow_summary_path.read_text(encoding="utf-8"))
+    imported_modules: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                imported_modules.add(alias.name)
+        elif isinstance(node, ast.ImportFrom) and node.module is not None:
+            imported_modules.add(node.module)
+
+    forbidden_prefixes = (
+        "ets2_realism.publish",
+        "ets2_realism.fetch",
+        "ets2_realism.package",
+        "ets2_realism.merge",
+        "ets2_realism.validate",
+        "openpyxl",
+    )
+    for mod in imported_modules:
+        assert not mod.startswith(forbidden_prefixes), f"Forbidden audit import: {mod}"
+    assert "ets2_realism.audit.models" in imported_modules
+    assert "ets2_realism.audit.osm_speeds" in imported_modules
+
+
+def test_render_osm_audit_github_outputs_order_zero_counts_and_guards() -> None:
+    nonzero = _sample_osm_audit_report_model(
+        unacknowledged_drifts=[_make_drift_finding("DE"), _make_drift_finding("FR")],
+        acknowledged_difference_count=3,
+    )
+    assert render_osm_audit_github_outputs(nonzero) == (
+        "unacknowledged_drift_count=2\nacknowledged_difference_count=3\n"
+    )
+
+    zero_report = _sample_osm_audit_report_model(
+        unacknowledged_drifts=[],
+        acknowledged_difference_count=0,
+    )
+    assert render_osm_audit_github_outputs(zero_report) == (
+        "unacknowledged_drift_count=0\nacknowledged_difference_count=0\n"
+    )
+
+    with pytest.raises(ValueError, match="Invalid GITHUB_OUTPUT key"):
+        _audit_format_github_output_line("", "1")
+    with pytest.raises(ValueError, match="Invalid GITHUB_OUTPUT key"):
+        _audit_format_github_output_line("bad=key", "1")
+    with pytest.raises(ValueError, match="Invalid GITHUB_OUTPUT key"):
+        _audit_format_github_output_line("bad\nkey", "1")
+    with pytest.raises(ValueError, match="Invalid GITHUB_OUTPUT key"):
+        _audit_format_github_output_line("bad\rkey", "1")
+    with pytest.raises(ValueError, match="must be single-line"):
+        _audit_format_github_output_line("unacknowledged_drift_count", "1\ninjected=2")
+    with pytest.raises(ValueError, match="must be single-line"):
+        _audit_format_github_output_line("unacknowledged_drift_count", "1\rinjected=2")
+
+    forged_lf = OsmSpeedAuditReport.model_construct(
+        schema_version=1,
+        generated_at="2026-12-07T00:00:00Z",
+        rules_source="test",
+        allowlist_path=None,
+        countries_checked=1,
+        countries_matched_in_osm=1,
+        countries_missing_in_osm=[],
+        unacknowledged_drift_count=cast(int, "1\nevil=9"),
+        acknowledged_difference_count=0,
+        unacknowledged_drifts=[],
+        acknowledged_differences=[],
+        overpass_spot_checks=[],
+        taginfo_distributions=[],
+    )
+    with pytest.raises(ValueError, match="must be single-line"):
+        render_osm_audit_github_outputs(forged_lf)
+
+    forged_cr = OsmSpeedAuditReport.model_construct(
+        schema_version=1,
+        generated_at="2026-12-07T00:00:00Z",
+        rules_source="test",
+        allowlist_path=None,
+        countries_checked=1,
+        countries_matched_in_osm=1,
+        countries_missing_in_osm=[],
+        unacknowledged_drift_count=0,
+        acknowledged_difference_count=cast(int, "0\revil=9"),
+        unacknowledged_drifts=[],
+        acknowledged_differences=[],
+        overpass_spot_checks=[],
+        taginfo_distributions=[],
+    )
+    with pytest.raises(ValueError, match="must be single-line"):
+        render_osm_audit_github_outputs(forged_cr)
+
+
+def test_render_osm_audit_step_summary_empty_top_n_boundaries_and_ordering() -> None:
+    empty_report = _sample_osm_audit_report_model(
+        unacknowledged_drifts=[],
+        acknowledged_difference_count=2,
+    )
+    empty_md = render_osm_audit_step_summary_markdown(empty_report)
+    assert empty_md == (
+        "### Monthly OSM Speed-Limit Drift Audit Summary\n"
+        "\n"
+        "- **Countries Checked / Matched:** `50` / `48`\n"
+        "- **Unacknowledged Drift Findings:** `0`\n"
+        "- **Acknowledged Statutory Differences:** `2`\n"
+    )
+    assert "Top Unacknowledged Drift Items" not in empty_md
+
+    five_codes = ["PL", "CZ", "DE", "FR", "IT"]
+    five_report = _sample_osm_audit_report_model(
+        unacknowledged_drifts=[
+            _make_drift_finding(code, law_value=70 + idx, osm_value=90 + idx)
+            for idx, code in enumerate(five_codes)
+        ],
+        acknowledged_difference_count=0,
+    )
+
+    zero_cap_md = render_osm_audit_step_summary_markdown(five_report, top_n=0)
+    assert "Top Unacknowledged Drift Items" not in zero_cap_md
+    assert "- **Unacknowledged Drift Findings:** `5`\n" in zero_cap_md
+
+    two_cap_md = render_osm_audit_step_summary_markdown(five_report, top_n=2)
+    item_lines = [line for line in two_cap_md.splitlines() if line.startswith("- `")]
+    assert item_lines == [
+        "- `PL` `truck`.`motorway`.`limit`: law=`70` vs osm=`90`",
+        "- `CZ` `truck`.`motorway`.`limit`: law=`71` vs osm=`91`",
+    ]
+
+    thirty_five_codes = [f"{chr(65 + (i // 26))}{chr(65 + (i % 26))}" for i in range(35)]
+    many_report = _sample_osm_audit_report_model(
+        unacknowledged_drifts=[
+            _make_drift_finding(code, law_value=50 + idx, osm_value=100 + idx)
+            for idx, code in enumerate(thirty_five_codes)
+        ],
+        acknowledged_difference_count=0,
+    )
+    default_cap_md = render_osm_audit_step_summary_markdown(many_report)
+    default_items = [line for line in default_cap_md.splitlines() if line.startswith("- `")]
+    assert len(default_items) == 30
+    assert default_items[0].startswith(f"- `{thirty_five_codes[0]}` ")
+    assert default_items[-1].startswith(f"- `{thirty_five_codes[29]}` ")
+    assert f"- `{thirty_five_codes[30]}` " not in default_cap_md
+
+    full_md = render_osm_audit_step_summary_markdown(many_report, top_n=35)
+    full_items = [line for line in full_md.splitlines() if line.startswith("- `")]
+    assert len(full_items) == 35
+
+    with pytest.raises(ValueError, match="top_n must be >= 0"):
+        render_osm_audit_step_summary_markdown(five_report, top_n=-1)
+    with pytest.raises(ValueError, match="top_n must be >= 0"):
+        render_osm_audit_step_summary_markdown(five_report, top_n=True)
+    with pytest.raises(ValueError, match="top_n must be >= 0"):
+        render_osm_audit_step_summary_markdown(five_report, top_n=False)
+
+
+def test_render_osm_audit_step_summary_sanitizes_drift_fields() -> None:
+    dirty_finding = SpeedDriftFinding.model_construct(
+        iso2="D<E>`\nX",
+        country_name="Germany",
+        vehicle_class=cast(object, "truck`|[x](y)"),
+        lane_speed_class=cast(object, "motorway<script>"),
+        field=cast(object, "limit![img](u)\r\nz"),
+        speed_unit="kmh",
+        law_value=cast(int, "80`|<>"),
+        osm_value=cast(int, "90[a]\nb"),
+        osm_raw="90",
+        acknowledged=False,
+        statutory_rationale=None,
+        verified_date=None,
+    )
+    dirty_report = OsmSpeedAuditReport.model_construct(
+        schema_version=1,
+        generated_at="2026-12-07T00:00:00Z",
+        rules_source="test",
+        allowlist_path=None,
+        countries_checked=1,
+        countries_matched_in_osm=1,
+        countries_missing_in_osm=[],
+        unacknowledged_drift_count=1,
+        acknowledged_difference_count=0,
+        unacknowledged_drifts=[dirty_finding],
+        acknowledged_differences=[],
+        overpass_spot_checks=[],
+        taginfo_distributions=[],
+    )
+    rendered = render_osm_audit_step_summary_markdown(dirty_report)
+    assert "<script>" not in rendered
+    assert "![img](" not in rendered
+    assert "[x](" not in rendered
+    assert "\r" not in rendered
+    item_lines = [line for line in rendered.splitlines() if line.startswith("- `")]
+    assert len(item_lines) == 1
+    assert "&lt;" in item_lines[0]
+    assert "\\|" in item_lines[0]
+    assert "!\\[img\\](" in item_lines[0]
+    assert "90\\[a\\] b" in item_lines[0]
+
+
+def test_render_osm_audit_issue_body_passthrough_truncation_crlf_and_bounds() -> None:
+    short_crlf = "# Short Report\r\nLine 2\rLine 3"
+    short_out = render_osm_audit_issue_body(short_crlf)
+    assert short_out == "# Short Report\nLine 2\nLine 3\n"
+    assert "\r" not in short_out
+
+    rows = ["# OSM Speed-Limit Drift Audit Report", "", "| ISO2 | Detail |", "|------|--------|"]
+    rows.extend(f"| `DE` | row-{idx:04d}-{'x' * 60} |" for idx in range(1000))
+    huge_md = "\r\n".join(rows) + "\r\n"
+    assert len(huge_md) > 58_000
+
+    truncated = render_osm_audit_issue_body(
+        huge_md,
+        max_chars=58_000,
+        artifact_name="custom-audit-artifact",
+    )
+    assert "\r" not in truncated
+    assert truncated.endswith("\n")
+    assert len(truncated) <= 58_000
+    assert "`custom-audit-artifact` workflow artifact." in truncated
+    assert "> **Report truncated** at `<= 58,000` characters" in truncated
+    before_footer = truncated.split("\n\n---\n\n", 1)[0]
+    assert before_footer.splitlines()[-1].endswith("|")
+
+    sanitized_artifact = render_osm_audit_issue_body(
+        huge_md,
+        max_chars=58_000,
+        artifact_name="bad`name<script>\ninjected",
+    )
+    assert "<script>" not in sanitized_artifact
+    assert "`bad'name&lt;script&gt; injected` workflow artifact." in sanitized_artifact
+
+    for invalid_max in (0, -1, -58_000, True, False):
+        with pytest.raises(ValueError, match="max_chars must be > 0"):
+            render_osm_audit_issue_body("# Report\n", max_chars=invalid_max)
+
+
+def test_cli_audit_format_summary_missing_and_corrupt_inputs_fail_fast(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    rc_step = main(
+        [
+            "audit",
+            "format-summary",
+            "--mode",
+            "step-summary",
+            "--report-json",
+            str(tmp_path / "missing_report.json"),
+        ]
+    )
+    cap_step = capsys.readouterr()
+    assert rc_step == 1
+    assert "error:" in cap_step.err
+
+    rc_gh = main(
+        [
+            "audit",
+            "format-summary",
+            "--mode",
+            "github-output",
+            "--report-json",
+            str(tmp_path / "missing_report.json"),
+        ]
+    )
+    cap_gh = capsys.readouterr()
+    assert rc_gh == 1
+    assert "error:" in cap_gh.err
+
+    rc_md = main(
+        [
+            "audit",
+            "format-summary",
+            "--mode",
+            "issue-body",
+            "--report-md",
+            str(tmp_path / "missing_report.md"),
+        ]
+    )
+    cap_md = capsys.readouterr()
+    assert rc_md == 1
+    assert "error:" in cap_md.err
+
+    for raw_bad in ("{bad", "[]", "{}"):
+        bad_json = tmp_path / "bad_report.json"
+        bad_json.write_text(raw_bad, encoding="utf-8")
+        for mode in ("step-summary", "github-output"):
+            rc_bad = main(
+                [
+                    "audit",
+                    "format-summary",
+                    "--mode",
+                    mode,
+                    "--report-json",
+                    str(bad_json),
+                ]
+            )
+            cap_bad = capsys.readouterr()
+            assert rc_bad == 1
+            assert "error:" in cap_bad.err
+
+
+def test_cli_audit_format_summary_bounds_and_append_without_out_validation(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    report_path = tmp_path / "osm_speed_drift_report.json"
+    report_path.write_text(json.dumps(_sample_osm_audit_report_payload()), encoding="utf-8")
+    md_path = tmp_path / "osm_speed_drift_report.md"
+    md_path.write_text("# Report\n", encoding="utf-8")
+
+    for bad_max in ("0", "-10"):
+        rc_max = main(
+            [
+                "audit",
+                "format-summary",
+                "--mode",
+                "issue-body",
+                "--report-md",
+                str(md_path),
+                "--max-chars",
+                bad_max,
+            ]
+        )
+        cap_max = capsys.readouterr()
+        assert rc_max == 1
+        assert "error: --max-chars must be > 0" in cap_max.err
+
+    rc_top = main(
+        [
+            "audit",
+            "format-summary",
+            "--mode",
+            "step-summary",
+            "--report-json",
+            str(report_path),
+            "--top-n",
+            "-1",
+        ]
+    )
+    cap_top = capsys.readouterr()
+    assert rc_top == 1
+    assert "error: --top-n must be >= 0" in cap_top.err
+
+    rc_append = main(
+        [
+            "audit",
+            "format-summary",
+            "--mode",
+            "step-summary",
+            "--report-json",
+            str(report_path),
+            "--append",
+        ]
+    )
+    cap_append = capsys.readouterr()
+    assert rc_append == 1
+    assert cap_append.err.strip() == "error: --append requires --out"
+
+    rc_zero_top = main(
+        [
+            "audit",
+            "format-summary",
+            "--mode",
+            "step-summary",
+            "--report-json",
+            str(report_path),
+            "--top-n",
+            "0",
+        ]
+    )
+    cap_zero_top = capsys.readouterr()
+    assert rc_zero_top == 0
+    assert cap_zero_top.err == ""
+    assert "Top Unacknowledged Drift Items" not in cap_zero_top.out
+
+
+def test_cli_audit_format_summary_out_atomic_overwrite_append_inode_and_oserror(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    report_path = tmp_path / "osm_speed_drift_report.json"
+    report_path.write_text(json.dumps(_sample_osm_audit_report_payload()), encoding="utf-8")
+
+    out_file = tmp_path / "audit_summary.md"
+    out_file.write_bytes(b"stale content\r\n")
+
+    rc_overwrite = main(
+        [
+            "audit",
+            "format-summary",
+            "--mode",
+            "step-summary",
+            "--report-json",
+            str(report_path),
+            "--out",
+            str(out_file),
+        ]
+    )
+    cap_overwrite = capsys.readouterr()
+    assert rc_overwrite == 0
+    assert cap_overwrite.out == ""
+    assert cap_overwrite.err == ""
+    raw_overwrite = out_file.read_bytes()
+    assert not raw_overwrite.startswith(b"\xef\xbb\xbf")
+    assert b"\r" not in raw_overwrite
+    assert raw_overwrite.endswith(b"\n")
+    assert b"stale content" not in raw_overwrite
+    assert raw_overwrite.decode("utf-8").startswith(
+        "### Monthly OSM Speed-Limit Drift Audit Summary\n"
+    )
+
+    before_inode = out_file.stat().st_ino
+    rc_append = main(
+        [
+            "audit",
+            "format-summary",
+            "--mode",
+            "step-summary",
+            "--report-json",
+            str(report_path),
+            "--top-n",
+            "0",
+            "--out",
+            str(out_file),
+            "--append",
+        ]
+    )
+    cap_append = capsys.readouterr()
+    assert rc_append == 0
+    assert cap_append.out == ""
+    assert cap_append.err == ""
+    assert out_file.stat().st_ino == before_inode
+    raw_appended = out_file.read_bytes()
+    assert b"\r" not in raw_appended
+    appended_text = raw_appended.decode("utf-8")
+    assert appended_text.count("### Monthly OSM Speed-Limit Drift Audit Summary") == 2
+
+    md_path = tmp_path / "osm_speed_drift_report.md"
+    md_path.write_text("# Report\n", encoding="utf-8")
+    out_dir = tmp_path / "out_is_dir"
+    out_dir.mkdir()
+    rc_dir = main(
+        [
+            "audit",
+            "format-summary",
+            "--mode",
+            "issue-body",
+            "--report-md",
+            str(md_path),
+            "--out",
+            str(out_dir),
+        ]
+    )
+    cap_dir = capsys.readouterr()
+    assert rc_dir == 1
+    assert "error:" in cap_dir.err
+
+
+def test_review_fixes_issue_body_max_chars_backslash_sanitizer_and_exports() -> None:
+    """Verify WR-01 exact/small max_chars bounds, WR-02 backslash escape, and IN-01 exports."""
+    import ets2_realism.publish as publish_pkg
+    import ets2_realism.publish.workflow_summary as publish_ws
+
+    assert "load_fetch_summary_json" in publish_ws.__all__
+    assert "load_fetch_summary_json" in publish_pkg.__all__
+
+    # WR-01: exact-length input without trailing LF and small caps never exceed max_chars
+    exact = render_osm_audit_issue_body("x" * 58_000, max_chars=58_000)
+    assert len(exact) <= 58_000
+    assert exact.endswith("\n")
+
+    small = render_osm_audit_issue_body("A" * 200 + "\n", max_chars=50)
+    assert len(small) <= 50
+    assert small.endswith("\n")
+
+    tiny = render_osm_audit_issue_body("hello", max_chars=1)
+    assert tiny == "\n"
+
+    # WR-02: backslash-escape bypass neutralized in both publish and audit sanitizers
+    fetch_summary = {
+        "updated_countries": 1,
+        "locked_countries": 0,
+        "stale_tier3_countries": 0,
+        "alerts": [
+            {
+                "scope": r"DE\|cell",
+                "code": "FX_WARN",
+                "detail": r"\[click\](https://evil.example) col1\|col2",
+            }
+        ],
+    }
+    pub_md = render_fetch_step_summary_markdown(fetch_summary)
+    assert r"\\\[click\\\]" in pub_md
+    assert r"col1\\\|col2" in pub_md
+    assert r"DE\\\|cell" in pub_md
+
+    dirty_finding = SpeedDriftFinding.model_construct(
+        iso2="DE",
+        country_name="Germany",
+        vehicle_class=cast(object, "car"),
+        lane_speed_class=cast(object, "motorway"),
+        field=cast(object, r"\[click\](https://evil.example)"),
+        speed_unit="kmh",
+        law_value=cast(int, r"100\|bad"),
+        osm_value=120,
+        osm_raw="120",
+        acknowledged=False,
+        statutory_rationale=None,
+        verified_date=None,
+    )
+    audit_report = _sample_osm_audit_report_model(
+        unacknowledged_drifts=[dirty_finding],
+        acknowledged_difference_count=0,
+    )
+    audit_md = render_osm_audit_step_summary_markdown(audit_report)
+    assert r"\\\[click\\\]" in audit_md
+    assert r"100\\\|bad" in audit_md

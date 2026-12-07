@@ -18,6 +18,12 @@ from ets2_realism.publish.release import (
     PhaseAReleaseSummary,
     run_phase_a_release,
 )
+from ets2_realism.publish.workflow_summary import (
+    load_fetch_summary_json,
+    render_fetch_step_summary_markdown,
+    render_release_github_outputs,
+    render_release_pr_body_markdown,
+)
 
 __all__ = [
     "CANONICAL_VERSION_SENTINEL",
@@ -26,8 +32,12 @@ __all__ = [
     "PublishedEditionState",
     "PublishedLedger",
     "compute_workshop_canonical_sha256",
+    "load_fetch_summary_json",
     "load_published_ledger",
     "render_edition_changelog",
+    "render_fetch_step_summary_markdown",
+    "render_release_github_outputs",
+    "render_release_pr_body_markdown",
     "resolve_next_package_version",
     "run_phase_a_release",
     "serialize_ledger_bytes",

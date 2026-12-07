@@ -11,6 +11,8 @@ from datetime import date, datetime
 from html.parser import HTMLParser
 from typing import Final
 
+from ets2_realism.vfs.types import read_stream_bounded
+
 DEFAULT_OOXML_MAX_ENTRIES: Final[int] = 256
 DEFAULT_OOXML_MAX_UNCOMPRESSED_BYTES: Final[int] = 67_108_864  # 64 MiB uncompressed ZIP-bomb cap
 
@@ -161,15 +163,22 @@ def validate_ooxml_zip_safety(
                         f"OOXML entry {info.filename!r} declared size exceeds uncompressed cap"
                     )
                 remaining_budget = max_uncompressed_bytes - total_uncompressed
-                with zf.open(info, "r") as member:
-                    # Stream-read with hard cap (do not trust ZipInfo.file_size header alone)
-                    data = member.read(remaining_budget + 1)
-                total_uncompressed += len(data)
-                if total_uncompressed > max_uncompressed_bytes:
+                if info.file_size > remaining_budget:
                     raise ValueError(
                         "OOXML total uncompressed payload exceeds safety cap "
                         f"({max_uncompressed_bytes} bytes)"
                     )
+                with zf.open(info, "r") as member:
+                    # Stream-read with hard cap (do not trust ZipInfo.file_size header alone)
+                    data = read_stream_bounded(
+                        member,
+                        remaining_budget,
+                        error_message=(
+                            "OOXML total uncompressed payload exceeds safety cap "
+                            f"({max_uncompressed_bytes} bytes)"
+                        ),
+                    )
+                total_uncompressed += len(data)
                 if _looks_like_xml_member(info.filename, data) and _contains_forbidden_xml_decl(
                     data
                 ):

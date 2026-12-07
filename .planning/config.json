@@ -47,7 +47,7 @@
     "build_command": "uv run --offline ruff check && uv run --offline ruff format --check && uv run --offline basedpyright",
     "test_command": "uv run --offline pytest -q --tb=short"
   },
-  "project_code": "ETS2V2",
+  "project_code": "ETS2R",
   "phase_naming": "sequential",
   "agent_skills": {
     "gsd-project-researcher": [

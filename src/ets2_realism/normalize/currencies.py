@@ -10,13 +10,19 @@ from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-_REPO_DATA_DIR: Final[Path] = Path(__file__).resolve().parents[3] / "data"
-DEFAULT_CURRENCIES_JSON_PATH: Final[Path] = _REPO_DATA_DIR / "mappings" / "currencies.json"
-DEFAULT_TIER3_BASELINES_JSON_PATH: Final[Path] = (
-    _REPO_DATA_DIR / "curated" / "tier3_fuel_baselines.json"
+from ets2_realism.paths import (
+    DEFAULT_CURRENCIES_REL,
+    DEFAULT_TIER3_BASELINES_REL,
+    resolve_bundled_path,
 )
+
+DEFAULT_CURRENCIES_JSON_PATH: Final[Path] = resolve_bundled_path(DEFAULT_CURRENCIES_REL)
+DEFAULT_TIER3_BASELINES_JSON_PATH: Final[Path] = resolve_bundled_path(DEFAULT_TIER3_BASELINES_REL)
 TIER3_CURATED_BASELINE_SOURCE: Final[str] = "tier3_curated_baseline"
 TIER3_CURATED_BASELINE_LICENSE: Final[str] = "CC BY 4.0"
+KNOWN_FX_PROVIDERS: Final[frozenset[str]] = frozenset(
+    {"frankfurter_v2", "ecb_xml", "fawazahmed0", "cbr_xml"}
+)
 
 _ISO2_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Z]{2}$")
 _ISO4217_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Z]{3}$")
@@ -34,9 +40,28 @@ class CurrencyMetadataEntry(BaseModel):
     reference_rate_per_eur: float = Field(gt=0.0, allow_inf_nan=False)
     sanity_min: float | None = Field(default=None, gt=0.0, allow_inf_nan=False)
     sanity_max: float | None = Field(default=None, gt=0.0, allow_inf_nan=False)
+    excluded_providers: list[str] = Field(default_factory=list)
+    regime_note: str | None = Field(default=None, min_length=1)
+
+    @field_validator("excluded_providers")
+    @classmethod
+    def _validate_excluded_providers(cls, value: list[str]) -> list[str]:
+        unknown = [provider for provider in value if provider not in KNOWN_FX_PROVIDERS]
+        if unknown:
+            raise ValueError(f"Unknown FX provider(s) in excluded_providers: {unknown!r}")
+        if len(set(value)) != len(value):
+            raise ValueError(f"Duplicate entries in excluded_providers: {value!r}")
+        if value != sorted(value):
+            raise ValueError(f"excluded_providers must be canonically sorted, got {value!r}")
+        return value
 
     @model_validator(mode="after")
     def _validate_sanity_band(self) -> CurrencyMetadataEntry:
+        if self.tier in {"pinned", "core"} and self.excluded_providers:
+            raise ValueError(
+                f"excluded_providers is forbidden for tier={self.tier!r}; "
+                f"got {self.excluded_providers!r}"
+            )
         if self.tier == "pinned":
             if self.sanity_min is not None or self.sanity_max is not None:
                 raise ValueError("Pinned currency must not specify sanity_min/sanity_max")
@@ -373,6 +398,13 @@ EXTENDED_REFERENCE_FX_RATES: Final[dict[str, float]] = {
 ALL_REFERENCE_FX_RATES: Final[dict[str, float]] = dict(
     sorted({**CORE_REFERENCE_FX_RATES, **EXTENDED_REFERENCE_FX_RATES}.items())
 )
+
+# Per-currency excluded FX providers for dual-regime/redenominated extended currencies (D-04).
+CURRENCY_EXCLUDED_PROVIDERS: Final[dict[str, frozenset[str]]] = {
+    code: frozenset(meta.excluded_providers)
+    for code, meta in sorted(_DEFAULT_CURRENCY_REG.currencies.items())
+    if meta.excluded_providers
+}
 
 # Curated EUR/L diesel seed anchors for the 37 additional ProMods EU+ME+MA+TGS territories.
 PROMODS_SEED_EUR_PRICES: Final[dict[str, float]] = {

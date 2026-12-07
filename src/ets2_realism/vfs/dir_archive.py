@@ -14,6 +14,7 @@ from ets2_realism.vfs.types import (
     decode_vfs_text,
     filter_paths_by_prefixes,
     normalize_vfs_path,
+    read_stream_bounded,
     record_3nk_if_present,
 )
 
@@ -197,11 +198,13 @@ class DirectoryArchive:
                 f"({size} > {MAX_DIR_ENTRY_BYTES} bytes)"
             )
         with resolved.open("rb") as fh:
-            data = fh.read(MAX_DIR_ENTRY_BYTES + 1)
-        if len(data) > MAX_DIR_ENTRY_BYTES:
-            raise ValueError(
-                f"Entry {norm!r} exceeded maximum directory entry size "
-                f"({MAX_DIR_ENTRY_BYTES} bytes)"
+            data = read_stream_bounded(
+                fh,
+                MAX_DIR_ENTRY_BYTES,
+                error_message=(
+                    f"Entry {norm!r} exceeded maximum directory entry size "
+                    f"({MAX_DIR_ENTRY_BYTES} bytes)"
+                ),
             )
         record_3nk_if_present(data, norm, self._three_nk_paths, self._diag)
         return data

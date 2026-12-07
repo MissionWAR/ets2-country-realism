@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import pytest
 
+import ets2_realism.sii.document as doc_mod
+from ets2_realism.sii.document import SiiDocument
 from ets2_realism.sii.hygiene import serialize_sii_text
+from ets2_realism.sii.lexer import SiiScanResult, scan_sii_structure
 from ets2_realism.sii.speed_limits import (
     LaneSpeedRule,
     SpeedLimitsFile,
@@ -266,4 +269,314 @@ def test_patch_speed_limits_single_line_and_shared_brace_units() -> None:
         unit_name=".speed_limit.car",
         vehicle_speed_class="car",
         lanes=[],
+    )
+
+
+def test_parse_speed_limits_accepts_sii_document_with_zero_extra_scans(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    expected = parse_speed_limits(GERMANY_LIKE_SPEED_LIMITS)
+    doc = SiiDocument.parse(GERMANY_LIKE_SPEED_LIMITS)
+
+    scan_calls = 0
+    real_scan = scan_sii_structure
+
+    def _counting_scan(text: str, *, require_siinunit: bool = False) -> SiiScanResult:
+        nonlocal scan_calls
+        scan_calls += 1
+        return real_scan(text, require_siinunit=require_siinunit)
+
+    monkeypatch.setattr(doc_mod, "scan_sii_structure", _counting_scan)
+
+    assert parse_speed_limits(doc) == expected
+    assert scan_calls == 0
+
+
+def test_patch_speed_limits_batched_scan_count_multi_insert_delete_and_shared_braces(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scan_calls = 0
+    real_scan = scan_sii_structure
+
+    def _counting_scan(src: str, *, require_siinunit: bool = False) -> SiiScanResult:
+        nonlocal scan_calls
+        scan_calls += 1
+        return real_scan(src, require_siinunit=require_siinunit)
+
+    monkeypatch.setattr(doc_mod, "scan_sii_structure", _counting_scan)
+
+    # 1. Exact no-op across multiple units performs == 1 lex scan (initial parse only)
+    noop_out = patch_speed_limits(
+        GERMANY_LIKE_SPEED_LIMITS,
+        {
+            "car": [
+                LaneSpeedRule(
+                    lane_speed_class="local_road", limit=100, urban_limit=50, max_limit=100
+                ),
+                LaneSpeedRule(
+                    lane_speed_class="divided_road", limit=100, urban_limit=50, max_limit=120
+                ),
+                LaneSpeedRule(lane_speed_class="motorway", limit=130, urban_limit=80),
+            ],
+            "truck": [
+                LaneSpeedRule(lane_speed_class="local_road", limit=60, urban_limit=50),
+                LaneSpeedRule(lane_speed_class="motorway", limit=80, urban_limit=50),
+            ],
+            "bus": [
+                LaneSpeedRule(lane_speed_class="local_road", limit=80, urban_limit=50),
+            ],
+        },
+    )
+    assert noop_out == GERMANY_LIKE_SPEED_LIMITS
+    assert scan_calls == 1
+
+    # 2. Multi-unit in-place patch with updates, deletions, and multi-field insertions <= 2 scans
+    scan_calls = 0
+    multi_out = patch_speed_limits(
+        GERMANY_LIKE_SPEED_LIMITS,
+        {
+            "car": [
+                LaneSpeedRule(
+                    lane_speed_class="local_road",
+                    limit=90,
+                    urban_limit=50,
+                    max_limit=None,
+                    uncommon=False,
+                ),
+                LaneSpeedRule(
+                    lane_speed_class="divided_road", limit=110, urban_limit=50, max_limit=130
+                ),
+                LaneSpeedRule(
+                    lane_speed_class="motorway",
+                    limit=130,
+                    urban_limit=80,
+                    max_limit=130,
+                    uncommon=True,
+                ),
+            ],
+            "truck": [
+                LaneSpeedRule(
+                    lane_speed_class="local_road",
+                    limit=None,
+                    urban_limit=50,
+                    max_limit=80,
+                    uncommon=True,
+                ),
+                LaneSpeedRule(lane_speed_class="motorway", limit=80, urban_limit=60, max_limit=90),
+            ],
+            "bus": [
+                LaneSpeedRule(
+                    lane_speed_class="local_road",
+                    limit=80,
+                    urban_limit=50,
+                    max_limit=100,
+                    uncommon=False,
+                ),
+            ],
+        },
+    )
+    assert scan_calls <= 2
+    assert "\tlimit[]: 130\t# advisory\n" in multi_out
+    assert SiiDocument.parse(multi_out, require_siinunit=True).diagnostics == []
+    reparsed_multi = parse_speed_limits(multi_out)
+    car_block = reparsed_multi.get_block("car")
+    truck_block = reparsed_multi.get_block("truck")
+    bus_block = reparsed_multi.get_block("bus")
+    assert car_block is not None and truck_block is not None and bus_block is not None
+    assert car_block.lanes[0] == LaneSpeedRule(
+        lane_speed_class="local_road", limit=90, urban_limit=50, max_limit=None, uncommon=False
+    )
+    assert car_block.lanes[2] == LaneSpeedRule(
+        lane_speed_class="motorway", limit=130, urban_limit=80, max_limit=130, uncommon=True
+    )
+    assert truck_block.lanes[0] == LaneSpeedRule(
+        lane_speed_class="local_road", limit=None, urban_limit=50, max_limit=80, uncommon=True
+    )
+    assert bus_block.lanes[0] == LaneSpeedRule(
+        lane_speed_class="local_road", limit=80, urban_limit=50, max_limit=100, uncommon=False
+    )
+
+    # 3. Adding 4 fields onto bare lane_speed_class[] preserves canonical field order (Trap #9)
+    bare_lane = (
+        "SiiNunit\n"
+        "{\n"
+        "country_speed_limit : .speed_limit.car {\n"
+        "\tvehicle_speed_class: car\n"
+        "\tlane_speed_class[]: local_road\n"
+        "}\n"
+        "}\n"
+    )
+    scan_calls = 0
+    bare_out = patch_speed_limits(
+        bare_lane,
+        {
+            "car": [
+                LaneSpeedRule(
+                    lane_speed_class="local_road",
+                    limit=90,
+                    urban_limit=50,
+                    max_limit=100,
+                    uncommon=True,
+                )
+            ]
+        },
+    )
+    assert scan_calls <= 2
+    assert bare_out == (
+        "SiiNunit\n"
+        "{\n"
+        "country_speed_limit : .speed_limit.car {\n"
+        "\tvehicle_speed_class: car\n"
+        "\tlane_speed_class[]: local_road\n"
+        "\tlimit[]: 90\n"
+        "\turban_limit[]: 50\n"
+        "\tmax_limit[]: 100\n"
+        "\tuncommon[]: true\n"
+        "}\n"
+        "}\n"
+    )
+
+    # 4. Simultaneously deleting limit[] and inserting max_limit[] + uncommon[] (Trap #10)
+    delete_and_insert = (
+        "SiiNunit\n"
+        "{\n"
+        "country_speed_limit : .speed_limit.car {\n"
+        "\tvehicle_speed_class: car\n"
+        "\tlane_speed_class[]: local_road\n"
+        "\tlimit[]: 90\n"
+        "}\n"
+        "}\n"
+    )
+    scan_calls = 0
+    di_out = patch_speed_limits(
+        delete_and_insert,
+        {
+            "car": [
+                LaneSpeedRule(
+                    lane_speed_class="local_road",
+                    limit=None,
+                    urban_limit=None,
+                    max_limit=110,
+                    uncommon=True,
+                )
+            ]
+        },
+    )
+    assert scan_calls <= 2
+    assert di_out == (
+        "SiiNunit\n"
+        "{\n"
+        "country_speed_limit : .speed_limit.car {\n"
+        "\tvehicle_speed_class: car\n"
+        "\tlane_speed_class[]: local_road\n"
+        "\tmax_limit[]: 110\n"
+        "\tuncommon[]: true\n"
+        "}\n"
+        "}\n"
+    )
+    assert SiiDocument.parse(di_out, require_siinunit=True).diagnostics == []
+
+    # 5. Shared-brace unit: adding urban_limit[] AND deleting limit[] + inserting urban_limit[]
+    shared_brace = (
+        "SiiNunit\n"
+        "{\n"
+        "country_speed_limit : .speed_limit.car { lane_speed_class[]: local_road\n"
+        "\tlimit[]: 90 }\n"
+        "}\n"
+    )
+    scan_calls = 0
+    shared_added = patch_speed_limits(
+        shared_brace,
+        {
+            "car": [
+                LaneSpeedRule(
+                    lane_speed_class="local_road",
+                    limit=90,
+                    urban_limit=50,
+                    max_limit=100,
+                )
+            ]
+        },
+    )
+    assert scan_calls <= 2
+    assert SiiDocument.parse(shared_added, require_siinunit=True).diagnostics == []
+    assert parse_speed_limits(shared_added).get_block("car") == VehicleSpeedLimitBlock(
+        unit_name=".speed_limit.car",
+        vehicle_speed_class="car",
+        lanes=[
+            LaneSpeedRule(
+                lane_speed_class="local_road",
+                limit=90,
+                urban_limit=50,
+                max_limit=100,
+            )
+        ],
+    )
+
+    scan_calls = 0
+    shared_del_ins = patch_speed_limits(
+        shared_brace,
+        {
+            "car": [
+                LaneSpeedRule(
+                    lane_speed_class="local_road",
+                    limit=None,
+                    urban_limit=50,
+                    max_limit=100,
+                )
+            ]
+        },
+    )
+    assert scan_calls <= 2
+    assert SiiDocument.parse(shared_del_ins, require_siinunit=True).diagnostics == []
+    assert parse_speed_limits(shared_del_ins).get_block("car") == VehicleSpeedLimitBlock(
+        unit_name=".speed_limit.car",
+        vehicle_speed_class="car",
+        lanes=[
+            LaneSpeedRule(
+                lane_speed_class="local_road",
+                limit=None,
+                urban_limit=50,
+                max_limit=100,
+            )
+        ],
+    )
+
+    # 6. Missing vehicle_class paired with a valid update raises upfront before any edit scan
+    scan_calls = 0
+    with pytest.raises(ValueError, match="not found"):
+        patch_speed_limits(
+            BULGARIA_LIKE_SPEED_LIMITS,
+            {
+                "car": [
+                    LaneSpeedRule(lane_speed_class="local_road", limit=100, urban_limit=50),
+                    LaneSpeedRule(
+                        lane_speed_class="slow_road", limit=70, urban_limit=50, uncommon=True
+                    ),
+                ],
+                "train": [],
+            },
+        )
+    assert scan_calls == 1
+
+
+def test_review_lo03_patch_speed_limits_truncated_eof_delete_and_insert() -> None:
+    truncated = "country_speed_limit : .car {\n\tlane_speed_class[]: local_road\n\tlimit[]: 90"
+    patched = patch_speed_limits(
+        truncated,
+        {
+            "car": [
+                LaneSpeedRule(
+                    lane_speed_class="local_road",
+                    limit=None,
+                    urban_limit=50,
+                )
+            ]
+        },
+    )
+    assert "limit[]: 90" not in patched
+    assert "\turban_limit[]: 50" in patched
+    assert (
+        patched
+        == "country_speed_limit : .car {\n\tlane_speed_class[]: local_road\n\turban_limit[]: 50"
     )

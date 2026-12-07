@@ -39,19 +39,22 @@ from ets2_realism.registry.snapshot import (
     write_sha256sums,
 )
 from ets2_realism.registry.timezone import (
-    DEFAULT_ANCHOR_YEAR,
     IANA_NUMERIC_ABBR_OVERRIDES,
+    MAX_ANCHOR_YEAR,
+    MIN_ANCHOR_YEAR,
     SUMMER_ANCHOR_MONTH_DAY,
     WINTER_ANCHOR_MONTH_DAY,
     ResolvedTimezone,
     assert_leftside_traffic_immutable,
+    default_anchor_year,
     resolve_ets2_timezone,
     resolve_season_anchor_date,
 )
 
 __all__ = [
-    "DEFAULT_ANCHOR_YEAR",
     "IANA_NUMERIC_ABBR_OVERRIDES",
+    "MAX_ANCHOR_YEAR",
+    "MIN_ANCHOR_YEAR",
     "SUMMER_ANCHOR_MONTH_DAY",
     "WINTER_ANCHOR_MONTH_DAY",
     "CountryAliasEntry",
@@ -73,6 +76,7 @@ __all__ = [
     "SpeedUnit",
     "assert_leftside_traffic_immutable",
     "build_realism_snapshot",
+    "default_anchor_year",
     "load_country_aliases",
     "load_law_registry",
     "load_or_build_snapshot",

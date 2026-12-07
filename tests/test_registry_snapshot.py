@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import pathlib
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import cast
 
 import pytest
@@ -67,8 +67,8 @@ def test_build_summer_and_winter_snapshots_against_committed_data() -> None:
     bl_countries, bl_locales = _load_inputs()
     bl_by_slug = {c.slug: c for c in bl_countries.countries}
 
-    summer = build_realism_snapshot(registry, bl_countries, bl_locales, "summer")
-    winter = build_realism_snapshot(registry, bl_countries, bl_locales, "winter")
+    summer = build_realism_snapshot(registry, bl_countries, bl_locales, "summer", anchor_year=2026)
+    winter = build_realism_snapshot(registry, bl_countries, bl_locales, "winter", anchor_year=2026)
 
     assert summer.schema_version == 1
     assert winter.schema_version == 1
@@ -222,6 +222,8 @@ def test_cli_registry_snapshot_winter_date_override_and_invalid_date(
             "snapshot",
             "--season",
             "winter",
+            "--anchor-year",
+            "2026",
             "--out",
             str(winter_out),
         ]
@@ -449,8 +451,8 @@ def test_sha256sums_verify_snapshot_file_and_sibling_auto_verification(
     registry = load_law_registry(LAWS_DIR, MAPPINGS_PATH)
     bl_countries, bl_locales = _load_inputs()
 
-    summer = build_realism_snapshot(registry, bl_countries, bl_locales, "summer")
-    winter = build_realism_snapshot(registry, bl_countries, bl_locales, "winter")
+    summer = build_realism_snapshot(registry, bl_countries, bl_locales, "summer", anchor_year=2026)
+    winter = build_realism_snapshot(registry, bl_countries, bl_locales, "winter", anchor_year=2026)
 
     snap_dir = tmp_path / "snapshots"
     summer_path = snap_dir / "realism-snapshot-summer.json"
@@ -557,6 +559,7 @@ def test_load_or_build_snapshot_and_cli_snapshot_verify(
         mappings_path=MAPPINGS_PATH,
         baseline_dir=BASELINE_DIR,
         prices_lock_path=REPO_ROOT / "state" / "prices.lock.json",
+        anchor_year=2026,
     )
     assert fallback_snap.schema_version == 1
     assert fallback_snap.edition == "summer"
@@ -635,7 +638,7 @@ def test_md04_calendar_anchor_date_bounded_reads_and_single_read_toctou_guard(
 
     registry = load_law_registry(LAWS_DIR, MAPPINGS_PATH)
     bl_countries, bl_locales = _load_inputs()
-    summer = build_realism_snapshot(registry, bl_countries, bl_locales, "summer")
+    summer = build_realism_snapshot(registry, bl_countries, bl_locales, "summer", anchor_year=2026)
     snap_dir = tmp_path / "md04"
     snap_path = snap_dir / "realism-snapshot-summer.json"
     sums_path = snap_dir / "SHA256SUMS.txt"
@@ -687,3 +690,28 @@ def test_md04_calendar_anchor_date_bounded_reads_and_single_read_toctou_guard(
     monkeypatch.setattr(snap_mod, "MAX_CHECKSUMS_BYTES", 16)
     with pytest.raises(ValueError, match="exceeds maximum allowed size"):
         snap_mod.parse_sha256sums(sums_path)
+
+
+def test_dynamic_omitted_anchor_year_and_snapshot_mutual_exclusion(
+    tmp_path: pathlib.Path,
+) -> None:
+    from ets2_realism.registry.snapshot import load_or_build_snapshot
+
+    expected_year = datetime.now(UTC).date().year
+    registry = load_law_registry(LAWS_DIR, MAPPINGS_PATH)
+    bl_countries, bl_locales = _load_inputs()
+
+    dynamic_snap = build_realism_snapshot(registry, bl_countries, bl_locales, "summer")
+    assert dynamic_snap.anchor_date == f"{expected_year}-07-15"
+
+    # load_or_build_snapshot with omitted read-only bundled defaults and omitted anchor_year
+    bundled_snap = load_or_build_snapshot("summer")
+    assert bundled_snap.anchor_date == f"{expected_year}-07-15"
+    assert len(bundled_snap.countries) == 225
+
+    snap_path = tmp_path / "realism-snapshot-summer.json"
+    write_realism_snapshot(bundled_snap, snap_path)
+
+    # D-10: combining snapshot_path and anchor_year must fail fast with ValueError
+    with pytest.raises(ValueError, match=r"--snapshot.*--anchor-year"):
+        load_or_build_snapshot("summer", snapshot_path=snap_path, anchor_year=2026)

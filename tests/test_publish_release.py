@@ -10,7 +10,6 @@ from typing import cast
 
 import pytest
 
-from ets2_realism.baseline.models import CountriesBaseline, LocalesBaseline
 from ets2_realism.cli import main
 from ets2_realism.normalize.lockfile import load_prices_lockfile, write_prices_lockfile
 from ets2_realism.normalize.models import LockAlert
@@ -24,18 +23,22 @@ from ets2_realism.publish.release import (
     PhaseAReleaseSummary,
     run_phase_a_release,
 )
-from ets2_realism.registry.loader import load_law_registry
+from ets2_realism.registry import LawRegistryBundle
 from ets2_realism.registry.snapshot import (
     RealismSnapshot,
     build_realism_snapshot,
     verify_snapshot_file,
 )
+from tests._fixtures import (
+    BASELINE_DIR,
+    ICONS_DIR,
+    LAWS_DIR,
+    LOCK_PATH,
+    MAPPINGS_PATH,
+    REPO_ROOT,
+    SessionBaselines,
+)
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-LAWS_DIR = REPO_ROOT / "data" / "laws"
-MAPPINGS_PATH = REPO_ROOT / "data" / "mappings" / "ets2_countries.json"
-BASELINE_DIR = REPO_ROOT / "data" / "baselines" / "ets2_1.62_def"
-ICONS_DIR = REPO_ROOT / "assets" / "icons"
 COMMITTED_STATE_PATH = REPO_ROOT / "state" / "published.json"
 
 
@@ -60,16 +63,22 @@ def test_committed_state_published_json_parses_cleanly() -> None:
         assert edition_state.file_count > 0
 
 
-def test_render_edition_changelog_initial_and_diff() -> None:
-    registry = load_law_registry(LAWS_DIR, MAPPINGS_PATH)
-    bl_countries = CountriesBaseline.model_validate_json(
-        (BASELINE_DIR / "countries.json").read_text("utf-8")
+def test_render_edition_changelog_initial_and_diff(
+    session_law_registry: LawRegistryBundle,
+    session_baselines: SessionBaselines,
+) -> None:
+    snap_summer = build_realism_snapshot(
+        session_law_registry,
+        session_baselines.countries,
+        session_baselines.locales,
+        "summer",
     )
-    bl_locales = LocalesBaseline.model_validate_json(
-        (BASELINE_DIR / "locales.json").read_text("utf-8")
+    snap_winter = build_realism_snapshot(
+        session_law_registry,
+        session_baselines.countries,
+        session_baselines.locales,
+        "winter",
     )
-    snap_summer = build_realism_snapshot(registry, bl_countries, bl_locales, "summer")
-    snap_winter = build_realism_snapshot(registry, bl_countries, bl_locales, "winter")
 
     initial_bytes = render_edition_changelog(
         "summer",
@@ -405,15 +414,16 @@ def test_cli_publish_release_end_to_end_json(
     assert parsed_2.changed_editions == []
 
 
-def test_changelog_diff_renders_max_limit_uncommon_currency_and_local_prices() -> None:
-    registry = load_law_registry(LAWS_DIR, MAPPINGS_PATH)
-    bl_countries = CountriesBaseline.model_validate_json(
-        (BASELINE_DIR / "countries.json").read_text("utf-8")
+def test_changelog_diff_renders_max_limit_uncommon_currency_and_local_prices(
+    session_law_registry: LawRegistryBundle,
+    session_baselines: SessionBaselines,
+) -> None:
+    snap_prev = build_realism_snapshot(
+        session_law_registry,
+        session_baselines.countries,
+        session_baselines.locales,
+        "summer",
     )
-    bl_locales = LocalesBaseline.model_validate_json(
-        (BASELINE_DIR / "locales.json").read_text("utf-8")
-    )
-    snap_prev = build_realism_snapshot(registry, bl_countries, bl_locales, "summer")
 
     prev_ro = snap_prev.countries["RO"]
     mut_truck_lanes = [
@@ -447,24 +457,25 @@ def test_changelog_diff_renders_max_limit_uncommon_currency_and_local_prices() -
 
 
 def test_cli_publish_release_previous_snapshots_dir_and_registry_validate_error_guard(
+    session_law_registry: LawRegistryBundle,
+    session_baselines: SessionBaselines,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Wire --previous-snapshots-dir with winter snapshot vs summer build to force structured diff
-    registry = load_law_registry(LAWS_DIR, MAPPINGS_PATH)
-    bl_countries = CountriesBaseline.model_validate_json(
-        (BASELINE_DIR / "countries.json").read_text("utf-8")
-    )
-    bl_locales = LocalesBaseline.model_validate_json(
-        (BASELINE_DIR / "locales.json").read_text("utf-8")
-    )
     prev_snaps_dir = tmp_path / "prev_snaps"
     prev_snaps_dir.mkdir()
-    winter_snap = build_realism_snapshot(registry, bl_countries, bl_locales, "winter")
+    winter_snap = build_realism_snapshot(
+        session_law_registry,
+        session_baselines.countries,
+        session_baselines.locales,
+        "winter",
+    )
     (prev_snaps_dir / "realism-snapshot-summer.json").write_text(
         winter_snap.model_dump_json(indent=2) + "\n",
         encoding="utf-8",
+        newline="\n",
     )
 
     state_path = tmp_path / "state" / "published.json"
@@ -516,15 +527,11 @@ def test_cli_publish_release_previous_snapshots_dir_and_registry_validate_error_
     assert payload["issue_count"] == 1
 
 
-def test_changelog_d16_fuel_table_alerts_and_open_data_attributions() -> None:
-    registry = load_law_registry(LAWS_DIR, MAPPINGS_PATH)
-    bl_countries = CountriesBaseline.model_validate_json(
-        (BASELINE_DIR / "countries.json").read_text("utf-8")
-    )
-    bl_locales = LocalesBaseline.model_validate_json(
-        (BASELINE_DIR / "locales.json").read_text("utf-8")
-    )
-    base_lock = load_prices_lockfile(REPO_ROOT / "state" / "prices.lock.json")
+def test_changelog_d16_fuel_table_alerts_and_open_data_attributions(
+    session_law_registry: LawRegistryBundle,
+    session_baselines: SessionBaselines,
+) -> None:
+    base_lock = load_prices_lockfile(LOCK_PATH)
 
     # 1. Clean live lock (no alerts, no fallback) omits alerts but renders 36-country fuel table
     clean_lock = base_lock.model_copy(
@@ -541,7 +548,11 @@ def test_changelog_d16_fuel_table_alerts_and_open_data_attributions() -> None:
         }
     )
     snap_clean = build_realism_snapshot(
-        registry, bl_countries, bl_locales, "summer", prices_lock=clean_lock
+        session_law_registry,
+        session_baselines.countries,
+        session_baselines.locales,
+        "summer",
+        prices_lock=clean_lock,
     )
     clean_md = render_edition_changelog(
         "summer",
@@ -798,19 +809,15 @@ def test_md06_non_core_promods_snapshot_change_sets_snapshots_changed_without_bu
     assert res_3.snapshots_changed is False
 
 
-def test_changelog_d08_d12_global_coverage_tier3_rollup_and_expanded_attributions() -> None:
+def test_changelog_d08_d12_global_coverage_tier3_rollup_and_expanded_attributions(
+    session_law_registry: LawRegistryBundle,
+    session_baselines: SessionBaselines,
+) -> None:
     from ets2_realism.normalize.lockfile import CURATED_TIER3_SOURCES
 
-    registry = load_law_registry(LAWS_DIR, MAPPINGS_PATH)
-    bl_countries = CountriesBaseline.model_validate_json(
-        (BASELINE_DIR / "countries.json").read_text("utf-8")
-    )
-    bl_locales = LocalesBaseline.model_validate_json(
-        (BASELINE_DIR / "locales.json").read_text("utf-8")
-    )
-    base_lock = load_prices_lockfile(REPO_ROOT / "state" / "prices.lock.json")
+    base_lock = load_prices_lockfile(LOCK_PATH)
 
-    # Simulate realistic mix: live EU Tier 1 (DE), live Global Tier 1 (US), live Tier 2 (AE),
+    # Simulate realistic mix: live EU Tier 1 (DE), live Global Tier 1 (US), live Tier 2 (SA),
     # and 140+ Tier 3 curated baselines (with 12 overdue >180d) + 100+ extended fallback FX.
     updated_countries = dict(base_lock.countries)
     updated_countries["DE"] = updated_countries["DE"].model_copy(
@@ -819,8 +826,8 @@ def test_changelog_d08_d12_global_coverage_tier3_rollup_and_expanded_attribution
     updated_countries["US"] = updated_countries["US"].model_copy(
         update={"source": "us_eia_v2", "fallback_used": False}
     )
-    updated_countries["AE"] = updated_countries["AE"].model_copy(
-        update={"source": "ae_moei", "fallback_used": False}
+    updated_countries["SA"] = updated_countries["SA"].model_copy(
+        update={"source": "sa_aramco", "fallback_used": False}
     )
 
     t3_iso2s = sorted(
@@ -861,7 +868,11 @@ def test_changelog_d08_d12_global_coverage_tier3_rollup_and_expanded_attribution
         }
     )
     snap = build_realism_snapshot(
-        registry, bl_countries, bl_locales, "summer", prices_lock=mixed_lock
+        session_law_registry,
+        session_baselines.countries,
+        session_baselines.locales,
+        "summer",
+        prices_lock=mixed_lock,
     )
     md = render_edition_changelog(
         "summer",
@@ -909,7 +920,7 @@ def test_changelog_d08_d12_global_coverage_tier3_rollup_and_expanded_attribution
     assert "extended global currencies" in alerts_section
     assert "`ZW`" not in alerts_section
 
-    # Expanded Global Tier 1 & Tier 2 open-data attributions (D-12)
+    # Expanded Global Tier 1 & active Tier 2 open-data attributions (D-05, D-12)
     for attr in (
         "U.S. EIA",
         "Brazil ANP",
@@ -920,29 +931,28 @@ def test_changelog_d08_d12_global_coverage_tier3_rollup_and_expanded_attribution
         "Japan METI",
         "Korea KNOC Opinet",
         "Iceland Gasvaktin MIT",
-        "Switzerland BFS",
+        "Switzerland BFS OPEN-BY",
         "Moldova ANRE",
         "North Macedonia ERC",
+        "Saudi Aramco",
+    ):
+        assert attr in md, f"Missing D-12 attribution: {attr!r}"
+    for retired_attr in (
         "Russia Rosstat",
         "Israel MoE",
         "UAE MOEI",
         "South Africa DMRE/CEF",
-        "Saudi Aramco",
         "Nigeria NBS",
     ):
-        assert attr in md, f"Missing D-12 attribution: {attr!r}"
+        assert retired_attr not in md, f"Retired Tier 2 attribution remained: {retired_attr!r}"
 
 
-def test_changelog_rolls_up_extended_fx_warning_alerts_while_keeping_core_itemized_hi03() -> None:
+def test_changelog_rolls_up_extended_fx_warning_alerts_while_keeping_core_itemized_hi03(
+    session_law_registry: LawRegistryBundle,
+    session_baselines: SessionBaselines,
+) -> None:
     """HI-03: >5 extended global FX warning alerts roll up into one line; Core FX stays itemized."""
-    registry = load_law_registry(LAWS_DIR, MAPPINGS_PATH)
-    bl_countries = CountriesBaseline.model_validate_json(
-        (BASELINE_DIR / "countries.json").read_text("utf-8")
-    )
-    bl_locales = LocalesBaseline.model_validate_json(
-        (BASELINE_DIR / "locales.json").read_text("utf-8")
-    )
-    base_lock = load_prices_lockfile(REPO_ROOT / "state" / "prices.lock.json")
+    base_lock = load_prices_lockfile(LOCK_PATH)
     ext_fx_alerts = [
         LockAlert(
             severity="warning",
@@ -959,7 +969,13 @@ def test_changelog_rolls_up_extended_fx_warning_alerts_while_keeping_core_itemiz
         detail="PLN FX divergence 2.5% exceeds 2.0% threshold.",
     )
     lock = base_lock.model_copy(update={"alerts": [core_fx_alert, *ext_fx_alerts]})
-    snap = build_realism_snapshot(registry, bl_countries, bl_locales, "summer", prices_lock=lock)
+    snap = build_realism_snapshot(
+        session_law_registry,
+        session_baselines.countries,
+        session_baselines.locales,
+        "summer",
+        prices_lock=lock,
+    )
     md = render_edition_changelog(
         "summer", "1.62-2026.47", "a" * 64, "b" * 64, snap, prices_lock=lock
     ).decode("utf-8")
@@ -974,24 +990,26 @@ def test_changelog_rolls_up_extended_fx_warning_alerts_while_keeping_core_itemiz
     assert "`fx_lockfile_retained` (`AED`)" not in alerts_section
 
 
-def test_changelog_neutralizes_markdown_link_image_and_pipe_injection_md06() -> None:
+def test_changelog_neutralizes_markdown_link_image_and_pipe_injection_md06(
+    session_law_registry: LawRegistryBundle,
+    session_baselines: SessionBaselines,
+) -> None:
     """MD-06: Alert detail strings escape [, ], and | to block Markdown image/link injection."""
-    registry = load_law_registry(LAWS_DIR, MAPPINGS_PATH)
-    bl_countries = CountriesBaseline.model_validate_json(
-        (BASELINE_DIR / "countries.json").read_text("utf-8")
-    )
-    bl_locales = LocalesBaseline.model_validate_json(
-        (BASELINE_DIR / "locales.json").read_text("utf-8")
-    )
-    base_lock = load_prices_lockfile(REPO_ROOT / "state" / "prices.lock.json")
+    base_lock = load_prices_lockfile(LOCK_PATH)
     evil_alert = LockAlert(
         severity="warning",
         code="tier2_portal_outage",
-        scope="ae_moei",
+        scope="sa_aramco",
         detail="Upstream ![img](https://evil.example/px) [click](https://phish.example) a|b",
     )
     lock = base_lock.model_copy(update={"alerts": [evil_alert]})
-    snap = build_realism_snapshot(registry, bl_countries, bl_locales, "summer", prices_lock=lock)
+    snap = build_realism_snapshot(
+        session_law_registry,
+        session_baselines.countries,
+        session_baselines.locales,
+        "summer",
+        prices_lock=lock,
+    )
     md = render_edition_changelog(
         "summer", "1.62-2026.47", "a" * 64, "b" * 64, snap, prices_lock=lock
     ).decode("utf-8")

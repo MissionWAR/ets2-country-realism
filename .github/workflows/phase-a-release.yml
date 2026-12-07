@@ -28,10 +28,10 @@ jobs:
       FORCE_RUN: ${{ inputs.force_run }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up uv and Python 3.12
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
         with:
           enable-cache: true
           python-version: "3.12"
@@ -61,89 +61,9 @@ jobs:
       - name: Publish fetch alert summary to step summary
         run: |
           set -euo pipefail
-          uv run --offline python - <<'PY'
-          import json
-          import os
-          import pathlib
-
-          from ets2_realism.normalize.currencies import EXTENDED_GLOBAL_CURRENCIES
-
-          def _sanitize(text: str, limit: int = 240) -> str:
-              cleaned = (
-                  " ".join(text.split())
-                  .replace("`", "'")
-                  .replace("<", "&lt;")
-                  .replace(">", "&gt;")
-                  .replace("|", "\\|")
-                  .replace("[", "\\[")
-                  .replace("]", "\\]")
-              )
-              return cleaned[:limit].rstrip("\\")
-
-          def _is_ext_fx_warn(alert: dict) -> bool:
-              return (
-                  str(alert.get("severity", "")).lower() == "warning"
-                  and str(alert.get("code", "")).startswith("fx_")
-                  and str(alert.get("scope", "")) in EXTENDED_GLOBAL_CURRENCIES
-              )
-
-          step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
-          summary_path = pathlib.Path("dist/fetch_summary.json")
-          if step_summary and summary_path.is_file():
-              fetch_data = json.loads(summary_path.read_text("utf-8"))
-              alerts = fetch_data.get("alerts", [])
-              eu_ok = fetch_data.get("eu_tier1_feeds_succeeded", fetch_data.get("tier1_feeds_succeeded", 0))
-              eu_fail = fetch_data.get("eu_tier1_feeds_failed", fetch_data.get("tier1_feeds_failed", 0))
-              global_ok = fetch_data.get("global_tier1_feeds_succeeded", 0)
-              global_fail = fetch_data.get("global_tier1_feeds_failed", 0)
-              tier2_ok = fetch_data.get("tier2_feeds_succeeded", 0)
-              tier2_fail = fetch_data.get("tier2_feeds_failed", 0)
-              tier3_stale = [a for a in alerts if a.get("code") == "stale_tier3_curated"]
-              ext_fx_warnings = [a for a in alerts if _is_ext_fx_warn(a)]
-              roll_up_ext_fx = len(ext_fx_warnings) > 5
-              itemized_alerts = [
-                  a
-                  for a in alerts
-                  if a.get("code") != "stale_tier3_curated"
-                  and not (roll_up_ext_fx and _is_ext_fx_warn(a))
-              ]
-              lines = [
-                  "### Phase A Fetch Summary",
-                  "",
-                  f"- **EU Core Tier 1 Feeds Succeeded / Failed:** `{eu_ok}` / `{eu_fail}`",
-                  f"- **Global Tier 1 Feeds Succeeded / Failed:** `{global_ok}` / `{global_fail}`",
-                  f"- **Tier 2 National Portals Succeeded / Failed:** `{tier2_ok}` / `{tier2_fail}`",
-                  f"- **Countries Updated / Fallback:** `{fetch_data.get('countries_updated', 0)}` / `{fetch_data.get('countries_fallback', 0)}`",
-                  f"- **Alerts:** `{len(alerts)}`",
-              ]
-              if itemized_alerts or tier3_stale or (roll_up_ext_fx and ext_fx_warnings):
-                  lines.extend(["", "#### Circuit-Breaker & Staleness Alerts"])
-                  for alert in itemized_alerts:
-                      sev = _sanitize(str(alert.get("severity", "warning")).upper(), 32)
-                      code = _sanitize(str(alert.get("code", "alert")), 64)
-                      scope = _sanitize(str(alert.get("scope", "global")), 64)
-                      detail = _sanitize(str(alert.get("detail", "")), 240)
-                      lines.append(f"- **[{sev}] `{code}` (`{scope}`):** {detail}")
-                  if roll_up_ext_fx and ext_fx_warnings:
-                      counts: dict[str, int] = {}
-                      for alert in ext_fx_warnings:
-                          c = str(alert.get("code", "fx_alert"))
-                          counts[c] = counts.get(c, 0) + 1
-                      breakdown = ", ".join(
-                          f"`{_sanitize(c, 64)}`={n}" for c, n in sorted(counts.items())
-                      )
-                      lines.append(
-                          f"- **[WARNING] `extended_fx_alerts` (`extended_fx`):** "
-                          f"`{len(ext_fx_warnings)}` extended global FX warning alerts ({breakdown})."
-                      )
-                  if tier3_stale:
-                      lines.append(
-                          f"- **[WARNING] `stale_tier3_curated` (`tier3`):** `{len(tier3_stale)}` "
-                          "Tier 3 curated baseline territories overdue (>180d)."
-                      )
-              with pathlib.Path(step_summary).open("a", encoding="utf-8") as fh:
-                  fh.write("\n".join(lines) + "\n")
-          PY
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ -f dist/fetch_summary.json ]; then
+            uv run --offline ets2-realism publish format-summary --mode step-summary --fetch-summary dist/fetch_summary.json --out "$GITHUB_STEP_SUMMARY" --append
+          fi
 
       - name: Download previous snapshots for structured changelog diff (best-effort)
         env:
@@ -175,19 +95,7 @@ jobs:
             args+=(--force)
           fi
           uv run --offline ets2-realism publish release "${args[@]}"
-          uv run --offline python - <<'PY'
-          import json, os, pathlib
-
-          summary = json.loads(pathlib.Path("dist/release_summary.json").read_text("utf-8"))
-          out = pathlib.Path(os.environ["GITHUB_OUTPUT"])
-          with out.open("a", encoding="utf-8") as fh:
-              fh.write(f"any_changed={str(summary['any_changed']).lower()}\n")
-              fh.write(f"snapshots_changed={str(summary['snapshots_changed']).lower()}\n")
-              fh.write(f"summer_changed={str(summary['summer_changed']).lower()}\n")
-              fh.write(f"winter_changed={str(summary['winter_changed']).lower()}\n")
-              fh.write(f"changed_editions={','.join(summary['changed_editions'])}\n")
-              fh.write(f"force_run={str(summary['force_run']).lower()}\n")
-          PY
+          uv run --offline ets2-realism publish format-summary --mode github-output --release-summary dist/release_summary.json --out "$GITHUB_OUTPUT" --append
 
       - name: Run explicit Offline SCS Workshop Validator checks
         run: |
@@ -209,7 +117,7 @@ jobs:
 
       - name: Upload validated Phase A release artifacts
         if: steps.release.outputs.any_changed == 'true' || steps.release.outputs.snapshots_changed == 'true' || env.FORCE_RUN == 'true' || steps.release.outputs.force_run == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: phase-a-release-bundle
           if-no-files-found: ignore
@@ -277,82 +185,7 @@ jobs:
           git push --force origin HEAD:release/phase-a-weekly
 
           PR_TITLE="chore(release): Phase A weekly Core bundle update (${CHANGED_EDITIONS:-none})"
-          PR_BODY=$(uv run --offline python - <<'PY'
-          import json
-          import pathlib
-
-          lines = [
-              "Automated Phase A semi-auto release update generated by `phase-a-release.yml`.",
-              "",
-              "### Maintainer Handoff Checklist (Manual SCS Workshop Uploader — AppID 421800)",
-              "1. Download the `phase-a-release-bundle` workflow artifact from this run.",
-              "2. Upload the validated `dist/workshop/summer/` and/or `dist/workshop/winter/` directories using **SCS Workshop Uploader**.",
-              "3. Merge this persistent Release PR only **after** Workshop upload completes so `state/published.json` and `state/prices.lock.json` advance on `master`.",
-          ]
-
-          summary_path = pathlib.Path("dist/fetch_summary.json")
-          if summary_path.is_file():
-              from ets2_realism.normalize.currencies import EXTENDED_GLOBAL_CURRENCIES
-
-              def _sanitize(text: str, limit: int = 240) -> str:
-                  cleaned = (
-                      " ".join(text.split())
-                      .replace("`", "'")
-                      .replace("<", "&lt;")
-                      .replace(">", "&gt;")
-                      .replace("|", "\\|")
-                      .replace("[", "\\[")
-                      .replace("]", "\\]")
-                  )
-                  return cleaned[:limit].rstrip("\\")
-
-              def _is_ext_fx_warn(alert: dict) -> bool:
-                  return (
-                      str(alert.get("severity", "")).lower() == "warning"
-                      and str(alert.get("code", "")).startswith("fx_")
-                      and str(alert.get("scope", "")) in EXTENDED_GLOBAL_CURRENCIES
-                  )
-
-              fetch_data = json.loads(summary_path.read_text("utf-8"))
-              alerts = fetch_data.get("alerts", [])
-              tier3_stale = [a for a in alerts if a.get("code") == "stale_tier3_curated"]
-              ext_fx_warnings = [a for a in alerts if _is_ext_fx_warn(a)]
-              roll_up_ext_fx = len(ext_fx_warnings) > 5
-              itemized_alerts = [
-                  a
-                  for a in alerts
-                  if a.get("code") != "stale_tier3_curated"
-                  and not (roll_up_ext_fx and _is_ext_fx_warn(a))
-              ]
-              if itemized_alerts or tier3_stale or (roll_up_ext_fx and ext_fx_warnings):
-                  lines.extend(["", "### Circuit-Breaker & Staleness Alerts"])
-                  for alert in itemized_alerts:
-                      sev = _sanitize(str(alert.get("severity", "warning")).upper(), 32)
-                      code = _sanitize(str(alert.get("code", "alert")), 64)
-                      scope = _sanitize(str(alert.get("scope", "global")), 64)
-                      detail = _sanitize(str(alert.get("detail", "")), 240)
-                      lines.append(f"- **[{sev}] `{code}` (`{scope}`):** {detail}")
-                  if roll_up_ext_fx and ext_fx_warnings:
-                      counts: dict[str, int] = {}
-                      for alert in ext_fx_warnings:
-                          c = str(alert.get("code", "fx_alert"))
-                          counts[c] = counts.get(c, 0) + 1
-                      breakdown = ", ".join(
-                          f"`{_sanitize(c, 64)}`={n}" for c, n in sorted(counts.items())
-                      )
-                      lines.append(
-                          f"- **[WARNING] `extended_fx_alerts` (`extended_fx`):** "
-                          f"`{len(ext_fx_warnings)}` extended global FX warning alerts ({breakdown})."
-                      )
-                  if tier3_stale:
-                      lines.append(
-                          f"- **[WARNING] `stale_tier3_curated` (`tier3`):** `{len(tier3_stale)}` "
-                          "Tier 3 curated baseline territories overdue (>180d)."
-                      )
-
-          print("\n".join(lines))
-          PY
-          )
+          PR_BODY=$(uv run --offline ets2-realism publish format-summary --mode pr-body --fetch-summary dist/fetch_summary.json)
 
           EXISTING_PR=$(gh pr list --base master --head release/phase-a-weekly --state open --json number --jq '.[0].number // empty')
           if [ -n "$EXISTING_PR" ]; then

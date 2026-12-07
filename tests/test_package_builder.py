@@ -14,20 +14,20 @@ from ets2_realism.package.builder import (
     build_core_edition,
     build_core_editions,
 )
-from ets2_realism.registry.models import Season
 from ets2_realism.sii.country import parse_country_data
 from ets2_realism.sii.document import SiiDocument
 from ets2_realism.sii.hygiene import validate_sii_hygiene
 from ets2_realism.sii.lexer import unquote_sii_string
 from ets2_realism.sii.speed_limits import parse_speed_limits
 from ets2_realism.vfs import VfsStack, ZipArchive
-
-REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
-BASELINE_DIR = REPO_ROOT / "data" / "baselines" / "ets2_1.62_def"
-LAWS_DIR = REPO_ROOT / "data" / "laws"
-MAPPINGS_PATH = REPO_ROOT / "data" / "mappings" / "ets2_countries.json"
-ICONS_DIR = REPO_ROOT / "assets" / "icons"
-PRICES_LOCK_PATH = REPO_ROOT / "state" / "prices.lock.json"
+from tests._fixtures import (
+    BASELINE_DIR,
+    ICONS_DIR,
+    LAWS_DIR,
+    LOCK_PATH,
+    MAPPINGS_PATH,
+    SESSION_PACKAGE_VERSION,
+)
 
 EXPECTED_TOTEM_BOARD_COUNT = 460
 EXPECTED_LOCALE_MODULE_COUNT = 43
@@ -44,19 +44,12 @@ def _hash_tree(root: pathlib.Path) -> dict[str, str]:
 
 
 def test_build_core_editions_workshop_tree_and_local_zip_contracts(
-    tmp_path: pathlib.Path,
+    session_core_editions: dict[str, BuiltEditionPaths],
 ) -> None:
-    built = build_core_editions(
-        tmp_path,
-        laws_dir=LAWS_DIR,
-        mappings_path=MAPPINGS_PATH,
-        baseline_dir=BASELINE_DIR,
-        icons_dir=ICONS_DIR,
-        package_version="1.62-2026.47",
-    )
+    built = session_core_editions
     assert set(built.keys()) == {"summer", "winter"}
 
-    expected_zip_names: dict[Season, str] = {
+    expected_zip_names: dict[str, str] = {
         "summer": "ETS2_Country_Realism_Core_Summer.zip",
         "winter": "ETS2_Country_Realism_Core_Winter.zip",
     }
@@ -64,9 +57,9 @@ def test_build_core_editions_workshop_tree_and_local_zip_contracts(
     for edition, info in built.items():
         assert isinstance(info, BuiltEditionPaths)
         assert info.edition == edition
-        assert info.package_version == "1.62-2026.47"
-        assert info.workshop_dir == tmp_path / "workshop" / edition
-        assert info.local_zip_path == tmp_path / "local" / expected_zip_names[edition]
+        assert info.package_version == SESSION_PACKAGE_VERSION
+        assert info.workshop_dir.parts[-2:] == ("workshop", edition)
+        assert info.local_zip_path.parts[-2:] == ("local", expected_zip_names[edition])
         assert info.workshop_file_count == EXPECTED_WORKSHOP_FILE_COUNT == 579
 
         # D-06: strictly unpacked universal/, NEVER universal.zip beside it
@@ -169,24 +162,17 @@ def test_build_core_editions_workshop_tree_and_local_zip_contracts(
 
 
 def test_build_core_editions_is_byte_deterministic_across_independent_runs(
+    session_core_editions: dict[str, BuiltEditionPaths],
     tmp_path: pathlib.Path,
 ) -> None:
-    out_a = tmp_path / "run_a"
-    out_b = tmp_path / "run_b"
-
-    built_a = build_core_editions(
-        out_a,
-        laws_dir=LAWS_DIR,
-        mappings_path=MAPPINGS_PATH,
-        baseline_dir=BASELINE_DIR,
-        icons_dir=ICONS_DIR,
-    )
+    built_a = session_core_editions
     built_b = build_core_editions(
-        out_b,
+        tmp_path / "run_b",
         laws_dir=LAWS_DIR,
         mappings_path=MAPPINGS_PATH,
         baseline_dir=BASELINE_DIR,
         icons_dir=ICONS_DIR,
+        package_version=session_core_editions["summer"].package_version,
     )
 
     for edition in ("summer", "winter"):
@@ -264,7 +250,7 @@ def test_cli_package_icons_and_build(
             "--icons-dir",
             str(ICONS_DIR),
             "--prices-lock",
-            str(PRICES_LOCK_PATH),
+            str(LOCK_PATH),
             "--package-version",
             "1.62-2026.47",
             "--author",
@@ -296,3 +282,35 @@ def test_cli_package_icons_and_build(
     captured_err = capsys.readouterr()
     assert exit_bad_date == 1
     assert "invalid --date" in captured_err.err.lower()
+
+
+def test_review_lo03_build_core_editions_pins_anchor_year_once_across_editions(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """LO-03: multi-edition Core build resolves default_anchor_year once before iterating."""
+    from datetime import date
+
+    import ets2_realism.package.builder as builder_mod
+    from ets2_realism.package.builder import default_package_version
+
+    years = iter((2026, 2027))
+    calls = 0
+
+    def _rolling_year() -> int:
+        nonlocal calls
+        calls += 1
+        return next(years)
+
+    monkeypatch.setattr(builder_mod, "default_anchor_year", _rolling_year)
+    built = build_core_editions(
+        tmp_path / "out_rollover",
+        editions=("summer", "winter"),
+        laws_dir=LAWS_DIR,
+        mappings_path=MAPPINGS_PATH,
+        baseline_dir=BASELINE_DIR,
+        icons_dir=ICONS_DIR,
+    )
+    assert calls == 1
+    assert built["summer"].package_version == default_package_version(date(2026, 7, 15), "1.62.3.3")
+    assert built["winter"].package_version == default_package_version(date(2026, 1, 15), "1.62.3.3")

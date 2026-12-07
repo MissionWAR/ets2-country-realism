@@ -669,7 +669,7 @@ def test_extended_promods_currencies_syp_redenomination_and_ci_outage_isolation(
             "CNY": 7.85,
             "ILS": 4.00,
             "KZT": 540.0,
-            "SYP": 14000.0,  # Un-redenominated old SYP -> MUST be rejected by (80, 250) band!
+            "SYP": 14000.0,  # Un-redenominated old SYP -> MUST be rejected by (70, 350) band!
         },
     )
     quotes["ecb_xml"] = FxProviderQuote(
@@ -703,7 +703,7 @@ def test_extended_promods_currencies_syp_redenomination_and_ci_outage_isolation(
     assert res.rates["KZT"].rate_per_eur == pytest.approx(540.0)
     assert res.rates["KZT"].fallback_used is False
     # Un-redenominated SYP rejected and isolated via reference fallback without failing CI
-    assert res.rates["SYP"].rate_per_eur == pytest.approx(140.0)
+    assert res.rates["SYP"].rate_per_eur == pytest.approx(135.0)
     assert res.rates["SYP"].fallback_used is True
     assert any(a.scope == "SYP" and a.code == "fx_sanity_rejected" for a in res.alerts)
     assert any(a.scope == "SYP" and a.code == "fx_reference_fallback" for a in res.alerts)
@@ -748,11 +748,11 @@ def test_healthy_global_fx_run_emits_zero_spurious_non_ecb_extended_alerts_hi03(
     all_ecb = ECB_COVERED_CURRENCIES | EXTENDED_ECB_CURRENCIES
     core_non_eur = set(CURRENCY_SANITY_BANDS)
     # Realistic healthy Friday FX run:
-    # - frankfurter_v2 covers Core 16 + 18 Extended ECB (omits ~116 non-ECB extended)
+    # - frankfurter_v2 covers Core 16 + 18 Extended ECB + SYP (where fawazahmed0 is excluded)
     # - ecb_xml covers all 29 ECB currencies
     # - cbr_xml covers RUB
-    # - fawazahmed0 covers all 150 non-EUR currencies
-    ff_rates = {c: ALL_REFERENCE_FX_RATES[c] for c in sorted(core_non_eur | all_ecb)}
+    # - fawazahmed0 covers all 150 non-EUR currencies (skipped for SYP via excluded_providers)
+    ff_rates = {c: ALL_REFERENCE_FX_RATES[c] for c in sorted(core_non_eur | all_ecb | {"SYP"})}
     ecb_rates = {c: ALL_REFERENCE_FX_RATES[c] for c in sorted(all_ecb)}
     fawaz_rates = {c: r for c, r in ALL_REFERENCE_FX_RATES.items() if c != "EUR"}
 
@@ -781,7 +781,9 @@ def test_healthy_global_fx_run_emits_zero_spurious_non_ecb_extended_alerts_hi03(
     assert len(res.rates) == len(ALL_REFERENCE_FX_RATES)
     assert res.alerts == []
     assert all(not entry.fallback_used for entry in res.rates.values())
-    for ccy in sorted(EXTENDED_GLOBAL_CURRENCIES - all_ecb):
+    assert res.rates["SYP"].provider == "frankfurter_v2"
+    assert res.rates["SYP"].fallback_used is False
+    for ccy in sorted((EXTENDED_GLOBAL_CURRENCIES - all_ecb) - {"SYP"}):
         assert res.rates[ccy].provider == "fawazahmed0"
         assert res.rates[ccy].fallback_used is False
 
@@ -803,3 +805,215 @@ def test_healthy_global_fx_run_emits_zero_spurious_non_ecb_extended_alerts_hi03(
         a.scope == "PLN" and a.code == "fx_primary_fallback" for a in res_core_fallback.alerts
     )
     assert res_core_fallback.rates["PLN"].fallback_used is True
+
+
+def test_dual_regime_excluded_providers_syp_kpw_and_updated_irr_ves_bands() -> None:
+    """D-04: Live PR #1 IRR/VES/SYP/KPW quotes resolve cleanly with zero false alerts."""
+    quotes = _make_clean_provider_quotes()
+    quotes["frankfurter_v2"] = FxProviderQuote(
+        provider="frankfurter_v2",
+        data_date="2026-12-02",
+        rates={
+            **quotes["frankfurter_v2"].rates,
+            "IRR": 2139931.0,
+            "VES": 1012.45,
+            "SYP": 133.68,
+            "KPW": 142.49,
+        },
+    )
+    quotes["fawazahmed0"] = FxProviderQuote(
+        provider="fawazahmed0",
+        data_date="2026-12-02",
+        rates={
+            **quotes["fawazahmed0"].rates,
+            "IRR": 2140579.63,
+            "VES": 1012.09,
+            "SYP": 14255.49,
+            "KPW": 986.77,
+        },
+    )
+
+    res = cross_validate_fx_rates(
+        quotes,
+        previous_fx=None,
+        fetched_at="2026-12-02T06:00:00Z",
+        include_extended=True,
+    )
+    assert res.ok is True
+    target_alerts = [a for a in res.alerts if a.scope in {"IRR", "VES", "SYP", "KPW"}]
+    assert target_alerts == []
+
+    assert res.rates["IRR"].provider == "frankfurter_v2"
+    assert res.rates["IRR"].validator_provider == "fawazahmed0"
+    assert res.rates["IRR"].rate_per_eur == pytest.approx(2139931.0)
+    assert res.rates["IRR"].fallback_used is False
+
+    assert res.rates["VES"].provider == "frankfurter_v2"
+    assert res.rates["VES"].validator_provider == "fawazahmed0"
+    assert res.rates["VES"].rate_per_eur == pytest.approx(1012.45)
+    assert res.rates["VES"].fallback_used is False
+
+    assert res.rates["SYP"].provider == "frankfurter_v2"
+    assert res.rates["SYP"].validator_provider is None
+    assert res.rates["SYP"].rate_per_eur == pytest.approx(133.68)
+    assert res.rates["SYP"].fallback_used is False
+
+    assert res.rates["KPW"].provider == "fawazahmed0"
+    assert res.rates["KPW"].validator_provider is None
+    assert res.rates["KPW"].rate_per_eur == pytest.approx(986.77)
+    assert res.rates["KPW"].fallback_used is False
+
+
+def test_convertible_10pct_divergence_and_non_excluded_syp_poisoning_remain_strict() -> None:
+    """D-04: Non-excluded SYP poisoning and >10% convertible divergence still reject hard."""
+    quotes = _make_clean_provider_quotes()
+    quotes["frankfurter_v2"] = FxProviderQuote(
+        provider="frankfurter_v2",
+        data_date="2026-12-02",
+        rates={
+            **quotes["frankfurter_v2"].rates,
+            "PLN": _BASELINE_RATES["PLN"] * 1.12,
+            "GBP": _BASELINE_RATES["GBP"] * 1.12,
+            "USD": 1.08 * 1.12,
+            "JPY": 165.0 * 1.12,
+            "SYP": 14000.0,
+        },
+    )
+    quotes["ecb_xml"] = FxProviderQuote(
+        provider="ecb_xml",
+        data_date="2026-12-02",
+        rates={**quotes["ecb_xml"].rates, "USD": 1.08, "JPY": 165.0},
+    )
+    quotes["fawazahmed0"] = FxProviderQuote(
+        provider="fawazahmed0",
+        data_date="2026-12-02",
+        rates={**quotes["fawazahmed0"].rates, "USD": 1.08, "JPY": 165.0, "SYP": 14255.49},
+    )
+
+    previous = _make_full_previous_fx()
+    res = cross_validate_fx_rates(
+        quotes,
+        previous_fx=previous,
+        fetched_at="2026-12-02T06:00:00Z",
+        include_extended=True,
+    )
+    assert res.ok is True
+    for ccy in ("PLN", "GBP", "USD", "JPY"):
+        assert any(a.scope == ccy and a.code == "fx_divergence_rejected" for a in res.alerts)
+        assert res.rates[ccy].fallback_used is True
+
+    # Poisoned non-excluded frankfurter_v2 quote for SYP still triggers fx_sanity_rejected
+    # while excluded fawazahmed0 emits zero sanity alerts.
+    syp_sanity_alerts = [
+        a for a in res.alerts if a.scope == "SYP" and a.code == "fx_sanity_rejected"
+    ]
+    assert len(syp_sanity_alerts) == 1
+    assert "frankfurter_v2" in syp_sanity_alerts[0].detail
+    assert res.rates["SYP"].fallback_used is True
+    assert res.rates["SYP"].rate_per_eur == pytest.approx(135.0)
+
+
+def test_excluded_provider_is_never_selected_even_on_last_resort_fallback() -> None:
+    """T-08-04: Excluded providers for KPW/SYP are never used even when non-excluded feeds fail."""
+    # Case 1: Non-excluded providers omit KPW/SYP, while excluded providers carry in-band rates.
+    quotes_missing = _make_clean_provider_quotes()
+    quotes_missing["frankfurter_v2"] = FxProviderQuote(
+        provider="frankfurter_v2",
+        data_date="2026-12-02",
+        rates={**quotes_missing["frankfurter_v2"].rates, "KPW": 900.0},
+    )
+    quotes_missing["fawazahmed0"] = FxProviderQuote(
+        provider="fawazahmed0",
+        data_date="2026-12-02",
+        rates={**quotes_missing["fawazahmed0"].rates, "SYP": 130.0},
+    )
+
+    res_missing = cross_validate_fx_rates(
+        quotes_missing,
+        previous_fx=None,
+        fetched_at="2026-12-02T06:00:00Z",
+        include_extended=True,
+    )
+    assert res_missing.ok is True
+    assert res_missing.rates["KPW"].provider == "global_reference_fx"
+    assert res_missing.rates["KPW"].rate_per_eur == pytest.approx(985.0)
+    assert res_missing.rates["KPW"].fallback_used is True
+    assert any(a.scope == "KPW" and a.code == "fx_reference_fallback" for a in res_missing.alerts)
+    assert not any(a.scope == "KPW" and a.code == "fx_sanity_rejected" for a in res_missing.alerts)
+
+    assert res_missing.rates["SYP"].provider == "promods_reference_fx"
+    assert res_missing.rates["SYP"].rate_per_eur == pytest.approx(135.0)
+    assert res_missing.rates["SYP"].fallback_used is True
+    assert any(a.scope == "SYP" and a.code == "fx_reference_fallback" for a in res_missing.alerts)
+    assert not any(a.scope == "SYP" and a.code == "fx_sanity_rejected" for a in res_missing.alerts)
+
+    # Case 2: Non-excluded providers return out-of-band rates for KPW/SYP while excluded providers
+    # carry in-band rates -> still falls back to reference rates, never to excluded providers.
+    quotes_oob = _make_clean_provider_quotes()
+    quotes_oob["frankfurter_v2"] = FxProviderQuote(
+        provider="frankfurter_v2",
+        data_date="2026-12-02",
+        rates={**quotes_oob["frankfurter_v2"].rates, "KPW": 900.0, "SYP": 14000.0},
+    )
+    quotes_oob["fawazahmed0"] = FxProviderQuote(
+        provider="fawazahmed0",
+        data_date="2026-12-02",
+        rates={**quotes_oob["fawazahmed0"].rates, "KPW": 10.0, "SYP": 130.0},
+    )
+
+    res_oob = cross_validate_fx_rates(
+        quotes_oob,
+        previous_fx=None,
+        fetched_at="2026-12-02T06:00:00Z",
+        include_extended=True,
+    )
+    assert res_oob.ok is True
+    assert res_oob.rates["KPW"].provider == "global_reference_fx"
+    assert res_oob.rates["KPW"].rate_per_eur == pytest.approx(985.0)
+    assert res_oob.rates["KPW"].fallback_used is True
+    assert any(a.scope == "KPW" and a.code == "fx_sanity_rejected" for a in res_oob.alerts)
+    assert any(a.scope == "KPW" and a.code == "fx_reference_fallback" for a in res_oob.alerts)
+
+    assert res_oob.rates["SYP"].provider == "promods_reference_fx"
+    assert res_oob.rates["SYP"].rate_per_eur == pytest.approx(135.0)
+    assert res_oob.rates["SYP"].fallback_used is True
+    assert any(a.scope == "SYP" and a.code == "fx_sanity_rejected" for a in res_oob.alerts)
+    assert any(a.scope == "SYP" and a.code == "fx_reference_fallback" for a in res_oob.alerts)
+
+
+def test_ecb_covered_extended_currency_secondary_exclusion_still_emits_primary_fallback_in02(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """IN-02: Secondary exclusion on an ECB-covered extended currency does not suppress fallback."""
+    import ets2_realism.normalize.fx as fx_mod
+
+    patched_excluded = {
+        **fx_mod.CURRENCY_EXCLUDED_PROVIDERS,
+        "USD": frozenset({"fawazahmed0"}),
+    }
+    monkeypatch.setattr(fx_mod, "CURRENCY_EXCLUDED_PROVIDERS", patched_excluded)
+
+    quotes = _make_clean_provider_quotes()
+    # Omit USD from primary frankfurter_v2 while ecb_xml supplies live USD
+    quotes["ecb_xml"] = FxProviderQuote(
+        provider="ecb_xml",
+        data_date="2026-12-02",
+        rates={**quotes["ecb_xml"].rates, "USD": 1.09},
+    )
+    quotes["fawazahmed0"] = FxProviderQuote(
+        provider="fawazahmed0",
+        data_date="2026-12-02",
+        rates={**quotes["fawazahmed0"].rates, "USD": 1.09},
+    )
+
+    res = cross_validate_fx_rates(
+        quotes,
+        previous_fx=None,
+        fetched_at="2026-12-02T06:00:00Z",
+        include_extended=True,
+    )
+    assert res.ok is True
+    assert res.rates["USD"].provider == "ecb_xml"
+    assert res.rates["USD"].rate_per_eur == pytest.approx(1.09)
+    assert res.rates["USD"].fallback_used is True
+    assert any(a.scope == "USD" and a.code == "fx_primary_fallback" for a in res.alerts)

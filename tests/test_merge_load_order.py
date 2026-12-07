@@ -8,6 +8,10 @@ import zipfile
 
 import pytest
 
+import ets2_realism.merge as merge_pkg
+import ets2_realism.merge.load_order as load_order_mod
+import ets2_realism.paths as paths_mod
+from ets2_realism.merge.aliases import CountryResolver
 from ets2_realism.merge.load_order import (
     MANAGED_MANIFEST_MARKER,
     MAX_TEXT_INPUT_BYTES,
@@ -22,6 +26,8 @@ from ets2_realism.merge.load_order import (
     resolve_workshop_dir,
     resolve_workshop_package_path,
 )
+from ets2_realism.registry.snapshot import RealismSnapshot
+from ets2_realism.sii.country import CountryDataModel
 from ets2_realism.vfs.hashfs import open_archive
 from ets2_realism.vfs.types import VfsArchive
 
@@ -434,12 +440,46 @@ def test_baseline_virtual_archive_fallback_provides_all_36_vanilla_countries() -
 def test_resolve_workshop_dir_explicit_and_env(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    assert load_order_mod.resolve_workshop_dir is paths_mod.resolve_workshop_dir
+    assert merge_pkg.resolve_workshop_dir is paths_mod.resolve_workshop_dir
+
     explicit = tmp_path / "custom_ws"
     assert resolve_workshop_dir(explicit) == explicit
 
     env_ws = tmp_path / "env_ws"
     monkeypatch.setenv("ETS2_WORKSHOP_DIR", str(env_ws))
     assert resolve_workshop_dir() == env_ws
+
+
+def test_merge_bundled_defaults_resolve_from_external_cwd(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    archive = BaselineVirtualArchive.from_baseline_dir()
+    sui_paths = [
+        p for p in archive.list_paths(["def/country"]) if p.endswith(".sui") and p.count("/") == 2
+    ]
+    assert len(sui_paths) == 36
+
+    with build_combo_vfs_stack([]) as res:
+        assert res.base_layer_name == "vanilla_baseline_1_62"
+        assert res.stack.exists("def/country/germany.sui")
+
+    empty_snapshot = RealismSnapshot(
+        edition="summer",
+        anchor_date="2026-07-15",
+        baseline_game_version="1.62.3.3",
+        countries={},
+    )
+    resolver = CountryResolver.from_paths(empty_snapshot)
+    resolution = resolver.resolve(
+        "can_islands",
+        CountryDataModel(unit_name="country.data.can_islands", country_id=1, name="Canary Islands"),
+    )
+    assert resolution.resolved_iso2 == "ES"
+    assert resolution.iana_timezone_override == "Atlantic/Canary"
 
 
 def test_text_input_size_cap_constant_enforced(tmp_path: pathlib.Path) -> None:

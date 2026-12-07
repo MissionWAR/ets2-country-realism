@@ -15,6 +15,7 @@ from ets2_realism.fetch._parsing import extract_iso_date, validate_ooxml_zip_saf
 from ets2_realism.fetch.global_tier1 import (
     AR_ENERGIA_CKAN_FALLBACK_URL,
     AR_ENERGIA_CKAN_PRIMARY_URL,
+    AR_ENERGIA_TIMEOUT_SECONDS,
     BR_ANP_DIESEL_GNV_URL,
     BR_ANP_GASOLINA_ETANOL_URL,
     CL_CNE_V3_URL,
@@ -47,6 +48,7 @@ from ets2_realism.fetch.http import (
 )
 from ets2_realism.fetch.models import FetchRunReport, RawFuelFeedResult
 from ets2_realism.fetch.national import fetch_de_tankerkoenig
+from ets2_realism.vfs import DEFAULT_STREAM_CHUNK_BYTES
 
 
 def _build_minimal_xlsx_bytes() -> bytes:
@@ -151,6 +153,75 @@ def test_validate_ooxml_zip_safety_guards_encryption_xxe_and_bombs() -> None:
     raw_enc[cd_idx + 8] |= 0x01
     with pytest.raises(ValueError, match="Encrypted"):
         validate_ooxml_zip_safety(bytes(raw_enc))
+
+
+def test_perf01_validate_ooxml_zip_safety_streams_64kib_and_cumulative_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PERF-01: validate_ooxml_zip_safety streams <= 64 KiB chunks and handles zero budget."""
+    # 1. Spy on ZipExtFile.read() to prove no single read() exceeds DEFAULT_STREAM_CHUNK_BYTES
+    recorded_sizes: list[int] = []
+    real_read = zipfile.ZipExtFile.read
+
+    def _spy_read(self: zipfile.ZipExtFile, n: int = -1) -> bytes:
+        recorded_sizes.append(n)
+        return real_read(self, n)
+
+    multi_chunk_buf = io.BytesIO()
+    with zipfile.ZipFile(multi_chunk_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("xl/sheet1.xml", b"X" * (DEFAULT_STREAM_CHUNK_BYTES + 512))
+
+    with monkeypatch.context() as mp:
+        mp.setattr(zipfile.ZipExtFile, "read", _spy_read)
+        validate_ooxml_zip_safety(multi_chunk_buf.getvalue())
+
+    assert recorded_sizes, "Expected ZipExtFile.read() to be invoked"
+    assert all(0 < size <= DEFAULT_STREAM_CHUNK_BYTES for size in recorded_sizes)
+
+    # 2. Exact budget exhaustion (remaining_budget == 0) allows empty trailing member
+    exact_with_empty = io.BytesIO()
+    with zipfile.ZipFile(exact_with_empty, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("xl/part1.xml", b"a" * 600)
+        zf.writestr("xl/part2.xml", b"b" * 400)
+        zf.writestr("xl/empty.xml", b"")
+    validate_ooxml_zip_safety(exact_with_empty.getvalue(), max_uncompressed_bytes=1000)
+
+    # 3. Exact budget exhaustion (remaining_budget == 0) rejects a 1-byte trailing member
+    exact_plus_one = io.BytesIO()
+    with zipfile.ZipFile(exact_plus_one, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("xl/part1.xml", b"a" * 600)
+        zf.writestr("xl/part2.xml", b"b" * 400)
+        zf.writestr("xl/extra.xml", b"c")
+    with pytest.raises(
+        ValueError,
+        match=r"OOXML total uncompressed payload exceeds safety cap \(1000 bytes\)",
+    ):
+        validate_ooxml_zip_safety(exact_plus_one.getvalue(), max_uncompressed_bytes=1000)
+
+    # 4. Spoofed ZipInfo.file_size == 0 with actual decompressed payload > cap is still caught
+    spoof_buf = io.BytesIO()
+    with zipfile.ZipFile(spoof_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("xl/spoofed.xml", b"S" * 64)
+
+    real_infolist = zipfile.ZipFile.infolist
+
+    def _spoofed_infolist(self: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
+        infos = real_infolist(self)
+        for info in infos:
+            info.file_size = 0
+        return infos
+
+    def _bomb_open(*_args: object, **_kwargs: object) -> io.BytesIO:
+        return io.BytesIO(b"S" * 2048)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(zipfile.ZipFile, "infolist", _spoofed_infolist)
+        mp.setattr(zipfile.ZipFile, "open", _bomb_open)
+        with pytest.raises(
+            ValueError,
+            match=r"OOXML total uncompressed payload exceeds safety cap \(1024 bytes\)",
+        ):
+            validate_ooxml_zip_safety(spoof_buf.getvalue(), max_uncompressed_bytes=1024)
 
 
 def test_fetch_models_additive_fields_and_tankerkoenig_skip_reason(
@@ -556,8 +627,13 @@ def test_fetch_br_anp_latin1_median_outliers_and_excludes_glp_gnv() -> None:
         "SE;RJ;ETANOL;20/11/2026;4,20;R$ / litro\n"
     ).encode("latin-1")
 
+    seen_br_headers: list[tuple[str, str]] = []
+
     def _handler(request: httpx.Request) -> httpx.Response:
         url = str(request.url)
+        seen_br_headers.append(
+            (request.headers.get("accept", ""), request.headers.get("accept-language", ""))
+        )
         if url == BR_ANP_DIESEL_GNV_URL:
             return httpx.Response(200, content=diesel_csv)
         if url == BR_ANP_GASOLINA_ETANOL_URL:
@@ -566,6 +642,11 @@ def test_fetch_br_anp_latin1_median_outliers_and_excludes_glp_gnv() -> None:
 
     with create_http_client(transport=httpx.MockTransport(_handler)) as client:
         res = fetch_br_anp(client, sleep_fn=lambda _: None)
+
+    assert seen_br_headers == [
+        ("text/csv,*/*;q=0.8", "pt-BR,pt;q=0.9"),
+        ("text/csv,*/*;q=0.8", "pt-BR,pt;q=0.9"),
+    ]
 
     assert res.ok is True
     assert res.tier == "tier1"
@@ -584,7 +665,88 @@ def test_fetch_br_anp_latin1_median_outliers_and_excludes_glp_gnv() -> None:
 
 
 def test_fetch_ar_energia_rejects_historico_filters_stale_stations_and_ignores_gnc() -> None:
+    assert (
+        AR_ENERGIA_CKAN_PRIMARY_URL
+        == "https://datos.gob.ar/api/3/action/package_show?id=precios-en-surtidor"
+    )
+    assert (
+        AR_ENERGIA_CKAN_FALLBACK_URL
+        == "https://datos.energia.gob.ar/api/3/action/package_show?id=precios-en-surtidor"
+    )
+    assert AR_ENERGIA_TIMEOUT_SECONDS == 40.0
+
+    # Allowlisted http:// -> https:// upgrade succeeds cleanly; unsafe http:// variants are rejected
+    http_vigente_url = "http://datos.energia.gob.ar/dataset/abc/precios-en-surtidor-vigentes.csv"
     vigente_url = "https://datos.energia.gob.ar/dataset/abc/precios-en-surtidor-vigentes.csv"
+    for bad_url in (
+        "http://evil.example/precios-vigentes.csv",
+        "http://datos.energia.gob.ar:8080/precios-vigentes.csv",
+        "http://user:pass@datos.energia.gob.ar/precios-vigentes.csv",
+    ):
+        attempted_csv_urls: list[str] = []
+
+        def _reject_handler(
+            request: httpx.Request,
+            *,
+            _bad_url: str = bad_url,
+            _attempted: list[str] = attempted_csv_urls,
+        ) -> httpx.Response:
+            url = str(request.url)
+            if url == AR_ENERGIA_CKAN_PRIMARY_URL:
+                return httpx.Response(
+                    200,
+                    json={
+                        "result": {
+                            "resources": [
+                                {"name": "Precios vigentes", "format": "CSV", "url": _bad_url}
+                            ]
+                        }
+                    },
+                )
+            _attempted.append(url)
+            return httpx.Response(200, text="should never be fetched")
+
+        with create_http_client(transport=httpx.MockTransport(_reject_handler)) as client:
+            rejected = fetch_ar_energia(client, sleep_fn=lambda _: None)
+        assert rejected.ok is False
+        assert rejected.error is not None
+        assert "HTTPS" in rejected.error
+        assert attempted_csv_urls == []
+
+    # Port-80 allowlisted http:// URL also upgrades cleanly to standard https:// (no :80)
+    http_port80_url = "http://datos.energia.gob.ar:80/dataset/abc/precios-en-surtidor-vigentes.csv"
+    seen_port80_urls: list[str] = []
+
+    def _port80_handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        seen_port80_urls.append(url)
+        if url == AR_ENERGIA_CKAN_PRIMARY_URL:
+            return httpx.Response(
+                200,
+                json={
+                    "result": {
+                        "resources": [
+                            {"name": "Precios vigentes", "format": "CSV", "url": http_port80_url}
+                        ]
+                    }
+                },
+            )
+        if url == vigente_url:
+            return httpx.Response(
+                200,
+                text=(
+                    "producto,precio,tipohorario,fecha_vigencia\n"
+                    "Gas Oil Grado 2,1200.0,Diurno,2026-11-19 08:00:00\n"
+                    "Nafta (super),1140.0,Diurno,2026-11-19 08:00:00\n"
+                ),
+            )
+        return httpx.Response(404)
+
+    with create_http_client(transport=httpx.MockTransport(_port80_handler)) as client:
+        port80_res = fetch_ar_energia(client, sleep_fn=lambda _: None)
+    assert port80_res.ok is True
+    assert seen_port80_urls == [AR_ENERGIA_CKAN_PRIMARY_URL, vigente_url]
+
     historico_url = "https://datos.energia.gob.ar/dataset/abc/precios-en-surtidor-historico.csv"
     ckan_payload = {
         "success": True,
@@ -598,7 +760,7 @@ def test_fetch_ar_energia_rejects_historico_filters_stale_stations_and_ignores_g
                 {
                     "name": "Precios vigentes en surtidor (Res. 314)",
                     "format": "CSV",
-                    "url": vigente_url,
+                    "url": http_vigente_url,
                 },
             ]
         },
@@ -622,10 +784,12 @@ def test_fetch_ar_energia_rejects_historico_filters_stale_stations_and_ignores_g
     )
 
     seen_urls: list[str] = []
+    seen_timeouts: list[object] = []
 
     def _handler(request: httpx.Request) -> httpx.Response:
         url = str(request.url)
         seen_urls.append(url)
+        seen_timeouts.append(request.extensions.get("timeout"))
         if url == AR_ENERGIA_CKAN_PRIMARY_URL:
             return httpx.Response(503)  # Exercise fallback to datos.energia.gob.ar
         if url == AR_ENERGIA_CKAN_FALLBACK_URL:
@@ -638,6 +802,8 @@ def test_fetch_ar_energia_rejects_historico_filters_stale_stations_and_ignores_g
         res = fetch_ar_energia(client, sleep_fn=lambda _: None)
 
     assert historico_url not in seen_urls
+    expected_timeout = {"connect": 40.0, "read": 40.0, "write": 40.0, "pool": 40.0}
+    assert seen_timeouts and all(t == expected_timeout for t in seen_timeouts)
     assert res.ok is True
     assert res.tier == "tier1"
     assert res.region_scope == "global"
@@ -898,9 +1064,15 @@ def test_fetch_jp_meti_rejects_xls_ignores_kerosene_and_blocks_xxe() -> None:
         "diesel": pytest.approx(154.2),
     }
 
-    # End-to-end mocked HTTP fetch
+    # End-to-end mocked HTTP fetch verifying Japanese Accept/Accept-Language headers
+    seen_jp_headers: dict[str, tuple[str, str]] = {}
+
     def _handler(request: httpx.Request) -> httpx.Response:
         url = str(request.url)
+        seen_jp_headers[url] = (
+            request.headers.get("accept", ""),
+            request.headers.get("accept-language", ""),
+        )
         if url == JP_METI_LANDING_URL:
             return httpx.Response(200, text=html)
         if url == resolved:
@@ -911,6 +1083,12 @@ def test_fetch_jp_meti_rejects_xls_ignores_kerosene_and_blocks_xxe() -> None:
         res = fetch_jp_meti(client, sleep_fn=lambda _: None)
 
     assert res.ok is True
+    assert seen_jp_headers[JP_METI_LANDING_URL] == (
+        "text/html,application/xhtml+xml,*/*;q=0.8",
+        "ja,en;q=0.8",
+    )
+    assert seen_jp_headers[resolved][0] != ""
+    assert seen_jp_headers[resolved][1] == "ja,en;q=0.8"
     assert res.tier == "tier1"
     assert res.region_scope == "global"
     assert res.data_date == "2026-11-16"
@@ -948,7 +1126,12 @@ def test_fetch_all_global_tier1_feeds_returns_8_isolated_results_in_order(
         return httpx.Response(500)
 
     with create_http_client(transport=httpx.MockTransport(_handler)) as client:
-        results = fetch_all_global_tier1_feeds(client, sleep_fn=lambda _: None)
+        for bad_workers in (0, 17, True):
+            with pytest.raises(ValueError, match="max_workers"):
+                fetch_all_global_tier1_feeds(
+                    client, max_workers=bad_workers, sleep_fn=lambda _: None
+                )
+        results = fetch_all_global_tier1_feeds(client, max_workers=4, sleep_fn=lambda _: None)
 
     assert [r.feed_name for r in results] == [
         "us_eia_v2",

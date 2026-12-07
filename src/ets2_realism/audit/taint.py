@@ -10,7 +10,7 @@ from typing import Final
 from ets2_realism.audit.models import TaintScanReport, TaintViolation
 from ets2_realism.vfs.dir_archive import DirectoryArchive
 from ets2_realism.vfs.hashfs import open_archive
-from ets2_realism.vfs.types import VfsArchive
+from ets2_realism.vfs.types import VfsArchive, read_stream_bounded
 
 FORBIDDEN_LICENSE_TAINT_PATTERNS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
     ("CC BY-SA", re.compile(r"cc[\s_-]*by[\s_-]*sa", re.IGNORECASE)),
@@ -42,10 +42,11 @@ def _read_bounded_text_bytes(path: Path, *, max_bytes: int | None = None) -> byt
             f"File {path} size ({size} bytes) exceeds taint scanner limit ({limit} bytes)"
         )
     with path.open("rb") as fh:
-        data = fh.read(limit + 1)
-    if len(data) > limit:
-        raise ValueError(f"File {path} exceeded taint scanner limit ({limit} bytes) while reading")
-    return data
+        return read_stream_bounded(
+            fh,
+            limit,
+            error_message=f"File {path} exceeded taint scanner limit ({limit} bytes) while reading",
+        )
 
 
 def _sanitize_excerpt(line: str) -> str:

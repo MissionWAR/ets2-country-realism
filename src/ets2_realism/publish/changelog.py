@@ -54,12 +54,7 @@ _TIER2_PORTAL_SOURCES: Final[frozenset[str]] = frozenset(
         "ch_bfs_lik",
         "md_anre",
         "mk_erc",
-        "ru_rosstat",
-        "il_moe",
-        "ae_moei",
-        "za_dmre_cef",
         "sa_aramco",
-        "ng_nbs",
     }
 )
 
@@ -68,7 +63,8 @@ def _sanitize_markdown_inline(text: str, *, max_len: int = _MAX_ALERT_DETAIL_LEN
     """Collapse whitespace/newlines and neutralize backticks, HTML, pipes, and brackets."""
     collapsed = " ".join(text.split())
     escaped = (
-        collapsed.replace("`", "'")
+        collapsed.replace("\\", "\\\\")
+        .replace("`", "'")
         .replace("<", "&lt;")
         .replace(">", "&gt;")
         .replace("|", "\\|")
@@ -505,9 +501,8 @@ def render_edition_changelog(
             "- Open Global Tier 1 fuel data: U.S. EIA, Brazil ANP, Argentina Energía, "
             "Colombia MinMinas/CREG, Chile CNE, Malaysia OpenDOSM CC BY 4.0, Japan METI, "
             "Korea KNOC Opinet.",
-            "- Open Tier 2 national portals: Iceland Gasvaktin MIT, Switzerland BFS, "
-            "Moldova ANRE, North Macedonia ERC, Russia Rosstat, Israel MoE, UAE MOEI, "
-            "South Africa DMRE/CEF, Saudi Aramco, Nigeria NBS.",
+            "- Open Tier 2 national portals: Iceland Gasvaktin MIT, Switzerland BFS OPEN-BY, "
+            "Moldova ANRE, North Macedonia ERC, Saudi Aramco.",
             "- Open FX reference rates: Frankfurter v2 MIT, ECB, fawazahmed0 CC0.",
             "",
         ]

@@ -21,6 +21,7 @@ ETS2 Country Realism updates country-level speed limits, axle mass ladders, dyna
 
 ### Key Technical Capabilities
 
+- **Standalone Wheel Distribution & Cross-Platform Auto-Discovery:** Bundled clean-room registries, ETS2 `1.62` baselines, icons, and read-only `prices.lock.json` ship inside `_ets2_realism_data`, while Steam/ETS2 directories auto-discover across Windows, Linux, and macOS — so `ets2-realism` runs cleanly from any working directory.
 - **Dynamic Seasonal DST Timezones:** Resolves `Summer` and `Winter` UTC offsets via Python `zoneinfo` + `tzdata`, honoring ETS2's 12 built-in `@@tz_*@@` localization keys and emitting plain abbreviations (`"CET"`, `"WET"`, `"AST"`, etc.) elsewhere.
 - **Option 4b Zero-DDS Fuel Totems:** Rewrites all **460** single-text `1.62` `def/sign/board/*.sii` boards to namespaced `@@fp_*_ets2r@@` tokens backed by synchronized `locale/<lang>/local_module.ets2r_fuel.sii` files across all **43** active ETS2 `1.62` locales (`fr_ca` included, dead `fr_qc` excluded) with **zero `.dds`/`.tobj` texture baking**.
 - **Independent Offline SCS Workshop Validator:** Checks generated packages against SCS error codes `00001`–`00010`, warnings `WARN 00001`/`00002`, `276x162` RGB JPEG icons, `mp_mod_optional: true`, Zero-DDS purity, 43-locale parity, and license-taint invariants (`ETS2R-INV-*`).
@@ -32,10 +33,10 @@ ETS2 Country Realism updates country-level speed limits, axle mass ladders, dyna
 
 | Guide | Audience | What It Covers |
 | --- | --- | --- |
-| [**Player & Map Combo User Guide**](docs/USER_GUIDE.md) | ETS2 players & map-combo users | Choosing an edition, Mod Manager load order, installing Core / ProMods / Combo patches, protected archives, and troubleshooting |
+| [**Player & Map Combo User Guide**](docs/USER_GUIDE.md) | ETS2 players & map-combo users | Standalone install, choosing an edition, Mod Manager load order, installing Core / ProMods / Combo patches, protected archives, and troubleshooting |
 | [**Complete CLI Reference**](docs/CLI_REFERENCE.md) | Power users & developers | Every `ets2-realism` subcommand, flag, default path, exit code, and JSON output schema |
-| [**Architecture & Pipeline Design**](docs/ARCHITECTURE.md) | Contributors & reviewers | VFS stack, SII/SUI parser, clean-room baseline extraction, 225-territory registry, snapshot schema, merge policies, and ODbL quarantine |
-| [**Contributing & Maintainer Guide**](CONTRIBUTING.md) | Contributors & maintainers | Local dev setup, coding standards, PR checklist, adding countries/aliases, and weekly Workshop upload handoff |
+| [**Architecture & Pipeline Design**](docs/ARCHITECTURE.md) | Contributors & reviewers | Bundled `_ets2_realism_data`, cross-platform `paths.py`, VFS stack, SII/SUI parser, modular `cli/`, 225-territory registry, merge policies, and ODbL quarantine |
+| [**Contributing & Maintainer Guide**](CONTRIBUTING.md) | Contributors & maintainers | Local dev setup, `sysmon` coverage gate, live canaries, GPL-free `uv.lock` gate, offline wheel smoke, PR checklist, and weekly Workshop upload handoff |
 | [**License & Data Attribution**](LICENSE) | Everyone | MIT source license and CC BY 4.0 curated data license terms |
 
 ---
@@ -45,67 +46,91 @@ ETS2 Country Realism updates country-level speed limits, axle mass ladders, dyna
 ### Prerequisites
 
 - Python `>= 3.12`
-- [`uv`](https://docs.astral.sh/uv/) package manager
+- [`uv`](https://docs.astral.sh/uv/) (recommended) or `pip`
 - Optional: [GitHub CLI (`gh`)](https://cli.github.com/) to download verified public `snapshots-latest` releases
 
-### Quick Start
+### Standalone Installation (Recommended — runnable from any directory)
 
-1. **Clone and install locked dependencies:**
+Install `ets2-realism` as a standalone CLI tool using `uv`, `pip`, or a locally built `.whl` archive:
 
-   ```bash
-   git clone https://github.com/MissionWAR/ets2-country-realism.git
-   cd ets2-country-realism
-   uv sync --locked
-   uv run --offline ets2-realism --version
-   uv run --offline ets2-realism --help
-   ```
+```bash
+# Recommended: isolated tool install via uv
+uv tool install git+https://github.com/MissionWAR/ets2-country-realism.git
 
-2. **Download and verify the latest public realism snapshots (`snapshots-latest`):**
+# Alternative: install with pip (inside your preferred virtualenv)
+pip install git+https://github.com/MissionWAR/ets2-country-realism.git
+
+# Alternative: install from a prebuilt local wheel (.whl)
+uv tool install dist-wheel/ets2_country_realism-1.1.0-py3-none-any.whl
+# or: pip install dist-wheel/ets2_country_realism-1.1.0-py3-none-any.whl
+
+# Verify standalone installation from any directory
+ets2-realism --version
+ets2-realism --help
+```
+
+Bundled clean-room registries (`data/laws`, `data/mappings`, `data/curated`), ETS2 `1.62` baselines, Workshop icons, and a read-only `prices.lock.json` ship inside `_ets2_realism_data`. ETS2 and Steam install/mod paths auto-discover across Windows, Linux, and macOS, while all generated output directories and files stay relative to your current working directory (or the explicit `--out-dir` you pass).
+
+### Quick Start (Standalone CLI)
+
+1. **Download and verify the latest public realism snapshots (`snapshots-latest`):**
 
    ```bash
    gh release download snapshots-latest \
      --repo MissionWAR/ets2-country-realism \
      --pattern 'realism-snapshot-*.json' \
      --pattern 'SHA256SUMS.txt' \
-     --dir dist/snapshots \
+     --dir snapshots \
      --clobber
 
-   uv run --offline ets2-realism registry snapshot-verify \
-     dist/snapshots/realism-snapshot-summer.json \
-     --checksums dist/snapshots/SHA256SUMS.txt \
+   ets2-realism registry snapshot-verify \
+     snapshots/realism-snapshot-summer.json \
+     --checksums snapshots/SHA256SUMS.txt \
      --expected-edition summer
    ```
 
-3. **Build or compose the edition you need (100% offline):**
+2. **Build or compose the edition you need (100% offline, from any directory):**
 
-   - **Local Map Combo Auto-Composer** (places `zz_ETS2_Realism_ComboPatch_Summer.scs` directly in your ETS2 `mod/` folder; put it at the **very top** of Mod Manager):
+   - **Local Map Combo Auto-Composer** (writes `zz_ETS2_Realism_ComboPatch_Summer.scs`; place it at the **very top** of Mod Manager; omit `--mod-dir` / `--game-log` to use cross-platform ETS2 auto-discovery):
 
      ```bash
-     uv run --offline ets2-realism compose-local \
+     ets2-realism compose-local \
        --season summer \
        --mod-dir "<ETS2_MOD_DIR>" \
        --game-log "<ETS2_GAME_LOG>" \
-       --snapshot dist/snapshots/realism-snapshot-summer.json \
-       --checksums dist/snapshots/SHA256SUMS.txt \
+       --snapshot snapshots/realism-snapshot-summer.json \
+       --checksums snapshots/SHA256SUMS.txt \
        --out-dir "<ETS2_MOD_DIR>"
      ```
 
-   - **ProMods Companion Edition** (reads your locally installed ProMods archives; pass `--edition summer` or `--edition winter` when using `--snapshot`, or omit `--snapshot` to build both seasons from `state/prices.lock.json`):
+   - **ProMods Companion Edition** (reads your locally installed ProMods archives; pass `--edition summer` or `--edition winter` when using `--snapshot`, or omit `--snapshot` to build both seasons from the bundled/override `prices.lock.json` with optional `--anchor-year` in `1970..2100`):
 
      ```bash
-     uv run --offline ets2-realism package promods \
+     ets2-realism package promods \
        --edition summer \
        --mod-dir "<ETS2_MOD_DIR>" \
-       --snapshot dist/snapshots/realism-snapshot-summer.json \
-       --checksums dist/snapshots/SHA256SUMS.txt \
+       --snapshot snapshots/realism-snapshot-summer.json \
+       --checksums snapshots/SHA256SUMS.txt \
        --out-dir dist/promods
      ```
 
    - **Vanilla + DLC Core Edition** (builds both `Summer` & `Winter` Workshop directories and local ZIPs):
 
      ```bash
-     uv run --offline ets2-realism package build --out-dir dist
+     ets2-realism package build --out-dir dist
      ```
+
+### From Source / Contributors
+
+For local development, running tests, or modifying registries and code:
+
+```bash
+git clone https://github.com/MissionWAR/ets2-country-realism.git
+cd ets2-country-realism
+uv sync --locked
+uv run --offline ets2-realism --version
+uv run --offline ets2-realism --help
+```
 
 ---
 
@@ -115,59 +140,72 @@ See [**docs/CLI_REFERENCE.md**](docs/CLI_REFERENCE.md) for the complete flag ref
 
 ```bash
 # Validate the 225-territory canonical country law & mapping registry
-uv run --offline ets2-realism registry validate
+ets2-realism registry validate
 
 # Build Vanilla+DLC Core Summer & Winter Workshop + Local ZIP packages offline
-uv run --offline ets2-realism package build --out-dir dist
+ets2-realism package build --out-dir dist
 
 # Run the Offline SCS Workshop Validator on staged Workshop roots and local ZIPs
-uv run --offline ets2-realism validate workshop dist/workshop/summer
-uv run --offline ets2-realism validate local dist/local/ETS2_Country_Realism_Core_Summer.zip
+ets2-realism validate workshop dist/workshop/summer
+ets2-realism validate local dist/local/ETS2_Country_Realism_Core_Summer.zip
 
-# Build both ProMods Companion Editions offline using state/prices.lock.json
-uv run --offline ets2-realism package promods --mod-dir "<ETS2_MOD_DIR>" --out-dir dist/promods
+# Build both ProMods Companion Editions offline (optional --anchor-year 1970..2100, default current UTC year)
+ets2-realism package promods --mod-dir "<ETS2_MOD_DIR>" --out-dir dist/promods
 
-# Compose a conflict-free local multi-map combo patch offline
-uv run --offline ets2-realism compose-local \
+# Compose a conflict-free local multi-map combo patch offline (optional --anchor-year 1970..2100 when not using --snapshot)
+ets2-realism compose-local \
   --season summer \
   --mod-dir "<ETS2_MOD_DIR>" \
   --game-log "<ETS2_GAME_LOG>" \
   --out-dir "<ETS2_MOD_DIR>"
 
-# Run online weekly FX & multi-tier fuel price collection (EU Tier 1 + Global Tier 1 + Tier 2)
-uv run ets2-realism fetch --lock-path state/prices.lock.json
+# Run online weekly FX & multi-tier fuel price collection (--max-workers 1..16, default 8)
+ets2-realism fetch --lock-path state/prices.lock.json --max-workers 8
 
 # Run clean-room provenance & license-taint audit
-uv run --offline ets2-realism audit taint --json
+ets2-realism audit taint --json
+```
+
+**CI & Maintainer Summary Helpers:**
+
+```bash
+# Render Phase A workflow step summary / PR body / GITHUB_OUTPUT lines
+ets2-realism publish format-summary --mode step-summary --fetch-summary dist/fetch_summary.json
+
+# Render quarantined OSM speed-audit workflow step summary / issue body / GITHUB_OUTPUT lines
+ets2-realism audit format-summary --mode step-summary --report-json dist/audit/osm_speed_drift_report.json
 ```
 
 ---
 
 ## Automated Weekly Pipeline
 
-GitHub Actions drives the weekly release cadence with strict clean-room and credential isolation:
+GitHub Actions drives the weekly release cadence with strict supply-chain, clean-room, and credential isolation:
 
+- **SHA-Pinned Workflows & Zero Inline Python:** All three workflows ([`.github/workflows/ci.yml`](.github/workflows/ci.yml), [`.github/workflows/phase-a-release.yml`](.github/workflows/phase-a-release.yml), and [`.github/workflows/osm-speed-audit.yml`](.github/workflows/osm-speed-audit.yml)) pin every third-party GitHub Action to immutable 40-character commit SHAs and invoke `ets2-realism publish format-summary` / `ets2-realism audit format-summary` with zero inline Python heredocs.
 - **Weekly Release Schedule ([`.github/workflows/phase-a-release.yml`](.github/workflows/phase-a-release.yml)):** Runs automatically every **Friday at `06:00 UTC`** (plus manual `workflow_dispatch`). It executes all offline quality gates, fetches live multi-tier FX & fuel prices into `state/prices.lock.json`, runs diff-gated `ets2-realism publish release`, and verifies all staged packages and `SHA256SUMS.txt` manifests offline.
 - **Rolling Public `snapshots-latest` Release:** Whenever canonical payloads or snapshots change, CI automatically updates the public `snapshots-latest` GitHub Release with verified `schema_version=1` `realism-snapshot-summer.json`, `realism-snapshot-winter.json`, and `SHA256SUMS.txt` assets for offline `compose-local` and ProMods Companion builds.
 - **Zero ProMods Files in Git:** Neither the repository nor CI ever stores or redistributes proprietary ProMods `.scs`, `.sii`, or `.sui` files.
 - **Zero Steam Secrets in CI:** CI uploads the validated `phase-a-release-bundle` artifact and opens/updates a persistent `release/phase-a-weekly` PR. Steam Workshop uploads are performed manually by the maintainer via **SCS Workshop Uploader** (AppID `421800`) before merging the ledger PR.
-- **Quarantined Monthly OSM Speed-Limit Audit ([`.github/workflows/osm-speed-audit.yml`](.github/workflows/osm-speed-audit.yml)):** Runs read-only on the first Monday of each month (`07:00 UTC`) to flag potential statutory speed-limit drift for human verification against official government statutes — with zero automated Git writes to keep `data/laws/` strictly free of ODbL taint.
+- **Quarantined Monthly OSM Speed-Limit Audit ([`.github/workflows/osm-speed-audit.yml`](.github/workflows/osm-speed-audit.yml)):** Runs read-only on the first Monday of each month (`07:00 UTC`) to flag potential statutory speed-limit drift for human verification against official government statutes — with zero automated Git writes and never used as an input to mod builds, keeping `data/laws/` strictly free of ODbL taint.
 
 ---
 
 ## Development & Quality Gates
 
-All pull requests and pushes to `master`/`main` are gated by [`.github/workflows/ci.yml`](.github/workflows/ci.yml). Run the full offline check suite locally before opening a PR:
+All pull requests and pushes to `master`/`main` are gated by [`.github/workflows/ci.yml`](.github/workflows/ci.yml). Run the full offline v1.1 check suite locally from a source checkout before opening a PR:
 
 ```bash
 uv run --offline ruff check
 uv run --offline ruff format --check
 uv run --offline basedpyright
-uv run --offline pytest -q --tb=short -m "not local_ets2 and not local_promods"
+COVERAGE_CORE=sysmon uv run --offline pytest -m "not live_network and not local_ets2 and not local_promods" --cov=ets2_realism --cov-report=term-missing:skip-covered --cov-fail-under=85 --no-cov-on-fail
 uv run --offline ets2-realism audit taint --json
+uv build --wheel --no-build-isolation --offline --out-dir dist-wheel
+uv run --offline pytest tests/test_wheel_packaging.py
 ```
 
-For setup details, coding conventions, and maintainer release steps, see [**CONTRIBUTING.md**](CONTRIBUTING.md).
+For setup details, opt-in live canary markers, GPL-free `uv.lock` verification, coding conventions, and maintainer release steps, see [**CONTRIBUTING.md**](CONTRIBUTING.md).
 
 ---
 
@@ -177,5 +215,7 @@ For setup details, coding conventions, and maintainer release steps, see [**CONT
 - **Curated statutory registries & snapshots (`data/laws/`, `data/mappings/`, `data/curated/`):** [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 - **Open FX & Fuel Data Sources:**
   - **FX reference rates:** Frankfurter v2 (MIT), European Central Bank (`eurofxref-daily.xml`), `@fawazahmed0/currency-api` (CC0), Central Bank of Russia daily XML.
-  - **European & EEA Tier 1 fuel feeds:** European Commission Weekly Oil Bulletin (CC BY 4.0), UK DESNZ (OGL v3.0), Statistics Norway SSB (CC BY 4.0), France `data.economie.gouv.fr` OpenDataSoft v2.1 API (Licence Ouverte 2.0), Germany Tankerkönig (CC BY 4.0, optional API key), Spain MITECO, Italy MIMIT (IODL 2.0), Netherlands CBS StatLine (CC BY 4.0), with `fuel-prices.eu` (CC BY 4.0) and FionnHughes EC WOB CSV mirror fallbacks.
-  - **Global Tier 1 & Tier 2 national feeds:** US EIA v2 (optional API key), Brazil ANP, Argentina Secretaría de Energía, Colombia SICOM/CREG, Chile CNE (optional API token), Malaysia OpenDOSM (CC BY 4.0), Japan METI, Korea KNOC Opinet (optional API key), Iceland Gasvaktin (MIT), Switzerland BFS/LIK, Moldova ANRE, North Macedonia ERC, Russia Rosstat, Israel Ministry of Energy, UAE MOEI, South Africa DMRE/CEF, Saudi Aramco, Nigeria NBS.
+  - **European & EEA Tier 1 fuel feeds:** European Commission Weekly Oil Bulletin (CC BY 4.0), UK DESNZ (OGL v3.0), Statistics Norway SSB (CC BY 4.0), France `data.economie.gouv.fr` OpenDataSoft v2.1 API (Licence Ouverte 2.0), Germany Tankerkönig (CC BY 4.0, optional API key), Spain MITECO, Netherlands CBS StatLine (CC BY 4.0), with the `fuel-prices.eu` open `CC BY 4.0` D2 daily dataset (`fp-d2-national-daily.csv.gz`) and FionnHughes EC WOB CSV mirror fallbacks.
+  - **Global Tier 1 national feeds:** US EIA v2 (optional API key), Colombia SICOM/CREG, Chile CNE (optional API token), Malaysia OpenDOSM (CC BY 4.0), Korea KNOC Opinet (optional API key).
+  - **Active Tier 2 national portals (5):** Iceland Gasvaktin (MIT, `is_gasvaktin`), Switzerland BFS/LIK (BFS DAM `OPEN-BY`, `ch_bfs_lik`), Moldova ANRE (`md_anre`), North Macedonia ERC (`mk_erc`), and Saudi Aramco (`sa_aramco`).
+  - **Standalone / opt-in helpers & Tier 3 baselines:** `ar_energia`, `it_mimit` (IODL 2.0), `br_anp`, and `jp_meti` remain available as standalone/opt-in helpers outside the default weekly run; territories without an active live portal use refreshed Tier 3 curated baselines.

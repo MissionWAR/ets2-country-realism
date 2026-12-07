@@ -11,6 +11,7 @@ import pytest
 from pydantic import ValidationError
 
 from ets2_realism.audit import (
+    DEFAULT_ALLOWLIST_PATH,
     DEFAULT_WESTNORDOST_RULES_URL,
     MAX_OVERPASS_ISO2S,
     OsmSpeedAuditReport,
@@ -752,3 +753,40 @@ def test_markdown_issue_truncation_and_link_image_sanitization_md01_md06() -> No
     assert "[click](" not in rendered
     assert "!\\[px\\](" in rendered
     assert "\\[click\\](" in rendered
+
+
+def test_audit_osm_speeds_external_cwd_bundled_defaults_and_allowlist_none_opt_out(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """D-03/Trap #4: Bundled defaults work from external CWD while allowlist_path=None opts out."""
+    rules_path = tmp_path / "rules.json"
+    rules_path.write_text(json.dumps(_sample_westnordost_payload()), encoding="utf-8")
+
+    monkeypatch.chdir(tmp_path)
+
+    assert DEFAULT_ALLOWLIST_PATH.is_absolute()
+    assert DEFAULT_ALLOWLIST_PATH.is_file()
+
+    allowlist = load_speed_audit_allowlist()
+    assert isinstance(allowlist, SpeedAuditAllowlist)
+    assert len(allowlist.entries) > 0
+
+    report_default = run_osm_speed_audit(
+        rules_file=rules_path,
+        iso2_filter=["DE", "FR"],
+    )
+    assert report_default.countries_checked == 2
+    assert report_default.allowlist_path is not None
+    assert report_default.unacknowledged_drift_count == 0
+    assert report_default.acknowledged_difference_count >= 1
+
+    # Explicit allowlist_path=None MUST continue opting out of allowlist loading in Python API.
+    report_no_allowlist = run_osm_speed_audit(
+        rules_file=rules_path,
+        iso2_filter=["DE"],
+        allowlist_path=None,
+    )
+    assert report_no_allowlist.allowlist_path is None
+    assert report_no_allowlist.acknowledged_difference_count == 0
+    assert report_no_allowlist.unacknowledged_drift_count >= 1

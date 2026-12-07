@@ -34,10 +34,12 @@ jobs:
       AUDIT_OVERPASS: ${{ inputs.overpass }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Set up uv and Python 3.12
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
         with:
           enable-cache: true
           python-version: "3.12"
@@ -61,26 +63,10 @@ jobs:
             args+=(--overpass)
           fi
           uv run --offline ets2-realism audit osm-speeds "${args[@]}"
-          uv run --offline python - <<'PY'
-          import json
-          import os
-          import pathlib
-
-          report = json.loads(
-              pathlib.Path("dist/audit/osm_speed_drift_report.json").read_text("utf-8")
-          )
-          out = pathlib.Path(os.environ["GITHUB_OUTPUT"])
-          with out.open("a", encoding="utf-8") as fh:
-              fh.write(
-                  f"unacknowledged_drift_count={int(report.get('unacknowledged_drift_count', 0))}\n"
-              )
-              fh.write(
-                  f"acknowledged_difference_count={int(report.get('acknowledged_difference_count', 0))}\n"
-              )
-          PY
+          uv run --offline ets2-realism audit format-summary --mode github-output --report-json dist/audit/osm_speed_drift_report.json --out "$GITHUB_OUTPUT" --append
 
       - name: Upload OSM speed-limit drift audit report artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: osm-speed-drift-report
           if-no-files-found: error
@@ -91,51 +77,9 @@ jobs:
       - name: Publish sanitized OSM speed drift summary to step summary
         run: |
           set -euo pipefail
-          uv run --offline python - <<'PY'
-          import json
-          import os
-          import pathlib
-
-          def _sanitize(text: str, limit: int = 240) -> str:
-              cleaned = (
-                  " ".join(text.split())
-                  .replace("`", "'")
-                  .replace("<", "&lt;")
-                  .replace(">", "&gt;")
-                  .replace("|", "\\|")
-                  .replace("[", "\\[")
-                  .replace("]", "\\]")
-              )
-              return cleaned[:limit].rstrip("\\")
-
-          step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
-          json_path = pathlib.Path("dist/audit/osm_speed_drift_report.json")
-          if step_summary and json_path.is_file():
-              report = json.loads(json_path.read_text("utf-8"))
-              unack = report.get("unacknowledged_drifts", [])
-              ack_count = int(report.get("acknowledged_difference_count", 0))
-              lines = [
-                  "### Monthly OSM Speed-Limit Drift Audit Summary",
-                  "",
-                  f"- **Countries Checked / Matched:** `{report.get('countries_checked', 0)}` / `{report.get('countries_matched_in_osm', 0)}`",
-                  f"- **Unacknowledged Drift Findings:** `{int(report.get('unacknowledged_drift_count', 0))}`",
-                  f"- **Acknowledged Statutory Differences:** `{ack_count}`",
-              ]
-              if unack:
-                  lines.extend(["", "#### Top Unacknowledged Drift Items (verify against official statutes)"])
-                  for item in unack[:30]:
-                      iso2 = _sanitize(str(item.get("iso2", "")), 8)
-                      vehicle = _sanitize(str(item.get("vehicle_class", "")), 16)
-                      lane = _sanitize(str(item.get("lane_speed_class", "")), 24)
-                      field = _sanitize(str(item.get("field", "")), 24)
-                      law_val = _sanitize(str(item.get("law_value", "")), 16)
-                      osm_val = _sanitize(str(item.get("osm_value", "")), 16)
-                      lines.append(
-                          f"- `{iso2}` `{vehicle}`.`{lane}`.`{field}`: law=`{law_val}` vs osm=`{osm_val}`"
-                      )
-              with pathlib.Path(step_summary).open("a", encoding="utf-8") as fh:
-                  fh.write("\n".join(lines) + "\n")
-          PY
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ -f dist/audit/osm_speed_drift_report.json ]; then
+            uv run --offline ets2-realism audit format-summary --mode step-summary --report-json dist/audit/osm_speed_drift_report.json --out "$GITHUB_STEP_SUMMARY" --append
+          fi
 
       - name: Upsert rolling maintainer osm-audit GitHub Issue on unacknowledged drift
         if: steps.audit.outputs.unacknowledged_drift_count != '0'
@@ -146,19 +90,7 @@ jobs:
           ISSUE_TITLE="Monthly OSM Speed-Limit Drift Review"
           ISSUE_BODY_FILE="dist/audit/osm_issue_body.md"
 
-          uv run --offline python - <<'PY'
-          import pathlib
-
-          from ets2_realism.audit import truncate_markdown_for_github_issue
-
-          full_md = pathlib.Path("dist/audit/osm_speed_drift_report.md").read_text("utf-8")
-          capped = truncate_markdown_for_github_issue(
-              full_md,
-              max_chars=58_000,
-              artifact_name="osm-speed-drift-report",
-          )
-          pathlib.Path("dist/audit/osm_issue_body.md").write_text(capped, encoding="utf-8")
-          PY
+          uv run --offline ets2-realism audit format-summary --mode issue-body --report-md dist/audit/osm_speed_drift_report.md --max-chars 58000 --artifact-name osm-speed-drift-report --out "$ISSUE_BODY_FILE"
 
           gh label create osm-audit \
             --description "Automated monthly internal OSM speed-limit drift advisory" \

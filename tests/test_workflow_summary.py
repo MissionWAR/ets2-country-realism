@@ -2,13 +2,25 @@
 
 from __future__ import annotations
 
+import ast
 import json
 from pathlib import Path
 from typing import cast
 
 import pytest
 
+import ets2_realism.audit as audit_pkg
 import ets2_realism.publish as publish_pkg
+from ets2_realism.audit import (
+    OsmSpeedAuditReport,
+    SpeedDriftFinding,
+    render_osm_audit_github_outputs,
+    render_osm_audit_issue_body,
+    render_osm_audit_step_summary_markdown,
+)
+from ets2_realism.audit.workflow_summary import (
+    _format_github_output_line as _audit_format_github_output_line,  # pyright: ignore[reportPrivateUsage]
+)
 from ets2_realism.cli import main
 from ets2_realism.cli._common import _emit_text_output
 from ets2_realism.normalize.currencies import EXTENDED_GLOBAL_CURRENCIES
@@ -876,3 +888,517 @@ def test_cli_audit_format_summary_issue_body_happy_path(
     assert text.startswith("# OSM Speed-Limit Drift Audit Report\n")
     assert "> **Report truncated** at `<= 58,000` characters" in text
     assert "`osm-speed-drift-report` workflow artifact." in text
+
+
+def _make_drift_finding(
+    iso2: str,
+    *,
+    law_value: int = 80,
+    osm_value: int = 90,
+) -> SpeedDriftFinding:
+    return SpeedDriftFinding(
+        iso2=iso2,
+        country_name=f"Country {iso2}",
+        vehicle_class="truck",
+        lane_speed_class="motorway",
+        field="limit",
+        speed_unit="kmh",
+        law_value=law_value,
+        osm_value=osm_value,
+        osm_raw=str(osm_value),
+        acknowledged=False,
+        statutory_rationale=None,
+        verified_date=None,
+    )
+
+
+def _sample_osm_audit_report_model(
+    *,
+    unacknowledged_drifts: list[SpeedDriftFinding] | None = None,
+    acknowledged_difference_count: int = 1,
+) -> OsmSpeedAuditReport:
+    drifts = [] if unacknowledged_drifts is None else unacknowledged_drifts
+    return OsmSpeedAuditReport(
+        schema_version=1,
+        generated_at="2026-12-07T00:00:00Z",
+        rules_source="https://westnordost.github.io/osm-legal-default-speeds/legal_default_speeds.json",
+        allowlist_path="data/laws/speed_audit_allowlist.json",
+        countries_checked=50,
+        countries_matched_in_osm=48,
+        countries_missing_in_osm=["IS", "MD"],
+        unacknowledged_drift_count=len(drifts),
+        acknowledged_difference_count=acknowledged_difference_count,
+        unacknowledged_drifts=drifts,
+        acknowledged_differences=[],
+        overpass_spot_checks=[],
+        taginfo_distributions=[],
+    )
+
+
+def test_audit_barrel_exports_and_workflow_summary_ast_quarantine() -> None:
+    expected = {
+        "render_osm_audit_github_outputs",
+        "render_osm_audit_issue_body",
+        "render_osm_audit_step_summary_markdown",
+    }
+    assert expected <= set(audit_pkg.__all__)
+
+    workflow_summary_path = (
+        Path(__file__).resolve().parents[1]
+        / "src"
+        / "ets2_realism"
+        / "audit"
+        / "workflow_summary.py"
+    )
+    tree = ast.parse(workflow_summary_path.read_text(encoding="utf-8"))
+    imported_modules: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                imported_modules.add(alias.name)
+        elif isinstance(node, ast.ImportFrom) and node.module is not None:
+            imported_modules.add(node.module)
+
+    forbidden_prefixes = (
+        "ets2_realism.publish",
+        "ets2_realism.fetch",
+        "ets2_realism.package",
+        "ets2_realism.merge",
+        "ets2_realism.validate",
+        "openpyxl",
+    )
+    for mod in imported_modules:
+        assert not mod.startswith(forbidden_prefixes), f"Forbidden audit import: {mod}"
+    assert "ets2_realism.audit.models" in imported_modules
+    assert "ets2_realism.audit.osm_speeds" in imported_modules
+
+
+def test_render_osm_audit_github_outputs_order_zero_counts_and_guards() -> None:
+    nonzero = _sample_osm_audit_report_model(
+        unacknowledged_drifts=[_make_drift_finding("DE"), _make_drift_finding("FR")],
+        acknowledged_difference_count=3,
+    )
+    assert render_osm_audit_github_outputs(nonzero) == (
+        "unacknowledged_drift_count=2\nacknowledged_difference_count=3\n"
+    )
+
+    zero_report = _sample_osm_audit_report_model(
+        unacknowledged_drifts=[],
+        acknowledged_difference_count=0,
+    )
+    assert render_osm_audit_github_outputs(zero_report) == (
+        "unacknowledged_drift_count=0\nacknowledged_difference_count=0\n"
+    )
+
+    with pytest.raises(ValueError, match="Invalid GITHUB_OUTPUT key"):
+        _audit_format_github_output_line("", "1")
+    with pytest.raises(ValueError, match="Invalid GITHUB_OUTPUT key"):
+        _audit_format_github_output_line("bad=key", "1")
+    with pytest.raises(ValueError, match="Invalid GITHUB_OUTPUT key"):
+        _audit_format_github_output_line("bad\nkey", "1")
+    with pytest.raises(ValueError, match="Invalid GITHUB_OUTPUT key"):
+        _audit_format_github_output_line("bad\rkey", "1")
+    with pytest.raises(ValueError, match="must be single-line"):
+        _audit_format_github_output_line("unacknowledged_drift_count", "1\ninjected=2")
+    with pytest.raises(ValueError, match="must be single-line"):
+        _audit_format_github_output_line("unacknowledged_drift_count", "1\rinjected=2")
+
+    forged_lf = OsmSpeedAuditReport.model_construct(
+        schema_version=1,
+        generated_at="2026-12-07T00:00:00Z",
+        rules_source="test",
+        allowlist_path=None,
+        countries_checked=1,
+        countries_matched_in_osm=1,
+        countries_missing_in_osm=[],
+        unacknowledged_drift_count=cast(int, "1\nevil=9"),
+        acknowledged_difference_count=0,
+        unacknowledged_drifts=[],
+        acknowledged_differences=[],
+        overpass_spot_checks=[],
+        taginfo_distributions=[],
+    )
+    with pytest.raises(ValueError, match="must be single-line"):
+        render_osm_audit_github_outputs(forged_lf)
+
+    forged_cr = OsmSpeedAuditReport.model_construct(
+        schema_version=1,
+        generated_at="2026-12-07T00:00:00Z",
+        rules_source="test",
+        allowlist_path=None,
+        countries_checked=1,
+        countries_matched_in_osm=1,
+        countries_missing_in_osm=[],
+        unacknowledged_drift_count=0,
+        acknowledged_difference_count=cast(int, "0\revil=9"),
+        unacknowledged_drifts=[],
+        acknowledged_differences=[],
+        overpass_spot_checks=[],
+        taginfo_distributions=[],
+    )
+    with pytest.raises(ValueError, match="must be single-line"):
+        render_osm_audit_github_outputs(forged_cr)
+
+
+def test_render_osm_audit_step_summary_empty_top_n_boundaries_and_ordering() -> None:
+    empty_report = _sample_osm_audit_report_model(
+        unacknowledged_drifts=[],
+        acknowledged_difference_count=2,
+    )
+    empty_md = render_osm_audit_step_summary_markdown(empty_report)
+    assert empty_md == (
+        "### Monthly OSM Speed-Limit Drift Audit Summary\n"
+        "\n"
+        "- **Countries Checked / Matched:** `50` / `48`\n"
+        "- **Unacknowledged Drift Findings:** `0`\n"
+        "- **Acknowledged Statutory Differences:** `2`\n"
+    )
+    assert "Top Unacknowledged Drift Items" not in empty_md
+
+    five_codes = ["PL", "CZ", "DE", "FR", "IT"]
+    five_report = _sample_osm_audit_report_model(
+        unacknowledged_drifts=[
+            _make_drift_finding(code, law_value=70 + idx, osm_value=90 + idx)
+            for idx, code in enumerate(five_codes)
+        ],
+        acknowledged_difference_count=0,
+    )
+
+    zero_cap_md = render_osm_audit_step_summary_markdown(five_report, top_n=0)
+    assert "Top Unacknowledged Drift Items" not in zero_cap_md
+    assert "- **Unacknowledged Drift Findings:** `5`\n" in zero_cap_md
+
+    two_cap_md = render_osm_audit_step_summary_markdown(five_report, top_n=2)
+    item_lines = [line for line in two_cap_md.splitlines() if line.startswith("- `")]
+    assert item_lines == [
+        "- `PL` `truck`.`motorway`.`limit`: law=`70` vs osm=`90`",
+        "- `CZ` `truck`.`motorway`.`limit`: law=`71` vs osm=`91`",
+    ]
+
+    thirty_five_codes = [f"{chr(65 + (i // 26))}{chr(65 + (i % 26))}" for i in range(35)]
+    many_report = _sample_osm_audit_report_model(
+        unacknowledged_drifts=[
+            _make_drift_finding(code, law_value=50 + idx, osm_value=100 + idx)
+            for idx, code in enumerate(thirty_five_codes)
+        ],
+        acknowledged_difference_count=0,
+    )
+    default_cap_md = render_osm_audit_step_summary_markdown(many_report)
+    default_items = [line for line in default_cap_md.splitlines() if line.startswith("- `")]
+    assert len(default_items) == 30
+    assert default_items[0].startswith(f"- `{thirty_five_codes[0]}` ")
+    assert default_items[-1].startswith(f"- `{thirty_five_codes[29]}` ")
+    assert f"- `{thirty_five_codes[30]}` " not in default_cap_md
+
+    full_md = render_osm_audit_step_summary_markdown(many_report, top_n=35)
+    full_items = [line for line in full_md.splitlines() if line.startswith("- `")]
+    assert len(full_items) == 35
+
+    with pytest.raises(ValueError, match="top_n must be >= 0"):
+        render_osm_audit_step_summary_markdown(five_report, top_n=-1)
+    with pytest.raises(ValueError, match="top_n must be >= 0"):
+        render_osm_audit_step_summary_markdown(five_report, top_n=True)
+    with pytest.raises(ValueError, match="top_n must be >= 0"):
+        render_osm_audit_step_summary_markdown(five_report, top_n=False)
+
+
+def test_render_osm_audit_step_summary_sanitizes_drift_fields() -> None:
+    dirty_finding = SpeedDriftFinding.model_construct(
+        iso2="D<E>`\nX",
+        country_name="Germany",
+        vehicle_class=cast(object, "truck`|[x](y)"),
+        lane_speed_class=cast(object, "motorway<script>"),
+        field=cast(object, "limit![img](u)\r\nz"),
+        speed_unit="kmh",
+        law_value=cast(int, "80`|<>"),
+        osm_value=cast(int, "90[a]\nb"),
+        osm_raw="90",
+        acknowledged=False,
+        statutory_rationale=None,
+        verified_date=None,
+    )
+    dirty_report = OsmSpeedAuditReport.model_construct(
+        schema_version=1,
+        generated_at="2026-12-07T00:00:00Z",
+        rules_source="test",
+        allowlist_path=None,
+        countries_checked=1,
+        countries_matched_in_osm=1,
+        countries_missing_in_osm=[],
+        unacknowledged_drift_count=1,
+        acknowledged_difference_count=0,
+        unacknowledged_drifts=[dirty_finding],
+        acknowledged_differences=[],
+        overpass_spot_checks=[],
+        taginfo_distributions=[],
+    )
+    rendered = render_osm_audit_step_summary_markdown(dirty_report)
+    assert "<script>" not in rendered
+    assert "![img](" not in rendered
+    assert "[x](" not in rendered
+    assert "\r" not in rendered
+    item_lines = [line for line in rendered.splitlines() if line.startswith("- `")]
+    assert len(item_lines) == 1
+    assert "&lt;" in item_lines[0]
+    assert "\\|" in item_lines[0]
+    assert "!\\[img\\](" in item_lines[0]
+    assert "90\\[a\\] b" in item_lines[0]
+
+
+def test_render_osm_audit_issue_body_passthrough_truncation_crlf_and_bounds() -> None:
+    short_crlf = "# Short Report\r\nLine 2\rLine 3"
+    short_out = render_osm_audit_issue_body(short_crlf)
+    assert short_out == "# Short Report\nLine 2\nLine 3\n"
+    assert "\r" not in short_out
+
+    rows = ["# OSM Speed-Limit Drift Audit Report", "", "| ISO2 | Detail |", "|------|--------|"]
+    rows.extend(f"| `DE` | row-{idx:04d}-{'x' * 60} |" for idx in range(1000))
+    huge_md = "\r\n".join(rows) + "\r\n"
+    assert len(huge_md) > 58_000
+
+    truncated = render_osm_audit_issue_body(
+        huge_md,
+        max_chars=58_000,
+        artifact_name="custom-audit-artifact",
+    )
+    assert "\r" not in truncated
+    assert truncated.endswith("\n")
+    assert len(truncated) <= 58_000
+    assert "`custom-audit-artifact` workflow artifact." in truncated
+    assert "> **Report truncated** at `<= 58,000` characters" in truncated
+    before_footer = truncated.split("\n\n---\n\n", 1)[0]
+    assert before_footer.splitlines()[-1].endswith("|")
+
+    sanitized_artifact = render_osm_audit_issue_body(
+        huge_md,
+        max_chars=58_000,
+        artifact_name="bad`name<script>\ninjected",
+    )
+    assert "<script>" not in sanitized_artifact
+    assert "`bad'name&lt;script&gt; injected` workflow artifact." in sanitized_artifact
+
+    for invalid_max in (0, -1, -58_000, True, False):
+        with pytest.raises(ValueError, match="max_chars must be > 0"):
+            render_osm_audit_issue_body("# Report\n", max_chars=invalid_max)
+
+
+def test_cli_audit_format_summary_missing_and_corrupt_inputs_fail_fast(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    rc_step = main(
+        [
+            "audit",
+            "format-summary",
+            "--mode",
+            "step-summary",
+            "--report-json",
+            str(tmp_path / "missing_report.json"),
+        ]
+    )
+    cap_step = capsys.readouterr()
+    assert rc_step == 1
+    assert "error:" in cap_step.err
+
+    rc_gh = main(
+        [
+            "audit",
+            "format-summary",
+            "--mode",
+            "github-output",
+            "--report-json",
+            str(tmp_path / "missing_report.json"),
+        ]
+    )
+    cap_gh = capsys.readouterr()
+    assert rc_gh == 1
+    assert "error:" in cap_gh.err
+
+    rc_md = main(
+        [
+            "audit",
+            "format-summary",
+            "--mode",
+            "issue-body",
+            "--report-md",
+            str(tmp_path / "missing_report.md"),
+        ]
+    )
+    cap_md = capsys.readouterr()
+    assert rc_md == 1
+    assert "error:" in cap_md.err
+
+    for raw_bad in ("{bad", "[]", "{}"):
+        bad_json = tmp_path / "bad_report.json"
+        bad_json.write_text(raw_bad, encoding="utf-8")
+        for mode in ("step-summary", "github-output"):
+            rc_bad = main(
+                [
+                    "audit",
+                    "format-summary",
+                    "--mode",
+                    mode,
+                    "--report-json",
+                    str(bad_json),
+                ]
+            )
+            cap_bad = capsys.readouterr()
+            assert rc_bad == 1
+            assert "error:" in cap_bad.err
+
+
+def test_cli_audit_format_summary_bounds_and_append_without_out_validation(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    report_path = tmp_path / "osm_speed_drift_report.json"
+    report_path.write_text(json.dumps(_sample_osm_audit_report_payload()), encoding="utf-8")
+    md_path = tmp_path / "osm_speed_drift_report.md"
+    md_path.write_text("# Report\n", encoding="utf-8")
+
+    for bad_max in ("0", "-10"):
+        rc_max = main(
+            [
+                "audit",
+                "format-summary",
+                "--mode",
+                "issue-body",
+                "--report-md",
+                str(md_path),
+                "--max-chars",
+                bad_max,
+            ]
+        )
+        cap_max = capsys.readouterr()
+        assert rc_max == 1
+        assert "error: --max-chars must be > 0" in cap_max.err
+
+    rc_top = main(
+        [
+            "audit",
+            "format-summary",
+            "--mode",
+            "step-summary",
+            "--report-json",
+            str(report_path),
+            "--top-n",
+            "-1",
+        ]
+    )
+    cap_top = capsys.readouterr()
+    assert rc_top == 1
+    assert "error: --top-n must be >= 0" in cap_top.err
+
+    rc_append = main(
+        [
+            "audit",
+            "format-summary",
+            "--mode",
+            "step-summary",
+            "--report-json",
+            str(report_path),
+            "--append",
+        ]
+    )
+    cap_append = capsys.readouterr()
+    assert rc_append == 1
+    assert cap_append.err.strip() == "error: --append requires --out"
+
+    rc_zero_top = main(
+        [
+            "audit",
+            "format-summary",
+            "--mode",
+            "step-summary",
+            "--report-json",
+            str(report_path),
+            "--top-n",
+            "0",
+        ]
+    )
+    cap_zero_top = capsys.readouterr()
+    assert rc_zero_top == 0
+    assert cap_zero_top.err == ""
+    assert "Top Unacknowledged Drift Items" not in cap_zero_top.out
+
+
+def test_cli_audit_format_summary_out_atomic_overwrite_append_inode_and_oserror(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    report_path = tmp_path / "osm_speed_drift_report.json"
+    report_path.write_text(json.dumps(_sample_osm_audit_report_payload()), encoding="utf-8")
+
+    out_file = tmp_path / "audit_summary.md"
+    out_file.write_bytes(b"stale content\r\n")
+
+    rc_overwrite = main(
+        [
+            "audit",
+            "format-summary",
+            "--mode",
+            "step-summary",
+            "--report-json",
+            str(report_path),
+            "--out",
+            str(out_file),
+        ]
+    )
+    cap_overwrite = capsys.readouterr()
+    assert rc_overwrite == 0
+    assert cap_overwrite.out == ""
+    assert cap_overwrite.err == ""
+    raw_overwrite = out_file.read_bytes()
+    assert not raw_overwrite.startswith(b"\xef\xbb\xbf")
+    assert b"\r" not in raw_overwrite
+    assert raw_overwrite.endswith(b"\n")
+    assert b"stale content" not in raw_overwrite
+    assert raw_overwrite.decode("utf-8").startswith(
+        "### Monthly OSM Speed-Limit Drift Audit Summary\n"
+    )
+
+    before_inode = out_file.stat().st_ino
+    rc_append = main(
+        [
+            "audit",
+            "format-summary",
+            "--mode",
+            "step-summary",
+            "--report-json",
+            str(report_path),
+            "--top-n",
+            "0",
+            "--out",
+            str(out_file),
+            "--append",
+        ]
+    )
+    cap_append = capsys.readouterr()
+    assert rc_append == 0
+    assert cap_append.out == ""
+    assert cap_append.err == ""
+    assert out_file.stat().st_ino == before_inode
+    raw_appended = out_file.read_bytes()
+    assert b"\r" not in raw_appended
+    appended_text = raw_appended.decode("utf-8")
+    assert appended_text.count("### Monthly OSM Speed-Limit Drift Audit Summary") == 2
+
+    md_path = tmp_path / "osm_speed_drift_report.md"
+    md_path.write_text("# Report\n", encoding="utf-8")
+    out_dir = tmp_path / "out_is_dir"
+    out_dir.mkdir()
+    rc_dir = main(
+        [
+            "audit",
+            "format-summary",
+            "--mode",
+            "issue-body",
+            "--report-md",
+            str(md_path),
+            "--out",
+            str(out_dir),
+        ]
+    )
+    cap_dir = capsys.readouterr()
+    assert rc_dir == 1
+    assert "error:" in cap_dir.err

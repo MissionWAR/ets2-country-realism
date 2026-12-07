@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import os
+import sys
 import tempfile
 from collections.abc import Callable
 from datetime import date
@@ -61,6 +62,22 @@ def _write_bytes_atomic(path: Path, data: bytes) -> None:
             with contextlib.suppress(OSError):
                 tmp_path.unlink()
         raise
+
+
+def _emit_text_output(text: str, *, out_path: Path | None, append: bool) -> None:
+    """Emit UTF-8 LF text to stdout, atomic file overwrite, or inode-preserving append."""
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    if not normalized.endswith("\n"):
+        normalized = f"{normalized}\n"
+    if out_path is None:
+        sys.stdout.write(normalized)
+        return
+    if append:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        with out_path.open("a", encoding="utf-8", newline="\n") as fh:
+            fh.write(normalized)
+        return
+    _write_bytes_atomic(out_path, normalized.encode("utf-8"))
 
 
 def add_baseline_dir_arg(parser: argparse.ArgumentParser) -> None:
@@ -127,6 +144,7 @@ def add_json_arg(parser: argparse.ArgumentParser, help_text: str) -> None:
 __all__ = [
     "CommandHandler",
     "_SubparsersRegistrar",
+    "_emit_text_output",
     "_make_help_handler",
     "_parse_iso_date_arg",
     "_write_bytes_atomic",

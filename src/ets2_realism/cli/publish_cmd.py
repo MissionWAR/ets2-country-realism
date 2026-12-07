@@ -11,6 +11,7 @@ from typing import cast
 from pydantic import ValidationError
 
 from ets2_realism.cli._common import (
+    _emit_text_output,
     _make_help_handler,
     _parse_iso_date_arg,
     _SubparsersRegistrar,
@@ -19,7 +20,14 @@ from ets2_realism.cli._common import (
     add_prices_lock_arg,
     add_registry_path_args,
 )
-from ets2_realism.publish import run_phase_a_release
+from ets2_realism.publish import (
+    PhaseAReleaseSummary,
+    render_fetch_step_summary_markdown,
+    render_release_github_outputs,
+    render_release_pr_body_markdown,
+    run_phase_a_release,
+)
+from ets2_realism.publish.workflow_summary import load_fetch_summary_json
 from ets2_realism.registry import (
     RealismSnapshot,
     Season,
@@ -110,6 +118,43 @@ def _handle_publish_release(args: argparse.Namespace) -> int:
     return 0
 
 
+def _handle_publish_format_summary(args: argparse.Namespace) -> int:
+    mode = cast(str, args.mode)
+    fetch_summary_path = cast(Path, args.fetch_summary)
+    release_summary_path = cast(Path, args.release_summary)
+    out_path = cast(Path | None, args.out)
+    append = cast(bool, args.append)
+
+    if append and out_path is None:
+        print("error: --append requires --out", file=sys.stderr)
+        return 1
+
+    try:
+        if mode == "step-summary":
+            fetch_data = load_fetch_summary_json(fetch_summary_path)
+            rendered = render_fetch_step_summary_markdown(fetch_data)
+        elif mode == "pr-body":
+            if not fetch_summary_path.exists() and not fetch_summary_path.is_symlink():
+                rendered = render_release_pr_body_markdown(None)
+            else:
+                fetch_data = load_fetch_summary_json(fetch_summary_path)
+                rendered = render_release_pr_body_markdown(fetch_data)
+        elif mode == "github-output":
+            summary = PhaseAReleaseSummary.model_validate_json(
+                release_summary_path.read_text("utf-8")
+            )
+            rendered = render_release_github_outputs(summary)
+        else:
+            raise ValueError(f"Unsupported publish format-summary mode: {mode!r}")
+
+        _emit_text_output(rendered, out_path=out_path, append=append)
+    except (OSError, ValueError, ValidationError) as exc:
+        print(f"error: publish format-summary failed: {exc}", file=sys.stderr)
+        return 1
+
+    return 0
+
+
 def register_publish_parser(subparsers: _SubparsersRegistrar) -> None:
     """Register the ``publish`` subcommand group."""
     publish_parser = subparsers.add_parser(
@@ -189,6 +234,41 @@ def register_publish_parser(subparsers: _SubparsersRegistrar) -> None:
     )
     add_json_arg(publish_release, "Print PhaseAReleaseSummary as JSON.")
     publish_release.set_defaults(handler=_handle_publish_release)
+
+    publish_format_summary = publish_subparsers.add_parser(
+        "format-summary",
+        help="Format sanitized GitHub Actions step summary, PR body, or GITHUB_OUTPUT lines.",
+    )
+    publish_format_summary.add_argument(
+        "--mode",
+        choices=("step-summary", "pr-body", "github-output"),
+        required=True,
+        help="Output mode: step-summary, pr-body, or github-output.",
+    )
+    publish_format_summary.add_argument(
+        "--fetch-summary",
+        type=Path,
+        default=Path("dist/fetch_summary.json"),
+        help="Path to dist/fetch_summary.json (default: dist/fetch_summary.json).",
+    )
+    publish_format_summary.add_argument(
+        "--release-summary",
+        type=Path,
+        default=Path("dist/release_summary.json"),
+        help="Path to dist/release_summary.json (default: dist/release_summary.json).",
+    )
+    publish_format_summary.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="Optional output file path (writes to stdout when omitted).",
+    )
+    publish_format_summary.add_argument(
+        "--append",
+        action="store_true",
+        help="Append to --out preserving file inode (requires --out).",
+    )
+    publish_format_summary.set_defaults(handler=_handle_publish_format_summary)
 
 
 __all__ = ["register_publish_parser"]

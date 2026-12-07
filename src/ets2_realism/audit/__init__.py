@@ -45,6 +45,11 @@ from ets2_realism.audit.taint import (
     scan_package_for_taint,
     scan_repo_and_artifacts_for_taint,
 )
+from ets2_realism.audit.workflow_summary import (
+    render_osm_audit_github_outputs,
+    render_osm_audit_issue_body,
+    render_osm_audit_step_summary_markdown,
+)
 
 __all__ = [
     "DEFAULT_ALLOWLIST_PATH",
@@ -76,6 +81,9 @@ __all__ = [
     "fetch_overpass_speed_spot_checks",
     "fetch_taginfo_maxspeed_distributions",
     "load_speed_audit_allowlist",
+    "render_osm_audit_github_outputs",
+    "render_osm_audit_issue_body",
+    "render_osm_audit_step_summary_markdown",
     "render_osm_speed_drift_markdown",
     "run_osm_speed_audit",
     "scan_package_for_taint",

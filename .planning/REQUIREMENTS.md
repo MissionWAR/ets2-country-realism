@@ -38,9 +38,9 @@ Requirements for the **v1.1** milestone. Every requirement maps to exactly one p
 
 ### CI Supply-Chain Hardening & Workflow Polish
 
-- [ ] **CI-01**: Add two strictly AST-quarantined CLI summary subcommands — `ets2-realism publish format-summary` (`publish/workflow_summary.py`) and `ets2-realism audit format-summary` (`audit/workflow_summary.py`) — with dedicated unit tests, removing all 6 duplicated inline Python heredocs from `.github/workflows/phase-a-release.yml` and `.github/workflows/osm-speed-audit.yml`.
-- [ ] **CI-02**: Pin all third-party GitHub Actions (`actions/checkout`, `astral-sh/setup-uv`, `actions/upload-artifact`) to verified immutable 40-char commit SHAs across all 3 workflows, and enforce universal `uses: <owner>/<repo>@[0-9a-f]{40}` and zero-inline-heredoc assertions in workflow contract tests.
-- [ ] **CI-03**: Enforce `COVERAGE_CORE=sysmon` `--cov=ets2_realism --cov-fail-under=85 --no-cov-on-fail` and an external-CWD standalone wheel smoke test (`uv build --wheel --no-build-isolation --offline`) in `.github/workflows/ci.yml`.
+- [x] **CI-01**: Add two strictly AST-quarantined CLI summary subcommands — `ets2-realism publish format-summary` (`publish/workflow_summary.py`) and `ets2-realism audit format-summary` (`audit/workflow_summary.py`) — with dedicated unit tests, removing all 6 duplicated inline Python heredocs from `.github/workflows/phase-a-release.yml` and `.github/workflows/osm-speed-audit.yml`.
+- [x] **CI-02**: Pin all third-party GitHub Actions (`actions/checkout`, `astral-sh/setup-uv`, `actions/upload-artifact`) to verified immutable 40-char commit SHAs across all 3 workflows, and enforce universal `uses: <owner>/<repo>@[0-9a-f]{40}` and zero-inline-heredoc assertions in workflow contract tests.
+- [x] **CI-03**: Enforce `COVERAGE_CORE=sysmon` `--cov=ets2_realism --cov-fail-under=85 --no-cov-on-fail` and an external-CWD standalone wheel smoke test (`uv build --wheel --no-build-isolation --offline`) in `.github/workflows/ci.yml`.
 - [ ] **CI-04**: Sync documentation (`README.md`, `CONTRIBUTING.md`, `docs/{USER_GUIDE,CLI_REFERENCE,ARCHITECTURE}.md`) and `.planning/config.json` (`"project_code": "ETS2R"`) to reflect standalone `uv tool install`/`pip install`, `--max-workers`, `--anchor-year`, new summary subcommands, and v1.1 architecture.
 
 ## Future Requirements (v2.0+)
@@ -86,9 +86,9 @@ Which phases cover which requirements. Updated during roadmap creation.
 | ARCH-02 | Phase 9 | Complete |
 | ARCH-03 | Phase 9 | Complete |
 | ARCH-04 | Phase 9 | Complete |
-| CI-01 | Phase 10 | Pending |
-| CI-02 | Phase 10 | Pending |
-| CI-03 | Phase 10 | Pending |
+| CI-01 | Phase 10 | Complete |
+| CI-02 | Phase 10 | Complete |
+| CI-03 | Phase 10 | Complete |
 | CI-04 | Phase 10 | Pending |
 
 **Coverage:**

@@ -2,7 +2,7 @@
 
 # CLI Reference (`ets2-realism`)
 
-Complete reference for the `ets2-realism` command-line interface (`ets2_realism.cli:main`, version `0.1.0`), covering all top-level commands, subcommands, flags, defaults, exit codes, and environment variables.
+Complete reference for the `ets2-realism` command-line interface (`ets2_realism.cli:main`, version `1.1.0`, single-sourced from `pyproject.toml`), covering all top-level commands, subcommands, flags, defaults, exit codes, and environment variables.
 
 ## Table of Contents
 
@@ -26,43 +26,61 @@ Complete reference for the `ets2-realism` command-line interface (`ets2_realism.
   - [`validate local`](#validate-local)
 - [`publish`](#publish)
   - [`publish release`](#publish-release)
+  - [`publish format-summary`](#publish-format-summary)
 - [`fetch`](#fetch)
 - [`compose-local`](#compose-local)
 - [`audit`](#audit)
   - [`audit osm-speeds`](#audit-osm-speeds)
   - [`audit taint`](#audit-taint)
+  - [`audit format-summary`](#audit-format-summary)
 - [Environment Variables](#environment-variables)
 
 ---
 
 ## Global Invocation & Exit Codes
 
-Install the locked environment once with [`uv`](https://docs.astral.sh/uv/) (Python `>= 3.12`):
+### Standalone Installation (Recommended — Runnable from Any Working Directory)
+
+Install `ets2-realism` (Python `>= 3.12`) as a standalone CLI runnable from any directory via [`uv`](https://docs.astral.sh/uv/), `pip`, or a local `.whl`:
 
 ```bash
-uv sync --locked
+# Recommended: isolated standalone install via uv
+uv tool install git+https://github.com/MissionWAR/ets2-country-realism.git
+
+# Alternative: install with pip or from a prebuilt local wheel (.whl)
+pip install git+https://github.com/MissionWAR/ets2-country-realism.git
+pip install ets2_country_realism-1.1.0-py3-none-any.whl
 ```
+
+For source checkouts / contributors, run `uv sync --locked` once and invoke commands with `uv run --offline ets2-realism ...` (note: `--offline` restricts `uv` package resolution, not HTTPS requests made by Python in `fetch` or `audit osm-speeds`).
+
+### Bundled Clean-Room Defaults vs. CWD-Relative Write Outputs
+
+- **Read-only clean-room inputs** (`--laws-dir`, `--mappings`, `--baseline-dir`, `--icons-dir`, `--prices-lock`, `--allowlist`, `--aliases`) default to `None` and resolve via `src/ets2_realism/paths.py` in strict precedence order: **`explicit CLI flag > active source checkout > bundled _ets2_realism_data wheel resources`**.
+- **Write targets & state files** (`--out-dir`, `--out`, `fetch --lock-path`, `publish release --state`, `--changelogs-dir`, `--report-json`, `--out-md`, `--out-json`) remain strictly relative to your current working directory (or the explicit path you pass).
 
 ### Offline vs. Online Invocation
 
-- **Offline commands** (`vfs`, `baseline`, `registry`, `package`, `validate`, `publish`, `compose-local`, `audit taint`, `fetch --seed-offline`, `audit osm-speeds --rules-file`): run with `uv run --offline` so `uv` executes directly from the locked local environment without touching the network:
+- **Offline commands** (`vfs`, `baseline`, `registry`, `package`, `validate`, `publish`, `compose-local`, `audit taint`, `audit format-summary`, `fetch --seed-offline`, `audit osm-speeds --rules-file`): zero network requests required.
 
   ```bash
+  ets2-realism <COMMAND> [SUBCOMMAND] [OPTIONS]
+  # From a source checkout:
   uv run --offline ets2-realism <COMMAND> [SUBCOMMAND] [OPTIONS]
   ```
 
-- **Online commands** (`fetch` for live FX/fuel feeds and `audit osm-speeds` when fetching remote rules/Overpass/Taginfo): invoke with `uv run` (or `uv run --offline` once dependencies are already synced with `uv sync --locked`, since `--offline` only restricts `uv` package resolution, not HTTPS requests made by Python):
+- **Online commands** (`fetch` for live FX/fuel feeds and `audit osm-speeds` when fetching remote rules/Overpass/Taginfo):
 
   ```bash
-  uv run ets2-realism fetch --lock-path state/prices.lock.json
-  uv run ets2-realism audit osm-speeds --out-md dist/audit/osm_speed_drift_report.md
+  ets2-realism fetch --lock-path state/prices.lock.json --max-workers 8
+  ets2-realism audit osm-speeds --out-md dist/audit/osm_speed_drift_report.md
   ```
 
 ### Global Options
 
 | Option | Description |
 | --- | --- |
-| `--version` | Print `ets2-realism 0.1.0` and exit `0`. |
+| `--version` | Print `ets2-realism 1.1.0` and exit `0`. |
 | `-h`, `--help` | Show root or subcommand help and exit `0`. |
 
 Invoking `ets2-realism` (or any command group without a subcommand) prints usage help and exits `0`.
@@ -72,7 +90,7 @@ Invoking `ets2-realism` (or any command group without a subcommand) prints usage
 | Code | Meaning |
 | --- | --- |
 | `0` | Command succeeded (or help/version printed, or clean no-op in `publish release`). |
-| `1` | Runtime error, validation failure, checksum mismatch, circuit-breaker error, taint violation, or unacknowledged drift (when `--fail-on-drift` is set). |
+| `1` | Runtime error, validation failure, out-of-range flag value, checksum mismatch, circuit-breaker error, taint violation, or unacknowledged drift (when `--fail-on-drift` is set). |
 | `2` | CLI argument syntax error (missing required option, invalid choice, or conflicting mutually exclusive flags from `argparse`). |
 
 ---
@@ -86,10 +104,10 @@ Invoking `ets2-realism` (or any command group without a subcommand) prints usage
 | `registry` | `validate`, `snapshot`, `snapshot-verify` | Validate law registries and export/verify v1 realism snapshots | Offline |
 | `package` | `icons`, `promods-icons`, `build`, `promods` | Generate 276×162 icons and build Core or ProMods editions | Offline |
 | `validate` | `workshop`, `local` | Run Offline SCS Workshop Validator and 1.62 realism invariants | Offline |
-| `publish` | `release` | Build, validate, diff-gate, and emit Phase A seasonal Core releases | Offline |
-| `fetch` | *(direct)* | Collect multi-provider FX rates and Tier 1/Tier 2 fuel prices | Online (offline with `--seed-offline`) |
+| `publish` | `release`, `format-summary` | Build, validate, diff-gate Phase A Core releases and render workflow summaries | Offline |
+| `fetch` | *(direct)* | Collect multi-provider FX rates and Tier 1/Tier 2 fuel prices concurrently | Online (offline with `--seed-offline`) |
 | `compose-local` | *(direct)* | Compose an offline `zz_ETS2_Realism_ComboPatch_{Summer\|Winter}.scs` | Offline |
-| `audit` | `osm-speeds`, `taint` | Run quarantined OSM speed-limit drift and license-taint audits | Online (`osm-speeds`) / Offline (`taint`) |
+| `audit` | `osm-speeds`, `taint`, `format-summary` | Run quarantined OSM speed-limit drift audits, taint scans, and audit workflow summaries | Online (`osm-speeds`) / Offline (`taint`, `format-summary`) |
 
 ---
 
@@ -102,7 +120,7 @@ Inspect ETS2 VFS archives (HashFS v1/v2 `.scs`, `.zip`, or unpacked directories)
 Inspect one or more `.scs`/`.zip` archives or unpacked directories ordered from lowest to highest priority.
 
 ```bash
-uv run --offline ets2-realism vfs inspect PATH [PATH ...] [OPTIONS]
+ets2-realism vfs inspect PATH [PATH ...] [OPTIONS]
 ```
 
 | Argument / Option | Type | Default | Description |
@@ -118,13 +136,13 @@ uv run --offline ets2-realism vfs inspect PATH [PATH ...] [OPTIONS]
 
 ```bash
 # Inspect vanilla def.scs and locale.scs filtered to def/country/
-uv run --offline ets2-realism vfs inspect \
-  "D:\SteamLibrary\steamapps\common\Euro Truck Simulator 2\def.scs" \
-  "D:\SteamLibrary\steamapps\common\Euro Truck Simulator 2\locale.scs" \
+ets2-realism vfs inspect \
+  "<ETS2_GAME_DIR>/def.scs" \
+  "<ETS2_GAME_DIR>/locale.scs" \
   --prefix def/country --limit 30
 
 # Emit JSON diagnostics for a local mod archive
-uv run --offline ets2-realism vfs inspect dist/local/ETS2_Country_Realism_Core_Summer.zip --json
+ets2-realism vfs inspect dist/local/ETS2_Country_Realism_Core_Summer.zip --json
 ```
 
 ---
@@ -138,13 +156,13 @@ Extract and verify clean-room JSON baselines (`countries.json`, `speed_limits.js
 Extract clean-room ETS2 baseline JSON files from local game archives, or verify existing baseline JSONs with `--check`.
 
 ```bash
-uv run --offline ets2-realism baseline extract [OPTIONS]
+ets2-realism baseline extract [OPTIONS]
 ```
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--game-dir` | `Path` | `None` | ETS2 install directory. Precedence: `--game-dir` > `ETS2_GAME_DIR` > `D:\SteamLibrary\steamapps\common\Euro Truck Simulator 2`. |
-| `--out-dir` | `Path` | `data/baselines/ets2_1.62_def` | Target directory for extracted clean-room baseline JSON files. |
+| `--game-dir` | `Path` | `None` | ETS2 install directory. Precedence via `paths.py`: `--game-dir` > `ETS2_GAME_DIR` > cross-platform Steam auto-discovery (`winreg` + `libraryfolders.vdf` bounded to `1 MiB` and rejecting UNC paths, Linux `$XDG_DATA_HOME`/native/Flatpak/Snap, macOS `~/Library/Application Support/Steam`) > platform canonical Steam path. |
+| `--out-dir` | `Path` | `data/baselines/ets2_1.62_def` | CWD-relative target directory for extracted clean-room baseline JSON files. |
 | `--raw-cache-dir` | `Path` | `None` | Optional gitignored directory to dump raw `.sii`/`.sui` files for local testing. Must not equal or overlap `--out-dir`; ignored when `--check` is set. |
 | `--check` | flag | `False` | Verify existing baseline JSON files in `--out-dir` match fresh extraction with zero byte diff (does not overwrite files). |
 
@@ -154,12 +172,12 @@ uv run --offline ets2-realism baseline extract [OPTIONS]
 
 ```bash
 # Extract baseline JSONs from an explicit ETS2 installation
-uv run --offline ets2-realism baseline extract \
-  --game-dir "D:\SteamLibrary\steamapps\common\Euro Truck Simulator 2" \
+ets2-realism baseline extract \
+  --game-dir "<ETS2_GAME_DIR>" \
   --out-dir data/baselines/ets2_1.62_def
 
-# Verify checked-in baseline JSONs match local ETS2 archives byte-for-byte
-uv run --offline ets2-realism baseline extract --check
+# Verify checked-in baseline JSONs match auto-discovered local ETS2 archives byte-for-byte
+ets2-realism baseline extract --check
 ```
 
 ---
@@ -173,14 +191,14 @@ Validate canonical per-country realism law records and export or verify determin
 Validate country law JSON files under `data/laws/countries/<iso2>.json` and `ets2_countries.json` mappings against the ETS2 baseline.
 
 ```bash
-uv run --offline ets2-realism registry validate [OPTIONS]
+ets2-realism registry validate [OPTIONS]
 ```
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--laws-dir` | `Path` | `data/laws` | Directory containing `countries/<iso2>.json` law records. |
-| `--mappings` | `Path` | `data/mappings/ets2_countries.json` | Path to the `ets2_countries.json` mapping file. |
-| `--baseline-dir` | `Path` | `data/baselines/ets2_1.62_def` | Directory containing clean-room ETS2 baseline JSON files. |
+| `--laws-dir` | `Path` | `None` *(bundled `data/laws`)* | Directory containing `countries/<iso2>.json` law records (resolved via `explicit > repo checkout > _ets2_realism_data`). |
+| `--mappings` | `Path` | `None` *(bundled `data/mappings/ets2_countries.json`)* | Path to the `ets2_countries.json` mapping file. |
+| `--baseline-dir` | `Path` | `None` *(bundled `data/baselines/ets2_1.62_def`)* | Directory containing clean-room ETS2 baseline JSON files. |
 | `--json` | flag | `False` | Print validation report (`country_count`, `issue_count`, `issues`, `ok`) as JSON. |
 
 **Exit behavior:** Returns `0` when all checks pass (`issue_count == 0`); returns `1` on schema, mapping, or baseline validation errors.
@@ -188,8 +206,8 @@ uv run --offline ets2-realism registry validate [OPTIONS]
 **Examples:**
 
 ```bash
-uv run --offline ets2-realism registry validate
-uv run --offline ets2-realism registry validate --json
+ets2-realism registry validate
+ets2-realism registry validate --json
 ```
 
 ### `registry snapshot`
@@ -197,26 +215,26 @@ uv run --offline ets2-realism registry validate --json
 Export a deterministic `schema_version=1` realism snapshot JSON file for a single seasonal edition.
 
 ```bash
-uv run --offline ets2-realism registry snapshot --season {summer,winter} --out PATH [OPTIONS]
+ets2-realism registry snapshot --season {summer,winter} --out PATH [OPTIONS]
 ```
 
 | Option | Type / Choices | Default | Description |
 | --- | --- | --- | --- |
 | `--season` | `summer` \| `winter` | *(required)* | Seasonal edition to resolve for DST offsets. |
-| `--out` | `Path` | *(required)* | Output JSON file path for the generated realism snapshot. |
+| `--out` | `Path` | *(required)* | CWD-relative output JSON file path for the generated realism snapshot. |
 | `--date` | `str` (`YYYY-MM-DD`) | `None` | Optional strict ISO `YYYY-MM-DD` override date for timezone/DST resolution. |
-| `--anchor-year` | `int` | `2026` | Anchor year used when `--date` is omitted. |
-| `--laws-dir` | `Path` | `data/laws` | Directory containing `countries/<iso2>.json` law records. |
-| `--mappings` | `Path` | `data/mappings/ets2_countries.json` | Path to `ets2_countries.json`. |
-| `--baseline-dir` | `Path` | `data/baselines/ets2_1.62_def` | Directory containing clean-room ETS2 baseline JSON files. |
-| `--prices-lock` | `Path` | `None` | Optional path to `state/prices.lock.json` to inject locked live fuel prices into the snapshot. |
+| `--anchor-year` | `int` | `None` *(current UTC year)* | Anchor year (`1970..2100`, via `default_anchor_year()`) used when `--date` is omitted. |
+| `--laws-dir` | `Path` | `None` *(bundled `data/laws`)* | Directory containing `countries/<iso2>.json` law records. |
+| `--mappings` | `Path` | `None` *(bundled `data/mappings/ets2_countries.json`)* | Path to `ets2_countries.json`. |
+| `--baseline-dir` | `Path` | `None` *(bundled `data/baselines/ets2_1.62_def`)* | Directory containing clean-room ETS2 baseline JSON files. |
+| `--prices-lock` | `Path` | `None` | Optional explicit path to `state/prices.lock.json` to inject locked live fuel prices into the snapshot (omitted = baseline fuel prices only). |
 
-**Exit behavior:** Returns `0` on success; returns `1` on invalid `--date` format or export/validation error.
+**Exit behavior:** Returns `0` on success; returns `1` on invalid `--date`, out-of-range `--anchor-year`, or export/validation error.
 
 **Examples:**
 
 ```bash
-uv run --offline ets2-realism registry snapshot \
+ets2-realism registry snapshot \
   --season summer \
   --prices-lock state/prices.lock.json \
   --out dist/snapshots/realism-snapshot-summer.json
@@ -227,7 +245,7 @@ uv run --offline ets2-realism registry snapshot \
 Verify a `schema_version=1` realism snapshot file offline (schema validation, SII hygiene, optional edition check, and `SHA256SUMS.txt` checksum verification).
 
 ```bash
-uv run --offline ets2-realism registry snapshot-verify SNAPSHOT_PATH [OPTIONS]
+ets2-realism registry snapshot-verify SNAPSHOT_PATH [OPTIONS]
 ```
 
 | Argument / Option | Type / Choices | Default | Description |
@@ -242,7 +260,7 @@ uv run --offline ets2-realism registry snapshot-verify SNAPSHOT_PATH [OPTIONS]
 **Examples:**
 
 ```bash
-uv run --offline ets2-realism registry snapshot-verify \
+ets2-realism registry snapshot-verify \
   dist/snapshots/realism-snapshot-summer.json \
   --checksums dist/snapshots/SHA256SUMS.txt \
   --expected-edition summer
@@ -259,12 +277,12 @@ Generate clean-room `276×162` RGB JPEG Workshop icons and compile Vanilla+DLC C
 Generate clean-room `276×162` RGB JPEG icons for **both** Core (`summer.jpg`, `winter.jpg`) and ProMods (`promods_summer.jpg`, `promods_winter.jpg`) editions.
 
 ```bash
-uv run --offline ets2-realism package icons [OPTIONS]
+ets2-realism package icons [OPTIONS]
 ```
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--out-dir` | `Path` | `assets/icons` | Output directory for Core and ProMods JPEG icons. |
+| `--out-dir` | `Path` | `assets/icons` | CWD-relative output directory for Core and ProMods JPEG icons. |
 
 **Exit behavior:** Returns `0` on success; returns `1` on I/O or rendering error.
 
@@ -273,12 +291,12 @@ uv run --offline ets2-realism package icons [OPTIONS]
 Generate clean-room `276×162` RGB JPEG icons for ProMods editions only (`promods_summer.jpg`, `promods_winter.jpg`).
 
 ```bash
-uv run --offline ets2-realism package promods-icons [OPTIONS]
+ets2-realism package promods-icons [OPTIONS]
 ```
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--out-dir` | `Path` | `assets/icons` | Output directory for `promods_summer.jpg` and `promods_winter.jpg`. |
+| `--out-dir` | `Path` | `assets/icons` | CWD-relative output directory for `promods_summer.jpg` and `promods_winter.jpg`. |
 
 **Exit behavior:** Returns `0` on success; returns `1` on I/O or rendering error.
 
@@ -287,33 +305,33 @@ uv run --offline ets2-realism package promods-icons [OPTIONS]
 Build unpacked Steam Workshop roots (`<out-dir>/workshop/{summer,winter}/`) and deterministic local `.zip` Core mods (`<out-dir>/local/ETS2_Country_Realism_Core_{Summer,Winter}.zip`).
 
 ```bash
-uv run --offline ets2-realism package build [OPTIONS]
+ets2-realism package build [OPTIONS]
 ```
 
 | Option | Type / Choices | Default | Description |
 | --- | --- | --- | --- |
 | `--edition` | `summer` \| `winter` \| `all` | `all` | Seasonal Core edition(s) to compile. |
-| `--out-dir` | `Path` | `dist` | Root output directory for `workshop/` and `local/` targets. |
-| `--laws-dir` | `Path` | `data/laws` | Directory containing `countries/<iso2>.json` law records. |
-| `--mappings` | `Path` | `data/mappings/ets2_countries.json` | Path to `ets2_countries.json`. |
-| `--baseline-dir` | `Path` | `data/baselines/ets2_1.62_def` | Directory containing clean-room ETS2 baseline JSON files. |
-| `--icons-dir` | `Path` | `assets/icons` | Directory containing `summer.jpg` and `winter.jpg`. |
-| `--prices-lock` | `Path` | `state/prices.lock.json` | Path to canonical `prices.lock.json` lockfile. |
+| `--out-dir` | `Path` | `dist` | CWD-relative root output directory for `workshop/` and `local/` targets. |
+| `--laws-dir` | `Path` | `None` *(bundled `data/laws`)* | Directory containing `countries/<iso2>.json` law records. |
+| `--mappings` | `Path` | `None` *(bundled `data/mappings/ets2_countries.json`)* | Path to `ets2_countries.json`. |
+| `--baseline-dir` | `Path` | `None` *(bundled `data/baselines/ets2_1.62_def`)* | Directory containing clean-room ETS2 baseline JSON files. |
+| `--icons-dir` | `Path` | `None` *(bundled `assets/icons`)* | Directory containing `summer.jpg` and `winter.jpg`. |
+| `--prices-lock` | `Path` | `None` *(bundled `state/prices.lock.json`)* | Path to canonical `prices.lock.json` lockfile. |
 | `--package-version` | `str` | `None` | Optional explicit `package_version` override (defaults to ISO week of anchor date). |
 | `--author` | `str` | `"MissionWAR"` | Mod author string written to `manifest.sii`. |
 | `--date` | `str` (`YYYY-MM-DD`) | `None` | Optional strict ISO `YYYY-MM-DD` override date for timezone resolution. |
-| `--anchor-year` | `int` | `2026` | Anchor year when `--date` is omitted. |
+| `--anchor-year` | `int` | `None` *(current UTC year)* | Anchor year (`1970..2100`, via `default_anchor_year()`) when `--date` is omitted. |
 
-**Exit behavior:** Returns `0` on success; returns `1` on invalid `--date`, missing icons/inputs, or build failure.
+**Exit behavior:** Returns `0` on success; returns `1` on invalid `--date`, out-of-range `--anchor-year`, missing icons/inputs, or build failure.
 
 **Examples:**
 
 ```bash
-# Build both Summer and Winter Core editions into dist/
-uv run --offline ets2-realism package build --out-dir dist
+# Build both Summer and Winter Core editions into dist/ from any working directory
+ets2-realism package build --out-dir dist
 
 # Build Summer Core only with an explicit package version
-uv run --offline ets2-realism package build --edition summer --package-version 1.62-2026.15 --out-dir dist
+ets2-realism package build --edition summer --package-version 1.62-2026.15 --out-dir dist
 ```
 
 ### `package promods`
@@ -321,16 +339,16 @@ uv run --offline ets2-realism package build --edition summer --package-version 1
 Build and offline-validate standalone all-in-one ProMods Editions from locally installed ProMods archives (`EU`, `ME`, `MA`, `TGS`). Outputs `<out-dir>/workshop/promods-{summer,winter}/` and `<out-dir>/local/ETS2_Country_Realism_ProMods_{Summer,Winter}.zip`.
 
 ```bash
-uv run --offline ets2-realism package promods [OPTIONS]
+ets2-realism package promods [OPTIONS]
 ```
 
 | Option | Type / Choices | Default | Description |
 | --- | --- | --- | --- |
-| `--edition` | `summer` \| `winter` \| `all` | `all` | Seasonal ProMods edition(s) to compile. |
-| `--mod-dir` | `Path` | `None` | ETS2 `mod/` directory containing ProMods def/defmap and assets archives. Falls back to `ETS2_MOD_DIR`, then platform default. |
-| `--game-dir` | `Path` | `None` | Optional ETS2 install directory containing vanilla `def.scs` (defaults to clean-room 1.62 baseline). |
-| `--out-dir` | `Path` | `dist` | Root output directory for `workshop/promods-*` and `local/` outputs. |
-| `--snapshot` | `Path` | `None` | Optional offline v1 `realism-snapshot-{summer,winter}.json` path. |
+| `--edition` | `summer` \| `winter` \| `all` | `all` | Seasonal ProMods edition(s) to compile. Must be a single season (`summer` or `winter`) when `--snapshot` is passed. |
+| `--mod-dir` | `Path` | `None` | ETS2 `mod/` directory containing ProMods def/defmap and assets archives. Resolved via `paths.py`: explicit > `ETS2_MOD_DIR` > cross-platform auto-discovery. |
+| `--game-dir` | `Path` | `None` | Optional ETS2 install directory containing vanilla `def.scs` (defaults to bundled clean-room `1.62` baseline). |
+| `--out-dir` | `Path` | `dist` | CWD-relative root output directory for `workshop/promods-*` and `local/` outputs. |
+| `--snapshot` | `Path` | `None` | Optional offline v1 `realism-snapshot-{summer,winter}.json` path. **Strictly mutually exclusive with `--anchor-year`.** |
 | `--checksums` | `Path` | `None` | Optional `SHA256SUMS.txt` manifest path to verify `--snapshot`. |
 | `--require-all-packs` | flag | `False` | Fail fast unless EU, ME, MA, and TGS def/defmap plus EU/ME/TGS assets are all present. |
 | `--promods-eu` | `Path` | `None` | Explicit ProMods Europe `def` archive path. |
@@ -341,30 +359,31 @@ uv run --offline ets2-realism package promods [OPTIONS]
 | `--promods-ma-assets` | `Path` | `None` | Explicit ProMods Maghreb `assets` archive path. |
 | `--promods-tgs` | `Path` | `None` | Explicit ProMods The Great Steppe `defmap` archive path. |
 | `--promods-tgs-assets` | `Path` | `None` | Explicit ProMods The Great Steppe `assets` archive path. |
-| `--laws-dir` | `Path` | `data/laws` | Directory containing `countries/<iso2>.json` law records. |
-| `--mappings` | `Path` | `data/mappings/ets2_countries.json` | Path to `ets2_countries.json`. |
-| `--aliases` | `Path` | `data/mappings/country_aliases.json` | Path to bundled `country_aliases.json`. |
-| `--baseline-dir` | `Path` | `data/baselines/ets2_1.62_def` | Directory containing clean-room ETS2 baseline JSON files. |
-| `--icons-dir` | `Path` | `assets/icons` | Directory containing `promods_summer.jpg` and `promods_winter.jpg`. |
-| `--prices-lock` | `Path` | `state/prices.lock.json` | Path to canonical `prices.lock.json` (used only when `--snapshot` is omitted). |
+| `--laws-dir` | `Path` | `None` *(bundled `data/laws`)* | Directory containing `countries/<iso2>.json` law records (used when `--snapshot` is omitted). |
+| `--mappings` | `Path` | `None` *(bundled `data/mappings/ets2_countries.json`)* | Path to `ets2_countries.json` (used when `--snapshot` is omitted). |
+| `--aliases` | `Path` | `None` *(bundled `data/mappings/country_aliases.json`)* | Path to `country_aliases.json` mapping file. |
+| `--baseline-dir` | `Path` | `None` *(bundled `data/baselines/ets2_1.62_def`)* | Directory containing clean-room ETS2 baseline JSON files. |
+| `--icons-dir` | `Path` | `None` *(bundled `assets/icons`)* | Directory containing `promods_summer.jpg` and `promods_winter.jpg`. |
+| `--prices-lock` | `Path` | `None` *(bundled `state/prices.lock.json`)* | Path to canonical `prices.lock.json` (used only when `--snapshot` is omitted). |
 | `--package-version` | `str` | `None` | Optional explicit `package_version` override. |
 | `--author` | `str` | `"MissionWAR"` | Mod author string written to `manifest.sii`. |
+| `--anchor-year` | `int` | `None` *(current UTC year)* | Anchor year (`1970..2100`, via `default_anchor_year()`) for seasonal DST resolution when `--snapshot` is omitted. **Strictly mutually exclusive with `--snapshot`** (fails fast because prebuilt snapshots already embed `anchor_date` and DST offsets). |
 | `--json` | flag | `False` | Print `ProModsBuildReport` mapping (`summer`/`winter`) as JSON. |
 
-**Exit behavior:** Returns `0` on success; returns `1` on missing required packs, protected/unsupported archive errors, snapshot verification failures, or build/validation errors.
+**Exit behavior:** Returns `0` on success; returns `1` on missing required packs, combining `--snapshot` with `--anchor-year`, out-of-range `--anchor-year`, protected/unsupported archive errors, snapshot verification failures, or build/validation errors.
 
 **Examples:**
 
 ```bash
 # Auto-discover ProMods packs from ETS2 mod/ directory and build Summer & Winter
-uv run --offline ets2-realism package promods \
-  --mod-dir "D:\ETS2Data\Euro Truck Simulator 2\mod" \
+ets2-realism package promods \
+  --mod-dir "<ETS2_MOD_DIR>" \
   --out-dir dist/promods
 
 # Build Summer ProMods Edition from a verified release snapshot, requiring all 4 regions
-uv run --offline ets2-realism package promods \
+ets2-realism package promods \
   --edition summer \
-  --mod-dir "D:\ETS2Data\Euro Truck Simulator 2\mod" \
+  --mod-dir "<ETS2_MOD_DIR>" \
   --snapshot dist/snapshots/realism-snapshot-summer.json \
   --checksums dist/snapshots/SHA256SUMS.txt \
   --require-all-packs \
@@ -383,13 +402,13 @@ Run the independent Offline SCS Workshop Validator (SCS error codes `00001`–`0
 Validate an unpacked Steam Workshop directory root (`versions.sii` + `universal/`).
 
 ```bash
-uv run --offline ets2-realism validate workshop TARGET [OPTIONS]
+ets2-realism validate workshop TARGET [OPTIONS]
 ```
 
 | Argument / Option | Type / Choices | Default | Description |
 | --- | --- | --- | --- |
 | `target` | `Path` (positional) | *(required)* | Path to the staged Workshop root directory. |
-| `--baseline-dir` | `Path` | `data/baselines/ets2_1.62_def` | Directory containing clean-room ETS2 baseline JSON files. |
+| `--baseline-dir` | `Path` | `None` *(bundled `data/baselines/ets2_1.62_def`)* | Directory containing clean-room ETS2 baseline JSON files. |
 | `--profile` | `core` \| `promods` \| `combo` | `core` | Validation profile matching the package type. |
 | `--json` | flag | `False` | Print `ValidationReport` as JSON. |
 
@@ -400,13 +419,13 @@ uv run --offline ets2-realism validate workshop TARGET [OPTIONS]
 Validate a standalone local playtest `.zip` (or `.scs`) package archive.
 
 ```bash
-uv run --offline ets2-realism validate local TARGET [OPTIONS]
+ets2-realism validate local TARGET [OPTIONS]
 ```
 
 | Argument / Option | Type / Choices | Default | Description |
 | --- | --- | --- | --- |
 | `target` | `Path` (positional) | *(required)* | Path to the standalone local `.zip`/`.scs` archive. |
-| `--baseline-dir` | `Path` | `data/baselines/ets2_1.62_def` | Directory containing clean-room ETS2 baseline JSON files. |
+| `--baseline-dir` | `Path` | `None` *(bundled `data/baselines/ets2_1.62_def`)* | Directory containing clean-room ETS2 baseline JSON files. |
 | `--profile` | `core` \| `promods` \| `combo` | `core` | Validation profile matching the package type. |
 | `--json` | flag | `False` | Print `ValidationReport` as JSON. |
 
@@ -415,54 +434,54 @@ uv run --offline ets2-realism validate local TARGET [OPTIONS]
 **Examples:**
 
 ```bash
-uv run --offline ets2-realism validate workshop dist/workshop/summer
-uv run --offline ets2-realism validate local dist/local/ETS2_Country_Realism_Core_Summer.zip
-uv run --offline ets2-realism validate local dist/promods/local/ETS2_Country_Realism_ProMods_Summer.zip --profile promods --json
-uv run --offline ets2-realism validate local dist/local/zz_ETS2_Realism_ComboPatch_Summer.scs --profile combo
+ets2-realism validate workshop dist/workshop/summer
+ets2-realism validate local dist/local/ETS2_Country_Realism_Core_Summer.zip
+ets2-realism validate local dist/promods/local/ETS2_Country_Realism_ProMods_Summer.zip --profile promods --json
+ets2-realism validate local dist/local/zz_ETS2_Realism_ComboPatch_Summer.scs --profile combo
 ```
 
 ---
 
 ## `publish`
 
-Run diff-gated Phase A seasonal Core release orchestration, snapshot publishing, and changelog generation.
+Run diff-gated Phase A seasonal Core release orchestration, snapshot publishing, changelog generation, and sanitized GitHub Actions workflow summary rendering.
 
 ### `publish release`
 
 Build both Summer and Winter Core editions, offline-validate them, compare canonical content hashes against `state/published.json`, emit `dist/snapshots/realism-snapshot-{summer,winter}.json` + `SHA256SUMS.txt` + `dist/release_summary.json`, and generate `CHANGELOG_SUMMER.md` / `CHANGELOG_WINTER.md`.
 
 ```bash
-uv run --offline ets2-realism publish release [OPTIONS]
+ets2-realism publish release [OPTIONS]
 ```
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--state` | `Path` | `state/published.json` | Path to the v1 published release ledger. |
-| `--prices-lock` | `Path` | `state/prices.lock.json` | Path to canonical `prices.lock.json`. |
-| `--out-dir` | `Path` | `dist` | Output directory for `workshop/`, `local/`, `snapshots/`, and `release_summary.json`. |
-| `--changelogs-dir` | `Path` | `.` | Output directory for `CHANGELOG_SUMMER.md` and `CHANGELOG_WINTER.md`. |
-| `--laws-dir` | `Path` | `data/laws` | Directory containing `countries/<iso2>.json` law records. |
-| `--mappings` | `Path` | `data/mappings/ets2_countries.json` | Path to `ets2_countries.json`. |
-| `--baseline-dir` | `Path` | `data/baselines/ets2_1.62_def` | Directory containing clean-room ETS2 baseline JSON files. |
-| `--icons-dir` | `Path` | `assets/icons` | Directory containing `summer.jpg` and `winter.jpg`. |
+| `--state` | `Path` | `state/published.json` | CWD-relative path to the v1 published release ledger. |
+| `--prices-lock` | `Path` | `None` *(bundled `state/prices.lock.json`)* | Path to canonical `prices.lock.json`. |
+| `--out-dir` | `Path` | `dist` | CWD-relative output directory for `workshop/`, `local/`, `snapshots/`, and `release_summary.json`. |
+| `--changelogs-dir` | `Path` | `.` | CWD-relative output directory for `CHANGELOG_SUMMER.md` and `CHANGELOG_WINTER.md`. |
+| `--laws-dir` | `Path` | `None` *(bundled `data/laws`)* | Directory containing `countries/<iso2>.json` law records. |
+| `--mappings` | `Path` | `None` *(bundled `data/mappings/ets2_countries.json`)* | Path to `ets2_countries.json`. |
+| `--baseline-dir` | `Path` | `None` *(bundled `data/baselines/ets2_1.62_def`)* | Directory containing clean-room ETS2 baseline JSON files. |
+| `--icons-dir` | `Path` | `None` *(bundled `assets/icons`)* | Directory containing `summer.jpg` and `winter.jpg`. |
 | `--build-date` | `str` (`YYYY-MM-DD`) | `None` (current UTC date) | Optional strict ISO `YYYY-MM-DD` date used for ISO-week `package_version` resolution. |
 | `--author` | `str` | `"MissionWAR"` | Mod author string written to `manifest.sii`. |
-| `--anchor-year` | `int` | `None` (build date year) | Anchor year for seasonal DST resolution. |
+| `--anchor-year` | `int` | `None` *(build date year / current UTC year)* | Anchor year (`1970..2100`, via `default_anchor_year()`) for seasonal DST resolution. |
 | `--write-state` | flag | `False` | Update `--state` ledger file when one or more editions changed. |
 | `--force` | flag | `False` | Emit validated changelogs and artifacts even when canonical hashes are unchanged. |
 | `--previous-snapshots-dir` | `Path` | `None` | Optional directory containing previous `realism-snapshot-{summer,winter}.json` files for structured changelog diffing. |
 | `--json` | flag | `False` | Print `PhaseAReleaseSummary` as JSON. |
 
-**Exit behavior:** Returns `0` on success (including clean no-op when hashes match); returns `1` on invalid `--build-date`, missing `--previous-snapshots-dir`, validation error, or pipeline failure.
+**Exit behavior:** Returns `0` on success (including clean no-op when hashes match); returns `1` on invalid `--build-date`, out-of-range `--anchor-year`, missing `--previous-snapshots-dir`, validation error, or pipeline failure.
 
 **Examples:**
 
 ```bash
 # Dry check against state/published.json without updating the ledger
-uv run --offline ets2-realism publish release --out-dir dist --json
+ets2-realism publish release --out-dir dist --json
 
 # Full release run matching .github/workflows/phase-a-release.yml
-uv run --offline ets2-realism publish release \
+ets2-realism publish release \
   --state state/published.json \
   --prices-lock state/prices.lock.json \
   --out-dir dist \
@@ -471,45 +490,91 @@ uv run --offline ets2-realism publish release \
   --write-state
 ```
 
+### `publish format-summary`
+
+Format sanitized GitHub Actions step summary Markdown, release PR handoff body Markdown, or single-line `GITHUB_OUTPUT` key-value lines from Phase A JSON outputs (implemented in quarantined `src/ets2_realism/publish/workflow_summary.py`, replacing inline workflow Python heredocs).
+
+```bash
+ets2-realism publish format-summary --mode {step-summary,pr-body,github-output} [OPTIONS]
+```
+
+| Option | Type / Choices | Default | Description |
+| --- | --- | --- | --- |
+| `--mode` | `step-summary` \| `pr-body` \| `github-output` | *(required)* | Output format to render. `step-summary` and `pr-body` read `--fetch-summary`; `github-output` reads `--release-summary`. |
+| `--fetch-summary` | `Path` | `dist/fetch_summary.json` | CWD-relative path to `fetch_summary.json` (accepts both `eu_tier1_feeds_*` and legacy `tier1_feeds_*` counter keys). |
+| `--release-summary` | `Path` | `dist/release_summary.json` | CWD-relative path to `PhaseAReleaseSummary` JSON (`github-output` mode). |
+| `--out` | `Path` | `None` *(stdout)* | Optional output file path. Writes atomically (UTF-8 no-BOM LF) unless `--append` is set. |
+| `--append` | flag | `False` | Append UTF-8 LF output in place preserving the target file inode (for runner-managed `$GITHUB_STEP_SUMMARY` / `$GITHUB_OUTPUT`). **Requires `--out`.** |
+
+**Behavior & Safety Guarantees:**
+
+- **Missing-file semantics:** In `pr-body` mode, a missing `--fetch-summary` file degrades gracefully, emitting the Maintainer Handoff Checklist without the `Circuit-Breaker & Staleness Alerts` section. In `step-summary` and `github-output` modes, missing, unreadable, non-object, or schema-invalid JSON inputs fail fast with exit `1`.
+- **Sanitization & rollups:** Inline alert text is sanitized via `_sanitize_markdown_inline()` (neutralizing HTML tags, backticks, pipes, and Markdown link/image brackets). More than 5 `extended_fx_alerts` warnings roll up into one summary bullet, and `stale_tier3_curated` warnings roll up into one territory count bullet.
+- **`GITHUB_OUTPUT` injection guard:** Emits exact single-line pairs (`any_changed`, `snapshots_changed`, `summer_changed`, `winter_changed`, `changed_editions`, `force_run`) and rejects any embedded `\r` or `\n` in keys or values (exit `1`).
+
+**Exit behavior:** Returns `0` on success; returns `1` if `--append` is passed without `--out`, if required inputs are missing/corrupt/schema-invalid, or if output validation/writing fails.
+
+**Examples:**
+
+```bash
+# Append Phase A fetch summary to GitHub Actions step summary
+ets2-realism publish format-summary \
+  --mode step-summary \
+  --fetch-summary dist/fetch_summary.json \
+  --out "$GITHUB_STEP_SUMMARY" \
+  --append
+
+# Append release outputs to GITHUB_OUTPUT
+ets2-realism publish format-summary \
+  --mode github-output \
+  --release-summary dist/release_summary.json \
+  --out "$GITHUB_OUTPUT" \
+  --append
+
+# Print weekly PR handoff body to stdout (graceful fallback if fetch_summary.json is absent)
+ets2-realism publish format-summary --mode pr-body --fetch-summary dist/fetch_summary.json
+```
+
 ---
 
 ## `fetch`
 
-Fetch live multi-provider FX rates and open fuel price data (Tier 1 EU Core, Global Tier 1, and Tier 2 guarded national portals) into `state/prices.lock.json`, applying cross-provider FX validation and week-over-week jump circuit breakers.
+Fetch live multi-provider FX rates and open fuel price data (Tier 1 EU Core, Global Tier 1, and 5 active Tier 2 guarded national portals) concurrently into `state/prices.lock.json`, applying cross-provider FX validation and week-over-week jump circuit breakers.
 
 ```bash
-uv run ets2-realism fetch [OPTIONS]
+ets2-realism fetch [OPTIONS]
 ```
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--lock-path` | `Path` | `state/prices.lock.json` | Path to the `prices.lock.json` state file to read/update. |
-| `--baseline-dir` | `Path` | `data/baselines/ets2_1.62_def` | Directory containing clean-room ETS2 baseline JSON files. |
+| `--lock-path` | `Path` | `state/prices.lock.json` | CWD-relative path to the `prices.lock.json` state file to read/update. |
+| `--baseline-dir` | `Path` | `None` *(bundled `data/baselines/ets2_1.62_def`)* | Directory containing clean-room ETS2 baseline JSON files. |
 | `--allow-jump` | `str` (repeatable) | `None` | Explicitly allow a `>25%` week-over-week price jump for an ISO-2 country code (case-insensitive, normalized to uppercase). Repeat for multiple countries. |
 | `--fx-only` | flag | `False` | Fetch and cross-validate multi-provider FX rates only (skip fuel collectors). |
 | `--seed-offline` | flag | `False` | Deterministically seed `--lock-path` offline from the 1.62 baseline (zero network requests). |
 | `--no-global` | flag | `False` | Skip non-EU Global Tier 1 fuel collectors (EU Core only). |
 | `--no-tier2` | flag | `False` | Skip Tier 2 guarded national portal scrapers. |
 | `--timeout` | `float` | `20.0` | Per-request HTTP timeout in seconds (must be finite and `> 0.0`). |
+| `--max-workers` | `int` (`1..16`) | `8` | Maximum concurrent HTTP fetch workers for the two-stage `ThreadPoolExecutor` sharing a single `httpx.Client` wrapped in `_HostLimitedTransport(max_per_host=2)`. Setting `1` runs inline on the main thread with zero thread-pool overhead. |
 | `--dry-run` | flag | `False` | Run collection and validation without modifying `--lock-path` on disk. |
 | `--json` | flag | `False` | Print `FetchRunReport` as JSON. |
 
-**Exit behavior:** Returns `0` when `report.ok` is true; returns `1` on invalid `--timeout`, unhandled I/O/validation errors (with URL query secrets redacted), or fetch/circuit-breaker failures.
+**Exit behavior:** Returns `0` when `report.ok` is true; returns `1` on invalid `--timeout`, out-of-range `--max-workers` (outside `1..16`), unhandled I/O/validation errors (with URL query secrets redacted), or fetch/circuit-breaker failures.
 
 **Examples:**
 
 ```bash
-# Standard online weekly collection (EU Core + Global Tier 1 + Tier 2 portals)
-uv run ets2-realism fetch --lock-path state/prices.lock.json
+# Standard online weekly collection (EU Core + Global Tier 1 + 5 active Tier 2 portals)
+ets2-realism fetch --lock-path state/prices.lock.json --max-workers 8
 
-# Dry-run FX and EU Core only with JSON output
-uv run ets2-realism fetch --no-global --no-tier2 --dry-run --json
+# Dry-run FX and EU Core only with sequential single-threaded fetching and JSON output
+ets2-realism fetch --no-global --no-tier2 --max-workers 1 --dry-run --json
 
 # Allow verified >25% weekly price jumps for specific countries
-uv run ets2-realism fetch --allow-jump DE --allow-jump FR
+ets2-realism fetch --allow-jump DE --allow-jump FR
 
 # Seed lockfile deterministically offline from clean-room 1.62 baseline
-uv run --offline ets2-realism fetch --seed-offline --lock-path state/prices.lock.json
+ets2-realism fetch --seed-offline --lock-path state/prices.lock.json
 ```
 
 ---
@@ -519,7 +584,7 @@ uv run --offline ets2-realism fetch --seed-offline --lock-path state/prices.lock
 Compose and offline-validate `zz_ETS2_Realism_ComboPatch_{Summer|Winter}.scs` for an arbitrary local multi-map combo load order (*ProMods*, *RusMap*, *TST*, *UMCF*, *Beyond*, *EAA*, *SEA*, *RoC*, *Project Japan*, *JRR*, etc.) using `FieldOwnershipPolicy` to preserve map identity/geometry while harmonizing country laws, speed limits, timezones, and fuel prices.
 
 ```bash
-uv run --offline ets2-realism compose-local --season {summer,winter} (--game-log PATH | --profile PATH | --modlist PATH) [OPTIONS]
+ets2-realism compose-local --season {summer,winter} (--game-log PATH | --profile PATH | --modlist PATH) [OPTIONS]
 ```
 
 ### Season & Input
@@ -543,24 +608,25 @@ Exactly **one** of `--game-log`, `--profile`, or `--modlist` is required (mutual
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--mod-dir` | `Path` | `None` | ETS2 local `mod/` directory containing `.scs`/`.zip`/unpacked mods. Falls back to `ETS2_MOD_DIR`, then platform default. |
-| `--workshop-dir` | `Path` | `None` | Optional Steam Workshop `227300` directory (`steamapps/workshop/content/227300`). Falls back to `ETS2_WORKSHOP_DIR`, then Steam library auto-detection. |
-| `--game-dir` | `Path` | `None` | Optional ETS2 install directory containing `def.scs` (defaults to clean-room 1.62 baseline). |
-| `--out-dir` | `Path` | `dist/local` | Output directory for `zz_ETS2_Realism_ComboPatch_{Summer\|Winter}.scs`. Refuses tracked git repo subdirectories when writing (non-`--dry-run`). |
-| `--laws-dir` | `Path` | `data/laws` | Directory containing `countries/<iso2>.json` law records (used when `--snapshot` is omitted). |
-| `--mappings` | `Path` | `data/mappings/ets2_countries.json` | Path to `ets2_countries.json` (used when `--snapshot` is omitted). |
-| `--baseline-dir` | `Path` | `data/baselines/ets2_1.62_def` | Directory containing clean-room ETS2 baseline JSON files. |
-| `--prices-lock` | `Path` | `state/prices.lock.json` | Path to canonical `prices.lock.json` (used only when `--snapshot` is omitted). |
+| `--mod-dir` | `Path` | `None` | ETS2 local `mod/` directory containing `.scs`/`.zip`/unpacked mods. Resolved via `paths.py`: explicit > `ETS2_MOD_DIR` > cross-platform auto-discovery. |
+| `--workshop-dir` | `Path` | `None` | Optional Steam Workshop `227300` directory (`steamapps/workshop/content/227300`). Resolved via `paths.py`: explicit > `ETS2_WORKSHOP_DIR` > game sibling > Steam `libraryfolders.vdf` discovery. |
+| `--game-dir` | `Path` | `None` | Optional ETS2 install directory containing `def.scs` (defaults to bundled clean-room `1.62` baseline). |
+| `--out-dir` | `Path` | `dist/local` | CWD-relative output directory for `zz_ETS2_Realism_ComboPatch_{Summer\|Winter}.scs`. Refuses tracked git repo subdirectories when writing (non-`--dry-run`). |
+| `--laws-dir` | `Path` | `None` *(bundled `data/laws`)* | Directory containing `countries/<iso2>.json` law records (used when `--snapshot` is omitted). |
+| `--mappings` | `Path` | `None` *(bundled `data/mappings/ets2_countries.json`)* | Path to `ets2_countries.json` (used when `--snapshot` is omitted). |
+| `--baseline-dir` | `Path` | `None` *(bundled `data/baselines/ets2_1.62_def`)* | Directory containing clean-room ETS2 baseline JSON files. |
+| `--prices-lock` | `Path` | `None` *(bundled `state/prices.lock.json`)* | Path to canonical `prices.lock.json` (used only when `--snapshot` is omitted). |
 
 ### Snapshot, Aliases & Package Metadata
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--snapshot` | `Path` | `None` | Optional offline v1 `realism-snapshot-{summer,winter}.json` path. |
+| `--snapshot` | `Path` | `None` | Optional offline v1 `realism-snapshot-{summer,winter}.json` path. **Strictly mutually exclusive with `--anchor-year`.** |
 | `--checksums` | `Path` | `None` | Optional `SHA256SUMS.txt` manifest path to verify `--snapshot`. |
-| `--aliases` | `Path` | `None` | Optional user `country_aliases.json` override merged atop bundled `data/mappings/country_aliases.json`. |
+| `--aliases` | `Path` | `None` | Optional user `country_aliases.json` override merged atop bundled `_ets2_realism_data` `country_aliases.json`. |
 | `--package-version` | `str` | `None` | Optional explicit `package_version` override. |
 | `--author` | `str` | `"MissionWAR"` | Mod author string written to `manifest.sii`. |
+| `--anchor-year` | `int` | `None` *(current UTC year)* | Anchor year (`1970..2100`, via `default_anchor_year()`) for seasonal DST resolution when `--snapshot` is omitted. **Strictly mutually exclusive with `--snapshot`** (fails fast because prebuilt snapshots already embed `anchor_date` and DST offsets). |
 
 ### Protected Archives, Totems & Exclusion
 
@@ -580,28 +646,28 @@ Exactly **one** of `--game-log`, `--profile`, or `--modlist` is required (mutual
 | `--report-json` | `Path` | `None` | Optional file path to write the deterministic sorted JSON `ComposeReport`. |
 | `--json` | flag | `False` | Print `ComposeReport` as deterministic JSON to stdout. |
 
-**Exit behavior:** Returns `0` when `report.ok` is true; returns `1` on errors, `--strict-protected` violations, encrypted `profile.sii`, or offline validation failures.
+**Exit behavior:** Returns `0` when `report.ok` is true; returns `1` on errors, combining `--snapshot` with `--anchor-year`, out-of-range `--anchor-year`, `--strict-protected` violations, encrypted `profile.sii`, or offline validation failures.
 
 **Examples:**
 
 ```bash
 # Compose Summer ComboPatch from game.log.txt directly into your ETS2 mod/ folder
-uv run --offline ets2-realism compose-local \
+ets2-realism compose-local \
   --season summer \
-  --game-log "D:\ETS2Data\Euro Truck Simulator 2\game.log.txt" \
-  --mod-dir "D:\ETS2Data\Euro Truck Simulator 2\mod" \
-  --out-dir "D:\ETS2Data\Euro Truck Simulator 2\mod"
+  --game-log "<ETS2_USER_DIR>/game.log.txt" \
+  --mod-dir "<ETS2_MOD_DIR>" \
+  --out-dir "<ETS2_MOD_DIR>"
 
 # Dry-run audit using a verified snapshot, custom modlist, unpacked protected defs, and JSON report
-uv run --offline ets2-realism compose-local \
+ets2-realism compose-local \
   --season winter \
   --modlist my_combo_order.txt \
   --modlist-order top-to-bottom \
-  --mod-dir "D:\ETS2Data\Euro Truck Simulator 2\mod" \
-  --workshop-dir "D:\SteamLibrary\steamapps\workshop\content\227300" \
+  --mod-dir "<ETS2_MOD_DIR>" \
+  --workshop-dir "<ETS2_WORKSHOP_DIR>" \
   --snapshot dist/snapshots/realism-snapshot-winter.json \
   --checksums dist/snapshots/SHA256SUMS.txt \
-  --unpacked-defs "D:\ETS2Data\unpacked_defs" \
+  --unpacked-defs "<UNPACKED_DEFS_DIR>" \
   --patch-hardcoded-totems \
   --strict-protected \
   --dry-run \
@@ -612,14 +678,14 @@ uv run --offline ets2-realism compose-local \
 
 ## `audit`
 
-Quarantined internal auditing commands for statutory speed-limit drift verification against OpenStreetMap reference rules and clean-room license-taint scanning.
+Quarantined internal auditing commands (`src/ets2_realism/cli/audit_cmd.py`, the sole repository importer of `ets2_realism.audit`) for read-only statutory speed-limit drift verification against OpenStreetMap reference rules, clean-room license-taint scanning, and OSM audit workflow summary formatting. Quarantined ODbL / CC BY-SA audit outputs are **never** inputs to mod builds.
 
 ### `audit osm-speeds`
 
 Compare `data/laws/` statutory speed limits against `westnordost/osm-legal-default-speeds` (read-only; never writes to `data/laws/`).
 
 ```bash
-uv run ets2-realism audit osm-speeds [OPTIONS]
+ets2-realism audit osm-speeds [OPTIONS]
 ```
 
 | Option | Type | Default | Description |
@@ -629,9 +695,9 @@ uv run ets2-realism audit osm-speeds [OPTIONS]
 | `--taginfo` | flag | `False` | Opt-in Taginfo API v4 global `maxspeed` value distributions. |
 | `--rules-url` | `str` | `https://westnordost.github.io/osm-legal-default-speeds/legal_default_speeds.json` | HTTPS URL to westnordost `legal_default_speeds.json`. |
 | `--rules-file` | `Path` | `None` | Optional local path to `legal_default_speeds.json` for offline execution. |
-| `--allowlist` | `Path` | `data/laws/speed_audit_allowlist.json` | Clean-room statutory deviation allowlist JSON file. |
-| `--laws-dir` | `Path` | `data/laws` | Directory containing `countries/<iso2>.json` law records. |
-| `--mappings` | `Path` | `data/mappings/ets2_countries.json` | Path to `ets2_countries.json`. |
+| `--allowlist` | `Path` | `None` *(bundled `data/laws/speed_audit_allowlist.json`)* | Clean-room statutory deviation allowlist JSON file. |
+| `--laws-dir` | `Path` | `None` *(bundled `data/laws`)* | Directory containing `countries/<iso2>.json` law records. |
+| `--mappings` | `Path` | `None` *(bundled `data/mappings/ets2_countries.json`)* | Path to `ets2_countries.json`. |
 | `--out-md` | `Path` | `None` | Optional output path for sanitized Markdown drift report (written atomically). |
 | `--out-json` | `Path` | `None` | Optional output path for deterministic sorted JSON drift report (written atomically). |
 | `--timeout` | `float` | `20.0` | HTTP timeout in seconds (must be finite and `> 0.0`). |
@@ -644,15 +710,15 @@ uv run ets2-realism audit osm-speeds [OPTIONS]
 
 ```bash
 # Run full monthly drift audit and save Markdown + JSON reports
-uv run ets2-realism audit osm-speeds \
+ets2-realism audit osm-speeds \
   --out-md dist/audit/osm_speed_drift_report.md \
   --out-json dist/audit/osm_speed_drift_report.json
 
 # Targeted spot-check with Overpass tags-only queries and CI failure gate
-uv run ets2-realism audit osm-speeds --iso2 DE,FR,NL --overpass --fail-on-drift
+ets2-realism audit osm-speeds --iso2 DE,FR,NL --overpass --fail-on-drift
 
 # Offline audit against a local legal_default_speeds.json snapshot
-uv run --offline ets2-realism audit osm-speeds --rules-file /tmp/legal_default_speeds.json --json
+ets2-realism audit osm-speeds --rules-file /tmp/legal_default_speeds.json --json
 ```
 
 ### `audit taint`
@@ -660,7 +726,7 @@ uv run --offline ets2-realism audit osm-speeds --rules-file /tmp/legal_default_s
 Scan `data/`, `state/`, realism snapshots, and built mod packages for forbidden license/source taint markers.
 
 ```bash
-uv run --offline ets2-realism audit taint [OPTIONS]
+ets2-realism audit taint [OPTIONS]
 ```
 
 | Option | Type | Default | Description |
@@ -676,13 +742,66 @@ uv run --offline ets2-realism audit taint [OPTIONS]
 
 ```bash
 # Scan repository data/ and state/
-uv run --offline ets2-realism audit taint --json
+ets2-realism audit taint --json
 
 # Scan repository plus built snapshots and packages
-uv run --offline ets2-realism audit taint \
+ets2-realism audit taint \
   --snapshot dist/snapshots/realism-snapshot-summer.json \
   --package dist/workshop/summer \
   --package dist/local/ETS2_Country_Realism_Core_Summer.zip
+```
+
+### `audit format-summary`
+
+Format sanitized GitHub Actions step summary Markdown, line-boundary-truncated rolling issue body Markdown, or single-line `GITHUB_OUTPUT` lines from quarantined OSM speed-audit outputs (implemented in `src/ets2_realism/audit/workflow_summary.py`, completely isolated from `publish/`).
+
+```bash
+ets2-realism audit format-summary --mode {step-summary,issue-body,github-output} [OPTIONS]
+```
+
+| Option | Type / Choices | Default | Description |
+| --- | --- | --- | --- |
+| `--mode` | `step-summary` \| `issue-body` \| `github-output` | *(required)* | Workflow summary output format to render. `step-summary` and `github-output` read `--report-json`; `issue-body` reads `--report-md`. |
+| `--report-json` | `Path` | `dist/audit/osm_speed_drift_report.json` | CWD-relative path to `OsmSpeedAuditReport` JSON. |
+| `--report-md` | `Path` | `dist/audit/osm_speed_drift_report.md` | CWD-relative path to the OSM audit Markdown report. |
+| `--max-chars` | `int` (`> 0`) | `58000` | Maximum character count for `issue-body` line-boundary truncation (safely below GitHub's 65,536-character issue body cap). |
+| `--artifact-name` | `str` | `"osm-speed-drift-report"` | Workflow artifact name referenced in the truncation footer when `issue-body` exceeds `--max-chars`. |
+| `--top-n` | `int` (`>= 0`) | `30` | Maximum number of sanitized unacknowledged drift items listed in `step-summary` (`0` omits the itemized list cleanly). |
+| `--out` | `Path` | `None` *(stdout)* | Optional output file path. Writes atomically (UTF-8 no-BOM LF) unless `--append` is set. |
+| `--append` | flag | `False` | Append UTF-8 LF output in place preserving the target file inode (for runner-managed `$GITHUB_STEP_SUMMARY` / `$GITHUB_OUTPUT`). **Requires `--out`.** |
+
+**Behavior & Safety Guarantees:**
+
+- **Fail-fast validation:** Missing or schema-invalid `--report-json` / `--report-md`, `--append` without `--out`, `--max-chars <= 0`, or `--top-n < 0` all exit `1` with a clear error message on stderr.
+- **Line-boundary truncation & sanitization:** `issue-body` delegates to `truncate_markdown_for_github_issue()` (`58,000`-char default line-boundary cap with artifact footer). `step-summary` sanitizes inline Markdown fields, and `github-output` emits `unacknowledged_drift_count` and `acknowledged_difference_count` guarded against embedded `\r`/`\n` injection.
+
+**Exit behavior:** Returns `0` on success; returns `1` on invalid bounds, `--append` without `--out`, missing/corrupt inputs, or I/O errors.
+
+**Examples:**
+
+```bash
+# Append drift counters to GITHUB_OUTPUT
+ets2-realism audit format-summary \
+  --mode github-output \
+  --report-json dist/audit/osm_speed_drift_report.json \
+  --out "$GITHUB_OUTPUT" \
+  --append
+
+# Append top 30 unacknowledged drift findings to GitHub Actions step summary
+ets2-realism audit format-summary \
+  --mode step-summary \
+  --report-json dist/audit/osm_speed_drift_report.json \
+  --top-n 30 \
+  --out "$GITHUB_STEP_SUMMARY" \
+  --append
+
+# Render a 58,000-char line-boundary-truncated rolling issue body
+ets2-realism audit format-summary \
+  --mode issue-body \
+  --report-md dist/audit/osm_speed_drift_report.md \
+  --max-chars 58000 \
+  --artifact-name osm-speed-drift-report \
+  --out /tmp/osm_issue_body.md
 ```
 
 ---
@@ -704,8 +823,10 @@ These secrets are also wired into `.github/workflows/phase-a-release.yml` for au
 
 ### Local ETS2 Path Overrides (`baseline`, `package promods`, `compose-local`)
 
-| Variable | Overridden By | Fallback When Unset | Source Module |
+All three variables follow the canonical `src/ets2_realism/paths.py` precedence: **`explicit CLI flag > ETS2_*_DIR env var > cross-platform auto-discovery > canonical platform default`**.
+
+| Variable | Overridden By | Auto-Discovery & Fallback When Unset | Source Module |
 | --- | --- | --- | --- |
-| `ETS2_GAME_DIR` | `--game-dir` | `D:\SteamLibrary\steamapps\common\Euro Truck Simulator 2` (used by `baseline extract`). | `src/ets2_realism/baseline/extractor.py` |
-| `ETS2_MOD_DIR` | `--mod-dir` | Windows: `D:\ETS2Data\Euro Truck Simulator 2\mod` if present, else `~/Documents/Euro Truck Simulator 2/mod`. Linux/macOS: `~/.local/share/Euro Truck Simulator 2/mod`. | `src/ets2_realism/merge/promods_discovery.py` |
-| `ETS2_WORKSHOP_DIR` | `--workshop-dir` | Derived from `--game-dir` (`../../workshop/content/227300`), then standard Windows (`C:\Program Files (x86)\Steam\...`, `D:\SteamLibrary\...`) or Linux (`~/.local/share/Steam/...`, `~/.steam/steam/...`) Steam paths. | `src/ets2_realism/merge/load_order.py` |
+| `ETS2_GAME_DIR` | `--game-dir` | Discovers Steam roots (Windows `winreg` + `Program Files`; Linux `$XDG_DATA_HOME`, `~/.local/share/Steam`, `~/.steam/{steam,root}`, Flatpak, Snap; macOS `~/Library/Application Support/Steam`) and parses `libraryfolders.vdf` (bounded `1 MiB`, UNC-rejecting, AppID `227300` priority) for `steamapps/common/Euro Truck Simulator 2` containing `def.scs`, falling back to canonical Steam root. | `src/ets2_realism/paths.py` (`resolve_game_dir`) |
+| `ETS2_MOD_DIR` | `--mod-dir` | Windows: `SHGetKnownFolderPath(FOLDERID_Documents)` -> `<Documents>\Euro Truck Simulator 2\mod`. Linux: `$XDG_DATA_HOME/Euro Truck Simulator 2/mod` (or `~/.local/share/...`), then Proton `compatdata/227300/.../Documents/Euro Truck Simulator 2/mod` across discovered Steam libraries. macOS: `~/Library/Application Support/Euro Truck Simulator 2/mod`. | `src/ets2_realism/paths.py` (`resolve_mod_dir`) |
+| `ETS2_WORKSHOP_DIR` | `--workshop-dir` | Checks sibling `../../workshop/content/227300` next to `--game-dir`, then probes Steam libraries discovered via `libraryfolders.vdf` (AppID `227300` priority), falling back to canonical Steam root `steamapps/workshop/content/227300`. | `src/ets2_realism/paths.py` (`resolve_workshop_dir`) |

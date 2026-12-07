@@ -55,13 +55,14 @@ def _extract_run_blocks(yaml_text: str) -> list[str]:
 def _extract_embedded_python_snippets(run_blocks: list[str]) -> list[str]:
     """Extract embedded heredoc, ``python -c``, and ``python -`` snippets from ``run:`` blocks."""
     snippets: list[str] = []
+    py_prefix = r"\bpython(?:3(?:\.\d+)?)?\b(?:\s+-[BuESsI]+)*"
     heredoc_re = re.compile(
-        r"python(?:3)?\s+-\s+<<-?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?\s*\n"
+        py_prefix + r"(?:\s+-)?\s+<<-?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?\s*\n"
         r"(.*?)\n[ \t]*\1(?:\s|$)",
         re.DOTALL,
     )
-    inline_c_re = re.compile(r"""python(?:3)?\s+-c\s+(?:'(.*?)'|"(.*?)")""", re.DOTALL)
-    stdin_dash_re = re.compile(r"\bpython(?:3)?\s+-(?=\s|$)(?!\s*<<)")
+    inline_c_re = re.compile(py_prefix + r"""\s+-c\s+(?:'(.*?)'|"(.*?)")""", re.DOTALL)
+    stdin_dash_re = re.compile(py_prefix + r"\s+-(?=\s|$)(?!\s*<<)")
     for block in run_blocks:
         dedented = textwrap.dedent(block)
         for match in heredoc_re.finditer(dedented):
@@ -82,13 +83,17 @@ def test_extract_embedded_python_snippets_catches_heredoc_and_inline_python() ->
         "uv run --offline python -c 'print(1)'",
         'uv run --offline python3 -c "print(2)"',
         "echo 'print(3)' | python -",
+        "python3.12 -u -c 'print(4)'",
+        "python <<'EOF'\nprint('bare-heredoc')\nEOF\n",
     ]
     extracted = _extract_embedded_python_snippets(samples)
-    assert len(extracted) == 4
+    assert len(extracted) == 6
     assert "print('heredoc')" in extracted[0]
     assert extracted[1] == "print(1)"
     assert extracted[2] == "print(2)"
     assert extracted[3] == "python -"
+    assert extracted[4] == "print(4)"
+    assert "print('bare-heredoc')" in extracted[5]
 
     clean_blocks = [
         'uv venv "$TMP_SMOKE_DIR/venv" --python 3.12',

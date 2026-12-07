@@ -208,6 +208,7 @@ def render_release_github_outputs(summary: PhaseAReleaseSummary) -> str:
 
 
 __all__ = [
+    "load_fetch_summary_json",
     "render_fetch_step_summary_markdown",
     "render_release_github_outputs",
     "render_release_pr_body_markdown",

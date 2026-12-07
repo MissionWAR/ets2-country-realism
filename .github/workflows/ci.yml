@@ -55,9 +55,12 @@ jobs:
           TMP_SMOKE_DIR=$(mktemp -d)
           trap 'rm -rf "$TMP_SMOKE_DIR"' EXIT
           uv venv "$TMP_SMOKE_DIR/venv" --python 3.12
-          WHEEL_PATH=$(ls -1 "$GITHUB_WORKSPACE"/dist-wheel/ets2_country_realism-*.whl | head -n 1)
+          UV_PROJECT_ENVIRONMENT="$TMP_SMOKE_DIR/venv" uv sync --locked --offline --no-dev --no-install-project
+          wheels=("$GITHUB_WORKSPACE"/dist-wheel/ets2_country_realism-*.whl)
+          test "${#wheels[@]}" -eq 1
+          WHEEL_PATH="${wheels[0]}"
           test -f "$WHEEL_PATH"
-          uv pip install --python "$TMP_SMOKE_DIR/venv/bin/python" --offline "$WHEEL_PATH"
+          uv pip install --python "$TMP_SMOKE_DIR/venv/bin/python" --offline --no-deps "$WHEEL_PATH"
           mkdir -p "$TMP_SMOKE_DIR/workdir/empty_mod"
           : > "$TMP_SMOKE_DIR/workdir/empty_modlist.txt"
           cd "$TMP_SMOKE_DIR/workdir"

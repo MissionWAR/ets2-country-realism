@@ -113,7 +113,8 @@ def _sanitize_markdown_inline(text: str, *, max_len: int = 240) -> str:
     """Collapse whitespace/newlines and neutralize Markdown links, HTML, backticks, and pipes."""
     collapsed = " ".join(text.split())
     escaped = (
-        collapsed.replace("`", "'")
+        collapsed.replace("\\", "\\\\")
+        .replace("`", "'")
         .replace("<", "&lt;")
         .replace(">", "&gt;")
         .replace("|", "\\|")

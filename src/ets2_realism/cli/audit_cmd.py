@@ -160,10 +160,10 @@ def _handle_audit_format_summary(args: argparse.Namespace) -> int:
     if append and out_path is None:
         print("error: --append requires --out", file=sys.stderr)
         return 1
-    if isinstance(max_chars, bool) or max_chars <= 0:
+    if max_chars <= 0:
         print(f"error: --max-chars must be > 0, got {max_chars!r}", file=sys.stderr)
         return 1
-    if isinstance(top_n, bool) or top_n < 0:
+    if top_n < 0:
         print(f"error: --top-n must be >= 0, got {top_n!r}", file=sys.stderr)
         return 1
 

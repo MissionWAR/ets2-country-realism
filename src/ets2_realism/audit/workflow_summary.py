@@ -86,6 +86,8 @@ def render_osm_audit_issue_body(
         raise ValueError(f"max_chars must be > 0, got {max_chars!r}")
 
     normalized = markdown_text.replace("\r\n", "\n").replace("\r", "\n")
+    if not normalized.endswith("\n"):
+        normalized = f"{normalized}\n"
     safe_artifact_name = (
         _sanitize_markdown_inline(artifact_name, max_len=_MAX_ARTIFACT_NAME_LEN)
         or "osm-speed-drift-report"
@@ -96,7 +98,7 @@ def render_osm_audit_issue_body(
         artifact_name=safe_artifact_name,
     )
     if not truncated.endswith("\n"):
-        return f"{truncated}\n"
+        return f"{truncated[: max_chars - 1]}\n"
     return truncated
 
 

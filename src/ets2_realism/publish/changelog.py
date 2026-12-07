@@ -63,7 +63,8 @@ def _sanitize_markdown_inline(text: str, *, max_len: int = _MAX_ALERT_DETAIL_LEN
     """Collapse whitespace/newlines and neutralize backticks, HTML, pipes, and brackets."""
     collapsed = " ".join(text.split())
     escaped = (
-        collapsed.replace("`", "'")
+        collapsed.replace("\\", "\\\\")
+        .replace("`", "'")
         .replace("<", "&lt;")
         .replace(">", "&gt;")
         .replace("|", "\\|")

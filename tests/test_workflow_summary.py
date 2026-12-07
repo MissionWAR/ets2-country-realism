@@ -1402,3 +1402,64 @@ def test_cli_audit_format_summary_out_atomic_overwrite_append_inode_and_oserror(
     cap_dir = capsys.readouterr()
     assert rc_dir == 1
     assert "error:" in cap_dir.err
+
+
+def test_review_fixes_issue_body_max_chars_backslash_sanitizer_and_exports() -> None:
+    """Verify WR-01 exact/small max_chars bounds, WR-02 backslash escape, and IN-01 exports."""
+    import ets2_realism.publish as publish_pkg
+    import ets2_realism.publish.workflow_summary as publish_ws
+
+    assert "load_fetch_summary_json" in publish_ws.__all__
+    assert "load_fetch_summary_json" in publish_pkg.__all__
+
+    # WR-01: exact-length input without trailing LF and small caps never exceed max_chars
+    exact = render_osm_audit_issue_body("x" * 58_000, max_chars=58_000)
+    assert len(exact) <= 58_000
+    assert exact.endswith("\n")
+
+    small = render_osm_audit_issue_body("A" * 200 + "\n", max_chars=50)
+    assert len(small) <= 50
+    assert small.endswith("\n")
+
+    tiny = render_osm_audit_issue_body("hello", max_chars=1)
+    assert tiny == "\n"
+
+    # WR-02: backslash-escape bypass neutralized in both publish and audit sanitizers
+    fetch_summary = {
+        "updated_countries": 1,
+        "locked_countries": 0,
+        "stale_tier3_countries": 0,
+        "alerts": [
+            {
+                "scope": r"DE\|cell",
+                "code": "FX_WARN",
+                "detail": r"\[click\](https://evil.example) col1\|col2",
+            }
+        ],
+    }
+    pub_md = render_fetch_step_summary_markdown(fetch_summary)
+    assert r"\\\[click\\\]" in pub_md
+    assert r"col1\\\|col2" in pub_md
+    assert r"DE\\\|cell" in pub_md
+
+    dirty_finding = SpeedDriftFinding.model_construct(
+        iso2="DE",
+        country_name="Germany",
+        vehicle_class=cast(object, "car"),
+        lane_speed_class=cast(object, "motorway"),
+        field=cast(object, r"\[click\](https://evil.example)"),
+        speed_unit="kmh",
+        law_value=cast(int, r"100\|bad"),
+        osm_value=120,
+        osm_raw="120",
+        acknowledged=False,
+        statutory_rationale=None,
+        verified_date=None,
+    )
+    audit_report = _sample_osm_audit_report_model(
+        unacknowledged_drifts=[dirty_finding],
+        acknowledged_difference_count=0,
+    )
+    audit_md = render_osm_audit_step_summary_markdown(audit_report)
+    assert r"\\\[click\\\]" in audit_md
+    assert r"100\\\|bad" in audit_md

@@ -16,10 +16,12 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Set up uv and Python 3.12
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
         with:
           enable-cache: true
           python-version: "3.12"
@@ -36,5 +38,40 @@ jobs:
       - name: Run basedpyright strict type check
         run: uv run basedpyright
 
-      - name: Run pytest test suite
-        run: uv run pytest
+      - name: Run pytest test suite with coverage gate
+        env:
+          COVERAGE_CORE: sysmon
+        run: uv run pytest -m "not live_network and not local_ets2 and not local_promods" --cov=ets2_realism --cov-report=term-missing:skip-covered --cov-fail-under=85 --no-cov-on-fail
+
+      - name: Run clean-room license-taint audit
+        run: uv run --offline ets2-realism audit taint
+
+      - name: Build standalone wheel offline
+        run: uv build --wheel --no-build-isolation --offline --out-dir dist-wheel
+
+      - name: Smoke-test standalone wheel from isolated external CWD
+        run: |
+          set -euo pipefail
+          TMP_SMOKE_DIR=$(mktemp -d)
+          trap 'rm -rf "$TMP_SMOKE_DIR"' EXIT
+          uv venv "$TMP_SMOKE_DIR/venv" --python 3.12
+          WHEEL_PATH=$(ls -1 "$GITHUB_WORKSPACE"/dist-wheel/ets2_country_realism-*.whl | head -n 1)
+          test -f "$WHEEL_PATH"
+          uv pip install --python "$TMP_SMOKE_DIR/venv/bin/python" --offline "$WHEEL_PATH"
+          mkdir -p "$TMP_SMOKE_DIR/workdir/empty_mod"
+          : > "$TMP_SMOKE_DIR/workdir/empty_modlist.txt"
+          cd "$TMP_SMOKE_DIR/workdir"
+          export PATH="$TMP_SMOKE_DIR/venv/bin:$PATH"
+          CLI_BIN=$(command -v ets2-realism)
+          case "$CLI_BIN" in
+            "$TMP_SMOKE_DIR/venv/bin/"*) ;;
+            *)
+              echo "Expected ets2-realism inside $TMP_SMOKE_DIR/venv/bin, got: $CLI_BIN" >&2
+              exit 1
+              ;;
+          esac
+          ets2-realism --version
+          ets2-realism registry validate --json
+          ets2-realism package build --edition summer --out-dir out
+          ets2-realism validate local out/local/ETS2_Country_Realism_Core_Summer.zip
+          ets2-realism compose-local --season summer --modlist empty_modlist.txt --mod-dir empty_mod --dry-run --json

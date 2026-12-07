@@ -98,4 +98,4 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 ---
 *Requirements defined: 2026-11-27*
-*Last updated: 2026-12-02 after Phase 8 completion (`FEED-01`..`FEED-05` complete; `12/20` v1.1 requirements complete)*
+*Last updated: 2026-12-07 after Phase 10 completion (`PERF-01`..`CI-04` complete; `20/20` v1.1 requirements complete)*

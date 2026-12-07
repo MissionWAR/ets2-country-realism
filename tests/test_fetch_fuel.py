@@ -190,6 +190,187 @@ def test_fetch_fionnhughes_fallback_parses_latest_date_el_to_gr_and_unit_scaling
     assert by_iso2["DE"].prices_by_grade["diesel"] == pytest.approx(1.645)
 
 
+def test_fetch_fionnhughes_fallback_parses_long_format_price_eur_per_litre() -> None:
+    csv_text = (
+        "date,country,fuel_type,price_eur_per_litre\n"
+        # Older date for Greece must be superseded by 2026-11-30
+        "2026-11-23,Greece,euro_super_95,1.790\n"
+        "2026-11-23,Greece,automotive_gas_oil,1.560\n"
+        "2026-11-30,Greece,euro_super_95,1.825\n"
+        "2026-11-30,EL,automotive_gas_oil,1.605\n"
+        "2026-11-30,EL,lpg_motor_fuel,0.895\n"
+        # Non-motor fuels and non-95 labels must be ignored
+        "2026-11-30,Greece,heating_gas_oil,1.210\n"
+        "2026-11-30,Greece,heavy_fuel_oil,0.650\n"
+        "2026-11-30,Greece,residual_fuel_oil,0.610\n"
+        "2026-11-30,Greece,petrol_98,2.050\n"
+        "2026-11-30,Greece,Petroleum products,9.999\n"
+        # Germany, The Netherlands, Czechia, Slovak Republic with mixed labels
+        "2026-11-30,Germany,petrol_95,1.755\n"
+        "2026-11-30,Germany,diesel,1.655\n"
+        "2026-11-30,Germany,lpg,0.985\n"
+        "2026-11-30,The Netherlands,Euro-super 95,1.975\n"
+        "2026-11-30,The Netherlands,diesel,1.760\n"
+        "2026-11-30,The Netherlands,autogas,0.880\n"
+        "2026-11-30,Czechia,e10,1.470\n"
+        "2026-11-30,Czechia,automotive_gas_oil,1.490\n"
+        "2026-11-30,Slovak Republic,unleaded,1.565\n"
+        "2026-11-30,Slovak Republic,diesel,1.515\n"
+        # Non-EU rows, invalid/blank prices, and ragged row must be skipped safely
+        "2026-11-30,EU27,euro_super_95,1.700\n"
+        "2026-11-30,United Kingdom,diesel,1.720\n"
+        "2026-11-30,Germany,diesel,\n"
+        "2026-11-30,Germany,diesel,-1.25\n"
+        "2026-11-30,Germany,diesel,0\n"
+        "2026-11-30,Germany\n"
+    )
+    bom_payload = csv_text.encode("utf-8-sig")
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == FIONNHUGHES_CSV_URL:
+            return httpx.Response(200, content=bom_payload)
+        return httpx.Response(404)
+
+    with create_http_client(transport=httpx.MockTransport(_handler)) as client:
+        result = fetch_fionnhughes_fallback(client, sleep_fn=lambda _: None)
+
+    assert result.ok is True
+    assert result.feed_name == "fionnhughes_ec_wob"
+    assert result.tier == "fallback"
+    assert result.data_date == "2026-11-30"
+    by_iso2 = {q.iso2: q for q in result.quotes}
+    assert set(by_iso2) == {"CZ", "DE", "GR", "NL", "SK"}
+    for quote in by_iso2.values():
+        assert quote.currency == "EUR"
+        assert quote.unit_basis == "eur_per_liter"
+        assert quote.source == "fionnhughes_ec_wob"
+        assert quote.license == "CC BY 4.0"
+        assert quote.data_date == "2026-11-30"
+    assert by_iso2["GR"].prices_by_grade == {
+        "petrol_95": pytest.approx(1.825),
+        "diesel": pytest.approx(1.605),
+        "lpg": pytest.approx(0.895),
+    }
+    assert by_iso2["DE"].prices_by_grade == {
+        "petrol_95": pytest.approx(1.755),
+        "diesel": pytest.approx(1.655),
+        "lpg": pytest.approx(0.985),
+    }
+    assert by_iso2["NL"].prices_by_grade == {
+        "petrol_95": pytest.approx(1.975),
+        "diesel": pytest.approx(1.760),
+        "lpg": pytest.approx(0.880),
+    }
+    assert by_iso2["CZ"].prices_by_grade == {
+        "petrol_95": pytest.approx(1.470),
+        "diesel": pytest.approx(1.490),
+    }
+    assert by_iso2["SK"].prices_by_grade == {
+        "petrol_95": pytest.approx(1.565),
+        "diesel": pytest.approx(1.515),
+    }
+
+    # Verify spelling/unit price header aliases
+    for price_header, raw_val, expected_eur in (
+        ("price_eur_per_liter", "1.685", 1.685),
+        ("eur_per_litre", "1.695", 1.695),
+        ("price_eur_per_1000l", "1675.0", 1.675),
+    ):
+        alias_csv = (
+            f"date,country,fuel_type,{price_header}\n"
+            f"2026-11-30,Germany,automotive_gas_oil,{raw_val}\n"
+        )
+        transport = httpx.MockTransport(lambda _req, body=alias_csv: httpx.Response(200, text=body))
+        with create_http_client(transport=transport) as client:
+            alias_res = fetch_fionnhughes_fallback(client, sleep_fn=lambda _: None)
+        assert alias_res.ok is True
+        assert alias_res.quotes[0].iso2 == "DE"
+        assert alias_res.quotes[0].prices_by_grade["diesel"] == pytest.approx(expected_eur)
+
+
+def test_fetch_fionnhughes_fallback_parses_wide_format_and_rejects_unknown_headers() -> None:
+    from ets2_realism.fetch.ec_bulletin import (
+        _match_ec_grade_header,  # pyright: ignore[reportPrivateUsage]
+    )
+
+    wide_csv = (
+        "date,country,Euro-super 95,Automotive gas oil,LPG - motor fuel,Heating gas oil\n"
+        "2026-11-23,EL,1790.0,1570.0,870.0,1150.0\n"
+        "2026-11-30,EL,1820.0,1600.0,890.0,1190.0\n"
+        "2026-11-30,The Netherlands,1.980,1.750,0.885,1.250\n"
+        "2026-11-30,Slovak Republic,1560.0,1510.0,,1100.0\n"
+        "2026-11-30,EU27,1690.0,1610.0,840.0,1120.0\n"
+        "2026-11-30,Germany\n"
+    )
+    wide_transport = httpx.MockTransport(
+        lambda req: (
+            httpx.Response(200, text=wide_csv)
+            if str(req.url) == FIONNHUGHES_CSV_URL
+            else httpx.Response(404)
+        )
+    )
+    with create_http_client(transport=wide_transport) as client:
+        wide_res = fetch_fionnhughes_fallback(client, sleep_fn=lambda _: None)
+
+    assert wide_res.ok is True
+    assert wide_res.data_date == "2026-11-30"
+    by_iso2 = {q.iso2: q for q in wide_res.quotes}
+    assert set(by_iso2) == {"GR", "NL", "SK"}
+    assert by_iso2["GR"].data_date == "2026-11-30"
+    assert by_iso2["GR"].prices_by_grade == {
+        "petrol_95": pytest.approx(1.820),
+        "diesel": pytest.approx(1.600),
+        "lpg": pytest.approx(0.890),
+    }
+    assert by_iso2["NL"].prices_by_grade == {
+        "petrol_95": pytest.approx(1.980),
+        "diesel": pytest.approx(1.750),
+        "lpg": pytest.approx(0.885),
+    }
+    assert by_iso2["SK"].prices_by_grade == {
+        "petrol_95": pytest.approx(1.560),
+        "diesel": pytest.approx(1.510),
+    }
+
+    # Unrecognized headers -> ok=False with descriptive error
+    bad_transport = httpx.MockTransport(
+        lambda _req: httpx.Response(200, text="foo,bar,baz\n1,2,3\n")
+    )
+    with create_http_client(transport=bad_transport) as client:
+        bad_res = fetch_fionnhughes_fallback(client, sleep_fn=lambda _: None)
+    assert bad_res.ok is False
+    assert bad_res.quotes == []
+    assert bad_res.error is not None
+    assert "missing expected columns" in bad_res.error
+
+    # Guard against Excel preamble false-matches and non-motor / non-95 misclassifications
+    assert _match_ec_grade_header("Petroleum products") is None
+    assert _match_ec_grade_header("heating_gas_oil") is None
+    assert _match_ec_grade_header("heavy_fuel_oil") is None
+    assert _match_ec_grade_header("residual_fuel_oil") is None
+    assert _match_ec_grade_header("petrol_98") is None
+    assert _match_ec_grade_header("euro_super_95") == "petrol_95"
+    assert _match_ec_grade_header("automotive_gas_oil") == "diesel"
+    assert _match_ec_grade_header("lpg_motor_fuel") == "lpg"
+    assert _match_ec_grade_header("autogas") == "lpg"
+
+    # Excel workbook containing "Petroleum products" preamble row still parses cleanly
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    assert ws is not None
+    ws.title = "Prices with taxes"
+    ws.append(["Petroleum products", "Weekly Oil Bulletin", date(2026, 11, 30)])
+    ws.append(["Country", "Euro-super 95", "Automotive gas oil", "LPG - motor fuel"])
+    ws.append(["DE", 1745.0, 1640.0, 990.0])
+    buf = io.BytesIO()
+    wb.save(buf)
+    xlsx_quotes, xlsx_date = parse_ec_wob_xlsx(buf.getvalue())
+    assert xlsx_date == "2026-11-30"
+    assert len(xlsx_quotes) == 1
+    assert xlsx_quotes[0].iso2 == "DE"
+    assert xlsx_quotes[0].prices_by_grade["petrol_95"] == pytest.approx(1.745)
+
+
 def test_fetch_fuel_prices_eu_parses_d2_csv_gz_license_filter_grades_and_plain_csv() -> None:
     assert (
         FUEL_PRICES_EU_URL

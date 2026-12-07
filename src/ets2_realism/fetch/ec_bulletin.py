@@ -140,10 +140,12 @@ _EU_COUNTRY_NAMES_TO_ISO2: Final[dict[str, str]] = {
     "poland": "PL",
     "portugal": "PT",
     "romania": "RO",
+    "slovak republic": "SK",
     "slovakia": "SK",
     "slovenia": "SI",
     "spain": "ES",
     "sweden": "SE",
+    "the netherlands": "NL",
 }
 
 
@@ -213,16 +215,21 @@ def _resolve_eu_iso2(cell_value: object) -> str | None:
 
 
 def _match_ec_grade_header(text: str) -> FuelGrade | None:
-    lower = " ".join(text.lower().split())
+    lower = " ".join(text.lower().replace("_", " ").replace("-", " ").split())
     if not lower:
         return None
-    if "heating" in lower or "heavy fuel" in lower:
+    if "heating" in lower or "heavy fuel" in lower or "residual" in lower:
         return None
-    if "euro-super" in lower or "euro super" in lower or "super 95" in lower or "95" in lower:
+    if (
+        "euro super" in lower
+        or "super 95" in lower
+        or "95" in lower
+        or lower in {"petrol", "gasoline", "unleaded", "e10"}
+    ):
         return "petrol_95"
     if "automotive gas oil" in lower or "gas oil" in lower or "diesel" in lower:
         return "diesel"
-    if "lpg" in lower:
+    if "lpg" in lower or "autogas" in lower:
         return "lpg"
     return None
 
@@ -390,12 +397,116 @@ def fetch_ec_weekly_oil_bulletin(
     )
 
 
+def _record_fionnhughes_price(
+    latest: dict[str, tuple[str, dict[FuelGrade, float]]],
+    iso2: str,
+    row_date: str,
+    grade: FuelGrade,
+    raw_price: float,
+) -> None:
+    eur_per_liter = raw_price / 1000.0 if raw_price > 20.0 else raw_price
+    prev = latest.get(iso2)
+    if prev is None or row_date > prev[0]:
+        latest[iso2] = (row_date, {grade: eur_per_liter})
+    elif row_date == prev[0]:
+        prev[1][grade] = eur_per_liter
+
+
+def _parse_fionnhughes_csv(text: str) -> tuple[list[RawCountryFuelQuote], str]:
+    reader = csv.DictReader(io.StringIO(text))
+    if not reader.fieldnames:
+        raise ValueError("FionnHughes CSV is missing header row")
+
+    field_map = {name.strip().lower(): name for name in reader.fieldnames if name}
+    date_col = field_map.get("date") or field_map.get("week") or field_map.get("period")
+    geo_col = (
+        field_map.get("geo")
+        or field_map.get("country")
+        or field_map.get("country_code")
+        or field_map.get("iso2")
+    )
+    product_col = field_map.get("product") or field_map.get("fuel") or field_map.get("fuel_type")
+    price_col = (
+        field_map.get("price")
+        or field_map.get("value")
+        or field_map.get("price_with_tax")
+        or field_map.get("price_eur_per_litre")
+        or field_map.get("price_eur_per_liter")
+        or field_map.get("eur_per_1000l")
+        or field_map.get("price_eur_per_1000l")
+        or field_map.get("eur_per_liter")
+        or field_map.get("eur_per_litre")
+    )
+
+    # Track latest date per EU-27 country
+    latest: dict[str, tuple[str, dict[FuelGrade, float]]] = {}
+    if date_col and geo_col and product_col and price_col:
+        for row in reader:
+            row_date = extract_iso_date(row.get(date_col) or "")
+            if row_date is None:
+                continue
+            iso2 = _resolve_eu_iso2(row.get(geo_col) or "")
+            if iso2 is None:
+                continue
+            grade = _match_ec_grade_header(str(row.get(product_col) or ""))
+            if grade is None:
+                continue
+            raw_price = parse_positive_float(row.get(price_col) or "")
+            if raw_price is None:
+                continue
+            _record_fionnhughes_price(latest, iso2, row_date, grade, raw_price)
+    elif date_col and geo_col:
+        wide_grade_cols: dict[FuelGrade, str] = {}
+        for name in reader.fieldnames:
+            if not name or name in {date_col, geo_col}:
+                continue
+            matched_grade = _match_ec_grade_header(name)
+            if matched_grade is not None and matched_grade not in wide_grade_cols:
+                wide_grade_cols[matched_grade] = name
+        if not wide_grade_cols:
+            raise ValueError(
+                f"FionnHughes CSV missing expected columns; got {list(reader.fieldnames)}"
+            )
+        for row in reader:
+            row_date = extract_iso_date(row.get(date_col) or "")
+            if row_date is None:
+                continue
+            iso2 = _resolve_eu_iso2(row.get(geo_col) or "")
+            if iso2 is None:
+                continue
+            for grade, col_name in wide_grade_cols.items():
+                raw_price = parse_positive_float(row.get(col_name) or "")
+                if raw_price is None:
+                    continue
+                _record_fionnhughes_price(latest, iso2, row_date, grade, raw_price)
+    else:
+        raise ValueError(f"FionnHughes CSV missing expected columns; got {list(reader.fieldnames)}")
+
+    if not latest:
+        raise ValueError("FionnHughes CSV yielded zero EU-27 fuel quotes")
+
+    overall_date = max(entry[0] for entry in latest.values())
+    quotes = [
+        RawCountryFuelQuote(
+            iso2=iso2,
+            currency="EUR",
+            prices_by_grade=latest[iso2][1],
+            unit_basis="eur_per_liter",
+            source="fionnhughes_ec_wob",
+            license="CC BY 4.0",
+            data_date=latest[iso2][0],
+        )
+        for iso2 in sorted(latest)
+    ]
+    return quotes, overall_date
+
+
 def fetch_fionnhughes_fallback(
     client: httpx.Client,
     *,
     sleep_fn: Callable[[float], None] | None = None,
 ) -> RawFuelFeedResult:
-    """Fetch FionnHughes CC BY 4.0 tidy CSV mirror of EC Weekly Oil Bulletin."""
+    """Fetch FionnHughes CC BY 4.0 CSV mirror of EC Weekly Oil Bulletin (long or wide format)."""
     try:
         raw = fetch_bytes_with_retry(
             client,
@@ -404,72 +515,7 @@ def fetch_fionnhughes_fallback(
             sleep_fn=sleep_fn,
         )
         text = raw.decode("utf-8-sig")
-        reader = csv.DictReader(io.StringIO(text))
-        if not reader.fieldnames:
-            raise ValueError("FionnHughes CSV is missing header row")
-
-        field_map = {name.strip().lower(): name for name in reader.fieldnames if name}
-        date_col = field_map.get("date") or field_map.get("week") or field_map.get("period")
-        geo_col = (
-            field_map.get("geo")
-            or field_map.get("country")
-            or field_map.get("country_code")
-            or field_map.get("iso2")
-        )
-        product_col = (
-            field_map.get("product") or field_map.get("fuel") or field_map.get("fuel_type")
-        )
-        price_col = (
-            field_map.get("price")
-            or field_map.get("value")
-            or field_map.get("price_with_tax")
-            or field_map.get("eur_per_1000l")
-            or field_map.get("eur_per_liter")
-        )
-        if not (date_col and geo_col and product_col and price_col):
-            raise ValueError(
-                f"FionnHughes CSV missing expected columns; got {list(reader.fieldnames)}"
-            )
-
-        # Track latest date per (iso2, grade)
-        latest: dict[str, tuple[str, dict[FuelGrade, float]]] = {}
-        for row in reader:
-            row_date = extract_iso_date(row.get(date_col, ""))
-            if row_date is None:
-                continue
-            iso2 = _resolve_eu_iso2(row.get(geo_col, ""))
-            if iso2 is None:
-                continue
-            grade = _match_ec_grade_header(str(row.get(product_col, "")))
-            if grade is None:
-                continue
-            raw_price = parse_positive_float(row.get(price_col, ""))
-            if raw_price is None:
-                continue
-            eur_per_liter = raw_price / 1000.0 if raw_price > 20.0 else raw_price
-
-            prev = latest.get(iso2)
-            if prev is None or row_date > prev[0]:
-                latest[iso2] = (row_date, {grade: eur_per_liter})
-            elif row_date == prev[0]:
-                prev[1][grade] = eur_per_liter
-
-        if not latest:
-            raise ValueError("FionnHughes CSV yielded zero EU-27 fuel quotes")
-
-        overall_date = max(entry[0] for entry in latest.values())
-        quotes = [
-            RawCountryFuelQuote(
-                iso2=iso2,
-                currency="EUR",
-                prices_by_grade=latest[iso2][1],
-                unit_basis="eur_per_liter",
-                source="fionnhughes_ec_wob",
-                license="CC BY 4.0",
-                data_date=latest[iso2][0],
-            )
-            for iso2 in sorted(latest)
-        ]
+        quotes, overall_date = _parse_fionnhughes_csv(text)
     except (HttpFetchError, httpx.HTTPError, ValueError, KeyError, OSError, csv.Error) as exc:
         return RawFuelFeedResult(
             feed_name="fionnhughes_ec_wob",

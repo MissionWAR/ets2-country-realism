@@ -1,20 +1,16 @@
 ---
 gsd_state_version: "1.0"
-milestone: v1.1
-milestone_name: Standalone Distribution, Live-Feed Reliability, Concurrency & Hardening
-status: Awaiting next milestone
-stopped_at: Milestone v1.1 completed and archived
-last_updated: "2026-12-07T18:35:00.000Z"
-last_activity: 2026-12-07
-last_activity_desc: Milestone v1.1 completed and archived
-state_head: b56752510973f6a4f8fc0cf53c6d5215decb6505
+milestone: v2.0
+milestone_name: Automated Workshop Publishing, Coach Realism & Patch Future-Proofing
+status: planning
+last_updated: "2026-12-12T23:54:04.610Z"
+last_activity: 2026-12-13
 progress:
-  total_phases: 5
-  completed_phases: 5
-  total_plans: 27
-  completed_plans: 27
-  percent: 100
-current_phase: 10
+  total_phases: 0
+  completed_phases: 0
+  total_plans: 0
+  completed_plans: 0
+  percent: 0
 ---
 
 # Project State
@@ -28,10 +24,11 @@ See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-12-07), [.planning/ROADMAP
 
 ## Current Position
 
-Phase: Milestone v1.1 complete
+Phase: Not started (defining requirements)
 Plan: —
-Status: Awaiting next milestone
-Last activity: 2026-12-07 — Milestone v1.1 completed and archived
+Status: Defining requirements
+Last activity: 2026-12-13 — Milestone v2.0 started
+
 
 ## Performance Metrics
 

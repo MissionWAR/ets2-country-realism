@@ -30,10 +30,15 @@ One public, open-source, reproducible pipeline generating bug-free **Summer** an
 
 </details>
 
-## Next Milestone Goals (v2.0+)
+## Current Milestone: v2.0 Automated Workshop Publishing, Coach Realism & Patch Future-Proofing
 
-- **v2.0 Candidates:** Phase B full-auto SteamCMD Workshop publishing (`PUB-V2-01`, `PUB-V2-02`) after Phase A semi-auto publishing is proven across consecutive live weekly cycles.
-- **Deferred Follow-ups:** Re-evaluate Python 3.14+ `--cov-branch` under `sysmon` when runtime upgrades past 3.12; monitor `IN-03` (`ci.yml` `uv run` flags) if offline CI caching policy changes.
+**Goal:** Deliver hands-off, anomaly-gated Friday SteamCMD Workshop auto-publishing for live Summer & Winter editions, real-world Summer/Winter Coach (`bus`) speed limits, and one-command ETS2 game-patch drift detection & baseline refresh tooling.
+
+**Target features:**
+- **Phase B Hands-Off SteamCMD Publishing (`PUB-V2-01`):** Automated Friday GitHub Actions SteamCMD Workshop publishing for live Summer and Winter Vanilla+DLC Workshop items — isolated per-edition jobs, sanitized logging, automatic publish when validation & anomaly checks pass, and automatic pause + fallback Release PR / alert issue whenever anomalies, feed outages, or validator warnings trigger.
+- **Hidden-Item Verification Spike (`PUB-V2-02`):** Pre-production verification against a separate hidden/unlisted Steam Workshop test item proving durable headless SteamCMD authentication (zero token rot across runs), clean ETS2 `1.62+` loading (`game.log.txt`), and zero breakage of SCS Workshop Uploader re-adoption before touching live Workshop IDs.
+- **Real-World Coach (`bus`) Speed Limits:** Statutory audit and update of Summer & Winter `bus` speed limits across all 36 Vanilla+DLC countries and European ProMods territories (including winter coach speed reductions in FI/LT/EE and Coach/Tempo-100 accuracy), backed by the existing OSM drift audit and test suite.
+- **ETS2 Game-Patch Drift Detector & Baseline Refresh:** One-command CLI workflow (`baseline diff` / `baseline refresh`) against a local ETS2 Steam install that detects added/removed countries, new `gas_*` fuel boards, changed locales, changed `mass_limit_per_axle_count[]`, `regions[]`, or `speed_limits.sii` vehicle classes, and updates clean-room `data/baselines/` safely for ETS2 `1.63+` and future map DLCs.
 
 ## Requirements
 
@@ -48,8 +53,10 @@ One public, open-source, reproducible pipeline generating bug-free **Summer** an
 
 ### Active
 
-- [ ] **PUB-V2-01**: Full-auto GitHub Actions `steamcmd +workshop_build_item` publishing with 30s TOTP, `steam-workshop-prod` Environment approval, isolated `summer`/`winter` jobs, and sanitized logging (v2.0 candidate)
-- [ ] **PUB-V2-02**: Multi-day hidden-item Workshop verification spike proving zero `config.vdf` token rot and clean ETS2 `1.62+` loading + SCS Workshop Uploader re-adoption (v2.0 candidate)
+- [ ] **PUB-V2-01**: Hands-off Friday GitHub Actions `steamcmd +workshop_build_item` publishing for live Summer & Winter editions with durable headless auth, isolated `summer`/`winter` jobs, sanitized logging, and automatic anomaly-gated pause + fallback Release PR
+- [ ] **PUB-V2-02**: Multi-day hidden-item Workshop verification spike proving zero auth token rot, clean ETS2 `1.62+` loading, and SCS Workshop Uploader re-adoption before touching live Workshop IDs
+- [ ] **COACH-V2**: Statutory Summer & Winter Coach (`bus`) speed limits audit across all 36 Vanilla+DLC countries and European ProMods territories (including winter coach speed reductions and Tempo-100 accuracy)
+- [ ] **PATCH-V2**: One-command ETS2 game-patch drift detector and clean-room baseline refresh CLI (`baseline diff` / `baseline refresh`) for ETS2 `1.63+` and future map DLCs
 
 ### Out of Scope
 
@@ -57,6 +64,9 @@ One public, open-source, reproducible pipeline generating bug-free **Summer** an
 - Scraping `GlobalPetrolPrices.com` (`CC BY-NC-ND`), `MyLPG.eu`, paid `IEA`, or bundling `CC BY-SA` OSM data — license contamination / TOS violation (`ETS2R-INV-LICENSE-TAINT`)
 - Bumping `RealismSnapshot` past `schema_version: 1` or expanding Core beyond 36 Vanilla+DLC countries — preserves wire compatibility for offline `compose-local`
 - Python 3.12 `--cov-branch` under `sysmon` — CPython 3.12 `coverage.py` falls back to slow `ctrace` for branch coverage; revisit on Python 3.14+
+- Live Currency Exchange Rates addon (`def/economy_data.sii` `currency_ratio[]`) — conflicts with global economy mods (e.g., Realistic Economy) and existing Workshop FX mods already serve that niche
+- Auto-Seasonal 3rd Workshop edition & Spring/Autumn editions — real-world traffic laws only have two regimes (Summer/Winter), and swapping Summer/Winter twice a year is trivial
+- Standalone Windows GUI / `.exe` launcher for `compose-local` / ProMods — deferred to v3.0+ to avoid PyInstaller/SmartScreen packaging overhead in v2.0
 
 ## Key Decisions
 
@@ -94,5 +104,22 @@ One public, open-source, reproducible pipeline generating bug-free **Summer** an
 - **Convoy Compatibility:** Always set `mp_mod_optional: true` in `manifest.sii`.
 - **Clean Provenance & Supply Chain:** Public GitHub repo stays strictly free of ProMods `.scs`/def dumps, `CC BY-NC-ND` scrapers, `CC BY-SA` redistributed blobs, GPL archive extractors (`uv.lock` gate), inline YAML Python heredocs, and unpinned GitHub Actions.
 
+## Evolution
+
+This document evolves at phase transitions and milestone boundaries.
+
+**After each phase transition** (via `/gsd-transition`):
+1. Requirements invalidated? → Move to Out of Scope with reason
+2. Requirements validated? → Move to Validated with phase reference
+3. New requirements emerged? → Add to Active
+4. Decisions to log? → Add to Key Decisions
+5. "What This Is" still accurate? → Update if drifted
+
+**After each milestone** (via `/gsd-complete-milestone`):
+1. Full review of all sections
+2. Core Value check — still the right priority?
+3. Audit Out of Scope — reasons still valid?
+4. Update Context with current state
+
 ---
-*Last updated: 2026-12-07 after v1.1 milestone*
+*Last updated: 2026-12-13 after v2.0 milestone initialization*

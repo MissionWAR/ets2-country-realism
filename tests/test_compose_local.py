@@ -22,6 +22,7 @@ from ets2_realism.registry import LawRegistryBundle
 from ets2_realism.registry.snapshot import (
     build_realism_snapshot,
     load_or_build_snapshot,
+    load_realism_snapshot,
     write_realism_snapshot,
     write_sha256sums,
 )
@@ -543,12 +544,14 @@ def test_compose_local_default_cli_standalone_snapshot(
         assert not any(n.endswith((".dds", ".tobj")) for n in names)
         assert "def/country/suppressed_old.sui" not in names
         # SemEuropa alagoas & EAA brasil now resolve to BR (never Albania!) with 80t axles intact
+        expected_br_fuel = load_realism_snapshot(snap_path).countries["BR"].fuel.eur_per_liter
+        assert expected_br_fuel > 0.0
         assert "def/country/alagoas.sui" in names
         assert "def/country/brasil.sui" in names
         alagoas = parse_country_data(zf.read("def/country/alagoas.sui"))
         assert alagoas.time_zone == -180
         assert alagoas.time_zone_name == "BRT"
-        assert alagoas.fuel_price == pytest.approx(0.99)
+        assert alagoas.fuel_price == pytest.approx(expected_br_fuel)
         assert alagoas.mass_limit_per_axle_count[-1] == 80000
         brasil = parse_country_data(zf.read("def/country/brasil.sui"))
         assert brasil.time_zone == -180

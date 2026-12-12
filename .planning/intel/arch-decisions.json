@@ -1,61 +1,65 @@
 {
   "_meta": {
-    "updated_at": "2026-11-26T17:52:00.000Z",
-    "version": 4
+    "updated_at": "2026-12-12T23:29:36.474Z",
+    "version": 6
   },
   "entries": {
     "overview": {
-      "pattern": "Clean-room acyclic layered Python 3.12+ toolkit (VFS/SII -> Baseline -> Normalize/Registry/Validate -> Fetch/Package -> Merge/Publish -> CLI; Audit quarantined)",
-      "description": "MIT / CC BY 4.0 ETS2 1.62+ country realism generator and combo composer in src/ets2_realism/ (73 modules across 11 subpackages + cli.py, 45 pytest suites, 3 GitHub workflows). Builds Summer/Winter Vanilla+DLC Core mods, offline ProMods Editions (EU+ME+MA+TGS), and local map-combo patches (zz_ETS2_Realism_ComboPatch_{Summer,Winter}.scs) from 225-territory laws and live/locked fuel & FX data."
+      "pattern": "Clean-room acyclic layered Python 3.12+ toolkit (paths/VFS/SII -> Baseline -> Normalize/Registry/Validate -> Fetch/Package -> Merge/Publish -> Modular CLI; Audit quarantined)",
+      "description": "MIT / CC BY 4.0 ETS2 1.62+ country realism generator and combo composer (ets2-country-realism v1.1.0) in src/ets2_realism/ (90 Python modules across 12 subpackages + paths.py + __init__.py, 53 pytest suites, 3 workflows). Ships as a standalone wheel with bundled _ets2_realism_data assets for Core, ProMods, and local map-combo builds."
     },
     "data-flow": {
-      "flow": "1.62 baseline + 225 law JSONs + 3-tier fuel/FX APIs -> state/prices.lock.json -> v1 RealismSnapshot -> Core/ProMods/Combo compiler + Zero-DDS totems -> Offline SCS Validator -> Phase A Release PR",
-      "description": "fetch updates state/prices.lock.json (151 currencies, 225 territories); registry resolves seasonal DST via zoneinfo+tzdata into schema_version=1 realism-snapshot-{summer,winter}.json + SHA256SUMS.txt; package/merge synthesize country .sui, speed_limits.sii, Zero-DDS sign boards, and 43-locale fuel modules; validate checks SCS 00001-00010 + license taint before publish updates state/published.json."
+      "flow": "1.62 baseline + 225 law JSONs + concurrent 3-tier fuel/FX APIs -> state/prices.lock.json -> v1 RealismSnapshot -> Core/ProMods/Combo + Zero-DDS totems -> Single-Pass SCS Validator -> Phase A Release PR",
+      "description": "fetch updates state/prices.lock.json (151 currencies, 225 territories) via bounded two-stage concurrency; registry resolves seasonal DST via zoneinfo+tzdata into schema_version=1 snapshots + SHA256SUMS.txt; package/merge synthesize country .sui, speed_limits.sii, Zero-DDS boards, and 43-locale modules; validate audits SCS rules in one lex pass before publish updates state/published.json."
     },
     "conventions": {
-      "naming": "Package ets2-country-realism (import ets2_realism, CLI ets2-realism); snake_case modules/functions, PascalCase strict frozen Pydantic v2 models; SCS unit segments strictly [a-z0-9_]{1,12} (.ets2r_fuel, @@fp_*_ets2r@@)",
-      "file-organization": "src/ets2_realism/{vfs,sii,baseline,registry,normalize,fetch,package,validate,publish,merge,audit}/ + cli.py; data/{baselines/ets2_1.62_def,laws/countries (225),mappings,curated}/; state/{prices.lock.json,published.json}; assets/icons/ (4 JPEGs); tests/test_*.py (45 suites)",
-      "imports": "from __future__ import annotations; basedpyright strict + Ruff (E,F,I,UP,B,SIM,RUF, line-length=100); deterministic UTF-8 no-BOM LF JSON/SII and fixed-timestamp ZIPs"
+      "naming": "ets2-country-realism v1.1.0 (import ets2_realism, CLI ets2-realism / python -m ets2_realism.cli); snake_case modules, PascalCase strict frozen Pydantic v2 models; SCS unit segments [a-z0-9_]{1,12}",
+      "file-organization": "src/ets2_realism/{vfs,sii,baseline,registry,normalize,fetch,package,validate,publish,merge,audit,cli}/ + paths.py + py.typed; data/{baselines/ets2_1.62_def,laws/countries (225),mappings,curated}/; state/; assets/icons/; docs/; tests/ (53 suites)",
+      "imports": "from __future__ import annotations; basedpyright strict + Ruff (E,F,I,UP,B,SIM,RUF, line-length=100); >=85% CI coverage (sysmon); deterministic UTF-8 no-BOM LF outputs and fixed-timestamp ZIPs"
     },
-    "license-boundary": {
-      "rule": "MIT (code) / CC BY 4.0 (data & snapshots) clean-room boundary with automated taint gate",
-      "description": "Zero GPL extractors, zero 3nK/AEM! decryption, zero CC BY-NC-ND (GlobalPetrolPrices), MyLPG, paid IEA, or CC BY-SA/ODbL OSM data in data/, state/, snapshots, or packages. Enforced by src/ets2_realism/audit/taint.py, src/ets2_realism/validate/invariants.py, and tests/test_license_taint_gate.py."
+    "standalone-wheel-and-paths": {
+      "path": "pyproject.toml, src/ets2_realism/paths.py",
+      "description": "Hatchling force-includes read-only clean-room assets into sibling package _ets2_realism_data so wheels run from any CWD without editable shadowing. Stdlib-only leaf paths.py resolves assets (explicit > checkout > _ets2_realism_data) and cross-platform Steam/ETS2/mod dirs (Windows winreg + SHGetKnownFolderPath + UNC-safe <=1 MiB libraryfolders.vdf parser, Linux XDG/Flatpak/Snap/Proton, macOS)."
+    },
+    "ast-dag-and-license-boundary": {
+      "path": "tests/test_cli_scaffold.py, src/ets2_realism/audit/taint.py, tests/test_license_taint_gate.py",
+      "description": "Dynamic AST tests enforce acyclic subpackage walls, stdlib-only paths.py, top-of-DAG cli/, sole audit/ import in cli/audit_cmd.py, and zero GPL/LGPL/AGPL deps in uv.lock. MIT/CC BY 4.0 taint gate rejects 3nK/AEM! decryption, GlobalPetrolPrices, MyLPG, paid IEA, and ODbL/CC BY-SA OSM markers."
     },
     "field-ownership-policy": {
       "path": "src/ets2_realism/merge/policy.py",
-      "description": "FieldOwnershipPolicy separates realism overlays (fuel_price, lights_mandatory, driving_tired_offence, car/truck/bus speed_limits) from map geometry/identity (country_id, pos, regions[]/region_areas[], train/tram speeds, leftside_traffic, imperial_units, country_code). Uses max_of_map_and_real monotonic axle-limit merging and patch_if_single_tz DST shifting (preserving multi-TZ Russia/Kazakhstan/Brazil)."
+      "description": "FieldOwnershipPolicy separates realism overlays (fuel_price, lights_mandatory, driving_tired_offence, car/truck/bus speed_limits) from map geometry/identity (country_id, pos, regions[], train/tram speeds, leftside_traffic, imperial_units, country_code) with monotonic axle-limit merging and patch_if_single_tz DST shifting."
     },
     "zero-dds-totems": {
       "path": "src/ets2_realism/normalize/totem_format.py, src/ets2_realism/package/totems.py, src/ets2_realism/merge/promods_fuel.py",
-      "description": "Option 4b Zero-DDS totems forbid .dds/.tobj outputs; rewrite def/sign/board/*.sii with @@fp_*_ets2r@@ tokens and emit synchronized locale/<lang>/local_module.ets2r_fuel.sii across all 43 active 1.62 locales with glyph/width verification, national formats (EUR/tenth-cent <sup>9</sup>/pence/integers), ProMods pm_fuel/pm_me_fuel/pm_tgs_fuel modules, and opt-in --patch-hardcoded-totems for JRR/7RM."
+      "description": "Option 4b Zero-DDS forbids .dds/.tobj outputs; rewrites 460 def/sign/board/*.sii with @@fp_*_ets2r@@ tokens and emits 43 synchronized locale/<lang>/local_module.ets2r_fuel.sii files, ProMods pm_fuel/pm_me_fuel/pm_tgs_fuel modules, and opt-in --patch-hardcoded-totems for JRR/7RM."
     },
     "promods-ip-boundary": {
       "path": "src/ets2_realism/merge/promods_builder.py, src/ets2_realism/merge/promods_discovery.py",
-      "description": "Option C IP boundary: zero ProMods .scs/def files in Git or CI. Public CI ships Vanilla+DLC Core and SHA256SUMS-verified snapshots; ProMods Editions (EU+ME+MA+TGS) and compose-local run offline on user archives with assert_out_dir_not_tracked and automatic managed-package self-exclusion (# ets2-realism:managed-package)."
+      "description": "Option C IP boundary: zero ProMods .scs/def files in Git or CI. ProMods Editions (EU+ME+MA+TGS) and compose-local run offline on user archives with assert_out_dir_not_tracked and automatic managed-package self-exclusion (# ets2-realism:managed-package)."
     },
     "three-tier-fuel-fx-pipeline": {
       "path": "src/ets2_realism/fetch/, src/ets2_realism/normalize/, state/prices.lock.json",
-      "description": "Multi-provider FX validation (Frankfurter v2, ECB XML, fawazahmed0 CC0, CBR XML across 151 currencies) + 3-tier fuel acquisition: Tier 1 EU/Global gov APIs (EC WOB, UK/NO/FR/DE/ES/IT/NL, US/BR/AR/CO/CL/MY/JP/KR), Tier 2 10 guarded portals, Tier 3 186 curated baselines (data/curated/tier3_fuel_baselines.json). Circuit breakers (0.01-5.00 EUR/L, +/-25% WoW alert) fall back to prices.lock.json."
+      "description": "Bounded two-stage ThreadPoolExecutor (--max-workers 1..16, default 8) over shared httpx.Client + _HostLimitedTransport(max_per_host=2). Validates 4 FX providers (151 currencies) + 3-tier fuel: Tier 1 EU/Global gov APIs (EC WOB, 7 EU national, 8 Americas/APAC), 5 active Tier 2 portals (IS/CH/MD/MK/SA), and 187 Tier 3 curated baselines with 0.01-5.00 EUR/L & +/-25% WoW circuit breakers."
     },
     "offline-scs-validator": {
-      "path": "src/ets2_realism/validate/workshop.py, src/ets2_realism/validate/invariants.py",
-      "description": "Offline validator enforcing SCS Workshop Uploader rules (00001-00010, WARN 00001/00002, 276x162 JPEG icon, mp_mod_optional: true, no .dds/.tobj/non-asset files, SII hygiene, 43-locale parity, license taint) across core/promods/combo profiles."
+      "path": "src/ets2_realism/validate/workshop.py, src/ets2_realism/validate/_manifest.py, src/ets2_realism/validate/_contents.py, src/ets2_realism/validate/invariants.py",
+      "description": "Single-pass offline auditor enforcing SCS Workshop rules (00001-00010, WARN 00001/00002, 276x162 baseline RGB JPEG, mp_mod_optional: true, no .dds/.tobj, duplicate ZIP checks, SII hygiene, 43-locale parity, taint) across core/promods/combo profiles."
     },
     "phase-a-publishing": {
       "path": "src/ets2_realism/publish/, .github/workflows/phase-a-release.yml",
-      "description": "Semi-auto Friday 06:00 UTC CI with zero Steam secrets: fetches FX/fuel, builds & validates Core packages and v1 snapshots, SHA-256 diff-gates against state/published.json, updates rolling snapshots-latest Release, and upserts release/phase-a-weekly PR for manual Workshop upload."
+      "description": "Semi-auto Friday 06:00 UTC CI with zero Steam secrets and zero inline Python: fetches FX/fuel, builds & validates Core packages/snapshots, SHA-256 diff-gates against state/published.json, formats summaries/PR/outputs via publish format-summary, updates snapshots-latest Release, and upserts release/phase-a-weekly PR."
     },
     "quarantined-osm-audit": {
-      "path": "src/ets2_realism/audit/, .github/workflows/osm-speed-audit.yml",
-      "description": "One-way internal CI audit (zero imports from audit into build/package/publish/merge/registry/fetch). Monthly read-only job diffs data/laws/ vs westnordost/osm-legal-default-speeds (+ opt-in Overpass <=10 ISO-2s & Taginfo v4) using data/laws/speed_audit_allowlist.json (11 entries) and upserts/auto-closes rolling osm-audit GitHub Issue."
+      "path": "src/ets2_realism/audit/, src/ets2_realism/cli/audit_cmd.py, .github/workflows/osm-speed-audit.yml",
+      "description": "One-way internal CI audit quarantined behind cli/audit_cmd.py. Monthly read-only job diffs data/laws/ vs westnordost OSM defaults (+ opt-in Overpass <=10 ISO-2s & Taginfo v4) via speed_audit_allowlist.json (11 entries) and formats summaries/issues via audit format-summary."
     },
     "component:VFS-SII-Baseline": {
       "path": "src/ets2_realism/vfs/, src/ets2_realism/sii/, src/ets2_realism/baseline/",
-      "responsibility": "Read-only HashFS v1/v2 (CityHash64 1.0.3), ZIP, and Dir VFS stack with AEM!/3nK refusal; span-preserving SiiDocument + country/speed_limits/sign_board/localization parsers; ETS2 1.62.3.3 baseline extractor (36 countries, 461 fuel boards, 43 locales)."
+      "responsibility": "Read-only HashFS v1/v2 (CityHash64), ZIP, and Dir VFS stack with 64 KiB read_stream_bounded() caps and AEM!/3nK refusal; span-preserving batched SiiDocument + sii/format.py; ETS2 1.62.3.3 baseline extractor (36 countries, 461 fuel boards, 43 locales)."
     },
-    "component:Registry-Package-Merge": {
-      "path": "src/ets2_realism/registry/, src/ets2_realism/package/, src/ets2_realism/merge/",
-      "responsibility": "225-territory law registry, 119-alias resolver, IANA DST resolver, v1 snapshots, 276x162 icon generator, Core/ProMods/compose-local builders (game.log/profile.sii/modlist load-order, --unpacked-defs protected-archive substitution, FieldOwnershipPolicy, Zero-DDS totems)."
+    "component:Registry-Package-Merge-CLI": {
+      "path": "src/ets2_realism/registry/, src/ets2_realism/package/, src/ets2_realism/merge/, src/ets2_realism/cli/",
+      "responsibility": "225-territory law registry, 119-alias resolver, IANA DST resolver, v1 snapshots, 276x162 icons, Core/ProMods/compose-local builders, and 12-module modular CLI (18 commands)."
     }
   }
 }

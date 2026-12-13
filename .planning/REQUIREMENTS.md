@@ -62,27 +62,27 @@ Which phases cover which requirements. Populated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| PATCH-01 | Pending | Pending |
-| PATCH-02 | Pending | Pending |
-| PATCH-03 | Pending | Pending |
-| PATCH-04 | Pending | Pending |
-| COACH-01 | Pending | Pending |
-| COACH-02 | Pending | Pending |
-| COACH-03 | Pending | Pending |
-| COACH-04 | Pending | Pending |
-| PUB-01 | Pending | Pending |
-| PUB-02 | Pending | Pending |
-| PUB-03 | Pending | Pending |
-| PUB-04 | Pending | Pending |
-| PUB-05 | Pending | Pending |
-| PUB-06 | Pending | Pending |
-| PUB-07 | Pending | Pending |
+| PATCH-01 | Phase 11 | Pending |
+| PATCH-02 | Phase 11 | Pending |
+| PATCH-03 | Phase 11 | Pending |
+| PATCH-04 | Phase 11 | Pending |
+| COACH-01 | Phase 12 | Pending |
+| COACH-02 | Phase 12 | Pending |
+| COACH-03 | Phase 12 | Pending |
+| COACH-04 | Phase 12 | Pending |
+| PUB-01 | Phase 13 | Pending |
+| PUB-02 | Phase 13 | Pending |
+| PUB-03 | Phase 13 | Pending |
+| PUB-04 | Phase 13 | Pending |
+| PUB-05 | Phase 13 | Pending |
+| PUB-06 | Phase 14 | Pending |
+| PUB-07 | Phase 14 | Pending |
 
 **Coverage:**
 - v2.0 requirements: 15 total
-- Mapped to phases: 0
-- Unmapped: 15 (pending roadmap generation)
+- Mapped to phases: 15
+- Unmapped: 0 ✓
 
 ---
 *Requirements defined: 2026-12-13*
-*Last updated: 2026-12-13 after v2.0 initial definition*
+*Last updated: 2026-12-13 after v2.0 roadmap creation (Phases 11–14 mapped)*

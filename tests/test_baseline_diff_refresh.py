@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 import pathlib
@@ -11,7 +12,7 @@ import zlib
 import pytest
 
 from ets2_realism.baseline import extractor as baseline_extractor
-from ets2_realism.baseline.diff import load_baseline_bundle
+from ets2_realism.baseline.diff import REQUIRED_BASELINE_FILES, load_baseline_bundle
 from ets2_realism.baseline.extractor import (
     DlcArchiveProbe,
     extract_baseline,
@@ -1620,3 +1621,333 @@ def test_resolve_refresh_out_dir_default_checkout_outside_fail_fast_and_safe_gua
             resolve_refresh_out_dir(forbidden)
         with pytest.raises(ValueError):
             refresh_baseline_bundle(nonexistent_game, out_dir=forbidden)
+
+
+def test_refresh_baseline_bundle_dry_run_and_transactional_verify_build_callback(
+    tmp_path: pathlib.Path,
+) -> None:
+    from ets2_realism.baseline.refresh import (
+        STAGING_DIR_PREFIX,
+        refresh_baseline_bundle,
+    )
+
+    install_162 = _create_synthetic_162_install(tmp_path / "game_162")
+    install_163 = _create_synthetic_163_ireland_install(tmp_path / "game_163")
+    bundle_162 = extract_baseline(install_162)
+
+    target = tmp_path / "ets2_baseline"
+    write_baseline_bundle(bundle_162, target)
+    snapshot_162 = {name: (target / name).read_bytes() for name in REQUIRED_BASELINE_FILES}
+
+    # (a) dry_run=True without verify_build_fn leaves target untouched and creates zero staging dirs
+    dry_plain = refresh_baseline_bundle(install_163, out_dir=target, dry_run=True)
+    assert dry_plain.status == "dry_run"
+    assert dry_plain.dry_run is True
+    assert dry_plain.wrote_files is False
+    assert dry_plain.files_written == []
+    assert dry_plain.verified_build is False
+    assert dry_plain.old_game_version == "1.62.3.3"
+    assert dry_plain.new_game_version == "1.63.0.0"
+    assert dry_plain.major_minor_changed is True
+    assert {name: (target / name).read_bytes() for name in REQUIRED_BASELINE_FILES} == snapshot_162
+    assert list(target.parent.glob(f"{STAGING_DIR_PREFIX}*")) == []
+
+    # (b) dry_run=True with verify_build_fn stages in system temp and cleans up
+    dry_staged_paths: list[pathlib.Path] = []
+
+    def dry_verify_cb(staged_dir: pathlib.Path) -> None:
+        dry_staged_paths.append(staged_dir)
+        assert staged_dir.parent.resolve() != target.parent.resolve()
+        assert load_baseline_bundle(staged_dir).manifest.game_version == "1.63.0.0"
+
+    dry_verified = refresh_baseline_bundle(
+        install_163,
+        out_dir=target,
+        dry_run=True,
+        verify_build_fn=dry_verify_cb,
+    )
+    assert dry_verified.status == "dry_run"
+    assert dry_verified.dry_run is True
+    assert dry_verified.wrote_files is False
+    assert dry_verified.verified_build is True
+    assert len(dry_staged_paths) == 1
+    assert not dry_staged_paths[0].exists()
+    assert {name: (target / name).read_bytes() for name in REQUIRED_BASELINE_FILES} == snapshot_162
+    assert list(target.parent.glob(f"{STAGING_DIR_PREFIX}*")) == []
+
+    # (c) dry_run=False with failing verify_build_fn aborts cleanly with target 100% untouched
+    def failing_verify_cb(_staged_dir: pathlib.Path) -> None:
+        raise RuntimeError("verify build aborted")
+
+    with pytest.raises(RuntimeError, match="verify build aborted"):
+        refresh_baseline_bundle(
+            install_163,
+            out_dir=target,
+            dry_run=False,
+            verify_build_fn=failing_verify_cb,
+        )
+    assert {name: (target / name).read_bytes() for name in REQUIRED_BASELINE_FILES} == snapshot_162
+    assert list(target.parent.glob(f"{STAGING_DIR_PREFIX}*")) == []
+
+    # (d) dry_run=False with passing verify_build_fn checks staging BEFORE target mutation
+    commit_staged_paths: list[pathlib.Path] = []
+
+    def passing_verify_cb(staged_dir: pathlib.Path) -> None:
+        commit_staged_paths.append(staged_dir)
+        assert staged_dir.parent.resolve() == target.parent.resolve()
+        assert staged_dir.name.startswith(STAGING_DIR_PREFIX)
+        assert load_baseline_bundle(target).manifest.game_version == "1.62.3.3"
+        assert load_baseline_bundle(staged_dir).manifest.game_version == "1.63.0.0"
+
+    committed = refresh_baseline_bundle(
+        install_163,
+        out_dir=target,
+        dry_run=False,
+        verify_build_fn=passing_verify_cb,
+    )
+    assert committed.status == "updated"
+    assert committed.wrote_files is True
+    assert committed.verified_build is True
+    assert len(commit_staged_paths) == 1
+    assert not commit_staged_paths[0].exists()
+    assert load_baseline_bundle(target).manifest.game_version == "1.63.0.0"
+    assert list(target.parent.glob(f"{STAGING_DIR_PREFIX}*")) == []
+
+
+def test_refresh_baseline_bundle_commit_order_manifest_last_and_cleanup_on_mid_commit_error(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import ets2_realism.baseline.refresh as refresh_mod
+    from ets2_realism.baseline.refresh import (
+        STAGING_DIR_PREFIX,
+        refresh_baseline_bundle,
+    )
+
+    install_162 = _create_synthetic_162_install(tmp_path / "game_162")
+    install_163 = _create_synthetic_163_ireland_install(tmp_path / "game_163")
+    bundle_162 = extract_baseline(install_162)
+
+    target = tmp_path / "ets2_baseline"
+    write_baseline_bundle(bundle_162, target)
+
+    replace_pairs: list[tuple[pathlib.Path, pathlib.Path]] = []
+    real_replace = os.replace
+
+    def spy_replace(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> None:
+        replace_pairs.append((pathlib.Path(src), pathlib.Path(dst)))
+        real_replace(src, dst)
+
+    monkeypatch.setattr(refresh_mod.os, "replace", spy_replace)
+    result = refresh_baseline_bundle(install_163, out_dir=target)
+    assert result.status == "updated"
+
+    replaced_names = [dst.name for _, dst in replace_pairs]
+    assert replaced_names == [
+        "countries.json",
+        "speed_limits.json",
+        "fuel_boards.json",
+        "locales.json",
+        "manifest.json",
+    ]
+    src_parents = {src.parent.resolve() for src, _ in replace_pairs}
+    assert len(src_parents) == 1
+    stage_dir = next(iter(src_parents))
+    assert stage_dir.parent.resolve() == target.parent.resolve()
+    assert stage_dir.name.startswith(STAGING_DIR_PREFIX)
+    assert not stage_dir.exists()
+
+    # Reset to 1.62 and fail mid-commit on the 3rd os.replace() call (fuel_boards.json)
+    monkeypatch.setattr(refresh_mod.os, "replace", real_replace)
+    write_baseline_bundle(bundle_162, target)
+    call_count = 0
+
+    def failing_replace(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> None:
+        nonlocal call_count
+        call_count += 1
+        if call_count == 3:
+            raise OSError("simulated disk error")
+        real_replace(src, dst)
+
+    monkeypatch.setattr(refresh_mod.os, "replace", failing_replace)
+    with pytest.raises(OSError, match="simulated disk error"):
+        refresh_baseline_bundle(install_163, out_dir=target)
+
+    manifest_raw = json.loads((target / "manifest.json").read_text("utf-8"))
+    assert manifest_raw["game_version"] == "1.62.3.3"
+    assert list(target.parent.glob(f"{STAGING_DIR_PREFIX}*")) == []
+
+
+def test_refresh_baseline_bundle_rejects_pre_and_post_commit_verification_errors(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import ets2_realism.baseline.refresh as refresh_mod
+    from ets2_realism.baseline.refresh import (
+        STAGING_DIR_PREFIX,
+        refresh_baseline_bundle,
+    )
+
+    install_162 = _create_synthetic_162_install(tmp_path / "game_162")
+    install_163 = _create_synthetic_163_ireland_install(tmp_path / "game_163")
+    bundle_162 = extract_baseline(install_162)
+
+    # (a) Pre-commit verification error aborts before verify_build_fn and leaves target untouched
+    target_a = tmp_path / "baseline_pre"
+    write_baseline_bundle(bundle_162, target_a)
+    snapshot_a = {name: (target_a / name).read_bytes() for name in REQUIRED_BASELINE_FILES}
+    real_verify = refresh_mod.verify_baseline_bundle
+
+    def tampered_staging_verify(bundle: BaselineBundle, out_dir: pathlib.Path | str) -> list[str]:
+        if pathlib.Path(out_dir).name.startswith(STAGING_DIR_PREFIX):
+            return ["synthetic staging tamper"]
+        return real_verify(bundle, out_dir)
+
+    verify_build_calls: list[pathlib.Path] = []
+    monkeypatch.setattr(refresh_mod, "verify_baseline_bundle", tampered_staging_verify)
+    with pytest.raises(ValueError, match="Pre-commit"):
+        refresh_baseline_bundle(
+            install_163,
+            out_dir=target_a,
+            verify_build_fn=verify_build_calls.append,
+        )
+    assert verify_build_calls == []
+    assert {name: (target_a / name).read_bytes() for name in REQUIRED_BASELINE_FILES} == snapshot_a
+    assert list(target_a.parent.glob(f"{STAGING_DIR_PREFIX}*")) == []
+
+    # (b) Post-commit verification catches prohibited raw .sii inside target and cleans up staging
+    monkeypatch.setattr(refresh_mod, "verify_baseline_bundle", real_verify)
+    target_b = tmp_path / "baseline_post"
+    write_baseline_bundle(bundle_162, target_b)
+    (target_b / "stray.sii").write_text("SiiNunit\n{\n}\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="Post-commit"):
+        refresh_baseline_bundle(install_163, out_dir=target_b)
+    assert list(target_b.parent.glob(f"{STAGING_DIR_PREFIX}*")) == []
+
+
+def test_baseline_package_public_barrel_exports_and_zero_upward_imports(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import ets2_realism.baseline as baseline_pkg
+    import ets2_realism.baseline.refresh as refresh_mod
+
+    expected_exports = {
+        "DLC_PROBE_SEEDED_PREFIXES",
+        "EXTRACTOR_SCHEMA_VERSION",
+        "FLOAT_ABS_TOL",
+        "FLOAT_REL_TOL",
+        "PAYLOAD_FILENAMES",
+        "REQUIRED_BASELINE_FILES",
+        "STAGING_DIR_PREFIX",
+        "BaselineBundle",
+        "BaselineCountry",
+        "BaselineDiffReport",
+        "BaselineDiffSummary",
+        "BaselineManifest",
+        "BaselineRefreshResult",
+        "BaselineSpeedLimit",
+        "BoardClassification",
+        "CountriesBaseline",
+        "DlcArchiveProbe",
+        "DriftDomain",
+        "DriftFinding",
+        "DriftSeverity",
+        "FuelBoardEntry",
+        "FuelBoardSlot",
+        "FuelBoardsBaseline",
+        "LocalesBaseline",
+        "RefreshStatus",
+        "SpeedLimitsBaseline",
+        "assert_safe_baseline_out_dir",
+        "diff_baseline_bundles",
+        "extract_baseline",
+        "load_baseline_bundle",
+        "probe_dlc_archives",
+        "refresh_baseline_bundle",
+        "render_baseline_diff_markdown",
+        "resolve_game_dir",
+        "resolve_refresh_out_dir",
+        "verify_baseline_bundle",
+        "write_baseline_bundle",
+    }
+    assert set(baseline_pkg.__all__) == expected_exports
+    for name in expected_exports:
+        assert hasattr(baseline_pkg, name), f"ets2_realism.baseline missing export {name!r}"
+
+    # Verify candidate_bundle + dlc_probes fast-path performs zero duplicate archive reads
+    install_162 = _create_synthetic_162_install(tmp_path / "game_162")
+    install_163 = _create_synthetic_163_ireland_install(tmp_path / "game_163")
+    bundle_162 = extract_baseline(install_162)
+    bundle_163 = extract_baseline(install_163)
+    probes_163 = probe_dlc_archives(install_163)
+
+    target = tmp_path / "fast_path_target"
+    write_baseline_bundle(bundle_162, target)
+
+    def _forbid_extract(_game_dir: pathlib.Path | str | None = None) -> BaselineBundle:
+        raise AssertionError("extract_baseline() must not be called when candidate_bundle is set")
+
+    def _forbid_probe(_game_dir: pathlib.Path | str | None = None) -> list[DlcArchiveProbe]:
+        raise AssertionError("probe_dlc_archives() must not be called when candidate_bundle is set")
+
+    monkeypatch.setattr(refresh_mod, "extract_baseline", _forbid_extract)
+    monkeypatch.setattr(refresh_mod, "probe_dlc_archives", _forbid_probe)
+
+    fast_result = refresh_mod.refresh_baseline_bundle(
+        out_dir=target,
+        candidate_bundle=bundle_163,
+        dlc_probes=probes_163,
+    )
+    assert fast_result.status == "updated"
+    assert fast_result.wrote_files is True
+    assert fast_result.diff_report is not None
+    assert fast_result.diff_report.dlc_probe_mode == "live_probes"
+
+    # AST check: zero upward imports and zero print()/logging/Enum in refresh.py & __init__.py
+    forbidden_subpackages = {
+        "normalize",
+        "registry",
+        "fetch",
+        "package",
+        "validate",
+        "merge",
+        "publish",
+        "audit",
+        "cli",
+    }
+    for rel_path in (
+        "src/ets2_realism/baseline/refresh.py",
+        "src/ets2_realism/baseline/__init__.py",
+    ):
+        source = (REPO_ROOT / rel_path).read_text("utf-8")
+        tree = ast.parse(source, filename=rel_path)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    assert alias.name != "logging" and not alias.name.startswith("logging."), (
+                        f"Forbidden logging import in {rel_path}"
+                    )
+                    assert alias.name != "enum" and not alias.name.startswith("enum."), (
+                        f"Forbidden enum import in {rel_path}"
+                    )
+                    parts = alias.name.split(".")
+                    if len(parts) >= 2 and parts[0] == "ets2_realism":
+                        assert parts[1] not in forbidden_subpackages, (
+                            f"Forbidden upward import {alias.name!r} in {rel_path}"
+                        )
+            elif isinstance(node, ast.ImportFrom) and node.module is not None:
+                assert node.module != "logging" and not node.module.startswith("logging."), (
+                    f"Forbidden logging import in {rel_path}"
+                )
+                assert node.module != "enum" and not node.module.startswith("enum."), (
+                    f"Forbidden enum import in {rel_path}"
+                )
+                parts = node.module.split(".")
+                if len(parts) >= 2 and parts[0] == "ets2_realism":
+                    assert parts[1] not in forbidden_subpackages, (
+                        f"Forbidden upward import {node.module!r} in {rel_path}"
+                    )
+            elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+                assert node.func.id != "print", f"Forbidden print() call in {rel_path}"

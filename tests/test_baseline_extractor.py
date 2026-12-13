@@ -1286,6 +1286,27 @@ def test_assert_safe_baseline_out_dir_and_write_baseline_bundle_guards(
         write_baseline_bundle(bundle, bundled_target)
     assert not bundled_target.exists()
 
+    # IN-01: Namespace package MultiplexedPath from importlib.resources.files("_ets2_realism_data")
+    # must also be rejected even when none of the forbidden segment names appear in the path.
+    from importlib.resources.readers import MultiplexedPath
+
+    ns_dir_a = tmp_path / "ns_data_a"
+    ns_dir_b = tmp_path / "ns_data_b"
+    ns_dir_a.mkdir()
+    ns_dir_b.mkdir()
+    multiplexed_root = MultiplexedPath(ns_dir_a, ns_dir_b)
+
+    def _fake_multiplexed_files(package: str) -> object:
+        return multiplexed_root if package == "_ets2_realism_data" else orig_files(package)
+
+    monkeypatch.setattr(importlib.resources, "files", _fake_multiplexed_files)
+    for ns_target in (ns_dir_a / "nested" / "bl", ns_dir_b / "nested" / "bl"):
+        with pytest.raises(ValueError, match="Refusing to write baseline bundle"):
+            assert_safe_baseline_out_dir(ns_target)
+        with pytest.raises(ValueError, match="Refusing to write baseline bundle"):
+            write_baseline_bundle(bundle, ns_target)
+        assert not ns_target.exists()
+
     monkeypatch.undo()
 
     # Clean external target is allowed and writes a verified bundle.

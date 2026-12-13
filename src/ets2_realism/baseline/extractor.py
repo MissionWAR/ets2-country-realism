@@ -6,9 +6,9 @@ import contextlib
 import hashlib
 import importlib.resources
 import json
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from pathlib import Path
-from typing import Final
+from typing import Final, cast
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -642,11 +642,23 @@ def assert_safe_baseline_out_dir(out_dir: Path | str) -> Path:
     except ModuleNotFoundError:
         data_root = None
 
-    if isinstance(data_root, Path) and resolved.is_relative_to(data_root.resolve()):
-        raise ValueError(
-            f"Refusing to write baseline bundle inside bundled _ets2_realism_data "
-            f"directory ({data_root.resolve()}): {out_dir}"
-        )
+    data_roots: list[Path] = []
+    if isinstance(data_root, Path):
+        data_roots.append(data_root)
+    elif data_root is not None:
+        raw_paths: object = getattr(data_root, "_paths", ())
+        if isinstance(raw_paths, Iterable) and not isinstance(raw_paths, (str, bytes)):
+            for entry in cast(Iterable[object], raw_paths):
+                if isinstance(entry, Path):
+                    data_roots.append(entry)
+
+    for root_path in data_roots:
+        resolved_data_root = root_path.resolve()
+        if resolved.is_relative_to(resolved_data_root):
+            raise ValueError(
+                f"Refusing to write baseline bundle inside bundled _ets2_realism_data "
+                f"directory ({resolved_data_root}): {out_dir}"
+            )
 
     return resolved
 

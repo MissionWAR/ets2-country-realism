@@ -1,7 +1,7 @@
 # Phase 12 Plan Outline: Real-World Summer & Winter Coach (`bus`) Speed Limits Audit
 
 **Phase:** `ETS2R-12-real-world-summer-winter-coach-bus-speed-limits-audit` (padded: `12`)
-**Plans:** 6 plans in 3 waves (fine granularity; `<15` files/plan and `<10` files/task; strictly disjoint `files_modified` within parallel Wave 1; zero new PyPI dependencies; `uv.lock`, `RealismSnapshot` schema v1, and `240`-file `_ets2_realism_data` wheel bundle untouched)
+**Plans:** 6 plans in 6 sequential waves (fine granularity; `<15` files/plan and `<10` files/task; strictly serialized across waves so `use_worktrees: false` on Windows never hits shared-tree `audit/`, `data/laws/`, or `.git/index.lock` races; zero new PyPI dependencies; `uv.lock`, `RealismSnapshot` schema v1, and `240`-file `_ets2_realism_data` wheel bundle untouched)
 **TDD Mode:** Enabled (`12-03`, `12-04`, `12-05` use TDD/RED→GREEN; `12-01`, `12-02`, `12-06` are canonical statutory data plans with tracer-first verified slices)
 **Security Enforcement:** OWASP ASVS Level 2 (block on `medium`+ severity; phase-unique `T-12-01`..`T-12-16` threat IDs + `T-12-SC` per plan)
 
@@ -10,17 +10,17 @@
 | Plan ID | Objective | Wave | Depends On | Requirements |
 |---------|-----------|------|------------|--------------|
 | 12-01 | Audit and update the 5 headline & seasonal Vanilla+DLC country law files (`gb.json`, `ro.json`, `de.json`, `ee.json`, `fi.json`) to verified M3 Class III touring-coach statutes, fixing `RO` & `FI` `bus > car` inversions, enforcing `ee.json` Summer `motorway.urban_limit = 90`, and syncing `tests/test_registry_contracts.py` `GB` `60 mph` pin (6 files) | 1 | none | COACH-01 |
-| 12-02 | Audit and update the 7 modified non-vanilla European ProMods territory law files (`BY`, `CY`, `GE`, `IE`, `MD`, `UA` + `AD` note refresh) with verified national Coach statutes (`CY` `100` motorway, `MD` `90` touring coach, `AD` *Llei 12/2021 Art. 8*) and 3-class `motorway.urban_limit == motorway.limit` alignment across `car`, `truck`, and `bus`, leaving 12 non-motorway microstates untouched (7 files) | 1 | none | COACH-02 |
-| 12-03 | Extend quarantined `src/ets2_realism/audit/` (`models.py`, `overpass.py`, `osm_speeds.py`) with `(specificity, tag_rank)` `maxspeed:coach` tag precedence, Taginfo/Overpass `maxspeed:coach` probing, sanitized Markdown rendering, and offline `httpx.MockTransport` + rules-file unit tests while preserving the AST DAG quarantine wall (4 files) | 1 | none | COACH-04 |
-| 12-06 | Audit and update the 13 remaining modified Vanilla+DLC country law files (`be`, `cz`, `dk`, `es`, `gr`, `sk` in Task 1; `al` `https://qbz.gov.al/`, `lv`, `me`, `mk`, `nl`, `se`, `xk` in Task 2), resolving the remaining Vanilla `bus > car` inversions strictly inside `bus` and preserving `lt.json` year-round `80/90/100` (13 files: 6 + 7) | 1 | none | COACH-01 |
-| 12-04 | Create Wave 0 regression suite `tests/test_coach_speed_limits.py` (225-country global Coach invariants, 55 unique audited European statutory Summer/Winter pins covering 36 Vanilla + 20 ProMods EU with `XK` shared, `slow_road`/`uncommon`/`train`/`tram` preservation, taint scan) and sync 33 clean-room `vehicle_class: "bus"` statutory entries in `data/laws/speed_audit_allowlist.json` with offline 24-rule drift absorption & taint tests (4 files) | 2 | 12-01, 12-02, 12-03, 12-06 | COACH-03 |
-| 12-05 | Update all 3 Workshop `description.txt` renderers (`package/metadata.py`), emit conditional 1-line Coach diff note (`publish/changelog.py`), add Coach policy docs (`docs/USER_GUIDE.md`, `README.md`) with copy/taint contract tests (`tests/test_package_icons_metadata.py`, `tests/test_publish_release.py`, `tests/test_docs_sync.py`), and run the full integrated Phase 12 offline verification gate (7 files) | 3 | 12-01, 12-02, 12-04, 12-06 | COACH-04 |
+| 12-06 | Audit and update the 13 remaining modified Vanilla+DLC country law files (`be`, `cz`, `dk`, `es`, `gr`, `sk` in Task 1; `al` `https://qbz.gov.al/`, `lv`, `me`, `mk`, `nl`, `se`, `xk` in Task 2), resolving the remaining Vanilla `bus > car` inversions strictly inside `bus` and preserving `lt.json` year-round `80/90/100` (13 files: 6 + 7) | 2 | 12-01 | COACH-01 |
+| 12-02 | Audit and update the 7 modified non-vanilla European ProMods territory law files (`BY`, `CY`, `GE`, `IE`, `MD`, `UA` + `AD` note refresh) with verified national Coach statutes (`CY` `100` motorway, `MD` `90` touring coach, `AD` *Llei 12/2021 Art. 8*) and 3-class `motorway.urban_limit == motorway.limit` alignment across `car`, `truck`, and `bus`, leaving 12 non-motorway microstates untouched (7 files) | 3 | 12-06 | COACH-02 |
+| 12-03 | Extend quarantined `src/ets2_realism/audit/` (`models.py`, `overpass.py`, `osm_speeds.py`) with `(specificity, tag_rank)` `maxspeed:coach` tag precedence, Taginfo/Overpass `maxspeed:coach` probing, sanitized Markdown rendering, and offline `httpx.MockTransport` + rules-file unit tests while preserving the AST DAG quarantine wall (4 files) | 4 | 12-02 | COACH-04 |
+| 12-04 | Create Wave 0 regression suite `tests/test_coach_speed_limits.py` (225-country global Coach invariants, 55 unique audited European statutory Summer/Winter pins covering 36 Vanilla + 20 ProMods EU with `XK` shared, `slow_road`/`uncommon`/`train`/`tram` preservation, taint scan) and sync 33 clean-room `vehicle_class: "bus"` statutory entries in `data/laws/speed_audit_allowlist.json` with offline 24-rule drift absorption & taint tests (4 files) | 5 | 12-01, 12-02, 12-03, 12-06 | COACH-03 |
+| 12-05 | Update all 3 Workshop `description.txt` renderers (`package/metadata.py`), emit conditional 1-line Coach diff note (`publish/changelog.py`), add Coach policy docs (`docs/USER_GUIDE.md`, `README.md`) with copy/taint contract tests (`tests/test_package_icons_metadata.py`, `tests/test_publish_release.py`, `tests/test_docs_sync.py`), and run the full integrated Phase 12 offline verification gate (7 files) | 6 | 12-01, 12-02, 12-04, 12-06 | COACH-04 |
 
 ---
 
 ## File Ownership, Decision Mapping & Threat-ID Allocation
 
-### Wave 1 (4 Parallel Plans — Zero File Overlap, All `<15` Files/Plan & `<10` Files/Task)
+### Waves 1–4 (Sequential Single-Plan Waves — Zero Shared-Tree Contention on `use_worktrees: false`)
 
 #### `12-01` (`type: execute`, Wave 1, `depends_on: []`, Reqs: `COACH-01`)
 - **Files Owned (6):**
@@ -32,7 +32,7 @@
   - `T-12-02` (Tampering, `medium`): Registry invariant violation (`bus > car`, `ee.json` `urban_limit > 90`, or dropped `max_limit`/`slow_road`/`uncommon`)
 - **Tracer Slice:** Task 1 (`gb.json`, `ro.json`, `de.json`, `tests/test_registry_contracts.py` — 4 files) → Task 2 (`ee.json`, `fi.json` — 2 files).
 
-#### `12-06` (`type: execute`, Wave 1, `depends_on: []`, Reqs: `COACH-01`)
+#### `12-06` (`type: execute`, Wave 2, `depends_on: [12-01]`, Reqs: `COACH-01`)
 - **Files Owned (13):**
   - Task 1 (6 files): `data/laws/countries/be.json`, `cz.json`, `dk.json`, `es.json`, `gr.json`, `sk.json`
   - Task 2 (7 files): `data/laws/countries/al.json`, `lv.json`, `me.json`, `mk.json`, `nl.json`, `se.json`, `xk.json` (serialized canonically via `serialize_registry_json_bytes()`; `18` unchanged Vanilla+DLC countries including `lt.json` left untouched; does not run `tests/test_registry_contracts.py` in Wave 1 to avoid any race with `12-01`)
@@ -42,7 +42,7 @@
   - `T-12-16` (Repudiation / Compliance, `high`): `CC BY-SA` / `ODbL` / OSM taint or `bus > car` inversion across the 13 expansion Vanilla+DLC files
 - **Tracer Slice:** Task 1 (`be`, `cz`, `dk`, `es`, `gr`, `sk` — 6 files) → Task 2 (`al`, `lv`, `me`, `mk`, `nl`, `se`, `xk` — 7 files).
 
-#### `12-02` (`type: execute`, Wave 1, `depends_on: []`, Reqs: `COACH-02`)
+#### `12-02` (`type: execute`, Wave 3, `depends_on: [12-06]`, Reqs: `COACH-02`)
 - **Files Owned (7):**
   - `data/laws/countries/ad.json`, `by.json`, `cy.json`, `ge.json`, `ie.json`, `md.json`, `ua.json` (serialized canonically via `serialize_registry_json_bytes()`; `12` other non-motorway microstates/islands verified untouched; shared `xk.json` strictly owned by `12-06`; omits `tests/test_registry_contracts.py` in Wave 1 to avoid any race with `12-01`)
 - **Locked Decisions:** `D-01` (verified primary statutes for `CY` `100` coach motorway per Cyprus *gov.cy*, `MD` *RCR HG 357/2009 pct. 47(2)* `90` touring coach, `AD` *Llei 12/2021 Art. 8* note refresh), `D-08` (align `motorway.urban_limit == motorway.limit` across `car`, `truck`, and `bus` in both Summer and Winter for `BY`, `CY`, `GE`, `IE`, `MD`, `UA`; leave 13 non-motorway microstates/islands untouched on `motorway.urban_limit`)
@@ -55,7 +55,7 @@
   - `T-12-05` (Tampering, `medium`): Cross-class `motorway.urban_limit` mismatch causing false urban-motorway fines or new `bus > car` inversion, or accidental edits to non-motorway microstates
 - **Tracer Slice:** Update `ie.json` and `cy.json` first and verify end-to-end `validate_law_registry()` + `pytest tests/test_promods_builder.py` before expanding to `by.json`, `ge.json`, `md.json`, `ua.json`, and `ad.json`.
 
-#### `12-03` (`type: tdd`, Wave 1, `depends_on: []`, Reqs: `COACH-04`)
+#### `12-03` (`type: tdd`, Wave 4, `depends_on: [12-02]`, Reqs: `COACH-04`)
 - **Files Owned (4):**
   - `src/ets2_realism/audit/models.py` (add backward-compatible `top_maxspeed_coach_by_highway: dict[str, list[OverpassTagCount]] = Field(default_factory=dict)` to `OverpassSpotCheck`)
   - `src/ets2_realism/audit/overpass.py` (add `"maxspeed:coach"` to `DEFAULT_TAGINFO_KEYS`; collect `coach_buckets` from `tags.get("maxspeed:coach")`)
@@ -74,9 +74,9 @@
 
 ---
 
-### Wave 2 (Wave 0 Regression Suite & Clean-Room Allowlist Sync)
+### Wave 5 (Wave 0 Regression Suite & Clean-Room Allowlist Sync)
 
-#### `12-04` (`type: tdd`, Wave 2, `depends_on: [12-01, 12-02, 12-03, 12-06]`, Reqs: `COACH-03`)
+#### `12-04` (`type: tdd`, Wave 5, `depends_on: [12-01, 12-02, 12-03, 12-06]`, Reqs: `COACH-03`)
 - **Files Owned (4):**
   - `tests/test_coach_speed_limits.py` (**NEW** — Wave 0 gap closure: 225-country global Coach structural invariants, 55 unique audited European Summer/Winter statutory pins [`VANILLA_36_ISO2S` + `PROMODS_EU_EXTRA_19_ISO2S`, `PROMODS_EU_20_ISO2S = extra_19 | {"XK"}`], 6-country ProMods 3-class `motorway.urban_limit` parity, `slow_road`/`uncommon` on `BG`/`RO`/`TR`, `train`/`tram` preservation via `synthesize_speed_limits_sii()`, and zero `ETS2R-INV-LICENSE-TAINT`)
   - `data/laws/speed_audit_allowlist.json` (append exhaustive clean-room `vehicle_class: "bus"` statutory entries sorted deterministically by `(iso2, vehicle_class, lane_speed_class, field)` via `serialize_registry_json_bytes()`; zero OSM/ODbL/`CC BY-SA` strings)
@@ -94,9 +94,9 @@
 
 ---
 
-### Wave 3 (Workshop Metadata, Conditional Changelog, Policy Docs & Full Phase Gate)
+### Wave 6 (Workshop Metadata, Conditional Changelog, Policy Docs & Full Phase Gate)
 
-#### `12-05` (`type: tdd`, Wave 3, `depends_on: [12-01, 12-02, 12-04, 12-06]`, Reqs: `COACH-04`)
+#### `12-05` (`type: tdd`, Wave 6, `depends_on: [12-01, 12-02, 12-04, 12-06]`, Reqs: `COACH-04`)
 - **Files Owned (7):**
   - `src/ets2_realism/package/metadata.py` (update `render_description_txt()`, `render_promods_description_txt()`, and `render_combo_description_txt()` with M3 Class III Tempo-100 / `100 km/h` EU limiter / UK `60 mph` / `FI`+`EE` seasonal Coach policy; zero volatile timestamps; preserve all 12 D-16 attribution lines)
   - `src/ets2_realism/publish/changelog.py` (emit concise 1-line clean-room Coach policy callout in `_render_snapshot_diff_lines()` **only when `bus` speed limits changed**)

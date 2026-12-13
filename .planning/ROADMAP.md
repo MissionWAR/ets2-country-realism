@@ -77,14 +77,20 @@ Full phase details archived in [milestones/v1.1-ROADMAP.md](milestones/v1.1-ROAD
 **Plans**: 6 plans
 **Wave 1**
 - [ ] 12-01-PLAN.md — Audit headline & seasonal Vanilla+DLC Coach law files (`gb`, `ro`, `de`, `ee`, `fi`) + `GB 60 mph` contract pin sync
-- [ ] 12-02-PLAN.md — Audit 7 European ProMods law files (`by`, `cy`, `ge`, `ie`, `md`, `ua`, `ad`) + 3-class `motorway.urban_limit` parity
-- [ ] 12-03-PLAN.md — Extend quarantined `audit/` with `(specificity, tag_rank)` `maxspeed:coach` precedence, Taginfo/Overpass probing, and sanitized Markdown
-- [ ] 12-06-PLAN.md — Audit remaining 13 Vanilla+DLC Coach law files (`be`, `cz`, `dk`, `es`, `gr`, `sk`, `al`, `lv`, `me`, `mk`, `nl`, `se`, `xk`)
 
 **Wave 2** *(blocked on Wave 1 completion)*
-- [ ] 12-04-PLAN.md — Add Wave 0 `tests/test_coach_speed_limits.py` (225-country invariants + 55 EU pins) and sync 33 clean-room `bus` entries in `speed_audit_allowlist.json`
+- [ ] 12-06-PLAN.md — Audit remaining 13 Vanilla+DLC Coach law files (`be`, `cz`, `dk`, `es`, `gr`, `sk`, `al`, `lv`, `me`, `mk`, `nl`, `se`, `xk`)
 
 **Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 12-02-PLAN.md — Audit 7 European ProMods law files (`by`, `cy`, `ge`, `ie`, `md`, `ua`, `ad`) + 3-class `motorway.urban_limit` parity
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [ ] 12-03-PLAN.md — Extend quarantined `audit/` with `(specificity, tag_rank)` `maxspeed:coach` precedence, Taginfo/Overpass probing, and sanitized Markdown
+
+**Wave 5** *(blocked on Wave 4 completion)*
+- [ ] 12-04-PLAN.md — Add Wave 0 `tests/test_coach_speed_limits.py` (225-country invariants + 55 EU pins) and sync 33 clean-room `bus` entries in `speed_audit_allowlist.json`
+
+**Wave 6** *(blocked on Wave 5 completion)*
 - [ ] 12-05-PLAN.md — Update Core/ProMods/Combo `description.txt`, conditional Coach changelog callout, `docs/USER_GUIDE.md` + `README.md`, and run Phase 12 offline gate
 
 ### Phase 13: Phase B Publishing Primitives & Multi-Day Hidden-Item Verification Spike

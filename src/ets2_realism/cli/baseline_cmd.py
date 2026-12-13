@@ -117,11 +117,15 @@ def _escape_md_cell(value: str) -> str:
 
 
 def _sanitize_host_paths(text: str, replacements: Sequence[tuple[Path, str]]) -> str:
-    sanitized = text
+    pairs: set[tuple[str, str]] = set()
     for path_obj, placeholder in replacements:
-        for variant in {str(path_obj), str(path_obj.resolve()), path_obj.as_posix()}:
+        resolved = path_obj.resolve()
+        for variant in (str(path_obj), path_obj.as_posix(), str(resolved), resolved.as_posix()):
             if variant:
-                sanitized = sanitized.replace(variant, placeholder)
+                pairs.add((variant, placeholder))
+    sanitized = text
+    for variant, placeholder in sorted(pairs, key=lambda item: (-len(item[0]), item[0], item[1])):
+        sanitized = sanitized.replace(variant, placeholder)
     return sanitized
 
 
@@ -256,6 +260,7 @@ def _run_registry_readiness_check(
             (candidate_baseline_dir, "<candidate-baseline>"),
             (resolved_laws, "data/laws"),
             (resolved_mappings, "data/mappings/ets2_countries.json"),
+            (resolved_mappings.parent, "data/mappings"),
         ]
     else:
         with tempfile.TemporaryDirectory(prefix="ets2r-check-registry-") as tmp_str:
@@ -270,6 +275,7 @@ def _run_registry_readiness_check(
                 (tmp_dir, "<candidate-baseline>"),
                 (resolved_laws, "data/laws"),
                 (resolved_mappings, "data/mappings/ets2_countries.json"),
+                (resolved_mappings.parent, "data/mappings"),
             ]
 
     for reg_issue in sorted(raw_registry_issues):

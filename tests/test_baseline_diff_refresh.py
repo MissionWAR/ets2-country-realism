@@ -2426,6 +2426,86 @@ def test_cli_baseline_diff_check_registry_exhaustive_five_point_checklist(
     assert "country:ireland" in validate_targets
 
 
+def test_sanitize_host_paths_longest_first_posix_and_mappings_parent(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """WR-02: deterministic longest-first replacement, resolved POSIX, and mappings.parent."""
+    import ets2_realism.cli as cli_pkg
+
+    monkeypatch.chdir(REPO_ROOT)
+    rel_laws = pathlib.Path("data/laws")
+    rel_mappings = pathlib.Path("data/mappings/ets2_countries.json")
+    rel_baseline = pathlib.Path("data/baselines/ets2_1.62_def")
+    real_resolve = cli_pkg.resolve_bundled_path
+
+    def _return_relative_paths(
+        rel_posix: str,
+        *,
+        explicit: pathlib.Path | str | None = None,
+    ) -> pathlib.Path:
+        if explicit is not None:
+            return pathlib.Path(explicit)
+        if rel_posix == "data/laws":
+            return rel_laws
+        if rel_posix == "data/mappings/ets2_countries.json":
+            return rel_mappings
+        return real_resolve(rel_posix, explicit=explicit)
+
+    def _fake_validate_law_registry(
+        laws_dir: pathlib.Path,
+        mappings_file: pathlib.Path,
+        baseline_dir: pathlib.Path,
+    ) -> list[str]:
+        return [
+            f"Native laws path {laws_dir.resolve()}: bad.json",
+            f"POSIX laws path {laws_dir.resolve().as_posix()}: bad2.json",
+            f"Mappings file {mappings_file.resolve()}: schema error",
+            f"Prohibited raw SCS file under {mappings_file.parent.resolve()}: stray.sii",
+            f"POSIX parent under {mappings_file.parent.resolve().as_posix()}: stray2.sii",
+            f"Candidate baseline {baseline_dir.resolve().as_posix()}: drift",
+        ]
+
+    monkeypatch.setattr(cli_pkg, "resolve_bundled_path", _return_relative_paths)
+    monkeypatch.setattr(cli_pkg, "validate_law_registry", _fake_validate_law_registry)
+
+    md_path = tmp_path / "sanitized_readiness.md"
+    rc = main(
+        [
+            "baseline",
+            "diff",
+            "--baseline-dir",
+            str(rel_baseline),
+            "--candidate-baseline-dir",
+            str(rel_baseline),
+            "--check-registry",
+            "--markdown",
+            str(md_path),
+            "--json",
+        ]
+    )
+    out = capsys.readouterr()
+    assert rc == 0, out.err
+    payload = json.loads(out.out)
+    law_details = [
+        item["detail"] for item in payload["readiness"]["issues"] if item["area"] == "laws"
+    ]
+    assert law_details == [
+        "Candidate baseline <candidate-baseline>: drift",
+        "Mappings file data/mappings/ets2_countries.json: schema error",
+        "Native laws path data/laws: bad.json",
+        "POSIX laws path data/laws: bad2.json",
+        "POSIX parent under data/mappings: stray2.sii",
+        "Prohibited raw SCS file under data/mappings: stray.sii",
+    ]
+    md_text = md_path.read_text("utf-8")
+    for forbidden_host in (str(REPO_ROOT), REPO_ROOT.as_posix()):
+        assert forbidden_host not in md_text
+        for detail in law_details:
+            assert forbidden_host not in detail
+
+
 def _collect_subparser_flags(parser: argparse.ArgumentParser, path: tuple[str, ...]) -> set[str]:
     current = parser
     for segment in path:

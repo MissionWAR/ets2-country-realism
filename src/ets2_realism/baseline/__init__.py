@@ -1,10 +1,27 @@
-"""Clean-room ETS2 baseline metadata schemas and extraction pipeline."""
+"""Clean-room ETS2 baseline schemas, extraction, semantic diffing, and atomic refresh."""
 
 from __future__ import annotations
 
+from ets2_realism.baseline.diff import (
+    FLOAT_ABS_TOL,
+    FLOAT_REL_TOL,
+    REQUIRED_BASELINE_FILES,
+    BaselineDiffReport,
+    BaselineDiffSummary,
+    DriftDomain,
+    DriftFinding,
+    DriftSeverity,
+    diff_baseline_bundles,
+    load_baseline_bundle,
+    render_baseline_diff_markdown,
+)
 from ets2_realism.baseline.extractor import (
+    DLC_PROBE_SEEDED_PREFIXES,
     EXTRACTOR_SCHEMA_VERSION,
+    DlcArchiveProbe,
+    assert_safe_baseline_out_dir,
     extract_baseline,
+    probe_dlc_archives,
     resolve_game_dir,
     verify_baseline_bundle,
     write_baseline_bundle,
@@ -22,22 +39,51 @@ from ets2_realism.baseline.models import (
     LocalesBaseline,
     SpeedLimitsBaseline,
 )
+from ets2_realism.baseline.refresh import (
+    PAYLOAD_FILENAMES,
+    STAGING_DIR_PREFIX,
+    BaselineRefreshResult,
+    RefreshStatus,
+    refresh_baseline_bundle,
+    resolve_refresh_out_dir,
+)
 
 __all__ = [
+    "DLC_PROBE_SEEDED_PREFIXES",
     "EXTRACTOR_SCHEMA_VERSION",
+    "FLOAT_ABS_TOL",
+    "FLOAT_REL_TOL",
+    "PAYLOAD_FILENAMES",
+    "REQUIRED_BASELINE_FILES",
+    "STAGING_DIR_PREFIX",
     "BaselineBundle",
     "BaselineCountry",
+    "BaselineDiffReport",
+    "BaselineDiffSummary",
     "BaselineManifest",
+    "BaselineRefreshResult",
     "BaselineSpeedLimit",
     "BoardClassification",
     "CountriesBaseline",
+    "DlcArchiveProbe",
+    "DriftDomain",
+    "DriftFinding",
+    "DriftSeverity",
     "FuelBoardEntry",
     "FuelBoardSlot",
     "FuelBoardsBaseline",
     "LocalesBaseline",
+    "RefreshStatus",
     "SpeedLimitsBaseline",
+    "assert_safe_baseline_out_dir",
+    "diff_baseline_bundles",
     "extract_baseline",
+    "load_baseline_bundle",
+    "probe_dlc_archives",
+    "refresh_baseline_bundle",
+    "render_baseline_diff_markdown",
     "resolve_game_dir",
+    "resolve_refresh_out_dir",
     "verify_baseline_bundle",
     "write_baseline_bundle",
 ]

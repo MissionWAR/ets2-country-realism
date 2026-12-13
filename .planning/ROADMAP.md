@@ -55,7 +55,12 @@ Full phase details archived in [milestones/v1.1-ROADMAP.md](milestones/v1.1-ROAD
   3. Maintainer can run atomic `ets2-realism baseline refresh` (supporting `--dry-run` preview and `--verify-build` temp Summer/Winter compile + Offline SCS Workshop Validator smoke check) to update clean-room JSON baselines with `verify_baseline_bundle()` SHA-256 verification while guards block writes into installed `_ets2_realism_data` site-packages or `--raw-cache-dir` anywhere inside `repo_root`.
   4. `validate/invariants.py` checks `leftside_traffic` and `imperial_units` against extracted baseline metadata (replacing hardcoded `slug == "uk"`), `baseline/extractor.py` probes stripped-root HashFS v2 `dlc_*.scs` payloads (`def/country/`, `def/sign/board/`, `locale/`), and synthetic ETS2 `1.63` + Ireland DLC regression tests pass offline.
 
-**Plans**: TBD
+**Plans**: 2/5 plans executed
+- [x] 11-01-PLAN.md
+- [x] 11-02-PLAN.md
+- [ ] 11-03-PLAN.md
+- [ ] 11-04-PLAN.md
+- [ ] 11-05-PLAN.md
 
 ### Phase 12: Real-World Summer & Winter Coach (`bus`) Speed Limits Audit
 
@@ -114,7 +119,7 @@ Full phase details archived in [milestones/v1.1-ROADMAP.md](milestones/v1.1-ROAD
 | 8. Live-Feed & FX Reliability, Bounded Concurrency & Live Canaries | v1.1 | 6/6 | Complete | 2026-12-02 |
 | 9. Core Module Decomposition, Shared Fast Fixtures & Coverage Architecture | v1.1 | 8/8 | Complete | 2026-12-06 |
 | 10. CI Supply-Chain Hardening, Workflow CLI Summary Helpers & Release Docs | v1.1 | 6/6 | Complete | 2026-12-07 |
-| 11. ETS2 Game-Patch Drift Detector & Baseline Refresh CLI | v2.0 | 0/TBD | Not started | - |
+| 11. ETS2 Game-Patch Drift Detector & Baseline Refresh CLI | v2.0 | 2/5 | In Progress | - |
 | 12. Real-World Summer & Winter Coach (`bus`) Speed Limits Audit | v2.0 | 0/TBD | Not started | - |
 | 13. Phase B Publishing Primitives & Multi-Day Hidden-Item Verification Spike | v2.0 | 0/TBD | Not started | - |
 | 14. Live Friday Phase B Auto-Publish Cutover & Fallback Hardening | v2.0 | 0/TBD | Not started | - |

@@ -751,7 +751,11 @@ def test_load_baseline_bundle_reads_valid_bundle_and_rejects_corrupt_or_non_lf_i
 def test_diff_baseline_bundles_end_to_end_162_to_163_ireland_all_six_domains(
     tmp_path: pathlib.Path,
 ) -> None:
-    from ets2_realism.baseline.diff import diff_baseline_bundles, load_baseline_bundle
+    from ets2_realism.baseline.diff import (
+        DriftDomain,
+        diff_baseline_bundles,
+        load_baseline_bundle,
+    )
 
     install_162 = _create_synthetic_162_install(tmp_path / "ets2_162")
     install_163 = _create_synthetic_163_ireland_install(tmp_path / "ets2_163")
@@ -776,7 +780,7 @@ def test_diff_baseline_bundles_end_to_end_162_to_163_ireland_all_six_domains(
     assert report.has_actionable_drift is True
 
     # Findings span all 6 ETS2 archive domains
-    expected_domains = {
+    expected_domains: set[DriftDomain] = {
         "version",
         "countries",
         "speed_limits",

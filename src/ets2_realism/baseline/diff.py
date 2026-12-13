@@ -249,13 +249,12 @@ def load_baseline_bundle(baseline_dir: Path | str) -> BaselineBundle:
 
     for filename in _PAYLOAD_FILENAMES:
         recorded = manifest.file_sha256s.get(filename)
-        if recorded is not None:
-            actual = hashlib.sha256(raw_by_name[filename]).hexdigest()
-            if actual != recorded:
-                raise ValueError(
-                    f"Baseline payload SHA-256 mismatch for {filename}: "
-                    f"manifest={recorded}, actual={actual}"
-                )
+        actual = hashlib.sha256(raw_by_name[filename]).hexdigest()
+        if recorded != actual:
+            raise ValueError(
+                f"Baseline payload SHA-256 mismatch for {filename}: "
+                f"manifest={recorded}, actual={actual}"
+            )
 
     return BaselineBundle(
         manifest=manifest,

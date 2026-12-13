@@ -762,6 +762,33 @@ def test_load_baseline_bundle_reads_valid_bundle_and_rejects_corrupt_or_non_lf_i
     with pytest.raises(ValueError, match="SHA-256"):
         load_baseline_bundle(tampered_dir)
 
+    # 8. Omitted SHA-256 key or empty file_sha256s in manifest.json raises ValueError
+    omitted_key_dir = tmp_path / "omitted_sha256_key"
+    write_baseline_bundle(extracted, omitted_key_dir)
+    omitted_manifest_path = omitted_key_dir / "manifest.json"
+    omitted_manifest = json.loads(omitted_manifest_path.read_text("utf-8"))
+    omitted_manifest["file_sha256s"].pop("locales.json")
+    omitted_manifest_path.write_text(
+        json.dumps(omitted_manifest, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    with pytest.raises(ValueError, match="SHA-256"):
+        load_baseline_bundle(omitted_key_dir)
+
+    empty_hashes_dir = tmp_path / "empty_sha256s"
+    write_baseline_bundle(extracted, empty_hashes_dir)
+    empty_manifest_path = empty_hashes_dir / "manifest.json"
+    empty_manifest = json.loads(empty_manifest_path.read_text("utf-8"))
+    empty_manifest["file_sha256s"] = {}
+    empty_manifest_path.write_text(
+        json.dumps(empty_manifest, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    with pytest.raises(ValueError, match="SHA-256"):
+        load_baseline_bundle(empty_hashes_dir)
+
 
 def test_diff_baseline_bundles_end_to_end_162_to_163_ireland_all_six_domains(
     tmp_path: pathlib.Path,

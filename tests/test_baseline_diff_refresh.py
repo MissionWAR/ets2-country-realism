@@ -3,16 +3,20 @@
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 import struct
 import zlib
 
 import pytest
 
+from ets2_realism.baseline import extractor as baseline_extractor
+from ets2_realism.baseline.diff import load_baseline_bundle
 from ets2_realism.baseline.extractor import (
     DlcArchiveProbe,
     extract_baseline,
     probe_dlc_archives,
+    verify_baseline_bundle,
     write_baseline_bundle,
 )
 from ets2_realism.baseline.models import (
@@ -27,6 +31,7 @@ from ets2_realism.baseline.models import (
     LocalesBaseline,
     SpeedLimitsBaseline,
 )
+from ets2_realism.paths import DEFAULT_BASELINE_REL, find_repo_root
 from ets2_realism.sii.speed_limits import LaneSpeedRule, VehicleSpeedLimitBlock
 from ets2_realism.vfs.cityhash import hash_vfs_path
 
@@ -1461,3 +1466,154 @@ def test_diff_baseline_bundles_deterministic_ordering_and_markdown_rendering(
     tricky_md = render_baseline_diff_markdown(tricky_report)
     assert "\r" not in tricky_md
     assert r"United \| Kingdom Line2 Line3" in tricky_md
+
+
+def test_refresh_baseline_bundle_end_to_end_update_and_idempotent_noop(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import ets2_realism.baseline.refresh as refresh_mod
+    from ets2_realism.baseline.refresh import (
+        STAGING_DIR_PREFIX,
+        refresh_baseline_bundle,
+    )
+
+    install_162 = _create_synthetic_162_install(tmp_path / "game_162")
+    install_163 = _create_synthetic_163_ireland_install(tmp_path / "game_163")
+    bundle_162 = extract_baseline(install_162)
+
+    target = tmp_path / "ets2_baseline"
+    write_baseline_bundle(bundle_162, target)
+
+    result = refresh_baseline_bundle(install_163, out_dir=target)
+    expected_files = [
+        "countries.json",
+        "speed_limits.json",
+        "fuel_boards.json",
+        "locales.json",
+        "manifest.json",
+    ]
+    assert result.status == "updated"
+    assert result.out_dir == str(target.resolve())
+    assert result.dry_run is False
+    assert result.wrote_files is True
+    assert result.files_written == expected_files
+    assert result.verified_build is False
+    assert result.old_game_version == "1.62.3.3"
+    assert result.new_game_version == "1.63.0.0"
+    assert result.major_minor_changed is True
+    assert result.diff_report is not None
+    assert result.diff_report.summary.breaking_count >= 2
+
+    loaded = load_baseline_bundle(target)
+    assert loaded.manifest.game_version == "1.63.0.0"
+    assert verify_baseline_bundle(loaded, target) == []
+    assert list(target.parent.glob(f"{STAGING_DIR_PREFIX}*")) == []
+
+    # PATCH-03 idempotency edge: second refresh on identical archives is a clean noop
+    mtimes_before = {name: (target / name).stat().st_mtime_ns for name in expected_files}
+    replace_calls: list[tuple[pathlib.Path, pathlib.Path]] = []
+    real_replace = os.replace
+
+    def spy_replace(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> None:
+        replace_calls.append((pathlib.Path(src), pathlib.Path(dst)))
+        real_replace(src, dst)
+
+    monkeypatch.setattr(refresh_mod.os, "replace", spy_replace)
+
+    noop_result = refresh_baseline_bundle(install_163, out_dir=target)
+    assert noop_result.status == "noop"
+    assert noop_result.wrote_files is False
+    assert noop_result.files_written == []
+    assert noop_result.verified_build is False
+    assert noop_result.old_game_version == "1.63.0.0"
+    assert noop_result.new_game_version == "1.63.0.0"
+    assert noop_result.major_minor_changed is False
+    assert replace_calls == []
+    mtimes_after = {name: (target / name).stat().st_mtime_ns for name in expected_files}
+    assert mtimes_after == mtimes_before
+
+    # Noop still invokes verify_build_fn(target) when supplied (D-04)
+    seen_targets: list[pathlib.Path] = []
+    noop_verified = refresh_baseline_bundle(
+        install_163,
+        out_dir=target,
+        verify_build_fn=seen_targets.append,
+    )
+    assert noop_verified.status == "noop"
+    assert noop_verified.wrote_files is False
+    assert noop_verified.files_written == []
+    assert noop_verified.verified_build is True
+    assert seen_targets == [target.resolve()]
+    assert replace_calls == []
+
+
+def test_refresh_baseline_bundle_fresh_explicit_bootstrap(tmp_path: pathlib.Path) -> None:
+    from ets2_realism.baseline.refresh import (
+        STAGING_DIR_PREFIX,
+        refresh_baseline_bundle,
+    )
+
+    install_163 = _create_synthetic_163_ireland_install(tmp_path / "game_163")
+    target = tmp_path / "nested" / "fresh_163"
+    assert not target.parent.exists()
+
+    result = refresh_baseline_bundle(install_163, out_dir=target)
+    assert result.status == "bootstrapped"
+    assert result.out_dir == str(target.resolve())
+    assert result.dry_run is False
+    assert result.wrote_files is True
+    assert result.files_written == [
+        "countries.json",
+        "speed_limits.json",
+        "fuel_boards.json",
+        "locales.json",
+        "manifest.json",
+    ]
+    assert result.old_game_version is None
+    assert result.new_game_version == "1.63.0.0"
+    assert result.diff_report is None
+    assert result.major_minor_changed is False
+
+    loaded = load_baseline_bundle(target)
+    assert loaded.manifest.game_version == "1.63.0.0"
+    assert verify_baseline_bundle(loaded, target) == []
+    assert list(target.parent.glob(f"{STAGING_DIR_PREFIX}*")) == []
+
+    not_a_dir = tmp_path / "regular_file.txt"
+    not_a_dir.write_text("occupied", encoding="utf-8")
+    with pytest.raises(ValueError, match="not a directory"):
+        refresh_baseline_bundle(install_163, out_dir=not_a_dir)
+
+
+def test_resolve_refresh_out_dir_default_checkout_outside_fail_fast_and_safe_guards(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import ets2_realism.baseline.refresh as refresh_mod
+    from ets2_realism.baseline.refresh import (
+        refresh_baseline_bundle,
+        resolve_refresh_out_dir,
+    )
+
+    repo_root = find_repo_root()
+    assert repo_root is not None
+    assert resolve_refresh_out_dir(None) == (repo_root / DEFAULT_BASELINE_REL).resolve()
+
+    monkeypatch.setattr(refresh_mod, "find_repo_root", lambda *_args, **_kwargs: None)
+    with pytest.raises(ValueError, match=r"--out-dir.*site-packages"):
+        resolve_refresh_out_dir(None)
+
+    assert baseline_extractor.__file__ is not None
+    forbidden_targets = [
+        tmp_path / "site-packages" / "bl",
+        tmp_path / "dist-packages" / "bl",
+        tmp_path / "_ets2_realism_data" / "bl",
+        pathlib.Path(baseline_extractor.__file__).resolve().parent / "bl",
+    ]
+    nonexistent_game = tmp_path / "nonexistent_game"
+    for forbidden in forbidden_targets:
+        with pytest.raises(ValueError):
+            resolve_refresh_out_dir(forbidden)
+        with pytest.raises(ValueError):
+            refresh_baseline_bundle(nonexistent_game, out_dir=forbidden)

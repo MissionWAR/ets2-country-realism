@@ -1195,3 +1195,103 @@ def test_probe_dlc_archives_propagates_protected_unsupported_and_corrupt_errors(
     )
     with pytest.raises(ValueError, match=r"dlc_corrupt\.scs"):
         probe_dlc_archives(corrupt_dir)
+
+
+def test_assert_safe_baseline_out_dir_and_write_baseline_bundle_guards(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import importlib.resources
+
+    from ets2_realism.baseline.extractor import assert_safe_baseline_out_dir
+
+    install_dir = _create_synthetic_ets2_install(tmp_path / "ets2_guard")
+    bundle = extract_baseline(install_dir)
+
+    forbidden_targets = [
+        tmp_path / "site-packages" / "bl",
+        tmp_path / "Site-Packages" / "bl",
+        tmp_path / "dist-packages" / "bl",
+        tmp_path / "_ets2_realism_data" / "bl",
+        tmp_path / "_ETS2_REALISM_DATA" / "bl",
+        pathlib.Path(baseline_extractor.__file__).resolve().parent / "bl",
+    ]
+
+    for target in forbidden_targets:
+        with pytest.raises(ValueError, match="Refusing to write baseline bundle"):
+            assert_safe_baseline_out_dir(target)
+        with pytest.raises(ValueError, match="Refusing to write baseline bundle"):
+            write_baseline_bundle(bundle, target)
+        assert not target.exists()
+
+    # Independently verify filesystem-backed importlib.resources.files("_ets2_realism_data") guard
+    # even when the path contains none of the forbidden segment names.
+    bundled_dir = tmp_path / "bundled_data"
+    bundled_dir.mkdir()
+    orig_files = importlib.resources.files
+    monkeypatch.setattr(
+        importlib.resources,
+        "files",
+        lambda package: bundled_dir if package == "_ets2_realism_data" else orig_files(package),
+    )
+    bundled_target = bundled_dir / "nested" / "bl"
+    with pytest.raises(ValueError, match="Refusing to write baseline bundle"):
+        assert_safe_baseline_out_dir(bundled_target)
+    with pytest.raises(ValueError, match="Refusing to write baseline bundle"):
+        write_baseline_bundle(bundle, bundled_target)
+    assert not bundled_target.exists()
+
+    monkeypatch.undo()
+
+    # Clean external target is allowed and writes a verified bundle.
+    safe_out = tmp_path / "safe_out"
+    assert assert_safe_baseline_out_dir(safe_out) == safe_out.resolve()
+    written = write_baseline_bundle(bundle, safe_out)
+    assert set(written) == {
+        "countries.json",
+        "fuel_boards.json",
+        "locales.json",
+        "manifest.json",
+        "speed_limits.json",
+    }
+    assert verify_baseline_bundle(bundle, safe_out) == []
+
+
+def test_extract_baseline_raw_cache_dir_rejects_anywhere_in_repo_root(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    install_dir = _create_synthetic_ets2_install(tmp_path / "ets2_raw_guard")
+    repo_root = pathlib.Path(__file__).resolve().parent.parent
+
+    # Even with CWD outside the checkout, any raw_cache_dir inside find_repo_root() is rejected.
+    monkeypatch.chdir(tmp_path)
+    forbidden_caches = [
+        repo_root,
+        repo_root / "src" / "forbidden_raw_cache",
+        repo_root / "state" / "forbidden_raw_cache",
+        repo_root / "build" / "forbidden_raw_cache",
+        repo_root / "data" / "forbidden_raw_cache",
+    ]
+
+    def _fail_if_written(cache_root: pathlib.Path, vfs_path: str, _payload: bytes) -> None:
+        raise AssertionError(f"Unexpected raw cache write to {cache_root / vfs_path}")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(baseline_extractor, "_write_raw_cache_entry", _fail_if_written)
+        for cache_dir in forbidden_caches:
+            with pytest.raises(ValueError, match="raw_cache_dir"):
+                extract_baseline(install_dir, raw_cache_dir=cache_dir)
+
+    # External temp cache outside repo_root succeeds.
+    external_cache = tmp_path / "external_raw_cache"
+    bundle = extract_baseline(install_dir, raw_cache_dir=external_cache)
+    assert bundle.manifest.game_version == "1.62.3.3"
+    assert (external_cache / "version.sii").is_file()
+
+    # When find_repo_root() returns None (e.g., standalone wheel install), external cache succeeds.
+    monkeypatch.setattr(baseline_extractor, "find_repo_root", lambda: None)
+    wheel_cache = tmp_path / "wheel_raw_cache"
+    bundle_wheel = extract_baseline(install_dir, raw_cache_dir=wheel_cache)
+    assert bundle_wheel.manifest.game_version == "1.62.3.3"
+    assert (wheel_cache / "version.sii").is_file()

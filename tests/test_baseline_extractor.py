@@ -1229,11 +1229,11 @@ def test_assert_safe_baseline_out_dir_and_write_baseline_bundle_guards(
     bundled_dir = tmp_path / "bundled_data"
     bundled_dir.mkdir()
     orig_files = importlib.resources.files
-    monkeypatch.setattr(
-        importlib.resources,
-        "files",
-        lambda package: bundled_dir if package == "_ets2_realism_data" else orig_files(package),
-    )
+
+    def _fake_files(package: str) -> object:
+        return bundled_dir if package == "_ets2_realism_data" else orig_files(package)
+
+    monkeypatch.setattr(importlib.resources, "files", _fake_files)
     bundled_target = bundled_dir / "nested" / "bl"
     with pytest.raises(ValueError, match="Refusing to write baseline bundle"):
         assert_safe_baseline_out_dir(bundled_target)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import importlib.resources
 import json
 from collections.abc import Sequence
 from pathlib import Path
@@ -67,12 +68,21 @@ __all__ = [
     "DLC_PROBE_SEEDED_PREFIXES",
     "EXTRACTOR_SCHEMA_VERSION",
     "DlcArchiveProbe",
+    "assert_safe_baseline_out_dir",
     "extract_baseline",
     "probe_dlc_archives",
     "resolve_game_dir",
     "verify_baseline_bundle",
     "write_baseline_bundle",
 ]
+
+_FORBIDDEN_OUT_DIR_SEGMENTS: Final[frozenset[str]] = frozenset(
+    {
+        "_ets2_realism_data",
+        "site-packages",
+        "dist-packages",
+    }
+)
 
 _FUEL_BOARD_PREFIXES: tuple[str, ...] = (
     "gas_",
@@ -356,10 +366,10 @@ def extract_baseline(
     if cache_root is not None:
         repo_root = find_repo_root()
         if repo_root is not None:
-            repo_data_dir = (repo_root / "data").resolve()
-            if cache_root.resolve().is_relative_to(repo_data_dir):
+            resolved_repo_root = repo_root.resolve()
+            if cache_root.resolve().is_relative_to(resolved_repo_root):
                 raise ValueError(
-                    f"raw_cache_dir must not be inside repo data directory: {cache_root}"
+                    f"raw_cache_dir must not be inside repository checkout: {cache_root}"
                 )
 
     with (
@@ -606,9 +616,43 @@ def extract_baseline(
     )
 
 
+def assert_safe_baseline_out_dir(out_dir: Path | str) -> Path:
+    """Validate that ``out_dir`` never targets installed package trees or bundled data dirs."""
+    raw = Path(out_dir)
+    resolved = raw.resolve()
+
+    for candidate in (raw, resolved):
+        for part in candidate.parts:
+            if part.lower() in _FORBIDDEN_OUT_DIR_SEGMENTS:
+                raise ValueError(
+                    f"Refusing to write baseline bundle into protected path segment "
+                    f"{part!r}: {out_dir}"
+                )
+
+    pkg_root = Path(__file__).resolve().parent.parent
+    if resolved.is_relative_to(pkg_root):
+        raise ValueError(
+            f"Refusing to write baseline bundle inside installed ets2_realism package "
+            f"tree ({pkg_root}): {out_dir}"
+        )
+
+    try:
+        data_root = importlib.resources.files("_ets2_realism_data")
+    except ModuleNotFoundError:
+        data_root = None
+
+    if isinstance(data_root, Path) and resolved.is_relative_to(data_root.resolve()):
+        raise ValueError(
+            f"Refusing to write baseline bundle inside bundled _ets2_realism_data "
+            f"directory ({data_root.resolve()}): {out_dir}"
+        )
+
+    return resolved
+
+
 def write_baseline_bundle(bundle: BaselineBundle, out_dir: Path | str) -> dict[str, Path]:
     """Write deterministic clean-room JSON baseline files with UTF-8 no-BOM LF."""
-    target_dir = Path(out_dir)
+    target_dir = assert_safe_baseline_out_dir(out_dir)
     target_dir.mkdir(parents=True, exist_ok=True)
     file_bytes = _bundle_all_file_bytes(bundle)
 

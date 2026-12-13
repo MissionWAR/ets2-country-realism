@@ -12,6 +12,8 @@ Complete reference for the `ets2-realism` command-line interface (`ets2_realism.
   - [`vfs inspect`](#vfs-inspect)
 - [`baseline`](#baseline)
   - [`baseline extract`](#baseline-extract)
+  - [`baseline diff`](#baseline-diff)
+  - [`baseline refresh`](#baseline-refresh)
 - [`registry`](#registry)
   - [`registry validate`](#registry-validate)
   - [`registry snapshot`](#registry-snapshot)
@@ -91,7 +93,7 @@ Invoking `ets2-realism` (or any command group without a subcommand) prints usage
 | --- | --- |
 | `0` | Command succeeded (or help/version printed, or clean no-op in `publish release`). |
 | `1` | Runtime error, validation failure, out-of-range flag value, checksum mismatch, circuit-breaker error, taint violation, or unacknowledged drift (when `--fail-on-drift` is set). |
-| `2` | CLI argument syntax error (missing required option, invalid choice, or conflicting mutually exclusive flags from `argparse`). |
+| `2` | CLI argument syntax error (missing required option, invalid choice, or conflicting mutually exclusive flags from `argparse`), or actionable game-patch drift / `--check-registry` readiness issues in `baseline diff --fail-on-drift`. |
 
 ---
 
@@ -100,7 +102,7 @@ Invoking `ets2-realism` (or any command group without a subcommand) prints usage
 | Command | Subcommands | Purpose | Network |
 | --- | --- | --- | --- |
 | `vfs` | `inspect` | Inspect `.scs`/`.zip` archives and unpacked VFS directories | Offline |
-| `baseline` | `extract` | Extract or byte-verify clean-room ETS2 1.62+ baseline JSONs | Offline |
+| `baseline` | `extract`, `diff`, `refresh` | Extract, diff, verify, and atomically refresh clean-room ETS2 1.62+ baseline JSONs | Offline |
 | `registry` | `validate`, `snapshot`, `snapshot-verify` | Validate law registries and export/verify v1 realism snapshots | Offline |
 | `package` | `icons`, `promods-icons`, `build`, `promods` | Generate 276×162 icons and build Core or ProMods editions | Offline |
 | `validate` | `workshop`, `local` | Run Offline SCS Workshop Validator and 1.62 realism invariants | Offline |
@@ -178,6 +180,68 @@ ets2-realism baseline extract \
 
 # Verify checked-in baseline JSONs match auto-discovered local ETS2 archives byte-for-byte
 ets2-realism baseline extract --check
+```
+
+### `baseline diff`
+
+Detect 6-domain ETS2 game-patch drift (`version`, `countries`, `speed_limits`, `fuel_boards`, `locales`, and `dlc_archives` including stripped-root HashFS v2 `dlc_*.scs` probing) between a committed baseline directory and either a local ETS2 installation or an offline candidate baseline directory.
+
+```bash
+ets2-realism baseline diff [OPTIONS]
+```
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--game-dir` | `Path` | `None` | Local ETS2 install directory to compare against `--baseline-dir` (resolved via `resolve_game_dir()` when both `--game-dir` and `--candidate-baseline-dir` are omitted). **Mutually exclusive with `--candidate-baseline-dir` (returns exit `1` if both are passed).** |
+| `--candidate-baseline-dir` | `Path` | `None` | Offline candidate baseline JSON directory to compare against `--baseline-dir` without requiring Steam archives (`dlc_probe_mode: "manifest_fallback"`). **Mutually exclusive with `--game-dir`.** |
+| `--baseline-dir` | `Path` | `None` *(bundled `data/baselines/ets2_1.62_def`)* | Reference baseline JSON directory (resolved via `explicit > repo checkout > _ets2_realism_data`). |
+| `--check-registry` | flag | `False` | Opt-in deterministic 5-point downstream readiness checklist across `data/mappings/ets2_countries.json`, `data/laws/countries/` (`validate_law_registry()`), exhaustive per-board `normalize/totem_catalog.py` classification, `paths.py` (`DEFAULT_BASELINE_REL` + 5-file `major.minor` migration checklist), and `validate.EXPECTED_CORE_COUNTRY_SLUGS`. |
+| `--json` | flag | `False` | Print `BaselineDiffReport` (plus optional `readiness` object) as deterministic sorted JSON to stdout. |
+| `--markdown` | `Path` | `None` | Atomically write a deterministic UTF-8 no-BOM LF Markdown drift report (with zero timestamps or host paths) to `PATH`. |
+| `--fail-on-drift` | flag | `False` | Return exit code `2` iff at least one `BREAKING` or `ACTION_REQUIRED` drift finding is present, or `--check-registry` reports any readiness issue. Clean runs and `INFO`-only drift return exit `0`. |
+
+**Exit behavior:** Returns `0` on clean or `INFO`-only drift (or whenever `--fail-on-drift` is omitted); returns `2` when `--fail-on-drift` is set and actionable drift (`BREAKING` / `ACTION_REQUIRED`) or enabled `--check-registry` issues exist; returns `1` when both `--game-dir` and `--candidate-baseline-dir` are passed or on any I/O, schema, `ProtectedPayloadError`, or `UnsupportedCompressionError` failure.
+
+**Examples:**
+
+```bash
+# Diff auto-discovered local ETS2 install against bundled baseline with 5-point readiness checklist
+ets2-realism baseline diff --check-registry --markdown dist/ets2_drift.md --fail-on-drift
+
+# Offline bundle-vs-bundle comparison without local Steam archives
+ets2-realism baseline diff \
+  --baseline-dir data/baselines/ets2_1.62_def \
+  --candidate-baseline-dir /tmp/ets2_1.63_baseline \
+  --check-registry \
+  --json
+```
+
+### `baseline refresh`
+
+Atomically refresh clean-room ETS2 baseline JSON files via sibling temp staging, pre-commit `verify_baseline_bundle()`, optional transactional `--verify-build` smoke testing, Windows-safe per-file `os.replace()` (`manifest.json` last), post-commit verification, and an automatic 5-point downstream readiness checklist. Refuses to write into installed `_ets2_realism_data`, `site-packages`, `dist-packages`, or the `ets2_realism` package tree, and omits raw `.sii`/`.sui` caching entirely.
+
+```bash
+ets2-realism baseline refresh [OPTIONS]
+```
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--game-dir` | `Path` | `None` | ETS2 install directory (overrides `ETS2_GAME_DIR` and cross-platform Steam auto-discovery via `resolve_game_dir()`). |
+| `--out-dir` | `Path` | `None` *(`<repo-root>/data/baselines/ets2_1.62_def`)* | Target clean-room baseline directory. When omitted, resolves strictly via `find_repo_root() / DEFAULT_BASELINE_REL` and fails fast outside an `ets2-country-realism` checkout. Refuses `_ets2_realism_data` / `site-packages` / installed package paths. |
+| `--dry-run` | flag | `False` | Extract, diff, run optional `--verify-build` in system temp, and emit the automatic 5-point readiness + 5-file migration checklist without modifying `--out-dir` on disk. |
+| `--verify-build` | flag | `False` | Transactional pre-commit gate: compiles both Summer and Winter Core editions (`build_core_edition()`) and validates both Workshop and local ZIP outputs (`validate_workshop_package()` + `validate_local_zip()`) against the staged candidate baseline before swapping files into `--out-dir`. Any build or validator failure aborts with exit `1` leaving `--out-dir` byte-identical. |
+| `--json` | flag | `False` | Print `BaselineRefreshResult`, `major_minor_changed`, `migration_checklist`, and `readiness` as deterministic sorted JSON to stdout. |
+
+**Exit behavior:** Returns `0` on `updated`, `bootstrapped`, `noop`, or `dry_run` (including non-blocking `BREAKING` drift updates, while prominently surfacing all findings and the 5-point readiness / 5-file `major.minor` migration checklist); returns `1` on unsafe `--out-dir` targets, omitted `--out-dir` outside a checkout, archive/extraction errors (`ProtectedPayloadError` / `UnsupportedCompressionError`), pre/post-commit verification mismatches, or `--verify-build` failures.
+
+**Examples:**
+
+```bash
+# Dry-run preflight with transactional Summer+Winter build and Offline SCS Validator smoke check
+ets2-realism baseline refresh --dry-run --verify-build
+
+# Atomically refresh checked-in clean-room baseline JSONs in place with pre-commit verification
+ets2-realism baseline refresh --game-dir "<ETS2_GAME_DIR>" --verify-build --json
 ```
 
 ---

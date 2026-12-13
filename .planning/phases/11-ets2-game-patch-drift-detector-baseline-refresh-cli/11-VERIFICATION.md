@@ -1,6 +1,6 @@
 ---
 phase: 11-ets2-game-patch-drift-detector-baseline-refresh-cli
-verified: 2026-12-13T16:27:30Z
+verified: 2026-12-13T17:01:00Z
 status: passed
 score: 12/12 must-haves verified
 covered_files:
@@ -16,7 +16,7 @@ covered_files:
   - tests/test_baseline_extractor.py
   - tests/test_cli_scaffold.py
   - tests/test_validate_invariants.py
-covered_digest: "v4:sha256:2ea327756fbdb9a90bd71fe76f42fd4e6c1f9b35e5341a1a78872b7906c5c203"
+covered_digest: "v4:sha256:5230e5e0b35ec448978b06dd7588406cea7334101f504b75f282955efd10bfa2"
 behavior_unverified: 0
 overrides_applied: 0
 ---
@@ -24,9 +24,9 @@ overrides_applied: 0
 # Phase 11: ETS2 Game-Patch Drift Detector & Baseline Refresh CLI Verification Report
 
 **Phase Goal:** Maintainer can inspect ETS2 `1.63+` and map-DLC archive drift across all 6 domains, check downstream registry/totem readiness, and atomically refresh clean-room JSON baselines with hardened repo/site-packages guards and baseline-driven country validation.
-**Verified:** 2026-12-13T16:27:30Z
+**Verified:** 2026-12-13T17:01:00Z
 **Status:** passed
-**Re-verification:** No — initial verification
+**Re-verification:** Yes — refreshed after all 8 deep code-review fixes (`7b945be`–`d1b06a3`; `WR-01`–`WR-05`, `IN-01`–`IN-03`)
 
 ## Goal Achievement
 
@@ -142,6 +142,13 @@ Per `REQUIREMENTS.md` (Out of Scope) and `11-VALIDATION.md`, copyrighted SCS `.s
 ```bash
 uv run --offline python -u -m pytest -q tests/test_baseline_diff_refresh.py -m local_ets2
 ```
+
+### Post-Review-Fix Re-Verification (`2026-12-13T17:01:00Z`)
+
+After fixing all 8 deep code-review findings (`11-REVIEW-FIX.md`, commits `7b945be`, `2c5264f`, `ac43074`, `f27f501`, `367a119`, `0b0843a`, `0acbc25`, `d1b06a3`), re-verification confirmed:
+- `uv run --offline ruff check` (`All checks passed!`), `uv run --offline ruff format --check` (`157 files already formatted`), `uv run --offline basedpyright` (`0 errors, 0 warnings, 0 notes`), and `uv run --offline ets2-realism audit taint` (`files_scanned=233, violations=0`).
+- Offline test suites (`test_baseline_diff_refresh.py`, `test_baseline_extractor.py`, `test_baseline_contracts.py`, `test_validate_invariants.py`, `test_cli_scaffold.py`, `test_docs_sync.py`, `test_wheel_packaging.py`): **97 passed, 3 deselected**.
+- Refreshed canonical `covered_digest`: `v4:sha256:5230e5e0b35ec448978b06dd7588406cea7334101f504b75f282955efd10bfa2`.
 
 ### Gaps Summary
 

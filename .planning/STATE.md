@@ -2,9 +2,14 @@
 gsd_state_version: "1.0"
 milestone: v2.0
 milestone_name: Automated Workshop Publishing, Coach Realism & Patch Future-Proofing
+current_phase: 11
+current_phase_name: ETS2 Game-Patch Drift Detector & Baseline Refresh CLI
 status: planning
-last_updated: "2026-12-13T00:15:00.000Z"
+stopped_at: Phase 11 context gathered
+last_updated: "2026-12-13T00:46:52.202Z"
 last_activity: 2026-12-13
+last_activity_desc: Milestone v2.0 roadmap created (Phases 11–14, 15/15 requirements mapped)
+state_head: c42b0c9bd29e65fa53d84f17c6c30322977b0ec7
 progress:
   total_phases: 4
   completed_phases: 0
@@ -76,7 +81,7 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-13T00:15:00.000Z
-Stopped at: Milestone v2.0 roadmap created (Phases 11–14)
+Last session: 2026-12-13T00:46:52.098Z
+Stopped at: Phase 11 context gathered
 Resume file: .planning/ROADMAP.md
 Next action: Review roadmap and begin Phase 11 (`/gsd-discuss-phase 11` or `/gsd-plan-phase 11`)

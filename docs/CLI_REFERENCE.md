@@ -165,7 +165,7 @@ ets2-realism baseline extract [OPTIONS]
 | --- | --- | --- | --- |
 | `--game-dir` | `Path` | `None` | ETS2 install directory. Precedence via `paths.py`: `--game-dir` > `ETS2_GAME_DIR` > cross-platform Steam auto-discovery (`winreg` + `libraryfolders.vdf` bounded to `1 MiB` and rejecting UNC paths, Linux `$XDG_DATA_HOME`/native/Flatpak/Snap, macOS `~/Library/Application Support/Steam`) > platform canonical Steam path. |
 | `--out-dir` | `Path` | `data/baselines/ets2_1.62_def` | CWD-relative target directory for extracted clean-room baseline JSON files. |
-| `--raw-cache-dir` | `Path` | `None` | Optional gitignored directory to dump raw `.sii`/`.sui` files for local testing. Must not equal or overlap `--out-dir`; ignored when `--check` is set. |
+| `--raw-cache-dir` | `Path` | `None` | Optional external directory outside the repository checkout to dump raw `.sii`/`.sui` files for local testing. Must not lie inside any `ets2-country-realism` checkout and must not equal or overlap `--out-dir`; ignored when `--check` is set. |
 | `--check` | flag | `False` | Verify existing baseline JSON files in `--out-dir` match fresh extraction with zero byte diff (does not overwrite files). |
 
 **Exit behavior:** Returns `0` on successful extraction or zero-diff `--check`; returns `1` if `--raw-cache-dir` overlaps `--out-dir`, extraction fails (including protected or unsupported archives), or `--check` detects any mismatch.

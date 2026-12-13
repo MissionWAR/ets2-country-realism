@@ -1600,7 +1600,10 @@ def test_resolve_refresh_out_dir_default_checkout_outside_fail_fast_and_safe_gua
     assert repo_root is not None
     assert resolve_refresh_out_dir(None) == (repo_root / DEFAULT_BASELINE_REL).resolve()
 
-    monkeypatch.setattr(refresh_mod, "find_repo_root", lambda *_args, **_kwargs: None)
+    def _no_repo_root(_start: pathlib.Path | None = None) -> pathlib.Path | None:
+        return None
+
+    monkeypatch.setattr(refresh_mod, "find_repo_root", _no_repo_root)
     with pytest.raises(ValueError, match=r"--out-dir.*site-packages"):
         resolve_refresh_out_dir(None)
 

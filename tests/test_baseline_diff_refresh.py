@@ -10,6 +10,7 @@ import zlib
 import pytest
 
 from ets2_realism.baseline.extractor import (
+    DlcArchiveProbe,
     extract_baseline,
     probe_dlc_archives,
     write_baseline_bundle,
@@ -20,7 +21,9 @@ from ets2_realism.baseline.models import (
     BaselineManifest,
     BaselineSpeedLimit,
     CountriesBaseline,
+    FuelBoardEntry,
     FuelBoardsBaseline,
+    FuelBoardSlot,
     LocalesBaseline,
     SpeedLimitsBaseline,
 )
@@ -905,3 +908,556 @@ def test_diff_baseline_bundles_empty_identical_and_single_country_edge_cases(
     assert all(count == 0 for count in report_minimal.summary.counts_by_domain.values())
     assert report_minimal.has_drift is False
     assert report_minimal.has_actionable_drift is False
+
+
+def _make_sample_slot(**overrides: object) -> FuelBoardSlot:
+    base = FuelBoardSlot(
+        slot_index=0,
+        unit_name="_nameless.1.2",
+        font_face="/font/sign/gas_segment_7.font",
+        font_size=40.0,
+        text_halign="center",
+        text_valign="center",
+        font_color=4294967295,
+        font_opacity=1.0,
+        line_spacing=0.0,
+        letter_spacing=0.0,
+        text_id=1,
+        area_name="text",
+        area_idx=0,
+        coords_l=-40.0,
+        coords_r=40.0,
+        coords_t=20.0,
+        coords_b=-20.0,
+        z_order=1,
+        tag="price",
+        h_align="center",
+        v_align="center",
+        text="@@fp_uk_95@@",
+    )
+    return base.model_copy(update=overrides)
+
+
+def _make_sample_board(board_name: str = "gas_uk_95", **overrides: object) -> FuelBoardEntry:
+    base = FuelBoardEntry(
+        board_name=board_name,
+        vfs_path=f"def/sign/board/{board_name}.sii",
+        unit_name="_nameless.1.1",
+        template_board_name=board_name,
+        width=2.0,
+        height=1.0,
+        model_name="",
+        board_size=(2.0, 1.0),
+        items_count=1,
+        dynamic_attributes=0,
+        classification="active_fp",
+        fp_key="fp_uk_95",
+        slot=_make_sample_slot(),
+    )
+    return base.model_copy(update=overrides)
+
+
+def _make_minimal_bundle(
+    *,
+    game_version: str = "1.62.3.3",
+    application: str = "eut2",
+    countries: list[BaselineCountry] | None = None,
+    speed_limits: list[BaselineSpeedLimit] | None = None,
+    boards: list[FuelBoardEntry] | None = None,
+    excluded_boards: list[str] | None = None,
+    active_locales: list[str] | None = None,
+    tz_keys: list[str] | None = None,
+    fp_keys: list[str] | None = None,
+    dlc_country_audit: dict[str, int] | None = None,
+) -> BaselineBundle:
+    country_list = (
+        countries
+        if countries is not None
+        else [
+            BaselineCountry(
+                slug="uk",
+                vfs_path="def/country/uk.sui",
+                include_path="country/uk.sui",
+                unit_name="country.data.uk",
+                country_id=40,
+                name="United Kingdom",
+                country_code="UK",
+                iso_country_code="gbr",
+                pos=(100.0, 0.0, -50.0),
+                fuel_price=1.500000,
+                imperial_units=True,
+                leftside_traffic=True,
+                regions=["scotland"],
+                region_areas=[(10.0, 20.0, 30.0, 40.0)],
+                secondary_time_zone_area=[(50.0, 60.0, 70.0, 80.0)],
+                secondary_time_zone=[0],
+                secondary_time_zone_name=["@@tz_gmt@@"],
+            )
+        ]
+    )
+    sl_list = (
+        speed_limits
+        if speed_limits is not None
+        else [
+            BaselineSpeedLimit(
+                slug="uk",
+                vfs_path="def/country/uk/speed_limits.sii",
+                vehicle_classes=["car", "truck", "bus", "train", "tram"],
+                has_train=True,
+                has_tram=True,
+                blocks=[
+                    VehicleSpeedLimitBlock(
+                        unit_name=".speed_limit.car",
+                        vehicle_speed_class="car",
+                        lanes=[
+                            LaneSpeedRule(
+                                lane_speed_class="local_road",
+                                limit=97,
+                                urban_limit=48,
+                                max_limit=None,
+                                uncommon=None,
+                            ),
+                            LaneSpeedRule(
+                                lane_speed_class="motorway",
+                                limit=113,
+                                urban_limit=48,
+                                max_limit=120,
+                                uncommon=False,
+                            ),
+                        ],
+                    ),
+                    VehicleSpeedLimitBlock(
+                        unit_name=".speed_limit.truck",
+                        vehicle_speed_class="truck",
+                        lanes=[
+                            LaneSpeedRule(lane_speed_class="local_road", limit=64, urban_limit=48)
+                        ],
+                    ),
+                    VehicleSpeedLimitBlock(
+                        unit_name=".speed_limit.bus",
+                        vehicle_speed_class="bus",
+                        lanes=[
+                            LaneSpeedRule(lane_speed_class="local_road", limit=80, urban_limit=48)
+                        ],
+                    ),
+                    VehicleSpeedLimitBlock(
+                        unit_name=".speed_limit.train",
+                        vehicle_speed_class="train",
+                        lanes=[LaneSpeedRule(lane_speed_class="local_road", urban_limit=60)],
+                    ),
+                    VehicleSpeedLimitBlock(
+                        unit_name=".speed_limit.tram",
+                        vehicle_speed_class="tram",
+                        lanes=[LaneSpeedRule(lane_speed_class="local_road", urban_limit=50)],
+                    ),
+                ],
+            )
+        ]
+    )
+    board_list = boards if boards is not None else [_make_sample_board()]
+    excl_list = excluded_boards if excluded_boards is not None else ["highway_fuel_exit"]
+    loc_list = active_locales if active_locales is not None else ["en_gb"]
+    tz_list = tz_keys if tz_keys is not None else ["tz_gmt"]
+    fp_list = fp_keys if fp_keys is not None else ["fp_uk_95"]
+    audit_map = dlc_country_audit if dlc_country_audit is not None else {}
+
+    return BaselineBundle(
+        manifest=BaselineManifest(
+            game_version=game_version,
+            application=application,
+            def_entry_count=10,
+            locale_entry_count=5,
+            country_count=len(country_list),
+            speed_limit_count=len(sl_list),
+            total_sign_boards=len(board_list) + len(excl_list),
+            fuel_board_count=len(board_list),
+            active_fp_board_count=sum(1 for b in board_list if b.classification == "active_fp"),
+            placeholder_or_blank_board_count=sum(
+                1 for b in board_list if b.classification != "active_fp"
+            ),
+            excluded_fuel_keyword_boards=excl_list,
+            locale_count=len(loc_list),
+            tz_key_count=len(tz_list),
+            fp_key_count=len(fp_list),
+            dlc_country_audit=audit_map,
+            file_sha256s={},
+        ),
+        countries=CountriesBaseline(countries=country_list),
+        speed_limits=SpeedLimitsBaseline(speed_limits=sl_list),
+        fuel_boards=FuelBoardsBaseline(
+            total_sign_boards=len(board_list) + len(excl_list),
+            excluded_fuel_keyword_boards=excl_list,
+            boards=board_list,
+        ),
+        locales=LocalesBaseline(active_locales=loc_list, tz_keys=tz_list, fp_keys=fp_list),
+    )
+
+
+def test_diff_baseline_bundles_float_tolerance_and_version_boundary_adjacency() -> None:
+    from ets2_realism.baseline.diff import diff_baseline_bundles
+
+    base = _make_minimal_bundle()
+
+    # 1. Within math.isclose(rel_tol=1e-5, abs_tol=1e-5) -> zero findings
+    within_country = base.countries.countries[0].model_copy(
+        update={
+            "fuel_price": 1.500005,
+            "pos": (100.0005, 0.000005, -50.0002),
+            "region_areas": [(10.00005, 20.0, 30.0, 40.0)],
+            "secondary_time_zone_area": [(50.0002, 60.0, 70.0, 80.0)],
+        }
+    )
+    within_board = base.fuel_boards.boards[0].model_copy(
+        update={
+            "width": 2.000005,
+            "height": 1.000005,
+            "board_size": (2.000005, 1.000005),
+            "slot": base.fuel_boards.boards[0].slot.model_copy(
+                update={
+                    "font_size": 40.0002,
+                    "font_opacity": 1.000005,
+                    "line_spacing": 0.000005,
+                    "letter_spacing": 0.000005,
+                    "coords_l": -40.0002,
+                    "coords_r": 40.0002,
+                    "coords_t": 20.0001,
+                    "coords_b": -20.0001,
+                }
+            ),
+        }
+    )
+    within_bundle = _make_minimal_bundle(countries=[within_country], boards=[within_board])
+    report_within = diff_baseline_bundles(base, within_bundle)
+    assert report_within.findings == []
+    assert report_within.has_drift is False
+
+    # 2. Just outside tolerance -> expected severities emitted
+    outside_country = base.countries.countries[0].model_copy(
+        update={
+            "fuel_price": 1.500050,
+            "pos": (100.05, 0.0, -50.0),
+            "region_areas": [(10.01, 20.0, 30.0, 40.0)],
+            "secondary_time_zone_area": [(50.01, 60.0, 70.0, 80.0)],
+        }
+    )
+    outside_board = base.fuel_boards.boards[0].model_copy(
+        update={
+            "width": 2.01,
+            "slot": base.fuel_boards.boards[0].slot.model_copy(
+                update={
+                    "font_size": 40.05,
+                    "font_opacity": 0.99,
+                    "coords_l": -40.05,
+                }
+            ),
+        }
+    )
+    outside_bundle = _make_minimal_bundle(countries=[outside_country], boards=[outside_board])
+    report_outside = diff_baseline_bundles(base, outside_bundle)
+    sev_by_target = {f.target: f.severity for f in report_outside.findings}
+    assert sev_by_target["country:uk.fuel_price"] == "INFO"
+    assert sev_by_target["country:uk.pos"] == "INFO"
+    assert sev_by_target["country:uk.region_areas"] == "ACTION_REQUIRED"
+    assert sev_by_target["country:uk.secondary_time_zone_area"] == "ACTION_REQUIRED"
+    assert sev_by_target["fuel_board:gas_uk_95.width"] == "INFO"
+    assert sev_by_target["fuel_board:gas_uk_95.slot.font_size"] == "ACTION_REQUIRED"
+    assert sev_by_target["fuel_board:gas_uk_95.slot.font_opacity"] == "ACTION_REQUIRED"
+    assert sev_by_target["fuel_board:gas_uk_95.slot.coords_l"] == "INFO"
+
+    # 3. Version boundary adjacency
+    patch_report = diff_baseline_bundles(base, _make_minimal_bundle(game_version="1.62.3.4"))
+    assert patch_report.major_minor_changed is False
+    assert patch_report.has_drift is True
+    assert patch_report.has_actionable_drift is False
+    assert len(patch_report.findings) == 1
+    assert patch_report.findings[0].severity == "INFO"
+    assert patch_report.findings[0].domain == "version"
+
+    minor_report = diff_baseline_bundles(base, _make_minimal_bundle(game_version="1.63.0.0"))
+    assert minor_report.major_minor_changed is True
+    assert minor_report.has_actionable_drift is True
+    assert len(minor_report.findings) == 1
+    assert minor_report.findings[0].severity == "ACTION_REQUIRED"
+
+    app_report = diff_baseline_bundles(base, _make_minimal_bundle(application="ats"))
+    assert app_report.has_actionable_drift is True
+    assert len(app_report.findings) == 1
+    assert app_report.findings[0].severity == "BREAKING"
+    assert app_report.findings[0].target == "version.application"
+
+
+def test_diff_baseline_bundles_speed_limits_and_fuel_boards_severity_matrix() -> None:
+    from ets2_realism.baseline.diff import diff_baseline_bundles
+
+    old = _make_minimal_bundle(
+        boards=[
+            _make_sample_board("gas_uk_95"),
+            _make_sample_board("gas_removed_95"),
+            _make_sample_board("gas_meta_edit"),
+        ],
+        excluded_boards=["highway_fuel_exit", "old_excluded_sign"],
+    )
+
+    new_sl = BaselineSpeedLimit(
+        slug="uk",
+        vfs_path="def/country/uk/speed_limits.sii",
+        vehicle_classes=["car", "truck", "bus", "train", "bicycle"],
+        has_train=True,
+        has_tram=False,
+        blocks=[
+            # car: reordered lanes + uncommon flipped + max_limit nullability flipped + limit numeric edit
+            VehicleSpeedLimitBlock(
+                unit_name=".speed_limit.car",
+                vehicle_speed_class="car",
+                lanes=[
+                    LaneSpeedRule(
+                        lane_speed_class="motorway",
+                        limit=115,
+                        urban_limit=48,
+                        max_limit=125,
+                        uncommon=True,
+                    ),
+                    LaneSpeedRule(
+                        lane_speed_class="local_road",
+                        limit=97,
+                        urban_limit=48,
+                        max_limit=110,
+                        uncommon=None,
+                    ),
+                ],
+            ),
+            # truck: added lane class
+            VehicleSpeedLimitBlock(
+                unit_name=".speed_limit.truck",
+                vehicle_speed_class="truck",
+                lanes=[
+                    LaneSpeedRule(lane_speed_class="local_road", limit=64, urban_limit=48),
+                    LaneSpeedRule(lane_speed_class="expressway", limit=80, urban_limit=48),
+                ],
+            ),
+            # bus: unchanged
+            VehicleSpeedLimitBlock(
+                unit_name=".speed_limit.bus",
+                vehicle_speed_class="bus",
+                lanes=[LaneSpeedRule(lane_speed_class="local_road", limit=80, urban_limit=48)],
+            ),
+            # train: numeric rail edit -> INFO
+            VehicleSpeedLimitBlock(
+                unit_name=".speed_limit.train",
+                vehicle_speed_class="train",
+                lanes=[LaneSpeedRule(lane_speed_class="local_road", urban_limit=75)],
+            ),
+            # tram removed -> BREAKING; bicycle added -> BREAKING
+            VehicleSpeedLimitBlock(
+                unit_name=".speed_limit.bicycle",
+                vehicle_speed_class="bicycle",
+                lanes=[LaneSpeedRule(lane_speed_class="local_road", limit=25)],
+            ),
+        ],
+    )
+
+    new_boards = [
+        # classification, fp_key, font_face, font_opacity -> ACTION_REQUIRED
+        _make_sample_board(
+            "gas_uk_95",
+            classification="placeholder",
+            fp_key=None,
+            slot=_make_sample_slot(
+                font_face="/font/sign/other.font",
+                font_opacity=0.5,
+            ),
+        ),
+        # layout-only edits -> INFO
+        _make_sample_board(
+            "gas_meta_edit",
+            slot=_make_sample_slot(
+                coords_l=-35.0,
+                font_color=123456,
+                z_order=3,
+            ),
+        ),
+        # added board -> ACTION_REQUIRED
+        _make_sample_board("gas_ie_hvo", fp_key="fp_ie_hvo"),
+    ]
+
+    new = _make_minimal_bundle(
+        speed_limits=[new_sl],
+        boards=new_boards,
+        excluded_boards=["highway_fuel_exit", "new_excluded_sign"],
+    )
+
+    report = diff_baseline_bundles(old, new)
+    by_target = {f.target: f.severity for f in report.findings}
+
+    # Speed-limits severity matrix
+    assert by_target["speed_limits:uk.bicycle"] == "BREAKING"
+    assert by_target["speed_limits:uk.tram"] == "BREAKING"
+    assert by_target["speed_limits:uk.car.lanes"] == "BREAKING"
+    assert by_target["speed_limits:uk.truck.lanes"] == "BREAKING"
+    assert by_target["speed_limits:uk.car.motorway.uncommon"] == "BREAKING"
+    assert by_target["speed_limits:uk.car.local_road.max_limit"] == "BREAKING"
+    assert by_target["speed_limits:uk.car.motorway.limit"] == "INFO"
+    assert by_target["speed_limits:uk.car.motorway.max_limit"] == "INFO"
+    assert by_target["speed_limits:uk.train.local_road.urban_limit"] == "INFO"
+
+    # Fuel-boards severity matrix
+    assert by_target["fuel_board:gas_ie_hvo"] == "ACTION_REQUIRED"
+    assert by_target["fuel_board:gas_removed_95"] == "ACTION_REQUIRED"
+    assert by_target["fuel_board:gas_uk_95.classification"] == "ACTION_REQUIRED"
+    assert by_target["fuel_board:gas_uk_95.fp_key"] == "ACTION_REQUIRED"
+    assert by_target["fuel_board:gas_uk_95.slot.font_face"] == "ACTION_REQUIRED"
+    assert by_target["fuel_board:gas_uk_95.slot.font_opacity"] == "ACTION_REQUIRED"
+    assert by_target["fuel_board_excluded:new_excluded_sign"] == "ACTION_REQUIRED"
+    assert by_target["fuel_board_excluded:old_excluded_sign"] == "ACTION_REQUIRED"
+    assert by_target["fuel_board:gas_meta_edit.slot.coords_l"] == "INFO"
+    assert by_target["fuel_board:gas_meta_edit.slot.font_color"] == "INFO"
+    assert by_target["fuel_board:gas_meta_edit.slot.z_order"] == "INFO"
+
+
+def test_diff_baseline_bundles_offline_dlc_manifest_fallback_and_benign_traffic_silence() -> None:
+    from ets2_realism.baseline.diff import diff_baseline_bundles
+
+    old = _make_minimal_bundle(
+        dlc_country_audit={
+            "dlc_balt.scs": 4,
+            "dlc_it.scs": 9,
+            "dlc_fr.scs": 1,
+            "dlc_north.scs": 3,
+        }
+    )
+    new_offline = _make_minimal_bundle(
+        dlc_country_audit={
+            "dlc_balt.scs": 4,  # unchanged non-zero -> silent
+            "dlc_it.scs": 11,  # increased -> ACTION_REQUIRED
+            "dlc_north.scs": 2,  # decreased -> INFO
+            "dlc_ireland.scs": 2,  # added > 0 -> ACTION_REQUIRED
+            "dlc_paint.scs": 0,  # added == 0 -> INFO
+            # dlc_fr.scs removed -> INFO
+        }
+    )
+
+    offline_report = diff_baseline_bundles(old, new_offline, dlc_probes=None)
+    assert offline_report.dlc_probe_mode == "manifest_fallback"
+    by_target = {f.target: f for f in offline_report.findings}
+
+    assert "dlc:dlc_balt.scs" not in by_target
+    assert by_target["dlc:dlc_ireland.scs"].severity == "ACTION_REQUIRED"
+    assert "--game-dir" in by_target["dlc:dlc_ireland.scs"].summary
+    assert by_target["dlc:dlc_it.scs"].severity == "ACTION_REQUIRED"
+    assert "--game-dir" in by_target["dlc:dlc_it.scs"].summary
+    assert by_target["dlc:dlc_paint.scs"].severity == "INFO"
+    assert by_target["dlc:dlc_fr.scs"].severity == "INFO"
+    assert by_target["dlc:dlc_north.scs"].severity == "INFO"
+
+    # Live probes: benign traffic count delta -> INFO only (has_actionable_drift is False)
+    live_probes = [
+        DlcArchiveProbe(
+            archive_name="dlc_balt.scs",
+            traffic_paths=[f"def/country/estonia/traffic_{i}.sii" for i in range(4)],
+            legacy_country_audit_count=4,
+        ),
+        DlcArchiveProbe(
+            archive_name="dlc_it.scs",
+            traffic_paths=[f"def/country/italy/traffic_{i}.sii" for i in range(10)],
+            legacy_country_audit_count=10,
+        ),
+        DlcArchiveProbe(
+            archive_name="dlc_fr.scs",
+            traffic_paths=["def/country/france/traffic.fr.sii"],
+            legacy_country_audit_count=1,
+        ),
+        DlcArchiveProbe(
+            archive_name="dlc_north.scs",
+            traffic_paths=[f"def/country/sweden/traffic_{i}.sii" for i in range(3)],
+            legacy_country_audit_count=3,
+        ),
+    ]
+    live_report = diff_baseline_bundles(old, old, dlc_probes=live_probes)
+    assert live_report.dlc_probe_mode == "live_probes"
+    assert live_report.has_drift is True
+    assert live_report.has_actionable_drift is False
+    assert [f.target for f in live_report.findings] == ["dlc:dlc_it.scs"]
+    assert live_report.findings[0].severity == "INFO"
+
+
+def test_diff_baseline_bundles_deterministic_ordering_and_markdown_rendering(
+    tmp_path: pathlib.Path,
+) -> None:
+    from ets2_realism.baseline.diff import (
+        diff_baseline_bundles,
+        render_baseline_diff_markdown,
+    )
+
+    install_162 = _create_synthetic_162_install(tmp_path / "ets2_162")
+    install_163 = _create_synthetic_163_ireland_install(tmp_path / "ets2_163")
+    old_bundle = extract_baseline(install_162)
+    new_bundle = extract_baseline(install_163)
+    probes_163 = probe_dlc_archives(install_163)
+
+    # Permute entity and probe orderings; diff output must be byte-identical
+    permuted_new = new_bundle.model_copy(
+        update={
+            "countries": CountriesBaseline(
+                countries=list(reversed(new_bundle.countries.countries))
+            ),
+            "fuel_boards": new_bundle.fuel_boards.model_copy(
+                update={"boards": list(reversed(new_bundle.fuel_boards.boards))}
+            ),
+            "locales": LocalesBaseline(
+                active_locales=list(reversed(new_bundle.locales.active_locales)),
+                tz_keys=list(reversed(new_bundle.locales.tz_keys)),
+                fp_keys=list(reversed(new_bundle.locales.fp_keys)),
+            ),
+        }
+    )
+    permuted_probes = list(reversed(probes_163))
+
+    report_a = diff_baseline_bundles(old_bundle, new_bundle, dlc_probes=probes_163)
+    report_b = diff_baseline_bundles(old_bundle, permuted_new, dlc_probes=permuted_probes)
+    assert report_a.model_dump_json() == report_b.model_dump_json()
+
+    # Verify strict (severity_rank, domain, target, code) ordering
+    severity_rank = {"BREAKING": 0, "ACTION_REQUIRED": 1, "INFO": 2}
+    sort_keys = [(severity_rank[f.severity], f.domain, f.target, f.code) for f in report_a.findings]
+    assert sort_keys == sorted(sort_keys)
+
+    # Byte-identical LF-only Markdown rendering with extra_sections
+    md_1 = render_baseline_diff_markdown(
+        report_a,
+        extra_sections=[("Registry Readiness", "All checks passed.\r\nReady for refresh.")],
+    )
+    md_2 = render_baseline_diff_markdown(
+        report_a,
+        extra_sections=[("Registry Readiness", "All checks passed.\r\nReady for refresh.")],
+    )
+    assert md_1 == md_2
+    assert "\r" not in md_1
+    assert md_1.endswith("\n")
+    assert "# ETS2 Baseline Drift Report" in md_1
+    assert "## Domain Summary" in md_1
+    assert "## Findings" in md_1
+    assert "## Registry Readiness" in md_1
+    assert "All checks passed.\nReady for refresh." in md_1
+    for forbidden in ("extracted_at", "generated_at", "C:\\", "D:\\", "/home/", "/Users/"):
+        assert forbidden not in md_1
+
+    # Empty report renders cleanly with "No drift detected."
+    empty_report = diff_baseline_bundles(old_bundle, old_bundle)
+    empty_md = render_baseline_diff_markdown(empty_report)
+    assert "\r" not in empty_md
+    assert empty_md.endswith("\n")
+    assert "No drift detected." in empty_md
+
+    # Markdown table cell escaping for '|' and newlines
+    tricky_old = _make_minimal_bundle()
+    tricky_new = _make_minimal_bundle(
+        countries=[
+            tricky_old.countries.countries[0].model_copy(
+                update={"name": "United | Kingdom\nLine2\r\nLine3"}
+            )
+        ]
+    )
+    tricky_report = diff_baseline_bundles(tricky_old, tricky_new)
+    tricky_md = render_baseline_diff_markdown(tricky_report)
+    assert "\r" not in tricky_md
+    assert r"United \| Kingdom Line2 Line3" in tricky_md

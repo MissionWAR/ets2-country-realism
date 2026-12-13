@@ -545,7 +545,11 @@ def test_extract_baseline_raw_cache_allows_external_path_when_no_repo_root(
 ) -> None:
     install_dir = _create_synthetic_ets2_install(tmp_path / "ets2_ext")
     ext_cache = tmp_path / "data" / "raw_cache"
-    monkeypatch.setattr(baseline_extractor, "find_repo_root", lambda: None)
+
+    def _no_repo_root(_start: pathlib.Path | None = None) -> pathlib.Path | None:
+        return None
+
+    monkeypatch.setattr(baseline_extractor, "find_repo_root", _no_repo_root)
 
     bundle = extract_baseline(install_dir, raw_cache_dir=ext_cache)
     assert bundle.manifest.country_count == 3
@@ -1330,9 +1334,30 @@ def test_extract_baseline_raw_cache_dir_rejects_anywhere_in_repo_root(
     assert bundle.manifest.game_version == "1.62.3.3"
     assert (external_cache / "version.sii").is_file()
 
-    # When find_repo_root() returns None (e.g., standalone wheel install), external cache succeeds.
-    monkeypatch.setattr(baseline_extractor, "find_repo_root", lambda: None)
+    # When find_repo_root() returns None (e.g., standalone wheel install), external cache succeeds,
+    # while targeting ANY ets2-country-realism checkout is still rejected via find_repo_root(cache).
+    real_find_repo_root = paths_mod.find_repo_root
+
+    def _wheel_find_repo_root(start: pathlib.Path | None = None) -> pathlib.Path | None:
+        return None if start is None else real_find_repo_root(start)
+
+    monkeypatch.setattr(baseline_extractor, "find_repo_root", _wheel_find_repo_root)
     wheel_cache = tmp_path / "wheel_raw_cache"
     bundle_wheel = extract_baseline(install_dir, raw_cache_dir=wheel_cache)
     assert bundle_wheel.manifest.game_version == "1.62.3.3"
     assert (wheel_cache / "version.sii").is_file()
+
+    with pytest.raises(ValueError, match="raw_cache_dir"):
+        extract_baseline(install_dir, raw_cache_dir=repo_root / "build" / "wheel_leak")
+
+    # Cross-checkout guard: running from checkout A targeting a second checkout B is rejected.
+    monkeypatch.undo()
+    other_checkout = tmp_path / "checkout_b"
+    (other_checkout / "data" / "mappings").mkdir(parents=True)
+    (other_checkout / "pyproject.toml").write_text(
+        '[project]\nname = "ets2-country-realism"\n',
+        encoding="utf-8",
+    )
+    (other_checkout / "data" / "mappings" / "currencies.json").write_text("{}", encoding="utf-8")
+    with pytest.raises(ValueError, match="raw_cache_dir"):
+        extract_baseline(install_dir, raw_cache_dir=other_checkout / "build" / "raw_cache")

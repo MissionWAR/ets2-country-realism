@@ -364,10 +364,11 @@ def extract_baseline(
 
     cache_root: Path | None = Path(raw_cache_dir) if raw_cache_dir is not None else None
     if cache_root is not None:
-        repo_root = find_repo_root()
-        if repo_root is not None:
-            resolved_repo_root = repo_root.resolve()
-            if cache_root.resolve().is_relative_to(resolved_repo_root):
+        resolved_cache = cache_root.resolve()
+        for candidate_root in (find_repo_root(), find_repo_root(resolved_cache)):
+            if candidate_root is not None and resolved_cache.is_relative_to(
+                candidate_root.resolve()
+            ):
                 raise ValueError(
                     f"raw_cache_dir must not be inside repository checkout: {cache_root}"
                 )

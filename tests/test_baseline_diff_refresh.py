@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import argparse
 import ast
 import json
 import os
 import pathlib
+import re
+import shutil
 import struct
 import zlib
+from typing import cast
 
 import pytest
 
@@ -32,8 +36,9 @@ from ets2_realism.baseline.models import (
     LocalesBaseline,
     SpeedLimitsBaseline,
 )
-from ets2_realism.cli import main
-from ets2_realism.paths import DEFAULT_BASELINE_REL, find_repo_root
+from ets2_realism.baseline.refresh import STAGING_DIR_PREFIX
+from ets2_realism.cli import build_parser, main
+from ets2_realism.paths import DEFAULT_BASELINE_REL, find_repo_root, resolve_game_dir
 from ets2_realism.sii.speed_limits import LaneSpeedRule, VehicleSpeedLimitBlock
 from ets2_realism.vfs.cityhash import hash_vfs_path
 
@@ -2022,3 +2027,635 @@ def test_cli_baseline_diff_and_refresh_end_to_end_tracer(
     assert refresh_payload["readiness"] is not None
     assert refresh_payload["readiness"]["issue_count"] >= 5
     assert load_baseline_bundle(target_162).manifest.game_version == "1.63.0.0"
+
+
+def _copy_synthetic_162_with_version(
+    dest: pathlib.Path,
+    version: str,
+) -> pathlib.Path:
+    """Create a synthetic 1.62 install identical to baseline except for ``version.sii``."""
+    _create_synthetic_162_install(dest)
+    _build_hashfs_v2(
+        dest / "version.scs",
+        files={
+            "version.sii": (
+                b"SiiNunit\n{\nfs_pack_set : _nameless.1.1 {\n"
+                b"\tapplication: eut2\n" + f'\tversion: "{version}"\n'.encode() + b"}\n}\n"
+            )
+        },
+        dirs={"": ["version.sii"]},
+    )
+    return dest
+
+
+def test_cli_baseline_diff_live_json_markdown_and_fail_on_drift_exit_codes(
+    tmp_path: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Verify baseline diff exit 0/1/2 policy, 6-domain JSON, atomic LF Markdown, and DLC errors."""
+    game_162 = _create_synthetic_162_install(tmp_path / "game_162")
+    game_162_patch = _copy_synthetic_162_with_version(tmp_path / "game_162_patch", "1.62.3.4")
+    game_163 = _create_synthetic_163_ireland_install(tmp_path / "game_163")
+
+    bl_162 = tmp_path / "bl_162"
+    write_baseline_bundle(extract_baseline(game_162), bl_162)
+
+    # 1. Identical install -> exit 0, 0 findings
+    rc_clean = main(
+        [
+            "baseline",
+            "diff",
+            "--game-dir",
+            str(game_162),
+            "--baseline-dir",
+            str(bl_162),
+            "--fail-on-drift",
+            "--json",
+        ]
+    )
+    out_clean = capsys.readouterr()
+    assert rc_clean == 0, out_clean.err
+    clean_payload = json.loads(out_clean.out)
+    assert clean_payload["summary"]["total_findings"] == 0
+    assert clean_payload["readiness"] is None
+
+    # 2. INFO-only patch (1.62.3.3 -> 1.62.3.4) -> exit 0 even with --fail-on-drift
+    rc_info = main(
+        [
+            "baseline",
+            "diff",
+            "--game-dir",
+            str(game_162_patch),
+            "--baseline-dir",
+            str(bl_162),
+            "--fail-on-drift",
+            "--json",
+        ]
+    )
+    out_info = capsys.readouterr()
+    assert rc_info == 0, out_info.err
+    info_payload = json.loads(out_info.out)
+    assert info_payload["summary"]["info_count"] >= 1
+    assert info_payload["summary"]["breaking_count"] == 0
+    assert info_payload["summary"]["action_required_count"] == 0
+
+    # 3. 1.63 + Ireland DLC -> exit 2, all 6 domains populated, byte-identical LF Markdown
+    md_path = tmp_path / "out" / "drift_report.md"
+    rc_drift = main(
+        [
+            "baseline",
+            "diff",
+            "--game-dir",
+            str(game_163),
+            "--baseline-dir",
+            str(bl_162),
+            "--fail-on-drift",
+            "--markdown",
+            str(md_path),
+            "--json",
+        ]
+    )
+    out_drift = capsys.readouterr()
+    assert rc_drift == 2, out_drift.err
+    drift_payload = json.loads(out_drift.out)
+    counts_by_domain = drift_payload["summary"]["counts_by_domain"]
+    for domain in (
+        "version",
+        "countries",
+        "speed_limits",
+        "fuel_boards",
+        "locales",
+        "dlc_archives",
+    ):
+        assert counts_by_domain[domain] >= 1, f"Expected >= 1 finding in {domain}"
+
+    md_bytes_1 = md_path.read_bytes()
+    assert not md_bytes_1.startswith(b"\xef\xbb\xbf")
+    assert b"\r" not in md_bytes_1
+    md_text = md_bytes_1.decode("utf-8")
+    assert "5-File Major.Minor Migration Checklist" in md_text
+    assert not re.search(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}", md_text)
+    for forbidden_host in ("C:\\", "D:\\", "/home/", "/Users/", str(tmp_path)):
+        assert forbidden_host not in md_text
+
+    # Re-run to verify byte-identical Markdown and cover human (non-JSON) diff output
+    rc_drift_2 = main(
+        [
+            "baseline",
+            "diff",
+            "--game-dir",
+            str(game_163),
+            "--baseline-dir",
+            str(bl_162),
+            "--fail-on-drift",
+            "--markdown",
+            str(md_path),
+        ]
+    )
+    out_drift_2 = capsys.readouterr()
+    assert rc_drift_2 == 2
+    assert "5-File Major.Minor Migration Checklist:" in out_drift_2.out
+    assert md_path.read_bytes() == md_bytes_1
+
+    # 4. Protected AEM! DLC -> exit 1 with stderr error
+    game_protected = tmp_path / "game_protected"
+    shutil.copytree(game_162, game_protected)
+    (game_protected / "dlc_protected.scs").write_bytes(b"AEM!" + b"\x00" * 64)
+    rc_prot = main(
+        [
+            "baseline",
+            "diff",
+            "--game-dir",
+            str(game_protected),
+            "--baseline-dir",
+            str(bl_162),
+        ]
+    )
+    out_prot = capsys.readouterr()
+    assert rc_prot == 1
+    assert "error:" in out_prot.err.lower()
+
+    # 5. Unsupported compression (comp_nibble=2) DLC -> exit 1 with stderr error
+    game_zstd = tmp_path / "game_zstd"
+    shutil.copytree(game_162, game_zstd)
+    _build_hashfs_v2(
+        game_zstd / "dlc_zstd.scs",
+        files={"def/country/zstd.sui": b"country_data : country.data.zstd {}\n"},
+        dirs={"def/country": ["zstd.sui"]},
+        comp_nibbles={"def/country/zstd.sui": 2},
+    )
+    rc_zstd = main(
+        [
+            "baseline",
+            "diff",
+            "--game-dir",
+            str(game_zstd),
+            "--baseline-dir",
+            str(bl_162),
+        ]
+    )
+    out_zstd = capsys.readouterr()
+    assert rc_zstd == 1
+    assert "error:" in out_zstd.err.lower()
+
+
+def test_cli_baseline_diff_candidate_baseline_dir_offline_and_mutual_exclusion(
+    tmp_path: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Verify offline --candidate-baseline-dir diffing and exit 1 mutual exclusion."""
+    game_162 = _create_synthetic_162_install(tmp_path / "game_162")
+    game_163 = _create_synthetic_163_ireland_install(tmp_path / "game_163")
+    bl_162 = tmp_path / "bl_162"
+    bl_163 = tmp_path / "bl_163"
+    write_baseline_bundle(extract_baseline(game_162), bl_162)
+    write_baseline_bundle(extract_baseline(game_163), bl_163)
+
+    rc_offline = main(
+        [
+            "baseline",
+            "diff",
+            "--baseline-dir",
+            str(bl_162),
+            "--candidate-baseline-dir",
+            str(bl_163),
+            "--json",
+            "--fail-on-drift",
+        ]
+    )
+    out_offline = capsys.readouterr()
+    assert rc_offline == 2, out_offline.err
+    payload = json.loads(out_offline.out)
+    assert payload["dlc_probe_mode"] == "manifest_fallback"
+    assert payload["major_minor_changed"] is True
+
+    rc_same = main(
+        [
+            "baseline",
+            "diff",
+            "--baseline-dir",
+            str(bl_162),
+            "--candidate-baseline-dir",
+            str(bl_162),
+            "--fail-on-drift",
+        ]
+    )
+    out_same = capsys.readouterr()
+    assert rc_same == 0, out_same.err
+
+    rc_mutex = main(
+        [
+            "baseline",
+            "diff",
+            "--game-dir",
+            str(game_162),
+            "--candidate-baseline-dir",
+            str(bl_163),
+        ]
+    )
+    out_mutex = capsys.readouterr()
+    assert rc_mutex == 1
+    assert "mutually exclusive" in out_mutex.err.lower()
+
+
+def test_cli_baseline_diff_check_registry_exhaustive_five_point_checklist(
+    tmp_path: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Verify stock green 0-issue readiness and exhaustive 5-area multi-board failure reporting."""
+    # 1. Stock committed 1.62 baseline -> exit 0, 0 readiness issues, empty migration checklist
+    stock_md = tmp_path / "stock_readiness.md"
+    rc_stock = main(
+        [
+            "baseline",
+            "diff",
+            "--baseline-dir",
+            str(COMMITTED_BASELINE_DIR),
+            "--candidate-baseline-dir",
+            str(COMMITTED_BASELINE_DIR),
+            "--check-registry",
+            "--fail-on-drift",
+            "--markdown",
+            str(stock_md),
+            "--json",
+        ]
+    )
+    out_stock = capsys.readouterr()
+    assert rc_stock == 0, out_stock.err
+    stock_payload = json.loads(out_stock.out)
+    assert stock_payload["summary"]["total_findings"] == 0
+    assert stock_payload["readiness"]["issue_count"] == 0
+    assert stock_payload["readiness"]["checked_areas"] == [
+        "mappings",
+        "laws",
+        "totems",
+        "paths",
+        "validate_slugs",
+    ]
+    assert stock_payload["readiness"]["migration_checklist"] == []
+    assert "All 5 readiness checks passed" in stock_md.read_text("utf-8")
+
+    # 2. Multi-issue synthetic 1.63 + Ireland bundle with TWO unmapped boards + corrupted gas_empty
+    game_163 = _create_synthetic_163_ireland_install(tmp_path / "game_163")
+    raw_163 = extract_baseline(game_163)
+
+    hvo_board = next(b for b in raw_163.fuel_boards.boards if b.board_name == "gas_ie_hvo")
+    adblue_board = hvo_board.model_copy(
+        update={
+            "board_name": "gas_ie_adblue",
+            "template_board_name": "gas_ie_adblue",
+            "vfs_path": "def/sign/board/gas_ie_adblue.sii",
+            "fp_key": "fp_ie_adblue",
+            "slot": hvo_board.slot.model_copy(update={"text": "@@fp_ie_adblue@@"}),
+        }
+    )
+    mutated_boards: list[FuelBoardEntry] = []
+    for board in raw_163.fuel_boards.boards:
+        if board.board_name == "gas_empty":
+            mutated_boards.append(
+                board.model_copy(update={"slot": board.slot.model_copy(update={"font_size": 1.5})})
+            )
+        else:
+            mutated_boards.append(board)
+    mutated_boards.append(adblue_board)
+    mutated_boards.sort(key=lambda b: b.board_name)
+
+    cand_fuel_boards = raw_163.fuel_boards.model_copy(update={"boards": mutated_boards})
+    cand_dir = tmp_path / "cand_multi_issue"
+    cand_bundle_draft = BaselineBundle(
+        manifest=raw_163.manifest,
+        countries=raw_163.countries,
+        speed_limits=raw_163.speed_limits,
+        fuel_boards=cand_fuel_boards,
+        locales=raw_163.locales,
+    )
+    # Recompute canonical manifest.file_sha256s via write -> load helper
+    write_baseline_bundle(cand_bundle_draft, cand_dir)
+    recomputed_sha256s = {
+        name: baseline_extractor.hashlib.sha256((cand_dir / name).read_bytes()).hexdigest()
+        for name in ("countries.json", "speed_limits.json", "fuel_boards.json", "locales.json")
+    }
+    cand_bundle = BaselineBundle(
+        manifest=raw_163.manifest.model_copy(
+            update={
+                "fuel_board_count": len(mutated_boards),
+                "file_sha256s": recomputed_sha256s,
+            }
+        ),
+        countries=raw_163.countries,
+        speed_limits=raw_163.speed_limits,
+        fuel_boards=cand_fuel_boards,
+        locales=raw_163.locales,
+    )
+    write_baseline_bundle(cand_bundle, cand_dir)
+
+    # Zero archive diff (cand vs cand), purely readiness-driven --fail-on-drift -> exit 2!
+    rc_ready = main(
+        [
+            "baseline",
+            "diff",
+            "--baseline-dir",
+            str(cand_dir),
+            "--candidate-baseline-dir",
+            str(cand_dir),
+            "--check-registry",
+            "--fail-on-drift",
+            "--json",
+        ]
+    )
+    out_ready = capsys.readouterr()
+    assert rc_ready == 2, out_ready.err
+    ready_payload = json.loads(out_ready.out)
+    assert ready_payload["summary"]["total_findings"] == 0
+
+    readiness = ready_payload["readiness"]
+    issues = readiness["issues"]
+    areas_seen = {item["area"] for item in issues}
+    assert areas_seen == {"mappings", "laws", "totems", "paths", "validate_slugs"}
+
+    totem_targets = {item["target"] for item in issues if item["area"] == "totems"}
+    assert "fuel_board:gas_ie_hvo" in totem_targets
+    assert "fuel_board:gas_ie_adblue" in totem_targets
+    assert "fuel_board:gas_empty" in totem_targets
+
+    totem_codes_by_target = {
+        item["target"]: item["code"] for item in issues if item["area"] == "totems"
+    }
+    assert totem_codes_by_target["fuel_board:gas_ie_hvo"] == "TOTEM_UNMAPPED_BOARD"
+    assert totem_codes_by_target["fuel_board:gas_ie_adblue"] == "TOTEM_UNMAPPED_BOARD"
+    assert totem_codes_by_target["fuel_board:gas_empty"] == "TOTEM_SPACER_ANOMALY"
+
+    checklist_joined = "\n".join(readiness["migration_checklist"])
+    for expected_file in (
+        "src/ets2_realism/paths.py",
+        "pyproject.toml",
+        "data/mappings/ets2_countries.json",
+        "src/ets2_realism/validate/_contents.py",
+        "tests/test_wheel_packaging.py",
+    ):
+        assert expected_file in checklist_joined
+
+    validate_targets = {item["target"] for item in issues if item["area"] == "validate_slugs"}
+    assert "country:ireland" in validate_targets
+
+
+def _collect_subparser_flags(parser: argparse.ArgumentParser, path: tuple[str, ...]) -> set[str]:
+    current = parser
+    for segment in path:
+        actions = cast(list[argparse.Action], getattr(current, "_actions", []))
+        found: argparse.ArgumentParser | None = None
+        for action in actions:
+            choices = getattr(action, "choices", None)
+            if isinstance(choices, dict) and segment in choices:
+                candidate = cast(dict[str, object], choices)[segment]
+                if isinstance(candidate, argparse.ArgumentParser):
+                    found = candidate
+                    break
+        assert found is not None, f"Missing subparser {segment!r} along {path!r}"
+        current = found
+    flags: set[str] = set()
+    for action in cast(list[argparse.Action], getattr(current, "_actions", [])):
+        for opt in action.option_strings:
+            if opt.startswith("--"):
+                flags.add(opt)
+    return flags
+
+
+def test_cli_baseline_refresh_dry_run_update_noop_guards_and_automatic_checklist(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Verify refresh omits --raw-cache-dir, handles dry-run/update/noop, and enforces guards."""
+    import ets2_realism.baseline.refresh as refresh_mod
+
+    refresh_flags = _collect_subparser_flags(build_parser(), ("baseline", "refresh"))
+    assert "--raw-cache-dir" not in refresh_flags
+    assert {"--game-dir", "--out-dir", "--dry-run", "--verify-build", "--json"} <= refresh_flags
+
+    game_162 = _create_synthetic_162_install(tmp_path / "game_162")
+    game_163 = _create_synthetic_163_ireland_install(tmp_path / "game_163")
+    target_162 = tmp_path / "target_162"
+    write_baseline_bundle(extract_baseline(game_162), target_162)
+    before_bytes = {name: (target_162 / name).read_bytes() for name in REQUIRED_BASELINE_FILES}
+
+    # 1. --dry-run --json -> zero mutation + automatic readiness & 5-file migration checklist
+    rc_dry = main(
+        [
+            "baseline",
+            "refresh",
+            "--game-dir",
+            str(game_163),
+            "--out-dir",
+            str(target_162),
+            "--dry-run",
+            "--json",
+        ]
+    )
+    out_dry = capsys.readouterr()
+    assert rc_dry == 0, out_dry.err
+    dry_payload = json.loads(out_dry.out)
+    assert dry_payload["status"] == "dry_run"
+    assert dry_payload["wrote_files"] is False
+    assert dry_payload["readiness"]["issue_count"] >= 5
+    assert len(dry_payload["migration_checklist"]) == 5
+    assert {name: (target_162 / name).read_bytes() for name in REQUIRED_BASELINE_FILES} == (
+        before_bytes
+    )
+
+    # 2. Non-blocking BREAKING update (human output) prints BREAKING findings + 5-file checklist
+    rc_upd = main(
+        [
+            "baseline",
+            "refresh",
+            "--game-dir",
+            str(game_163),
+            "--out-dir",
+            str(target_162),
+        ]
+    )
+    out_upd = capsys.readouterr()
+    assert rc_upd == 0, out_upd.err
+    assert "BREAKING" in out_upd.out
+    for expected_file in (
+        "src/ets2_realism/paths.py",
+        "pyproject.toml",
+        "data/mappings/ets2_countries.json",
+        "src/ets2_realism/validate/_contents.py",
+        "tests/test_wheel_packaging.py",
+    ):
+        assert expected_file in out_upd.out
+    assert load_baseline_bundle(target_162).manifest.game_version == "1.63.0.0"
+
+    # 3. Second refresh -> clean idempotent noop
+    rc_noop = main(
+        [
+            "baseline",
+            "refresh",
+            "--game-dir",
+            str(game_163),
+            "--out-dir",
+            str(target_162),
+            "--json",
+        ]
+    )
+    out_noop = capsys.readouterr()
+    assert rc_noop == 0, out_noop.err
+    noop_payload = json.loads(out_noop.out)
+    assert noop_payload["status"] == "noop"
+    assert noop_payload["wrote_files"] is False
+
+    # 4. Omitted --out-dir outside checkout fails fast with exit 1
+    def _no_repo_root(_start: pathlib.Path | None = None) -> pathlib.Path | None:
+        return None
+
+    monkeypatch.setattr(refresh_mod, "find_repo_root", _no_repo_root)
+    rc_outside = main(["baseline", "refresh", "--game-dir", str(game_163)])
+    out_outside = capsys.readouterr()
+    assert rc_outside == 1
+    assert "error:" in out_outside.err.lower()
+
+    # 5. site-packages and _ets2_realism_data targets fail fast with exit 1
+    for forbidden_target in (
+        tmp_path / "site-packages" / "bl",
+        tmp_path / "_ets2_realism_data" / "bl",
+    ):
+        rc_guard = main(
+            [
+                "baseline",
+                "refresh",
+                "--game-dir",
+                str(game_163),
+                "--out-dir",
+                str(forbidden_target),
+            ]
+        )
+        out_guard = capsys.readouterr()
+        assert rc_guard == 1
+        assert "error:" in out_guard.err.lower()
+        assert not forbidden_target.exists()
+
+
+def test_cli_baseline_refresh_transactional_verify_build_pass_dry_run_and_abort(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Verify real unmocked Summer+Winter build + validator --verify-build gate & rollback."""
+    import ets2_realism.cli.baseline_cmd as baseline_cmd_mod
+
+    bl_target = tmp_path / "bl_target"
+    shutil.copytree(COMMITTED_BASELINE_DIR, bl_target)
+
+    stock_bundle = load_baseline_bundle(COMMITTED_BASELINE_DIR)
+    clean_162_patch = BaselineBundle(
+        manifest=stock_bundle.manifest.model_copy(update={"game_version": "1.62.3.4"}),
+        countries=stock_bundle.countries,
+        speed_limits=stock_bundle.speed_limits,
+        fuel_boards=stock_bundle.fuel_boards,
+        locales=stock_bundle.locales,
+    )
+
+    def _return_clean_patch(
+        _game_dir: pathlib.Path | str | None = None,
+    ) -> BaselineBundle:
+        return clean_162_patch
+
+    def _return_empty_probes(
+        _game_dir: pathlib.Path | str | None = None,
+    ) -> list[DlcArchiveProbe]:
+        return []
+
+    monkeypatch.setattr(baseline_cmd_mod, "extract_baseline", _return_clean_patch)
+    monkeypatch.setattr(baseline_cmd_mod, "probe_dlc_archives", _return_empty_probes)
+
+    # 1. --dry-run --verify-build exercises real Summer+Winter build + validator without commit
+    rc_dry_vb = main(
+        [
+            "baseline",
+            "refresh",
+            "--out-dir",
+            str(bl_target),
+            "--dry-run",
+            "--verify-build",
+            "--json",
+        ]
+    )
+    out_dry_vb = capsys.readouterr()
+    assert rc_dry_vb == 0, out_dry_vb.err
+    dry_vb_payload = json.loads(out_dry_vb.out)
+    assert dry_vb_payload["status"] == "dry_run"
+    assert dry_vb_payload["verified_build"] is True
+    assert dry_vb_payload["wrote_files"] is False
+    assert load_baseline_bundle(bl_target).manifest.game_version == "1.62.3.3"
+    assert list(bl_target.parent.glob(f"{STAGING_DIR_PREFIX}*")) == []
+
+    # 2. Commit --verify-build passes and updates bl_target to 1.62.3.4
+    rc_commit_vb = main(
+        [
+            "baseline",
+            "refresh",
+            "--out-dir",
+            str(bl_target),
+            "--verify-build",
+            "--json",
+        ]
+    )
+    out_commit_vb = capsys.readouterr()
+    assert rc_commit_vb == 0, out_commit_vb.err
+    commit_vb_payload = json.loads(out_commit_vb.out)
+    assert commit_vb_payload["status"] == "updated"
+    assert commit_vb_payload["verified_build"] is True
+    assert commit_vb_payload["wrote_files"] is True
+    assert load_baseline_bundle(bl_target).manifest.game_version == "1.62.3.4"
+    assert list(bl_target.parent.glob(f"{STAGING_DIR_PREFIX}*")) == []
+
+    # 3. Abort-on-error: synthetic 1.63 + Ireland fails real --verify-build, leaving target intact
+    pre_abort_snapshot = {name: (bl_target / name).read_bytes() for name in REQUIRED_BASELINE_FILES}
+    game_163 = _create_synthetic_163_ireland_install(tmp_path / "game_163")
+    bundle_163 = extract_baseline(game_163)
+
+    def _return_163_bundle(
+        _game_dir: pathlib.Path | str | None = None,
+    ) -> BaselineBundle:
+        return bundle_163
+
+    monkeypatch.setattr(baseline_cmd_mod, "extract_baseline", _return_163_bundle)
+    rc_abort = main(
+        [
+            "baseline",
+            "refresh",
+            "--out-dir",
+            str(bl_target),
+            "--verify-build",
+        ]
+    )
+    out_abort = capsys.readouterr()
+    assert rc_abort == 1
+    assert "--verify-build" in out_abort.err
+    assert {name: (bl_target / name).read_bytes() for name in REQUIRED_BASELINE_FILES} == (
+        pre_abort_snapshot
+    )
+    assert list(bl_target.parent.glob(f"{STAGING_DIR_PREFIX}*")) == []
+
+
+def _has_local_ets2() -> bool:
+    game_dir = resolve_game_dir()
+    return (
+        game_dir.is_dir()
+        and (game_dir / "version.scs").is_file()
+        and (game_dir / "def.scs").is_file()
+        and (game_dir / "locale.scs").is_file()
+    )
+
+
+@pytest.mark.local_ets2
+@pytest.mark.skipif(not _has_local_ets2(), reason="Local ETS2 archives not available")
+def test_local_ets2_baseline_diff_smoke(capsys: pytest.CaptureFixture[str]) -> None:
+    """Opt-in smoke test running baseline diff --check-registry --json against local ETS2."""
+    exit_code = main(["baseline", "diff", "--check-registry", "--json"])
+    captured = capsys.readouterr()
+    assert exit_code == 0, captured.err
+    payload = json.loads(captured.out)
+    assert "summary" in payload
+    assert "readiness" in payload

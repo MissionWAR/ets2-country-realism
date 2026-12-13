@@ -189,6 +189,8 @@ def test_cli_resolve_bundled_path_monkeypatch_seam_is_live(
         calls.append((rel_posix, explicit))
         if rel_posix in stop_on:
             raise ValueError(f"sentinel-resolve-seam:{rel_posix}")
+        if explicit is not None and pathlib.Path(explicit).is_dir():
+            return pathlib.Path(explicit)
         return pathlib.Path(f"sentinel-{rel_posix.replace('/', '-')}")
 
     monkeypatch.setattr(cli_pkg, "resolve_bundled_path", _fake_resolve)
@@ -257,6 +259,35 @@ def test_cli_resolve_bundled_path_monkeypatch_seam_is_live(
     assert exit_code == 1
     assert calls == [(DEFAULT_ALLOWLIST_REL, None)]
     assert f"sentinel-resolve-seam:{DEFAULT_ALLOWLIST_REL}" in captured.err
+
+    # 6. baseline diff resolves baseline via cli_pkg.resolve_bundled_path.
+    calls.clear()
+    stop_on = {DEFAULT_BASELINE_REL}
+    exit_code = main(["baseline", "diff", "--candidate-baseline-dir", "nonexistent-candidate"])
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert calls == [(DEFAULT_BASELINE_REL, None)]
+    assert f"sentinel-resolve-seam:{DEFAULT_BASELINE_REL}" in captured.err
+
+    # 7. baseline diff --check-registry resolves mappings via cli_pkg.resolve_bundled_path.
+    committed_bl = REPO_ROOT / "data" / "baselines" / "ets2_1.62_def"
+    calls.clear()
+    stop_on = {DEFAULT_MAPPINGS_REL}
+    exit_code = main(
+        [
+            "baseline",
+            "diff",
+            "--baseline-dir",
+            str(committed_bl),
+            "--candidate-baseline-dir",
+            str(committed_bl),
+            "--check-registry",
+        ]
+    )
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert (DEFAULT_MAPPINGS_REL, None) in calls
+    assert f"sentinel-resolve-seam:{DEFAULT_MAPPINGS_REL}" in captured.err
 
 
 def test_pydantic_available() -> None:
@@ -668,8 +699,11 @@ def test_phase5_ast_dag_isolation_walls() -> None:
     )
     assert len(discovered_subpkgs) >= 11, f"Unexpected subpackage count: {discovered_subpkgs}"
 
-    # 1. All 6 offline domain AST DAG walls.
+    # 1. All 7 offline domain AST DAG walls.
     wall_specs: dict[str, frozenset[str]] = {
+        "baseline": frozenset(
+            {"normalize", "registry", "fetch", "package", "validate", "merge", "publish", "audit"}
+        ),
         "validate": frozenset({"package", "merge", "normalize", "fetch", "publish", "audit"}),
         "merge": frozenset({"fetch", "publish", "audit"}),
         "package": frozenset({"fetch", "merge", "validate", "publish", "audit"}),

@@ -88,7 +88,7 @@ Phase 12 adds **zero new dependencies** (`uv.lock` and `pyproject.toml` dependen
 | Python | `3.12.13` (`>=3.12`) | Runtime & stdlib (`json`, `pathlib`, `re`, `collections`) | Locked repo baseline `[VERIFIED: pyproject.toml:10]` |
 | Pydantic | `>=2.14,<3` | Strict frozen DTOs (`CountryLawRecord`, `LaneSpeedOverride`, `SpeedAuditAllowlist`, `OverpassSpotCheck`) | Enforces `strict=True, frozen=True, extra="forbid"` across registry & audit `[VERIFIED: src/ets2_realism/registry/models.py:26, src/ets2_realism/audit/models.py:18]` |
 | httpx | `>=0.28,<0.29` | Quarantined Overpass/Taginfo/`westnordost` HTTP client + `httpx.MockTransport` offline testing | Already used exclusively in `fetch/` and `audit/`; zero `unittest.mock` needed `[VERIFIED: tests/test_audit_osm_speeds.py:159]` |
-| pytest / pytest-cov | `9.2.0` (`>=9.2,<9.3`) | Function-based test suite & `COVERAGE_CORE=sysmon` `>=85%` coverage gate | Repo test runner `[VERIFIED: pyproject.toml:32-33,79-103]` |
+| pytest / pytest-cov | `9.2.0` (`>=9.2,<9.3`) | Function-based test suite & `sysmon` (`pyproject.toml` `[tool.coverage.run] core = "sysmon"`) `>=85%` coverage gate | Repo test runner `[VERIFIED: pyproject.toml:32-33,79-103]` |
 | ruff | `0.17.5` (`>=0.16`) | Linting (`E,F,I,UP,B,SIM,RUF`, line-length `100`) & formatting | Repo quality gate `[VERIFIED: pyproject.toml:63-70]` |
 | basedpyright | `1.40.2` (`>=1.40,<2`) | Strict static type checker across `src/` and `tests/` | Repo strict typing gate `[VERIFIED: pyproject.toml:72-77]` |
 | hatchling | `>=1.27,<2` | Standalone wheel builder (`_ets2_realism_data` bundling exact `240` files) | Tested by `tests/test_wheel_packaging.py` `[VERIFIED: pyproject.toml:1-48]` |
@@ -321,12 +321,12 @@ All existing 11 `car` entries stay intact `[VERIFIED: data/laws/speed_audit_allo
 |---|-------|---------|---------------|
 | A1 | Exact set of `(iso2, "bus", lane, field)` keys that diverge against live `westnordost/osm-legal-default-speeds` `legal_default_speeds.json` (outbound DNS is sandboxed in this research session, so live `ets2-realism audit osm-speeds` could not execute). | Clean-Room `speed_audit_allowlist.json` Candidate Entries | Low — extra clean-room allowlist entries are harmless no-ops, while any unanticipated live `westnordost` divergence in an unlisted European country would surface as an unacknowledged advisory row on the next monthly `osm-speed-audit.yml` run unless verified in a network-enabled shell. |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **Optional Online Advisory Verification Before Final Commit**
+1. **Optional Online Advisory Verification Before Final Commit — RESOLVED**
    - What we know: Offline unit tests (`tests/test_audit_osm_speeds.py`) prove `maxspeed:coach` precedence, Overpass/Taginfo parsing, and allowlist splitting deterministically without network access.
    - What's unclear: Whether any of the 55 European countries in live `westnordost` has an unexpected `maxspeed:bus` value outside the 28 pre-populated `bus` allowlist keys above (e.g., `LV` `local_road=80` vs our verified `90` — worth adding `LV` `(bus, local_road, limit)` and `(bus, expressway, limit)` proactively too if needed!).
-   - Recommendation: Include a single non-blocking human/online verification command (`uv run --offline ets2-realism audit osm-speeds --iso2 AL,AT,...`) in the Phase 12 verification checklist so the maintainer can confirm `0` live unacknowledged `bus` drifts when online, while keeping all CI/pytest tests 100% offline.
+   - Resolution (**RESOLVED**): Plan `12-04` proactively includes `LV` `(bus, local_road, limit)` and `(bus, expressway, limit)` among all 33 clean-room statutory `vehicle_class: "bus"` entries in `data/laws/speed_audit_allowlist.json` (verified offline across 24 synthetic default-bus rules in `tests/test_audit_osm_speeds.py` and zero-taint checks in `tests/test_license_taint_gate.py`), while Plan `12-05` `<verification>` and `12-VALIDATION.md` document the non-blocking optional manual online advisory command (`uv run --offline ets2-realism audit osm-speeds --allowlist data/laws/speed_audit_allowlist.json --iso2 ...`) for network-enabled shells while keeping all automated CI/pytest verification 100% offline.
 
 ## Environment Availability
 
@@ -348,10 +348,10 @@ All existing 11 `car` entries stay intact `[VERIFIED: data/laws/speed_audit_allo
 ### Test Framework
 | Property | Value |
 |----------|-------|
-| Framework | `pytest 9.2.0` + `pytest-cov` (`COVERAGE_CORE=sysmon`, `branch = false`, `--cov-fail-under=85`) `[VERIFIED: pyproject.toml:79-103]` |
+| Framework | `pytest 9.2.0` + `pytest-cov` (`core = "sysmon"` in `pyproject.toml`, `branch = false`, `--cov-fail-under=85`) `[VERIFIED: pyproject.toml:79-103]` |
 | Config file | `pyproject.toml` `[tool.pytest.ini_options]` & `[tool.coverage.*]` |
 | Quick run command | `uv run --offline python -u -m pytest tests/test_coach_speed_limits.py tests/test_registry_contracts.py tests/test_audit_osm_speeds.py tests/test_package_icons_metadata.py tests/test_publish_release.py tests/test_docs_sync.py tests/test_license_taint_gate.py -q --tb=short` |
-| Full suite command | `COVERAGE_CORE=sysmon uv run --offline python -u -m pytest -m "not live_network and not local_ets2 and not local_promods" --cov=ets2_realism --cov-report=term-missing:skip-covered --cov-fail-under=85 --no-cov-on-fail` |
+| Full suite command | `uv run --offline python -u -m pytest -m "not live_network and not local_ets2 and not local_promods" --cov=ets2_realism --cov-report=term-missing:skip-covered --cov-fail-under=85 --no-cov-on-fail` *(uses `core = "sysmon"` from `pyproject.toml`)* |
 | Static & taint gates | `uv run --offline ruff check && uv run --offline ruff format --check && uv run --offline basedpyright && uv run --offline ets2-realism audit taint --json` |
 
 ### Phase Requirements → Test Map
@@ -365,7 +365,7 @@ All existing 11 `car` entries stay intact `[VERIFIED: data/laws/speed_audit_allo
 ### Sampling Rate
 - **Per task commit:** Targeted `pytest` for modified modules + `uv run --offline ruff check && uv run --offline ruff format --check && uv run --offline basedpyright`
 - **Per wave merge:** Quick combined Phase 12 test command (`~30s`) + `uv run --offline ets2-realism audit taint --json`
-- **Phase gate:** Full offline suite with `COVERAGE_CORE=sysmon --cov-fail-under=85`, `tests/test_wheel_packaging.py` (`240` bundled files), `ruff`, `basedpyright`, and `ets2-realism audit taint --json` all green before `/gsd-verify-work`.
+- **Phase gate:** Full offline suite with `--cov-fail-under=85` (`core = "sysmon"` in `pyproject.toml`), `tests/test_wheel_packaging.py` (`240` bundled files), `ruff`, `basedpyright`, and `ets2-realism audit taint --json` all green before `/gsd-verify-work`.
 
 ### Wave 0 Gaps
 - [ ] `tests/test_coach_speed_limits.py` — NEW dedicated regression test suite covering all 225-country global Coach structural invariants, all 55 unique audited European countries (`36` Vanilla+DLC + `19` non-vanilla ProMods EU, with `XK` shared across both = `20` ProMods EU) pinned Summer/Winter assertions, 6-country ProMods `motorway.urban_limit` cross-class parity (`BY`, `CY`, `GE`, `IE`, `MD`, `UA`), `synthesize_speed_limits_sii()` `slow_road`/`train`/`tram` preservation, and zero license taint.

@@ -74,7 +74,18 @@ Full phase details archived in [milestones/v1.1-ROADMAP.md](milestones/v1.1-ROAD
   3. Automated offline regression tests enforce `bus <= car`, `winter <= summer`, `limit`/`max_limit` parity, `mph` range bounds on `GB`/`GG`/`IM`/`JE`, preservation of `slow_road`/`uncommon` and `train`/`tram` speed blocks, and zero license taint (`ETS2R-INV-LICENSE-TAINT`), while `data/laws/speed_audit_allowlist.json` documents clean-room statutory rationales for intentional Tempo-100 / EU-limiter divergences.
   4. Quarantined `audit/osm_speeds.py` (strictly behind `cli/audit_cmd.py`) supports read-only `maxspeed:coach` tag probing without tainting `CC BY 4.0` outputs, and project docs / Workshop changelogs clearly document the Coach Tempo-100 and seasonal speed-limit policy.
 
-**Plans**: TBD
+**Plans**: 6 plans
+**Wave 1**
+- [ ] 12-01-PLAN.md — Audit headline & seasonal Vanilla+DLC Coach law files (`gb`, `ro`, `de`, `ee`, `fi`) + `GB 60 mph` contract pin sync
+- [ ] 12-02-PLAN.md — Audit 7 European ProMods law files (`by`, `cy`, `ge`, `ie`, `md`, `ua`, `ad`) + 3-class `motorway.urban_limit` parity
+- [ ] 12-03-PLAN.md — Extend quarantined `audit/` with `(specificity, tag_rank)` `maxspeed:coach` precedence, Taginfo/Overpass probing, and sanitized Markdown
+- [ ] 12-06-PLAN.md — Audit remaining 13 Vanilla+DLC Coach law files (`be`, `cz`, `dk`, `es`, `gr`, `sk`, `al`, `lv`, `me`, `mk`, `nl`, `se`, `xk`)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 12-04-PLAN.md — Add Wave 0 `tests/test_coach_speed_limits.py` (225-country invariants + 55 EU pins) and sync 33 clean-room `bus` entries in `speed_audit_allowlist.json`
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 12-05-PLAN.md — Update Core/ProMods/Combo `description.txt`, conditional Coach changelog callout, `docs/USER_GUIDE.md` + `README.md`, and run Phase 12 offline gate
 
 ### Phase 13: Phase B Publishing Primitives & Multi-Day Hidden-Item Verification Spike
 
@@ -120,6 +131,6 @@ Full phase details archived in [milestones/v1.1-ROADMAP.md](milestones/v1.1-ROAD
 | 9. Core Module Decomposition, Shared Fast Fixtures & Coverage Architecture | v1.1 | 8/8 | Complete | 2026-12-06 |
 | 10. CI Supply-Chain Hardening, Workflow CLI Summary Helpers & Release Docs | v1.1 | 6/6 | Complete | 2026-12-07 |
 | 11. ETS2 Game-Patch Drift Detector & Baseline Refresh CLI | v2.0 | 5/5 | Complete    | 2026-12-13 |
-| 12. Real-World Summer & Winter Coach (`bus`) Speed Limits Audit | v2.0 | 0/TBD | Not started | - |
+| 12. Real-World Summer & Winter Coach (`bus`) Speed Limits Audit | v2.0 | 0/6 | Planned | - |
 | 13. Phase B Publishing Primitives & Multi-Day Hidden-Item Verification Spike | v2.0 | 0/TBD | Not started | - |
 | 14. Live Friday Phase B Auto-Publish Cutover & Fallback Hardening | v2.0 | 0/TBD | Not started | - |

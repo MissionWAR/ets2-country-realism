@@ -524,6 +524,7 @@ def _diff_lane_pair(
     findings: list[DriftFinding],
 ) -> None:
     lane_name = old_lane.lane_speed_class
+    is_slow_road = is_road and lane_name == "slow_road"
 
     if old_lane.uncommon != new_lane.uncommon:
         findings.append(
@@ -543,6 +544,9 @@ def _diff_lane_pair(
         if is_road and nullability_changed:
             severity: DriftSeverity = "BREAKING"
             code = "speed_limit_max_limit_nullability_changed"
+        elif is_slow_road:
+            severity = "ACTION_REQUIRED"
+            code = "speed_limit_slow_road_changed"
         else:
             severity = "INFO"
             code = "speed_limit_value_changed" if is_road else "speed_limit_rail_changed"
@@ -562,11 +566,16 @@ def _diff_lane_pair(
         ov: int | None = getattr(old_lane, field)
         nv: int | None = getattr(new_lane, field)
         if ov != nv:
+            field_code = (
+                "speed_limit_slow_road_changed"
+                if is_slow_road
+                else ("speed_limit_value_changed" if is_road else "speed_limit_rail_changed")
+            )
             findings.append(
                 DriftFinding(
-                    severity="INFO",
+                    severity="ACTION_REQUIRED" if is_slow_road else "INFO",
                     domain="speed_limits",
-                    code="speed_limit_value_changed" if is_road else "speed_limit_rail_changed",
+                    code=field_code,
                     target=f"speed_limits:{slug}.{vehicle_class}.{lane_name}.{field}",
                     summary=f"Speed limit {slug!r} {vehicle_class}.{lane_name} {field} changed",
                     old_value=_fmt_value(ov),

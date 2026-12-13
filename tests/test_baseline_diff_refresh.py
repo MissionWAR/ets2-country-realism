@@ -1353,6 +1353,141 @@ def test_diff_baseline_bundles_speed_limits_and_fuel_boards_severity_matrix() ->
     assert by_target["fuel_board:gas_meta_edit.slot.z_order"] == "INFO"
 
 
+def test_diff_baseline_bundles_slow_road_numeric_drift_is_action_required() -> None:
+    """WR-03: road slow_road limit/urban_limit/max_limit edits are ACTION_REQUIRED."""
+    from ets2_realism.baseline.diff import diff_baseline_bundles
+
+    old_sl = BaselineSpeedLimit(
+        slug="uk",
+        vfs_path="def/country/uk/speed_limits.sii",
+        vehicle_classes=["car", "truck", "bus", "train"],
+        has_train=True,
+        has_tram=False,
+        blocks=[
+            VehicleSpeedLimitBlock(
+                unit_name=".speed_limit.car",
+                vehicle_speed_class="car",
+                lanes=[
+                    LaneSpeedRule(
+                        lane_speed_class="local_road",
+                        limit=97,
+                        urban_limit=48,
+                    ),
+                    LaneSpeedRule(
+                        lane_speed_class="slow_road",
+                        limit=60,
+                        urban_limit=40,
+                        max_limit=70,
+                        uncommon=True,
+                    ),
+                ],
+            ),
+            VehicleSpeedLimitBlock(
+                unit_name=".speed_limit.truck",
+                vehicle_speed_class="truck",
+                lanes=[
+                    LaneSpeedRule(
+                        lane_speed_class="slow_road",
+                        limit=50,
+                        urban_limit=30,
+                        max_limit=None,
+                    ),
+                ],
+            ),
+            VehicleSpeedLimitBlock(
+                unit_name=".speed_limit.bus",
+                vehicle_speed_class="bus",
+                lanes=[LaneSpeedRule(lane_speed_class="local_road", limit=80, urban_limit=48)],
+            ),
+            VehicleSpeedLimitBlock(
+                unit_name=".speed_limit.train",
+                vehicle_speed_class="train",
+                lanes=[LaneSpeedRule(lane_speed_class="slow_road", limit=40, urban_limit=30)],
+            ),
+        ],
+    )
+    new_sl = BaselineSpeedLimit(
+        slug="uk",
+        vfs_path="def/country/uk/speed_limits.sii",
+        vehicle_classes=["car", "truck", "bus", "train"],
+        has_train=True,
+        has_tram=False,
+        blocks=[
+            VehicleSpeedLimitBlock(
+                unit_name=".speed_limit.car",
+                vehicle_speed_class="car",
+                lanes=[
+                    LaneSpeedRule(
+                        lane_speed_class="local_road",
+                        limit=90,  # non-slow_road numeric edit -> INFO
+                        urban_limit=48,
+                    ),
+                    LaneSpeedRule(
+                        lane_speed_class="slow_road",
+                        limit=55,  # ACTION_REQUIRED
+                        urban_limit=35,  # ACTION_REQUIRED
+                        max_limit=65,  # non-null value change -> ACTION_REQUIRED
+                        uncommon=True,
+                    ),
+                ],
+            ),
+            VehicleSpeedLimitBlock(
+                unit_name=".speed_limit.truck",
+                vehicle_speed_class="truck",
+                lanes=[
+                    LaneSpeedRule(
+                        lane_speed_class="slow_road",
+                        limit=50,
+                        urban_limit=30,
+                        max_limit=60,  # nullability change None -> 60 -> BREAKING
+                    ),
+                ],
+            ),
+            VehicleSpeedLimitBlock(
+                unit_name=".speed_limit.bus",
+                vehicle_speed_class="bus",
+                lanes=[LaneSpeedRule(lane_speed_class="local_road", limit=80, urban_limit=48)],
+            ),
+            VehicleSpeedLimitBlock(
+                unit_name=".speed_limit.train",
+                vehicle_speed_class="train",
+                lanes=[LaneSpeedRule(lane_speed_class="slow_road", limit=45, urban_limit=30)],
+            ),
+        ],
+    )
+
+    report = diff_baseline_bundles(
+        _make_minimal_bundle(speed_limits=[old_sl]),
+        _make_minimal_bundle(speed_limits=[new_sl]),
+    )
+    assert report.has_actionable_drift is True
+    by_target = {f.target: (f.severity, f.code) for f in report.findings}
+    assert by_target["speed_limits:uk.car.local_road.limit"] == (
+        "INFO",
+        "speed_limit_value_changed",
+    )
+    assert by_target["speed_limits:uk.car.slow_road.limit"] == (
+        "ACTION_REQUIRED",
+        "speed_limit_slow_road_changed",
+    )
+    assert by_target["speed_limits:uk.car.slow_road.urban_limit"] == (
+        "ACTION_REQUIRED",
+        "speed_limit_slow_road_changed",
+    )
+    assert by_target["speed_limits:uk.car.slow_road.max_limit"] == (
+        "ACTION_REQUIRED",
+        "speed_limit_slow_road_changed",
+    )
+    assert by_target["speed_limits:uk.truck.slow_road.max_limit"] == (
+        "BREAKING",
+        "speed_limit_max_limit_nullability_changed",
+    )
+    assert by_target["speed_limits:uk.train.slow_road.limit"] == (
+        "INFO",
+        "speed_limit_rail_changed",
+    )
+
+
 def test_diff_baseline_bundles_offline_dlc_manifest_fallback_and_benign_traffic_silence() -> None:
     from ets2_realism.baseline.diff import diff_baseline_bundles
 

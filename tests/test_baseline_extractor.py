@@ -1082,6 +1082,47 @@ def test_probe_dlc_archives_stripped_root_classifies_payloads_and_ignores_benign
     }
 
 
+def test_probe_dlc_archives_detects_three_part_country_sii_fragments(
+    tmp_path: pathlib.Path,
+) -> None:
+    """WR-04: 3-part def/country/<slug>.sii fragments classify as pipeline country payloads."""
+    from ets2_realism.baseline.diff import diff_baseline_bundles
+    from ets2_realism.baseline.extractor import probe_dlc_archives
+
+    install_dir = _create_synthetic_ets2_install(tmp_path / "ets2_sii_frag")
+    base_bundle = extract_baseline(install_dir)
+
+    _build_hashfs_v2(
+        install_dir / "dlc_microstate.scs",
+        files={
+            "def/country/andorra.sii": b"country_data : country.data.andorra {}\n",
+            "base/def/country/monaco.sii": b"country_data : country.data.monaco {}\n",
+            "def/country/andorra/traffic.ad.sii": b"SiiNunit\n{\n}\n",
+        },
+        dirs={
+            "def/country": ["andorra.sii", "/andorra"],
+            "base/def/country": ["monaco.sii"],
+            "def/country/andorra": ["traffic.ad.sii"],
+        },
+    )
+
+    probes = probe_dlc_archives(install_dir)
+    micro_probe = next(p for p in probes if p.archive_name == "dlc_microstate.scs")
+    assert micro_probe.country_paths == [
+        "def/country/andorra.sii",
+        "def/country/monaco.sii",
+    ]
+    assert micro_probe.traffic_paths == ["def/country/andorra/traffic.ad.sii"]
+    assert micro_probe.has_pipeline_payload is True
+    assert micro_probe.legacy_country_audit_count == 3
+
+    updated_bundle = extract_baseline(install_dir)
+    report = diff_baseline_bundles(base_bundle, updated_bundle, dlc_probes=probes)
+    dlc_findings = {f.target: f for f in report.findings if f.domain == "dlc_archives"}
+    assert dlc_findings["dlc:dlc_microstate.scs"].severity == "BREAKING"
+    assert dlc_findings["dlc:dlc_microstate.scs"].code == "dlc_pipeline_payload_detected"
+
+
 def test_probe_dlc_archives_empty_install_and_empty_archive_edge_cases(
     tmp_path: pathlib.Path,
 ) -> None:

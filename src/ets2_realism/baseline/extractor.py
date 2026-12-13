@@ -275,7 +275,7 @@ def probe_dlc_archives(game_dir: Path | str | None = None) -> list[DlcArchivePro
                         len(parts) == 3
                         and parts[0] == "def"
                         and parts[1] == "country"
-                        and parts[2].endswith(".sui")
+                        and parts[2].endswith((".sui", ".sii"))
                     )
                 ):
                     country_paths.add(stripped)

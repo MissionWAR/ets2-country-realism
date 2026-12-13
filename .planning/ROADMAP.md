@@ -36,7 +36,7 @@ Full phase details archived in [milestones/v1.1-ROADMAP.md](milestones/v1.1-ROAD
 
 ### 🚧 v2.0 — Automated Workshop Publishing, Coach Realism & Patch Future-Proofing
 
-- [ ] **Phase 11: ETS2 Game-Patch Drift Detector & Baseline Refresh CLI** - Read-only 6-domain `baseline diff` + `--check-registry` checklist, guarded atomic `baseline refresh` (`--dry-run`, `--verify-build`), stripped-root HashFS v2 `dlc_*.scs` probing, and baseline-driven `leftside_traffic`/`imperial_units` validation for ETS2 `1.63+` & future map DLCs.
+- [x] **Phase 11: ETS2 Game-Patch Drift Detector & Baseline Refresh CLI** - Read-only 6-domain `baseline diff` + `--check-registry` checklist, guarded atomic `baseline refresh` (`--dry-run`, `--verify-build`), stripped-root HashFS v2 `dlc_*.scs` probing, and baseline-driven `leftside_traffic`/`imperial_units` validation for ETS2 `1.63+` & future map DLCs. (completed 2026-12-13)
 - [ ] **Phase 12: Real-World Summer & Winter Coach (`bus`) Speed Limits Audit** - Statutory M3 Class III touring-coach Summer/Winter `bus` speed limits across all 36 Vanilla+DLC countries and 20 European ProMods territories, cross-class Coach regression tests + allowlist rationales, quarantined `maxspeed:coach` OSM probing, and Coach policy documentation.
 - [ ] **Phase 13: Phase B Publishing Primitives & Multi-Day Hidden-Item Verification Spike** - Zero-dependency Python SteamCMD VDF/TOTP/runner primitives, Core-vs-Extended anomaly gate, selective per-edition ledger finalizer, and mandatory `>= 2–3` day hidden-item (`visibility: 2`) empirical spike proving auth durability, metadata preservation, ETS2 `1.62+` clean mount, and `SCS Workshop Uploader` (`421800`) re-adoption.
 - [ ] **Phase 14: Live Friday Phase B Auto-Publish Cutover & Fallback Hardening** - 4-job sequential isolated Phase A→B Friday `06:00 UTC` pipeline in `phase-a-release.yml`, automatic fallback Release PR + deduplicated `workshop-publish-alert` issue on failure, safe `workflow_dispatch` controls, and job-scoped workflow security contract tests.
@@ -55,7 +55,7 @@ Full phase details archived in [milestones/v1.1-ROADMAP.md](milestones/v1.1-ROAD
   3. Maintainer can run atomic `ets2-realism baseline refresh` (supporting `--dry-run` preview and `--verify-build` temp Summer/Winter compile + Offline SCS Workshop Validator smoke check) to update clean-room JSON baselines with `verify_baseline_bundle()` SHA-256 verification while guards block writes into installed `_ets2_realism_data` site-packages or `--raw-cache-dir` anywhere inside `repo_root`.
   4. `validate/invariants.py` checks `leftside_traffic` and `imperial_units` against extracted baseline metadata (replacing hardcoded `slug == "uk"`), `baseline/extractor.py` probes stripped-root HashFS v2 `dlc_*.scs` payloads (`def/country/`, `def/sign/board/`, `locale/`), and synthetic ETS2 `1.63` + Ireland DLC regression tests pass offline.
 
-**Plans**: 5/5 plans executed
+**Plans**: 5/5 plans complete
 - [x] 11-01-PLAN.md
 - [x] 11-02-PLAN.md
 - [x] 11-03-PLAN.md
@@ -119,7 +119,7 @@ Full phase details archived in [milestones/v1.1-ROADMAP.md](milestones/v1.1-ROAD
 | 8. Live-Feed & FX Reliability, Bounded Concurrency & Live Canaries | v1.1 | 6/6 | Complete | 2026-12-02 |
 | 9. Core Module Decomposition, Shared Fast Fixtures & Coverage Architecture | v1.1 | 8/8 | Complete | 2026-12-06 |
 | 10. CI Supply-Chain Hardening, Workflow CLI Summary Helpers & Release Docs | v1.1 | 6/6 | Complete | 2026-12-07 |
-| 11. ETS2 Game-Patch Drift Detector & Baseline Refresh CLI | v2.0 | 5/5 | In Progress | - |
+| 11. ETS2 Game-Patch Drift Detector & Baseline Refresh CLI | v2.0 | 5/5 | Complete    | 2026-12-13 |
 | 12. Real-World Summer & Winter Coach (`bus`) Speed Limits Audit | v2.0 | 0/TBD | Not started | - |
 | 13. Phase B Publishing Primitives & Multi-Day Hidden-Item Verification Spike | v2.0 | 0/TBD | Not started | - |
 | 14. Live Friday Phase B Auto-Publish Cutover & Fallback Hardening | v2.0 | 0/TBD | Not started | - |

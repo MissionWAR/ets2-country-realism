@@ -10,10 +10,10 @@ Requirements for milestone v2.0. Each maps to exactly one roadmap phase (continu
 
 ### Patch Future-Proofing (`PATCH`)
 
-- [ ] **PATCH-01**: Maintainer can run read-only `ets2-realism baseline diff` against a local ETS2 Steam install (auto-discovered via `resolve_game_dir()`) to inspect all 6 archive domains (`version.scs`, `def.scs` countries/speed limits/fuel boards, `locale.scs` locales/`tz_*`/`fp_*`, and `dlc_*.scs` audits) with `BREAKING`/`ACTION_REQUIRED`/`INFO` severity, `--json` output, and `--fail-on-drift` exit code `2`
-- [ ] **PATCH-02**: Maintainer can run `ets2-realism baseline diff --check-registry` to cross-check an extracted ETS2 install against `data/mappings/ets2_countries.json`, `data/laws/countries/`, `totems.py` board mappings, and `paths.py`, flagging unmapped new `gas_*` boards, new DLC countries, and `baseline_game_version` drift in one deterministic checklist
-- [ ] **PATCH-03**: Maintainer can run atomic `ets2-realism baseline refresh` (supporting `--dry-run` and `--verify-build` temp Summer/Winter compile + Offline SCS Workshop Validator smoke check) to update clean-room JSON baselines with `verify_baseline_bundle()` SHA-256 verification and guards blocking writes into installed `_ets2_realism_data` site-packages or `--raw-cache-dir` inside `repo_root`
-- [ ] **PATCH-04**: Validator and baseline extractor handle ETS2 `1.63+` and future map DLCs cleanly by checking `leftside_traffic`/`imperial_units` against extracted baseline metadata (replacing hardcoded `slug == "uk"`), probing stripped-root HashFS v2 `dlc_*.scs` payloads (`def/country/`, `def/sign/board/`, `locale/`), and passing synthetic `1.63` + Ireland DLC regression tests
+- [x] **PATCH-01**: Maintainer can run read-only `ets2-realism baseline diff` against a local ETS2 Steam install (auto-discovered via `resolve_game_dir()`) to inspect all 6 archive domains (`version.scs`, `def.scs` countries/speed limits/fuel boards, `locale.scs` locales/`tz_*`/`fp_*`, and `dlc_*.scs` audits) with `BREAKING`/`ACTION_REQUIRED`/`INFO` severity, `--json` output, and `--fail-on-drift` exit code `2`
+- [x] **PATCH-02**: Maintainer can run `ets2-realism baseline diff --check-registry` to cross-check an extracted ETS2 install against `data/mappings/ets2_countries.json`, `data/laws/countries/`, `totems.py` board mappings, and `paths.py`, flagging unmapped new `gas_*` boards, new DLC countries, and `baseline_game_version` drift in one deterministic checklist
+- [x] **PATCH-03**: Maintainer can run atomic `ets2-realism baseline refresh` (supporting `--dry-run` and `--verify-build` temp Summer/Winter compile + Offline SCS Workshop Validator smoke check) to update clean-room JSON baselines with `verify_baseline_bundle()` SHA-256 verification and guards blocking writes into installed `_ets2_realism_data` site-packages or `--raw-cache-dir` inside `repo_root`
+- [x] **PATCH-04**: Validator and baseline extractor handle ETS2 `1.63+` and future map DLCs cleanly by checking `leftside_traffic`/`imperial_units` against extracted baseline metadata (replacing hardcoded `slug == "uk"`), probing stripped-root HashFS v2 `dlc_*.scs` payloads (`def/country/`, `def/sign/board/`, `locale/`), and passing synthetic `1.63` + Ireland DLC regression tests
 
 ### Coach (`bus`) Realism (`COACH`)
 
@@ -62,10 +62,10 @@ Which phases cover which requirements. Populated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| PATCH-01 | Phase 11 | Pending |
-| PATCH-02 | Phase 11 | Pending |
-| PATCH-03 | Phase 11 | Pending |
-| PATCH-04 | Phase 11 | Pending |
+| PATCH-01 | Phase 11 | Complete |
+| PATCH-02 | Phase 11 | Complete |
+| PATCH-03 | Phase 11 | Complete |
+| PATCH-04 | Phase 11 | Complete |
 | COACH-01 | Phase 12 | Pending |
 | COACH-02 | Phase 12 | Pending |
 | COACH-03 | Phase 12 | Pending |

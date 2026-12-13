@@ -1205,7 +1205,7 @@ def test_diff_baseline_bundles_speed_limits_and_fuel_boards_severity_matrix() ->
         has_train=True,
         has_tram=False,
         blocks=[
-            # car: reordered lanes + uncommon flipped + max_limit nullability flipped + limit numeric edit
+            # car: reordered lanes + uncommon flipped + max_limit nullability + limit edit
             VehicleSpeedLimitBlock(
                 unit_name=".speed_limit.car",
                 vehicle_speed_class="car",

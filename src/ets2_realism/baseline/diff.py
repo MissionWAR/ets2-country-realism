@@ -58,6 +58,7 @@ __all__ = [
     "DriftSeverity",
     "diff_baseline_bundles",
     "load_baseline_bundle",
+    "render_baseline_diff_markdown",
 ]
 
 _PAYLOAD_FILENAMES: Final[tuple[str, ...]] = (
@@ -1214,3 +1215,73 @@ def diff_baseline_bundles(
         summary=summary,
         findings=findings,
     )
+
+
+def _escape_md_cell(value: str | None) -> str:
+    if value is None:
+        return "-"
+    normalized = value.replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
+    return normalized.replace("|", r"\|")
+
+
+def render_baseline_diff_markdown(
+    report: BaselineDiffReport,
+    *,
+    extra_sections: Sequence[tuple[str, str]] | None = None,
+) -> str:
+    """Render a deterministic LF-only Markdown drift report with escaped table cells."""
+    app_display = (
+        report.old_application
+        if report.old_application == report.new_application
+        else f"{report.old_application} -> {report.new_application}"
+    )
+    lines: list[str] = [
+        "# ETS2 Baseline Drift Report",
+        "",
+        f"- **Old Version:** `{_escape_md_cell(report.old_game_version)}`",
+        f"- **New Version:** `{_escape_md_cell(report.new_game_version)}`",
+        f"- **Application:** `{_escape_md_cell(app_display)}`",
+        f"- **Major.Minor Changed:** `{str(report.major_minor_changed).lower()}`",
+        f"- **DLC Probe Mode:** `{report.dlc_probe_mode}`",
+        (
+            f"- **Findings:** `{report.summary.total_findings}` total "
+            f"(`{report.summary.breaking_count}` BREAKING, "
+            f"`{report.summary.action_required_count}` ACTION_REQUIRED, "
+            f"`{report.summary.info_count}` INFO)"
+        ),
+        "",
+        "## Domain Summary",
+        "",
+        "| Domain | Findings |",
+        "|--------|---------:|",
+    ]
+    for domain in _DOMAIN_ORDER:
+        lines.append(f"| `{domain}` | {report.summary.counts_by_domain[domain]} |")
+
+    lines.extend(["", "## Findings", ""])
+    if not report.findings:
+        lines.append("No drift detected.")
+    else:
+        lines.extend(
+            [
+                "| Severity | Domain | Code | Target | Summary | Old | New |",
+                "|----------|--------|------|--------|---------|-----|-----|",
+            ]
+        )
+        for finding in report.findings:
+            lines.append(
+                f"| `{finding.severity}` "
+                f"| `{finding.domain}` "
+                f"| `{_escape_md_cell(finding.code)}` "
+                f"| `{_escape_md_cell(finding.target)}` "
+                f"| {_escape_md_cell(finding.summary)} "
+                f"| {_escape_md_cell(finding.old_value)} "
+                f"| {_escape_md_cell(finding.new_value)} |"
+            )
+
+    for heading, body in extra_sections or ():
+        clean_heading = heading.replace("\r\n", "\n").replace("\r", "\n").strip()
+        clean_body = body.replace("\r\n", "\n").replace("\r", "\n").rstrip("\n")
+        lines.extend(["", f"## {clean_heading}", "", clean_body])
+
+    return "\n".join(lines).rstrip("\n") + "\n"

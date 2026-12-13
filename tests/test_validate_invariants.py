@@ -850,3 +850,100 @@ def test_version_neutral_invariant_diagnostics_core_and_promods(
     assert combo_tz, combo_col.items
     assert "baseline locales.json whitelist" in combo_tz[0].detail
     assert "1.62" not in combo_tz[0].detail
+
+
+def test_iceland_axle_non_downgrade_floor_core_and_promods(
+    session_baselines: SessionBaselines,
+) -> None:
+    """D-11 / PATCH-04: ETS2R-INV-ICELAND enforces a non-downgrade 5-axle 60t floor."""
+    by_slug = {c.slug: c for c in session_baselines.countries.countries}
+    spd_by_slug = {s.slug: s for s in session_baselines.speeds.speed_limits}
+
+    iceland_base = by_slug["iceland"]
+    uk_base = by_slug["uk"]
+    iceland_spd_base = spd_by_slug["iceland"]
+    uk_spd_base = spd_by_slug["uk"]
+
+    iceland_spd_80 = SpeedLimitsFile(
+        blocks=[
+            block.model_copy(
+                update={
+                    "lanes": [
+                        lane.model_copy(update={"limit": 80, "max_limit": 80})
+                        for lane in block.lanes
+                    ]
+                }
+            )
+            if block.vehicle_speed_class == "truck"
+            else block
+            for block in iceland_spd_base.blocks
+        ]
+    )
+    uk_spd = _speed_file_from_baseline(uk_spd_base)
+    uk_pm_model = _country_model_from_baseline(uk_base).model_copy(
+        update={"regions": ["scotland", "wales"]}
+    )
+
+    def _run_core(cand_axles: list[int], base_axles: list[int]) -> set[str]:
+        bl_is = iceland_base.model_copy(update={"mass_limit_per_axle_count": base_axles})
+        cand_is = _country_model_from_baseline(bl_is).model_copy(
+            update={"mass_limit_per_axle_count": cand_axles}
+        )
+        col = ValidationCollector()
+        validate_core_realism_invariants(
+            {"iceland": cand_is},
+            {"iceland": iceland_spd_80},
+            CountriesBaseline(countries=[bl_is]),
+            SpeedLimitsBaseline(speed_limits=[iceland_spd_base]),
+            session_baselines.locales,
+            col,
+        )
+        return {issue.code for issue in col.items}
+
+    def _run_promods(cand_axles: list[int], base_axles: list[int]) -> set[str]:
+        bl_is = iceland_base.model_copy(update={"mass_limit_per_axle_count": base_axles})
+        cand_is = _country_model_from_baseline(bl_is).model_copy(
+            update={"mass_limit_per_axle_count": cand_axles}
+        )
+        col = ValidationCollector()
+        validate_promods_realism_invariants(
+            {"iceland": cand_is, "uk": uk_pm_model},
+            {"iceland": iceland_spd_80, "uk": uk_spd},
+            CountriesBaseline(countries=[bl_is, uk_base]),
+            SpeedLimitsBaseline(speed_limits=[iceland_spd_base, uk_spd_base]),
+            session_baselines.locales,
+            col,
+        )
+        return {issue.code for issue in col.items}
+
+    floor_60t = [18000, 29000, 38000, 46000, 60000]
+    upgrade_62t = [18000, 29000, 38000, 46000, 62000]
+    upgrade_68t = [18000, 29000, 38000, 46000, 60000, 68000]
+
+    # Positive: exact 60t floor, 5-axle 62t upgrade, and 6-axle 68t upgrade pass in Core & ProMods.
+    for cand_axles, base_axles in (
+        (floor_60t, floor_60t),
+        (upgrade_62t, upgrade_62t),
+        (upgrade_62t, floor_60t),
+        (upgrade_68t, upgrade_68t),
+        (upgrade_68t, floor_60t),
+    ):
+        assert _run_core(cand_axles, base_axles) == set(), (cand_axles, base_axles)
+        assert _run_promods(cand_axles, base_axles) == set(), (cand_axles, base_axles)
+
+    # Negative downgrades: 4-axle 40t, 5-axle 58t, and mid-index downgrade all fail with
+    # ETS2R-INV-ICELAND (and ETS2R-INV-AXLE) in both Core and ProMods.
+    for bad_axles in (
+        [18000, 26000, 36000, 40000],
+        [18000, 29000, 38000, 46000, 58000],
+        [18000, 28000, 38000, 46000, 60000],
+    ):
+        core_codes = _run_core(bad_axles, floor_60t)
+        pm_codes = _run_promods(bad_axles, floor_60t)
+        assert {"ETS2R-INV-ICELAND", "ETS2R-INV-AXLE"} <= core_codes, (bad_axles, core_codes)
+        assert {"ETS2R-INV-ICELAND", "ETS2R-INV-AXLE"} <= pm_codes, (bad_axles, pm_codes)
+
+    # Non-monotonic 6-axle array above the 5-axle floor must still fail ETS2R-INV-AXLE.
+    non_monotonic = [18000, 29000, 38000, 46000, 62000, 60000]
+    assert _run_core(non_monotonic, floor_60t) == {"ETS2R-INV-AXLE"}
+    assert _run_promods(non_monotonic, floor_60t) == {"ETS2R-INV-AXLE"}

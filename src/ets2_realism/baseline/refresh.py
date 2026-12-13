@@ -80,7 +80,10 @@ def resolve_refresh_out_dir(out_dir: Path | str | None = None) -> Path:
         target = repo_root / DEFAULT_BASELINE_REL
     else:
         target = Path(out_dir)
-    return assert_safe_baseline_out_dir(target)
+    resolved = assert_safe_baseline_out_dir(target)
+    if resolved.exists() and not resolved.is_dir():
+        raise ValueError(f"Baseline output target exists and is not a directory: {resolved}")
+    return resolved
 
 
 def refresh_baseline_bundle(
@@ -94,8 +97,6 @@ def refresh_baseline_bundle(
 ) -> BaselineRefreshResult:
     """Atomically refresh a clean-room baseline directory via sibling staging and ``os.replace``."""
     target = resolve_refresh_out_dir(out_dir)
-    if target.exists() and not target.is_dir():
-        raise ValueError(f"Baseline output target exists and is not a directory: {target}")
 
     if candidate_bundle is None:
         new_bundle = extract_baseline(game_dir)

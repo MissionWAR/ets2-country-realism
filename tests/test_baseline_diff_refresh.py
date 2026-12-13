@@ -1790,6 +1790,14 @@ def test_resolve_refresh_out_dir_default_checkout_outside_fail_fast_and_safe_gua
         with pytest.raises(ValueError):
             refresh_baseline_bundle(nonexistent_game, out_dir=forbidden)
 
+    # IN-03: Regular-file target fails fast inside resolve_refresh_out_dir() before extraction
+    regular_file = tmp_path / "occupied.txt"
+    regular_file.write_text("occupied", encoding="utf-8")
+    with pytest.raises(ValueError, match="not a directory"):
+        resolve_refresh_out_dir(regular_file)
+    with pytest.raises(ValueError, match="not a directory"):
+        refresh_baseline_bundle(nonexistent_game, out_dir=regular_file)
+
 
 def test_refresh_baseline_bundle_dry_run_and_transactional_verify_build_callback(
     tmp_path: pathlib.Path,
@@ -2776,6 +2784,34 @@ def test_cli_baseline_refresh_dry_run_update_noop_guards_and_automatic_checklist
         assert rc_guard == 1
         assert "error:" in out_guard.err.lower()
         assert not forbidden_target.exists()
+
+    # 6. IN-03: Regular-file --out-dir fails fast BEFORE archive extraction or DLC probing
+    import ets2_realism.cli.baseline_cmd as baseline_cmd_mod
+
+    regular_target = tmp_path / "regular_out.txt"
+    regular_target.write_text("occupied", encoding="utf-8")
+
+    def _forbid_extract(_game_dir: pathlib.Path | str | None = None) -> BaselineBundle:
+        raise AssertionError("extract_baseline() must not run when --out-dir is a regular file")
+
+    def _forbid_probe(_game_dir: pathlib.Path | str | None = None) -> list[DlcArchiveProbe]:
+        raise AssertionError("probe_dlc_archives() must not run when --out-dir is a regular file")
+
+    monkeypatch.setattr(baseline_cmd_mod, "extract_baseline", _forbid_extract)
+    monkeypatch.setattr(baseline_cmd_mod, "probe_dlc_archives", _forbid_probe)
+    rc_file = main(
+        [
+            "baseline",
+            "refresh",
+            "--game-dir",
+            str(game_163),
+            "--out-dir",
+            str(regular_target),
+        ]
+    )
+    out_file = capsys.readouterr()
+    assert rc_file == 1
+    assert "not a directory" in out_file.err.lower()
 
 
 def test_cli_baseline_refresh_transactional_verify_build_pass_dry_run_and_abort(

@@ -44,6 +44,9 @@ def _build_hashfs_v2(
     *,
     dirs: dict[str, list[str]],
     compress: bool = True,
+    comp_nibbles: dict[str, int] | None = None,
+    extra_meta_entries: list[tuple[int, list[int], int]] | None = None,
+    raw_dir_blobs: dict[str, bytes] | None = None,
 ) -> pathlib.Path:
     """Build a synthetic HashFS v2 archive with 16-byte alignment."""
     cursor = 128
@@ -80,10 +83,31 @@ def _build_hashfs_v2(
         )
         entry_rows.append((h, midx, 1, 5))
 
-    for file_path, raw in files.items():
-        h = hash_vfs_path(file_path)
+    for dir_path, raw in (raw_dir_blobs or {}).items():
+        h = hash_vfs_path(dir_path)
         stored = zlib.compress(raw) if compress else raw
         comp_nibble = 1 if compress else 0
+        off_blocks = append_blob(stored)
+        midx = len(meta_words)
+        meta_words.extend(
+            [
+                (0x81 << 24) | (midx + 1),
+                (comp_nibble << 28) | len(stored),
+                len(raw),
+                0,
+                off_blocks,
+            ]
+        )
+        entry_rows.append((h, midx, 1, 5))
+
+    for file_path, raw in files.items():
+        h = hash_vfs_path(file_path)
+        comp_nibble = (
+            comp_nibbles[file_path]
+            if comp_nibbles is not None and file_path in comp_nibbles
+            else (1 if compress else 0)
+        )
+        stored = zlib.compress(raw) if comp_nibble == 1 else raw
         off_blocks = append_blob(stored)
         midx = len(meta_words)
         meta_words.extend(
@@ -96,6 +120,11 @@ def _build_hashfs_v2(
             ]
         )
         entry_rows.append((h, midx, 1, 4))
+
+    for extra_hash, extra_words, extra_flags in extra_meta_entries or []:
+        midx = len(meta_words)
+        meta_words.extend(extra_words)
+        entry_rows.append((extra_hash, midx, 1, extra_flags))
 
     entry_rows.sort(key=lambda r: r[0])
     raw_entry_table = b"".join(struct.pack("<QIHH", *row) for row in entry_rows)
@@ -931,3 +960,219 @@ def test_cli_baseline_extract_handles_oserror_during_write_and_check(
     assert "error: baseline extraction failed: Simulated unreadable baseline file" in (
         capsys.readouterr().err
     )
+
+
+def test_probe_dlc_archives_stripped_root_classifies_payloads_and_ignores_benign_traffic(
+    tmp_path: pathlib.Path,
+) -> None:
+    from ets2_realism.baseline.extractor import (
+        DLC_PROBE_SEEDED_PREFIXES,
+        DlcArchiveProbe,
+        probe_dlc_archives,
+    )
+
+    assert "def/country" in DLC_PROBE_SEEDED_PREFIXES
+    assert "base/def/country" in DLC_PROBE_SEEDED_PREFIXES
+    assert "def/sign/board" in DLC_PROBE_SEEDED_PREFIXES
+    assert "base/def/sign/board" in DLC_PROBE_SEEDED_PREFIXES
+    assert "locale" in DLC_PROBE_SEEDED_PREFIXES
+    assert "base/locale" in DLC_PROBE_SEEDED_PREFIXES
+
+    install_dir = _create_synthetic_ets2_install(tmp_path / "ets2_dlc_probe")
+
+    # Stripped-root HashFS v2 DLC (omits "" root; seeds def/country, def/sign/board, locale,
+    # plus base/-mounted entries and direct exists() probe for def/country.ireland.sii).
+    _build_hashfs_v2(
+        install_dir / "dlc_ireland.scs",
+        files={
+            "def/country.ireland.sii": b'SiiNunit\n{\n@include "country/ireland.sui"\n}\n',
+            "base/def/country/ireland.sui": (
+                b"country_data : country.data.ireland {\n\tcountry_id: 99\n}\n"
+            ),
+            "def/country/ireland/speed_limits.sii": b"SiiNunit\n{\n}\n",
+            "def/sign/board/gas_ie_hvo.sii": (
+                b'SiiNunit\n{\nsign_template_text : .t { text: "@@fp_ie_hvo@@" }\n}\n'
+            ),
+            "base/def/sign/board/custom_brand.sii": (
+                b'SiiNunit\n{\nsign_template_text : .t { text: "@@fp_ie_95@@" }\n}\n'
+            ),
+            "def/sign/board/ie_dublin_01.sii": (
+                b'SiiNunit\n{\nsign_template_text : .t { text: "Dublin 50 km" }\n}\n'
+            ),
+            "locale/en_gb/local_module.ie.sii": b"SiiNunit\n{\n}\n",
+        },
+        dirs={
+            "base/def/country": ["ireland.sui"],
+            "def/country": ["/ireland"],
+            "def/country/ireland": ["speed_limits.sii"],
+            "def/sign/board": ["gas_ie_hvo.sii", "ie_dublin_01.sii"],
+            "base/def/sign/board": ["custom_brand.sii"],
+            "locale": ["/en_gb"],
+            "locale/en_gb": ["local_module.ie.sii"],
+        },
+    )
+
+    # Benign traffic-only DLC + non-0x80/0x81 metadata entry (unsupported_metadata must not raise).
+    _build_hashfs_v2(
+        install_dir / "dlc_traffic_only.scs",
+        files={
+            "def/country/italy/traffic.it.sii": b"SiiNunit\n{\n}\n",
+        },
+        dirs={
+            "def/country": ["/italy"],
+            "def/country/italy": ["traffic.it.sii"],
+        },
+        extra_meta_entries=[
+            (0x1122334455667788, [(0x01 << 24) | 0], 0),
+        ],
+    )
+
+    probes = probe_dlc_archives(install_dir)
+    assert [p.archive_name for p in probes] == ["dlc_ireland.scs", "dlc_traffic_only.scs"]
+
+    ireland_probe, traffic_probe = probes
+    assert isinstance(ireland_probe, DlcArchiveProbe)
+    assert ireland_probe.country_paths == [
+        "def/country.ireland.sii",
+        "def/country/ireland.sui",
+    ]
+    assert ireland_probe.speed_limit_paths == ["def/country/ireland/speed_limits.sii"]
+    assert ireland_probe.fuel_board_paths == [
+        "def/sign/board/custom_brand.sii",
+        "def/sign/board/gas_ie_hvo.sii",
+    ]
+    assert ireland_probe.locale_paths == ["locale/en_gb/local_module.ie.sii"]
+    assert ireland_probe.traffic_paths == []
+    assert ireland_probe.has_pipeline_payload is True
+    assert ireland_probe.legacy_country_audit_count == 3
+
+    assert traffic_probe.country_paths == []
+    assert traffic_probe.speed_limit_paths == []
+    assert traffic_probe.fuel_board_paths == []
+    assert traffic_probe.locale_paths == []
+    assert traffic_probe.traffic_paths == ["def/country/italy/traffic.it.sii"]
+    assert traffic_probe.has_pipeline_payload is False
+    assert traffic_probe.legacy_country_audit_count == 1
+
+    # End-to-end schema-v1 BaselineManifest.dlc_country_audit compatibility via extract_baseline().
+    bundle = extract_baseline(install_dir)
+    assert bundle.manifest.extractor_schema_version == 1
+    assert bundle.manifest.dlc_country_audit == {
+        "dlc_ireland.scs": 3,
+        "dlc_traffic_only.scs": 1,
+    }
+
+
+def test_probe_dlc_archives_empty_install_and_empty_archive_edge_cases(
+    tmp_path: pathlib.Path,
+) -> None:
+    from ets2_realism.baseline.extractor import DlcArchiveProbe, probe_dlc_archives
+
+    # Missing game directory raises FileNotFoundError with actionable env/CLI hint.
+    missing_dir = tmp_path / "does_not_exist"
+    with pytest.raises(FileNotFoundError, match=r"ETS2_GAME_DIR|--game-dir"):
+        probe_dlc_archives(missing_dir)
+
+    # Zero dlc_*.scs files returns [].
+    empty_install = tmp_path / "no_dlcs"
+    empty_install.mkdir()
+    assert probe_dlc_archives(empty_install) == []
+
+    # Empty HashFS v2 dlc_empty.scs returns all-empty DlcArchiveProbe.
+    _build_hashfs_v2(
+        empty_install / "dlc_empty.scs",
+        files={},
+        dirs={},
+    )
+    probes = probe_dlc_archives(empty_install)
+    assert probes == [
+        DlcArchiveProbe(
+            archive_name="dlc_empty.scs",
+            country_paths=[],
+            speed_limit_paths=[],
+            fuel_board_paths=[],
+            locale_paths=[],
+            traffic_paths=[],
+            legacy_country_audit_count=0,
+        )
+    ]
+    assert probes[0].has_pipeline_payload is False
+
+
+def test_probe_dlc_archives_propagates_protected_unsupported_and_corrupt_errors(
+    tmp_path: pathlib.Path,
+) -> None:
+    from ets2_realism.baseline.extractor import probe_dlc_archives
+    from ets2_realism.vfs import ProtectedPayloadError, UnsupportedCompressionError
+
+    # 1. AEM! protected DLC archive -> ProtectedPayloadError
+    aem_dir = tmp_path / "dlc_aem"
+    aem_dir.mkdir()
+    (aem_dir / "dlc_protected.scs").write_bytes(b"AEM!\x00\x00\x00\x00" + b"\x00" * 32)
+    with pytest.raises(ProtectedPayloadError, match=r"dlc_protected\.scs"):
+        probe_dlc_archives(aem_dir)
+
+    # 2. Unknown-magic DLC archive (ProtectedArchiveStub) -> ProtectedPayloadError
+    unknown_dir = tmp_path / "dlc_unknown"
+    unknown_dir.mkdir()
+    (unknown_dir / "dlc_unknown.scs").write_bytes(b"NOPE1234" + b"\x00" * 32)
+    with pytest.raises(ProtectedPayloadError, match=r"dlc_unknown\.scs"):
+        probe_dlc_archives(unknown_dir)
+
+    # 3. Encrypted ZIP DLC archive -> ProtectedPayloadError
+    enc_zip_dir = tmp_path / "dlc_enc_zip"
+    enc_zip_dir.mkdir()
+    enc_zip_path = enc_zip_dir / "dlc_enc.scs"
+    with zipfile.ZipFile(enc_zip_path, "w", compression=zipfile.ZIP_STORED) as zf:
+        zf.writestr("def/country/ireland.sui", "country_data : country.data.ireland {}\n")
+    raw_zip = bytearray(enc_zip_path.read_bytes())
+    # Set bit 0 (encrypted) in local file header and central directory header GPBF flags.
+    raw_zip[6] |= 0x01
+    cd_idx = raw_zip.index(b"PK\x01\x02")
+    raw_zip[cd_idx + 8] |= 0x01
+    enc_zip_path.write_bytes(bytes(raw_zip))
+    with pytest.raises(ProtectedPayloadError, match=r"dlc_enc\.scs"):
+        probe_dlc_archives(enc_zip_dir)
+
+    # 4. 3nK\x01 obfuscated fuel board inside DLC -> ProtectedPayloadError
+    nk_dir = tmp_path / "dlc_3nk"
+    nk_dir.mkdir()
+    _build_hashfs_v2(
+        nk_dir / "dlc_3nk.scs",
+        files={
+            "def/sign/board/gas_ie_3nk.sii": b"3nK\x01\x00\x2a" + b"\xaa\xbb\xcc\xdd",
+        },
+        dirs={
+            "def/sign/board": ["gas_ie_3nk.sii"],
+        },
+    )
+    with pytest.raises(ProtectedPayloadError, match=r"dlc_3nk\.scs"):
+        probe_dlc_archives(nk_dir)
+
+    # 5. HashFS v2 unsupported compression nibble (comp_nibble=2) -> UnsupportedCompressionError
+    zstd_dir = tmp_path / "dlc_zstd"
+    zstd_dir.mkdir()
+    _build_hashfs_v2(
+        zstd_dir / "dlc_future_zstd.scs",
+        files={
+            "def/country/ireland.sui": b"country_data : country.data.ireland {}\n",
+        },
+        dirs={
+            "def/country": ["ireland.sui"],
+        },
+        comp_nibbles={"def/country/ireland.sui": 2},
+    )
+    with pytest.raises(UnsupportedCompressionError, match=r"dlc_future_zstd\.scs"):
+        probe_dlc_archives(zstd_dir)
+
+    # 6. Corrupt HashFS v2 directory listing -> ValueError
+    corrupt_dir = tmp_path / "dlc_corrupt"
+    corrupt_dir.mkdir()
+    _build_hashfs_v2(
+        corrupt_dir / "dlc_corrupt.scs",
+        files={},
+        dirs={},
+        raw_dir_blobs={"def/country": b"\x01\x00"},
+    )
+    with pytest.raises(ValueError, match=r"dlc_corrupt\.scs"):
+        probe_dlc_archives(corrupt_dir)

@@ -1028,9 +1028,19 @@ def test_probe_dlc_archives_stripped_root_classifies_payloads_and_ignores_benign
     )
 
     probes = probe_dlc_archives(install_dir)
-    assert [p.archive_name for p in probes] == ["dlc_ireland.scs", "dlc_traffic_only.scs"]
+    assert [p.archive_name for p in probes] == [
+        "dlc_east.scs",
+        "dlc_ireland.scs",
+        "dlc_north.scs",
+        "dlc_traffic_only.scs",
+    ]
+    by_name = {p.archive_name: p for p in probes}
 
-    ireland_probe, traffic_probe = probes
+    ireland_probe = by_name["dlc_ireland.scs"]
+    north_probe = by_name["dlc_north.scs"]
+    traffic_probe = by_name["dlc_traffic_only.scs"]
+    east_probe = by_name["dlc_east.scs"]
+
     assert isinstance(ireland_probe, DlcArchiveProbe)
     assert ireland_probe.country_paths == [
         "def/country.ireland.sii",
@@ -1046,6 +1056,13 @@ def test_probe_dlc_archives_stripped_root_classifies_payloads_and_ignores_benign
     assert ireland_probe.has_pipeline_payload is True
     assert ireland_probe.legacy_country_audit_count == 3
 
+    assert north_probe.traffic_paths == ["def/country/iceland/traffic.dlc_north.sii"]
+    assert north_probe.has_pipeline_payload is False
+    assert north_probe.legacy_country_audit_count == 1
+
+    assert east_probe.has_pipeline_payload is False
+    assert east_probe.legacy_country_audit_count == 0
+
     assert traffic_probe.country_paths == []
     assert traffic_probe.speed_limit_paths == []
     assert traffic_probe.fuel_board_paths == []
@@ -1058,7 +1075,9 @@ def test_probe_dlc_archives_stripped_root_classifies_payloads_and_ignores_benign
     bundle = extract_baseline(install_dir)
     assert bundle.manifest.extractor_schema_version == 1
     assert bundle.manifest.dlc_country_audit == {
+        "dlc_east.scs": 0,
         "dlc_ireland.scs": 3,
+        "dlc_north.scs": 1,
         "dlc_traffic_only.scs": 1,
     }
 

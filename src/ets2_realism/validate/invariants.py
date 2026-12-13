@@ -98,6 +98,13 @@ def _areas_close(
     return all(_tuple_close(x, y) for x, y in zip(a, b, strict=True))
 
 
+def _violates_iceland_axle_floor(axles: Sequence[int]) -> bool:
+    """Return True if ``axles`` falls below Iceland's 5-axle 60t non-downgrade floor."""
+    return len(axles) < len(_ICELAND_AXLES) or any(
+        axles[idx] < floor for idx, floor in enumerate(_ICELAND_AXLES)
+    )
+
+
 def _check_country_identity_and_laws(
     slug: str,
     candidate: CountryDataModel,
@@ -236,12 +243,13 @@ def _check_country_identity_and_laws(
             f"mass_limit_per_axle_count[] is not non-decreasing for {slug!r}: {cand_axles}",
         )
 
-    # Iceland 5-element 60t axle ceiling invariant
-    if slug == "iceland" and cand_axles != _ICELAND_AXLES:
+    # Iceland 5-element 60t non-downgrade axle floor invariant
+    if slug == "iceland" and _violates_iceland_axle_floor(cand_axles):
         collector.error(
             "ETS2R-INV-ICELAND",
             sui_path,
-            f"Iceland mass_limit_per_axle_count[] must be {_ICELAND_AXLES}, got {cand_axles}",
+            f"Iceland mass_limit_per_axle_count[] must meet or exceed 5-axle 60t floor "
+            f"{_ICELAND_AXLES}, got {cand_axles}",
         )
 
     # @@tz_*@@ whitelist compliance (no @@tz_cet@@ / @@tz_wet@@ / raw numeric "+03")
@@ -1076,14 +1084,11 @@ def validate_promods_realism_invariants(
                             f"got {cand_axles[idx]}, baseline requires >= {base_limit}",
                         )
 
-        if slug == "iceland" and (
-            len(model.mass_limit_per_axle_count) < len(_ICELAND_AXLES)
-            or model.mass_limit_per_axle_count[: len(_ICELAND_AXLES)] != _ICELAND_AXLES
-        ):
+        if slug == "iceland" and _violates_iceland_axle_floor(model.mass_limit_per_axle_count):
             collector.error(
                 "ETS2R-INV-ICELAND",
                 sui_path,
-                f"Iceland mass_limit_per_axle_count[] must include 5-axle 60t "
+                f"Iceland mass_limit_per_axle_count[] must meet or exceed 5-axle 60t floor "
                 f"{_ICELAND_AXLES}, got {model.mass_limit_per_axle_count}",
             )
 

@@ -1,194 +1,189 @@
-# Technology Stack & ETS2 1.62 Ecosystem Research
+# Stack Research — ETS2 Country Realism v2.0
 
-**Project:** ETS2 World Country Realism Generator (V2)
-**Researched:** 2026-11-15
-**Baseline Target:** Euro Truck Simulator 2 `1.62.3.3s` (`version.scs`: `"1.62.3.3"`)
-**Overall Confidence:** HIGH (backed by direct binary inspection of ETS2 `1.62.3.3s`, Workshop archives `3668352310` & `3249064596`, live SCS Modding Wiki scrapes, and V1 codebase audit)
+**Domain:** Automated SteamCMD Workshop Publishing (CI/CD), Statutory Coach Speed-Limit Auditing, and ETS2 Game-Patch Baseline Drift Detection
+**Researched:** 2026-12-13
+**Confidence:** HIGH
 
----
+> **Scope Note:** This document covers **ONLY** stack additions, CI/CD mechanisms, and tooling changes required for the **v2.0 milestone** (`PUB-V2-01`, `PUB-V2-02`, `COACH-V2`, `PATCH-V2`). The validated v1.0/v1.1 foundation (`Python 3.12+`, `uv`, `hatchling`, `httpx`, `openpyxl`, `pillow`, `pydantic>=2.14,<3`, `tzdata`, `pytest`, `coverage` `sysmon`, `ruff`, `basedpyright` strict, pure-Python HashFS v1/v2 VFS, surgical SII engine, Offline SCS Workshop Validator, 40-char SHA-pinned GitHub Actions, AST DAG walls, and 3-header `uv.lock` GPL-free gate) remains unchanged and is not re-researched here.
 
-## Executive Stack Verdict
+## Executive Verdict
 
-Build V2 as a modular, typed Python 3.12 (`uv`) package (`src/` layout) using **Pydantic v2** for strict domain schemas, **httpx** + **openpyxl** for upstream data acquisition, a **clean-room pure-Python HashFS v1/v2 + SCS `3nK` reader** for cross-platform baseline extraction, a **surgical comment/order-preserving SII/SUI overlay engine** for conflict-free `def/country/` generation, **zero-DDS locale-token sign patching** (`def/sign/board/*.sii` + `locale/*/local_module.*.sii`), **pytest** + **ruff** + **basedpyright** for quality gates, and **zip/directory Workshop outputs** validated against SCS Workshop Uploader rules before semi-automatic (later `m00nl1ght-dev/steam-workshop-deploy@v4`) release.
+**Add ZERO new PyPI runtime or dev dependencies for v2.0.** Every new v2.0 capability should be built on **Python 3.12 stdlib + existing Pydantic v2** plus **native Valve SteamCMD (`steamcmd_linux.tar.gz`)** installed directly on `ubuntu-latest` runners and orchestrated by first-party `ets2-realism` CLI subcommands (`publish workshop`, `publish check-anomalies`, `baseline diff`, `baseline refresh`).
+
+Specifically:
+1. **Phase B Workshop Publishing (`PUB-V2-01` / `PUB-V2-02`):** Do **not** adopt third-party SteamCMD GitHub Actions (`m00nl1ght-dev/steam-workshop-deploy`, `buildalon/setup-steamcmd`, `CyberAndrii/steam-totp`) or Dockerized SteamCMD. Two real high-severity advisories hit third-party SteamCMD Actions (`GHSA-c5qx-p38x-qf5w` CVSS 8.7 in July 2025 leaked `config.vdf` tokens to public job logs; `GHSA-x6gv-2rvh-qmp6` leaked `.git/` into Workshop items), and `game-ci/steam-deploy` itself migrated off Docker (PR #98) due to a 32-bit SteamCMD Docker seccomp failure on Ubuntu 26.04. Instead, install Valve's official `steamcmd_linux.tar.gz` natively on `ubuntu-latest` (`lib32gcc-s1`), pass artifacts between isolated jobs via official `actions/download-artifact` (v4, 40-char SHA-pinned), scope credentials with **GitHub Environments**, and drive `+workshop_build_item` from a strictly typed, log-sanitizing Python stdlib module inside `src/ets2_realism/publish/`.
+2. **Coach (`bus`) Speed Limits Audit (`COACH-V2`):** Zero stack additions needed. `CountryLawRecord`, `sii/speed_limits.py`, `package/synthesize.py`, `merge/compose.py`, and `audit/osm_speeds.py` (`_VEHICLE_ORDER = ("car", "truck", "bus")`) already support the `bus` class end-to-end.
+3. **ETS2 Baseline Drift Detector & Refresh (`PATCH-V2`):** Zero stack additions needed. Implement domain-semantic diffing directly on the existing frozen Pydantic v2 `BaselineBundle` models (`src/ets2_realism/baseline/models.py`) plus stdlib `json`/`tempfile`/`shutil` for atomic `baseline refresh`.
 
 ---
 
 ## Recommended Stack
 
-### Core Language & Package Management
+### Core Technologies (v2.0 Additions & Integration)
 
-| Technology | Version | Purpose | Why | Confidence |
-|------------|---------|---------|-----|------------|
-| **Python** | `3.12.13` (`>=3.12`) | Runtime | Matches installed toolchain (`uv` CPython `3.12.13`), modern typing (`type` aliases, `Protocol`), zero Windows dependency friction for all recommended pure-Python packages. | HIGH |
-| **uv** | `0.11.31+` | Env, lockfile, script runner | Reproducible `uv.lock`, instant virtualenvs on Windows & Linux CI (`astral-sh/setup-uv@v5`), eliminates `pip`/`venv` drift. | HIGH |
-| **src-layout package** | PEP 621 / `hatchling` or `uv_build` | Project structure | Replaces V1's flat `tools/` monolith (`update_fuel.py` 1,632 LOC, `update_limits.py` 1,508 LOC) with clean testable modules (`archive/`, `sources/`, `sii/`, `emitters/`, `validators/`). | HIGH |
+| Technology | Version | Purpose | Why Recommended |
+|------------|---------|---------|-----------------|
+| **Valve SteamCMD (Linux native tarball)** | Official rolling (`steamcmd_linux.tar.gz`) + `lib32gcc-s1` | Headless `+workshop_build_item` uploads to ETS2 Workshop (`appid 227300`) | First-party Valve binary fetched directly from Valve CDN (`steamcdn-a.akamaihd.net` / `client-update.steamstatic.com`). Avoids Ubuntu `multiverse` EULA `debconf` prompts, avoids Docker seccomp failures on newer Ubuntu kernels (Ubuntu 26.04+), keeps a single deterministic `config/config.vdf` root under `$RUNNER_TEMP/steamcmd`, and removes third-party Action supply-chain exposure. |
+| **SteamCMD `config.vdf` Cached Session Auth** *(primary)* | Valve SteamCMD `ConnectCache` | Non-interactive headless Steam Guard auth on ephemeral `ubuntu-latest` runners | Standard 2025–2026 CI auth mechanism that works with **both** Steam Guard Email and Steam Guard Mobile Authenticator without needing to extract a mobile `shared_secret`. Generated once locally (`steamcmd +login <user> <pass> +quit` + verify `+login <user> +quit`), Base64-encoded into a GitHub Environment secret (`STEAM_CONFIG_VDF`), and decoded with `0600` permissions strictly during the publish step. Cross-OS compatible (Windows-generated `config.vdf` works on Linux `steamcmd`). |
+| **Native Python Steam Guard TOTP** *(optional secondary mode)* | Python 3.12 stdlib (`hmac`, `hashlib`, `base64`, `struct`, `time`) | Optional zero-expiry fallback if using a dedicated Steam account with an extracted `shared_secret` | ~20 lines of pure stdlib implementing Steam's custom 5-char alphanumeric TOTP (`HMAC-SHA1` + 26-char charset `23456789BCDFGHJKMNPQRTVWXY`). Unlike `config.vdf`, TOTP never expires due to IP drift, and implementing it in stdlib eliminates `CyberAndrii/steam-totp` and `pyotp` (which does not natively emit Steam's 5-char alphabet anyway). |
+| **GitHub Actions `actions/download-artifact`** | `v4` *(pin exact 40-char commit SHA at implementation)* | Pass validated `dist/workshop/{summer,winter}` bundles from `build-and-gate` to isolated `publish-summer` / `publish-winter` jobs | Required companion to the repo's already-pinned `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02` (`v4`). Keeps `STEAM_*` secrets completely absent from the build/fetch/test job and satisfies `tests/test_publish_workflow.py` 40-char SHA pinning rules. |
+| **GitHub Environments** | GitHub native (`workshop-hidden-spike`, `workshop-live-summer`, `workshop-live-winter`) | Secret isolation, branch protection (`master` only), and optional manual approval gates | Prevents PRs, forks, or the `build-and-gate` job from ever accessing `STEAM_CONFIG_VDF` / `STEAM_USERNAME` / live Workshop IDs. Allows separate credentials/item IDs for the `PUB-V2-02` hidden-item spike vs live Summer/Winter publishing. |
+| **GitHub CLI (`gh`)** | Pre-installed on `ubuntu-latest` | Deduplicated anomaly/auth-expiry alert issues (`gh issue`) + existing fallback Release PR (`gh pr`) and `snapshots-latest` (`gh release`) | Already proven in `.github/workflows/phase-a-release.yml` with zero extra Actions. Adding `issues: write` exclusively on the fallback/alert job enables automatic anomaly & auth-rot issue alerts when Phase B pauses. |
 
-### Data Acquisition, Validation & Modeling
+### Supporting Libraries (Python Runtime & Dev)
 
-| Technology | Version | Purpose | Why | Confidence |
-|------------|---------|---------|-----|------------|
-| **Pydantic** | `>=2.14,<3` (`2.14.3`) | Country, speed-limit, fuel-price, manifest, and override schemas | Strict type/range validation (e.g., axle mass limits, UTC offset minutes, ISO/plate codes, non-negative fuel prices, SII token `[a-z0-9_]{1,12}` constraints) with clean JSON schema export and native `basedpyright` inference. | HIGH |
-| **httpx** | `>=0.28,<0.29` (`0.28.1`) | HTTP/2 client for EC Oil Bulletin & global open sources | Proven in V1, clean timeouts/retries/redirects, async-capable if parallelizing multi-source fetches in later phases, zero `requests` `urllib3` quirks. | HIGH |
-| **openpyxl** | `>=3.1,<4` (`3.1.5`) | Parsing EC Weekly Oil Bulletin `.xlsx` workbooks | Required for EU27 official diesel/petrol spreadsheets (note: V1 hit malformed/merged sheet edge cases like `repair-2320.xlsx`, so wrap with explicit cell-type & sheet validation). | HIGH |
-| **BeautifulSoup4 + lxml** *(or stdlib `csv`/`json`)* | `>=4.12` (add only when non-API HTML sources are chosen) | Optional HTML table extraction for non-XLSX global fuel/speed sources | Defer until Phase 2+ data-source research locks which non-EU countries require HTML parsing vs JSON/API feeds. | MEDIUM |
+| Library | Version | Purpose | When to Use |
+|---------|---------|---------|-------------|
+| **Python 3.12 Standard Library** (`subprocess`, `hmac`, `hashlib`, `base64`, `struct`, `time`, `re`, `tempfile`, `shutil`, `difflib`, `json`, `pathlib`) | Python `>=3.12` (PSF-2.0) | VDF serialization (`publish/vdf.py`), Steam Guard 5-char TOTP (`publish/totp.py`), sanitized SteamCMD runner (`publish/steamcmd.py`), anomaly gate (`publish/anomaly.py`), atomic baseline refresh (`baseline/refresh.py`) | Always — replaces `vdf`, `pyotp`, `deepdiff`, and third-party shell wrappers with zero-dependency, strictly typed (`basedpyright`), 100% offline-testable modules that pass the `publish/` AST DAG wall and 3-header `uv.lock` GPL-free gate. |
+| **Pydantic** *(already installed)* | `>=2.14,<3` (MIT) | Structured anomaly reports, SteamCMD publish result models, and domain-semantic `BaselineDiffReport` models | Already in `pyproject.toml`; provides deterministic JSON serialization, strict schema validation, and clean diffing over existing frozen `BaselineBundle` models (`countries`, `speed_limits`, `fuel_boards`, `locales`, `manifest`). |
+| **Existing `ets2_realism` packages** (`vfs`, `sii`, `baseline`, `validate`, `package`, `audit`, `paths`) | In-repo `1.1.0+` (MIT) | Baseline extraction/diffing (`PATCH-V2`), Offline SCS Workshop validation before SteamCMD upload (`PUB-V2-01`), Coach `bus` OSM drift auditing (`COACH-V2`) | Reuse directly; observe existing AST DAG walls (`publish/` must never import `httpx`, `openpyxl`, `fetch`, `merge`, or `audit`; only `cli/audit_cmd.py` may import `audit/`). |
 
-### SCS Binary Containers, Encryption & Mod Asset Tooling
+### Development & Verification Tools
 
-| Technology | Version | Purpose | Why | Confidence |
-|------------|---------|---------|-----|------------|
-| **Clean-room Python HashFS v1/v2 + `3nK` reader** | Stdlib `struct` + `zlib` + MIT CityHash64 | Read-only extraction of `def.scs`, `locale.scs`, `version.scs`, `dlc_*.scs`, and Workshop `.scs` archives | Eliminates V1's Windows-only manual `scs_extractor.exe` bottleneck. HashFS v1/v2 `def`/`locale`/text entries use standard `zlib` (`deflate`) + CityHash64 (MIT spec); SCS `3nK` uses a deterministic 6-byte header + 256-byte XOR table. Runs identically on Windows dev and Ubuntu CI. *(Do NOT copy GPL code from `TruckLib` or `easy-scsmodmanager`.)* | HIGH |
-| **Stdlib `zipfile`** | Python 3.12 stdlib | Packaging Workshop `universal.zip` / directories & local `.scs` ZIP drops | Official SCS Workshop Uploader rules explicitly allow **folders or normal `.zip` packages** for Workshop mods (and disallow ZIP-renamed-to-`.scs` on Workshop; HashFS v2 `.scs` is optional, not mandatory). Works natively on Linux CI without Wine/EXEs. | HIGH |
-| **SCS Official CLI Tools (`scs_packer` / `scs_extractor`)** | `1.55+` (Windows 64-bit) | Optional Windows-only HashFS v2 `.scs` packing & reference validation | Only needed if V2 later ships HashFS v2 `.scs` binaries (note: `scs_packer 1.55+` fixed a 2025-09-12 threading crash and writes HashFS v2 only). Not required for CI if publishing directory/`.zip` Workshop packages. | HIGH |
-| **Custom Surgical SII/SUI Parser & Overlay Engine** | Project-owned module (evolution of V1 `merge_sui.py`) | Parsing & patching `def/country/*.sui`, `speed_limits.sii`, `def/sign/board/*.sii`, `locale/*/local_module.*.sii` | Generic `SiiNunit` AST re-serializers destroy vanilla comments (`#`, `//`, `/* */`), key ordering, `regions[]` blocks, and CRLF/LF/BOM fidelity, and risk mangling `@include` placement rules (must start at column 0). Surgical field/block replacement + schema-aware `.sui` overlay preserves unknown map-mod fields (`regions[]`, `secondary_time_zone*`, `trailer_standalone`). | HIGH |
-| **Pillow** | `>=12,<14` (`13.0.0`) | **ONLY** Workshop `276x162` `.jpg` icon validation / generation | V1's `docs/DDS-SPIKE-VERDICT.md` proved Pillow is **NO-GO for `.dds`** (cannot read/write SCS sRGB DXGI 72/78/91/88, strips mipmaps). Totem price boards use zero DDS files (only `.sii` + `locale/*/local_module.*.sii`). Keep Pillow strictly scoped to `276x162` JPEG validation/compositing (or omit if static pre-built icons suffice). | HIGH |
+| Tool | Purpose | Notes |
+|------|---------|-------|
+| **Local SteamCMD (Windows or Linux/WSL)** | One-time `config.vdf` generation for `STEAM_CONFIG_VDF` secret & local hidden-item smoke tests | Run `steamcmd +login <user> <pass> +quit`, complete Steam Guard, verify `steamcmd +login <user> +quit` succeeds without prompt, Base64-encode `config/config.vdf` without line breaks. Never reuse that local SteamCMD profile interactively after uploading to CI (re-logging in locally can invalidate the CI token). |
+| **SCS Workshop Uploader (Steam Tool)** | Initial creation of the hidden spike item (`PUB-V2-02`) and re-adoption verification | Required in `PUB-V2-02` to confirm that after `steamcmd +workshop_build_item` updates an existing ETS2 Workshop item, SCS Workshop Uploader still opens, recognizes tags/metadata, and can re-upload the same `publishedfileid` cleanly. |
+| **ETS2 `1.62+` local install + `game.log.txt`** | End-to-end verification of SteamCMD-published hidden Workshop item & local `baseline diff`/`refresh` testing | Confirm zero `[unit]`/`[mods]` errors when subscribing to the SteamCMD-updated hidden item; run `ets2-realism baseline diff` against local `def.scs` / `locale.scs` / `version.scs` / `dlc_*.scs`. |
+| **Existing `pytest` + `ruff` + `basedpyright` + `coverage (sysmon)`** | Unit testing mocked `steamcmd` subprocess, log redaction, VDF escaping, TOTP vectors, anomaly gates, Coach speed laws, and baseline diff/refresh | Keep `--cov-fail-under=85` and `tests/test_publish_workflow.py` security invariants (40-char SHA pins, zero `${{ }}` in `run:`, zero inline Python, UTF-8 no-BOM LF) enforced on all new v2.0 workflows and modules. |
 
-### Testing, Linting, Type Checking & CI/CD
+---
 
-| Technology | Version | Purpose | Why | Confidence |
-|------------|---------|---------|-----|------------|
-| **pytest** + **pytest-cov** | `>=9.2,<9.3` (`9.2.0`) | Unit, golden-file, round-trip, and pre-flight SCS rule verification | Proven in V1; enforces byte-level round-trip, no-op preservation, dual Summer/Winter parity, and zero unreferenced asset errors. | HIGH |
-| **ruff** | `>=0.16` (`0.17.x`) | Linting + formatting (`ruff check`, `ruff format`) | Single fast Rust tool replacing `flake8` + `isort` + `black`. | HIGH |
-| **basedpyright** | `>=1.40,<2` (`1.40.2`) | Strict static type checking | Stable `1.x` release with first-class Pydantic v2 & Python 3.12 support; preferred over `ty` (`0.0.104`, still `0.0.x` beta) and slower `mypy` (`2.4.1`). Re-evaluate `ty` once it hits `>=0.1`/`1.0`. | HIGH |
-| **GitHub Actions** | `actions/checkout@v4`, `astral-sh/setup-uv@v5`, `actions/setup-python@v5` | Automated test, data refresh PRs, and artifact builds (`ubuntu-latest`) | Zero Windows runner dependency for building Summer + Winter Workshop staging artifacts (`versions.sii` + `universal/` + `universal.zip`). | HIGH |
-| **Steam Workshop Deploy** | `m00nl1ght-dev/steam-workshop-deploy@v4` | Phase 2+ automated Steam Workshop uploads | Mandatory minimum `v4` (`v1`–`v3` disabled due to `.git` leak risk; `v4` excludes `.git` and supports `.deployignore`). Gate behind manual `workflow_dispatch` / protected GitHub Environment until semi-auto validation proves airtight. | HIGH |
+## Installation
+
+### Python Dependencies (Unchanged — Zero Additions)
+
+```bash
+# No pyproject.toml or uv.lock dependency additions are required for v2.0.
+uv sync --locked
+```
+
+### CI Runner SteamCMD Bootstrap (`ubuntu-latest` / Ubuntu 24.04 Noble)
+
+Install 32-bit runtime dependencies and Valve's official SteamCMD tarball directly in the isolated publish job (`publish-summer` / `publish-winter`), inside `$RUNNER_TEMP/steamcmd`:
+
+```bash
+sudo dpkg --add-architecture i386
+sudo apt-get update -qq
+sudo apt-get install -y --no-install-recommends lib32gcc-s1 ca-certificates curl tar
+mkdir -p "$RUNNER_TEMP/steamcmd"
+curl -fsSL "https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz" \
+  | tar -xz -C "$RUNNER_TEMP/steamcmd"
+```
+
+*(Bootstrap note: invoke via `$RUNNER_TEMP/steamcmd/steamcmd.sh` from `ets2-realism publish workshop --steamcmd-bin "$RUNNER_TEMP/steamcmd/steamcmd.sh"`, which runs SteamCMD's self-update once if needed, stages `config/config.vdf` with `0600` permissions in both `$RUNNER_TEMP/steamcmd/config/config.vdf` and `~/.local/share/Steam/config/config.vdf` + `~/Steam/config/config.vdf`, executes `+workshop_build_item`, sanitizes output, and shreds `config.vdf` in a `finally:` block.)*
+
+### Local Maintainer One-Time `config.vdf` Generation
+
+```powershell
+# Windows (dedicated CI-only SteamCMD directory — do NOT reuse for interactive logins)
+.\steamcmd.exe +login <steam_username> <steam_password> +quit
+# Complete Steam Guard prompt, then verify cached session succeeds with zero prompt:
+.\steamcmd.exe +login <steam_username> +quit
+# Encode cleanly without line breaks for GitHub Environment Secret STEAM_CONFIG_VDF:
+[Convert]::ToBase64String([IO.File]::ReadAllBytes(".\config\config.vdf")) | Set-Clipboard
+```
+
+```bash
+# Linux / macOS / WSL
+./steamcmd.sh +login <steam_username> <steam_password> +quit
+./steamcmd.sh +login <steam_username> +quit
+base64 -w 0 ./config/config.vdf
+```
 
 ---
 
 ## Alternatives Considered
 
-| Category | Recommended | Alternative | Why Not |
-|----------|-------------|-------------|---------|
-| **HashFS Extraction** | Clean-room pure-Python HashFS v1/v2 reader + stdlib `zlib` | Copying `TruckLib.HashFs` or `easy-scsmodmanager` (`hashfs_reader.py`) | Both `sk-zk/TruckLib` / `sk-zk/Extractor` (`GPL-2.0`) and `Switch-Bros/easy-scsmodmanager` (`GPL-3.0-or-later`) are copyleft GPL; copying their code would force GPL licensing onto V2. Implement directly from the documented binary layout + MIT-licensed Google CityHash64 spec. |
-| **HashFS CityHash64** | 100-line pure-Python `cityhash64` (MIT Google spec) | `cityhash` / `clickhouse-cityhash` C extensions from PyPI | `clickhouse-cityhash` / `cityhash` frequently lack `win_amd64` `cp312` prebuilt wheels, breaking `uv sync` on developer Windows machines without MSVC Build Tools; 64-bit path hashing runs in microseconds in pure Python. |
-| **Archive Packaging** | `zipfile` (`universal.zip`) / directory (`universal/`) for Workshop; optional `scs_packer 1.55+` for HashFS v2 | Rewriting HashFS v2 writer in Python or uploading `.scs`-renamed ZIPs | Per SCS Wiki *Validation errors*, Steam Workshop **forbids `.scs`-renamed ZIPs** (Error `00003`) while explicitly allowing normal `.zip` or directory packages. Implementing a full HashFS v2 + GDeflate packer in Python brings zero benefit when we ship zero `.tobj`/`.dds`/`.pmg` binaries. |
-| **Price Totem Updates** | `def/sign/board/*.sii` + `locale/*/local_module.*.sii` (`@@fp_*@@` tokens, zero DDS) | Pillow DDS texture baking (`dds_spike.py` approach) | V1 spike proved Pillow fails on SCS sRGB DXGI 72/78/91/88 DDS textures and drops all 9 mipmaps; ETS2 vanilla & `3249064596` both drive dynamic gas-station totems via `sign_board_template` + localization tokens. |
-| **Type Checker** | `basedpyright` (`1.40.2`) | `ty` (`0.0.104`) / `mypy` (`2.4.1`) | `ty` is still `0.0.x` beta; `mypy` requires extra `pydantic.mypy` plugin config and lags Pyright on Pydantic v2/generic narrowing. |
-| **SII Parsing** | Surgical token/block parser + overlay | Full AST round-trip rewrite or regex-only sed | Full AST rewrites strip vanilla comments and re-indent `@include` directives; pure ad-hoc regex broke when V1 scattered rules across 1,500-LOC scripts. Surgical line/block replacement backed by a typed SII lexer gives the best of both worlds. |
+| Recommended | Alternative | When to Use Alternative |
+|-------------|-------------|-------------------------|
+| **Native `steamcmd_linux.tar.gz` + first-party Python CLI (`ets2-realism publish workshop`)** | `m00nl1ght-dev/steam-workshop-deploy@v4` (MIT, Docker-based) | Only for simple repos without an existing Python CLI/validator that don't need ETS2-specific pre-flight checks, custom log sanitization, anomaly gating, or Ubuntu 26.04 Docker seccomp immunity. Even on `v4`, it wraps `steamcmd` inside a Docker container and gives less control over stdout redaction and error classification. |
+| **Native `steamcmd_linux.tar.gz`** | Ubuntu `apt` `multiverse` `steamcmd` package | Reasonable if you prefer distro-managed updates, but requires `add-apt-repository multiverse` + non-interactive `debconf-set-selections` for Valve's EULA and scatters state across `/usr/games/steamcmd`, `/usr/lib/games/steam`, and `~/.local/share/Steam/steamcmd`. The official tarball is cleaner and self-contained in `$RUNNER_TEMP`. |
+| **Native `steamcmd_linux.tar.gz`** | `steamcmd/steamcmd:ubuntu-24` Docker container (`ghcr.io/steamcmd/steamcmd:ubuntu-24`) | Useful for local macOS/Windows Linux-parity testing of `config.vdf` generation. Avoid in GitHub Actions jobs because `game-ci/steam-deploy` (PR #98) hit 32-bit SteamCMD Docker seccomp failures on Ubuntu 26.04 runners, and container jobs complicate `uv`/Python tooling + workspace file ownership (`steam` UID). |
+| **Cached `config.vdf` (`STEAM_CONFIG_VDF`) as primary auth** | Extracted `STEAM_SHARED_SECRET` + stdlib 5-char TOTP (`+login <user> <pass> <totp>`) | Use TOTP mode if `PUB-V2-02` (multi-day spike) shows Valve's cloud-IP heuristics invalidating `config.vdf` too frequently AND the maintainer uses a dedicated Steam account with an extracted `shared_secret`. Supporting **both** modes cleanly in `ets2-realism publish workshop` (`config.vdf` primary, optional `STEAM_SHARED_SECRET` TOTP fallback) costs only ~20 lines of stdlib and de-risks token rot completely. |
+| **Pure Python stdlib VDF writer (`publish/vdf.py`)** | `vdf` PyPI package (MIT) | Only if parsing arbitrary complex nested binary/text Steam VDF trees. The `vdf` PyPI package has been unmaintained since 2021 and lacks strict type annotations (`basedpyright` strict); generating a 4-key `workshopitem` VDF takes ~30 lines of strictly typed stdlib. |
+| **Domain-semantic Pydantic diff (`baseline/diff.py`)** | `deepdiff` PyPI package (MIT) | Only for ad-hoc exploratory JSON diffing. For `baseline diff`, domain-semantic categories (added/removed countries, new `gas_*` boards, changed locales, changed `mass_limit_per_axle_count[]`, `regions[]`, `speed_limits.sii` vehicle classes) are vastly clearer, deterministic, zero-dependency, and cleanly typed. |
+| **Sequential isolated jobs (`publish-summer` -> `publish-winter` via `needs:`)** | Parallel `matrix: [summer, winter]` publish jobs | Only if Summer and Winter are owned by **two separate Steam accounts**. When sharing one Steam account, running two concurrent `steamcmd +login` jobs from two different Azure runner IPs risks session invalidation or Steam rate limiting. Sequential isolated jobs preserve full VM/secret/artifact isolation while serializing Steam logins cleanly. |
 
 ---
 
-## Empirical Findings from Target Game & Ecosystem (2026-11-15)
+## What NOT to Use
 
-### 1. Installed ETS2 `1.62.3.3s` Archives (`D:\SteamLibrary\steamapps\common\Euro Truck Simulator 2`)
-
-Direct read-only inspection across **all 96 `.scs` archives** (all HashFS v2 `SCS#\x02`, method `CITY`):
-
-- **`version.scs`:** `application: eut2`, `version: "1.62.3.3"`.
-- **Where country, speed-limit, sign-board, and locale data actually live in `1.62.3.3s`:**
-  - **`def.scs`** (68,372 entries): **Sole source** of `def/country.sii` (`36` `@include` entries), `def/country.custom.sii` (`@include "/custom/country.sii"`), `def/country/*.sui` (`36` files), `def/country/*/speed_limits.sii` (`36` files), and `def/sign/board/*.sii` (**12,942** board templates, **373** of which reference `@@fp_*@@` fuel price localization tokens).
-  - **9 DLC archives** contain **only** AI traffic frequency overrides under `def/country/<country>/traffic.<dlc>.sii` (`dlc_balt` [4], `dlc_daf_2021` [4], `dlc_daf_xd` [4], `dlc_fr` [1], `dlc_iberia` [2], `dlc_it` [9], `dlc_man_tgx_2020` [4], `dlc_north` [3], `dlc_volvo_fh_2024` [4]) — **none** contain `country_data`, `speed_limits.sii`, or `def/sign/board`.
-  - **New/regional map & gameplay DLCs (`dlc_iceland.scs`, `dlc_polar.scs`, `dlc_bus.scs`, `dlc_greece.scs`, `dlc_balkan_e.scs`, `dlc_balkan_w.scs`, `dlc_east.scs`)** contain **zero** `def/country*` or `def/sign/board*` entries. Notably, `iceland.sui` + `iceland/speed_limits.sii` and `norway`/`sweden`/`finland` already live inside `def.scs`.
-  - **`locale.scs`** (565 entries; omits root `/` listing — walk via seeded `/locale` directory!):
-    - `/locale/fuel_price_strings.sui` defines **99** `fp_*` fallback keys across vanilla ETS2 countries.
-    - **43 locale directories** (`bg_bg` through `zh_tw`), each carrying `localization.sui` with **12** `tz_*` timezone localization tokens (`tz_bst`, `tz_cdt`, `tz_cest`, `tz_eet`, `tz_eest`, `tz_gmt`, `tz_msk`, `tz_mst`, `tz_mdt`, `tz_pdt`, `tz_trt`, `tz_west`).
-
-- **Schema & Data Diff: ETS2 `1.62.3.3s` vs V1 `1.60.1.7` Baseline:**
-  - **Countries:** Unchanged count (**36** in both `1.60.1.7` and `1.62.3.3s`).
-  - **Schemas:** Zero new or removed keys in either `country_data` (20 distinct attributes across all `.sui` files: `country_id`, `name`, `name_localized`, `country_code`, `iso_country_code`, `pos`, `fuel_price`, `lights_mandatory`, `driving_tired_offence`, `imperial_units`, `leftside_traffic`, `trailer_standalone`, `time_zone`, `time_zone_name`, `secondary_time_zone_area[]`, `secondary_time_zone[]`, `secondary_time_zone_name[]`, `mass_limit_per_axle_count[]`, `regions[]`, `region_areas[]`) or `country_speed_limit` (6 attributes: `vehicle_speed_class`, `lane_speed_class[]`, `limit[]`, `urban_limit[]`, `max_limit[]`, `uncommon[]`).
-  - **Fuel prices:** **36 / 36** `fuel_price` values changed between `1.60.1.7` and `1.62.3.3s` (`0` non-fuel diffs in `.sui` files).
-  - **Speed limits:** **14 / 36** `speed_limits.sii` files changed values between `1.60.1.7` and `1.62.3.3s` (`czech`, `france`, `germany`, `iceland`, `italy`, `latvia`, `luxembourg`, `montenegro`, `poland`, `romania`, `slovenia`, `sweden`, `switzerland`, `uk`) — e.g., `czech` (`80→90`, `80→110`, `100→130`), `iceland` (`80→90`), `germany` (`70→80`), `uk` (`50→60`). **Implication:** V2 must extract fresh baselines directly from installed `1.62+` game files; V1 `1.60.1.7` fixtures are obsolete.
-
-### 2. Reference Workshop Mod `3668352310` (*Updated WINTER speed limits*)
-
-- **Container:** HashFS v1 (`salt=0`, `152` entries, `112` walked files). `versions.sii` declares `.universal` (`package_name: "universal"`) and informational `.pre144info`. `manifest.sii` sets `mp_mod_optional: true`, categories `other` + `ai_traffic`.
-- **Critical Finding — What `_vtd/*.sui` Actually Does:**
-  - Placed at `/def/country/_vtd/<country>.sui` (**36** files) and injected at the bottom of each `/def/country/<country>.sui` via `@include "_vtd/<country>.sui"` (column 0, inside `country_data { ... }`).
-  - Inspection of all 36 files shows `/def/country/_vtd/*.sui` contains **exclusively `regions[]` and `region_areas[]`** (**247** total pairs across 36 countries: a shared `_worldmap` box `(-153000, 126000, -143000, 131000)` plus city-named bounding boxes like `_berlin`, `_tirane`, `_barcelona`). It does **not** define speed limits or vehicle-type classes! (The speed limits themselves live in `speed_limits.sii`.)
-  - Notice `def/country/*.sui` in `3668352310` leaves `fuel_price` untouched (`0` diffs vs `1.62`), switches `time_zone` to winter standard time, **overwrites `@@tz_*@@` localization keys with hardcoded English strings** (`"CET"`, `"EET"`, `"GMT"`, `"MSK"` — a regression relative to vanilla `1.62`!), and strips SCS comments. V2 should **improve** on this by preserving `@@tz_*@@` keys (`@@tz_gmt@@`, `@@tz_eet@@`, `@@tz_msk@@`, etc.) wherever present in `locale.scs`!
-- **Critical Finding — `3nK` in `speed_limits.sii`:**
-  - All **36 / 36** `speed_limits.sii` files start with `b'3nK\x01\x00<seed>'` (standard SCS `3nK` XOR header).
-  - Running SCS's standard 256-byte `SII_3nK_KeyTable` (`key[i] = (((i << 2) ^ (~i & 0xFF)) << 3 ^ i) & 0xFF`) decoded **36 / 36 (`0` failures)** cleanly into plain UTF-8 `SiiNunit` files with `country_speed_limit` units.
-  - **Verdict:** `3nK` is standard `SII_Decrypt` / `3nK_Transcode`-compatible SCS encoding (mild author tamper deterrence), **not** proprietary encryption; `32 / 36` files differ numerically from `1.62` vanilla speed limits. V2's emitted files should remain unencrypted plain-text UTF-8 per SCS modding best practices.
-
-### 3. Reference Workshop Mod `3249064596` (*Real life fuel prices*)
-
-- **Container:** HashFS v2 (`salt=0`, `678` entries, `628` walked files; **100% plain-text** `.sii`/`.sui`/`.txt` + `mod_icon.jpg`). `versions.sii` defines only `.universal`.
-- **`def/country/*.sui` (`75` files):** `36` vanilla + `39` Map Combo countries (ProMods, ProMods ME/TGS, RusMap, etc. — no `def/country.sii` and no `speed_limits.sii`). Keeps dual `# verão` / `# inverno` commented timezone pairs, and `russia.sui` includes 13 `secondary_time_zone_area[]` rectangles covering RusMap / ProMods TGS / Sibir / Altai.
-- **`def/sign/board/*.sii` (`375` files):** **100% overlap with vanilla `def.scs/def/sign/board/` names** (`0` map-mod-unique board filenames). However:
-  - **356** overlap vanilla's `373` `@@fp_*@@` boards;
-  - **19** patch vanilla `def.scs` boards (`gas_is_skanfill_*`, `gas_de_*_98`, `gas_al_apus_98`, `gas_fi_tqg_85`, etc.) to wire them to `@@fp_*_kwo@@` localization keys;
-  - **17** vanilla `@@fp_*@@` boards (`gas_ie_*`, `gas_bi_*`, `gas_dk_92`, `gas_ba_*_lpg`) are omitted.
-  - **Implication for V2:** Always discover sign boards dynamically from `def.scs:/def/sign/board/` rather than hardcoding a static list.
-- **`locale/<lang>/local_module.*.sii` (`175` files across `44` locales):** Emits `local_module.kworey_fuel_ets.sii`, `pm_fuel.sii`, `pm_me_fuel.sii`, and `pm_tgs_fuel.sii` across 43 vanilla locales + `fr_qc` (note `fr_ca` only has 3/4 files — likely an author oversight V2 should avoid!). Uses `localization_db : .localization` (`key[]`/`val[]`) — zero DDS textures needed.
-
-### 4. Online SCS Modding Wiki Deltas (`2026-06-29` Mirror vs Live `2026-11-15`)
-
-- **`SCS_Workshop_Uploader/Changelog` (`oldid=5814`):** Added `1.61.0` (`01.09.2026`), `1.61.2` (`13.10.2026` — ATS car tags), and `1.62.0` (`20.10.2026` — initial 1.62 support).
-- **`Documentation/Engine/Units` (`oldid=5765`):** Added `vehicle_animation_data` (introduced 1.61). **Zero** changes to `SiiNunit` grammar, attribute types, `@include` column-0 rule, or country/sign unit definitions.
-- **`Special:RecentChanges` (through `2026-11-15`):** All recent documentation edits cover interior animations, chassis/cabin/engine/trailer data, and telemetry SDK — confirming country, speed-limit, sign-board, and localization unit schemas are stable in 1.62.
-- **`Validation_errors_and_solutions_for_them` (`oldid=5757`) & `Game_Archive_Packer` (`oldid=5720`):** Unchanged core validation constraints: `versions.sii` + version packages only at root, `[a-z0-9_]` package names, `276x162` `.jpg` icon (<=1 MB), UTF-8 `.txt` description (<=1 MB), Unix `/` paths only, all `.txt`/`.jpg` referenced by `.sii`, HashFS v2 or `.zip`/folder required on Workshop (`scs_packer_1_55.zip` recommended if HashFS v2 `.scs` is ever needed).
+| Avoid | Why | Use Instead |
+|-------|-----|-------------|
+| **`RageAgainstThePixel/setup-steamcmd` / `buildalon/setup-steamcmd` (`< 1.3.0`)** | **CVSS 8.7 HIGH security advisory (`GHSA-c5qx-p38x-qf5w` / `GHSA-mj96-mh85-r574`, published 2025-07-21):** post-job cleanup printed `config/config.vdf` (full Steam account auth token) into public GitHub Actions logs. Even patched versions add unnecessary third-party trust surface over a 5-line tarball install. | Native `steamcmd_linux.tar.gz` install into `$RUNNER_TEMP/steamcmd` + first-party Python cleanup & redaction. |
+| **`m00nl1ght-dev/steam-workshop-deploy@v1`–`v3`** | **Security advisory (`GHSA-x6gv-2rvh-qmp6`):** silently uploaded `.git/` (including remotes/PATs) into public Steam Workshop packages; `v1`–`v3` are deprecated/disabled. | First-party `ets2-realism publish workshop` targeting strictly the Offline-SCS-Validated `dist/workshop/{edition}` directory (which already fails `ERROR [00003]` if any stray files/dirs exist outside `versions.sii` and `universal/`). |
+| **`game-ci/steam-deploy`** | Targets Steamworks Partner **game depot builds (`+run_app_build`)**, NOT Steam Workshop UGC items (`+workshop_build_item`). Also requires Steamworks Partner build-account permissions that ETS2 modders do not have. | Direct `steamcmd +workshop_build_item <item.vdf>` via `ets2-realism publish workshop`. |
+| **`CyberAndrii/steam-totp` GitHub Action** | Unnecessary third-party Action handling raw `STEAM_SHARED_SECRET` credentials; violates least-trust supply-chain hygiene when the entire Steam Guard 5-char TOTP algorithm is 20 lines of Python stdlib. | First-party `ets2_realism.publish.totp` using Python stdlib `hmac` + `hashlib.sha1` + `base64` + `struct`. |
+| **`pyotp` PyPI package** | Implements standard 6-digit numeric RFC 6238 TOTP (`0-9`), **NOT** Steam Guard's custom 5-character alphanumeric alphabet (`23456789BCDFGHJKMNPQRTVWXY`), and unnecessarily mutates `uv.lock`. | First-party stdlib `ets2_realism.publish.totp`. |
+| **Dockerized SteamCMD in GitHub Actions (`container: steamcmd/steamcmd`)** | `game-ci/steam-deploy` (PR #98) documented a **Docker seccomp failure on Ubuntu 26.04** for 32-bit SteamCMD inside containers; also introduces UID/permission friction with `actions/checkout` and `astral-sh/setup-uv`. | Native runner execution with `lib32gcc-s1` + `steamcmd_linux.tar.gz`. |
+| **Including `title`, `description`, `visibility`, or `previewfile` in update VDFs** | Overwrites live Steam Workshop BBCode descriptions, visibility settings, or thumbnails managed via Steam Web UI / SCS Workshop Uploader on every weekly upload (and risks `Limit Exceeded` / preview-size failures). | Per official Steamworks docs (`partner.steamgames.com/doc/features/workshop/implementation`), include **only** `appid`, `publishedfileid`, `contentfolder`, and `changenote` when updating an existing item. |
+| **Inline Python heredocs or `${{ }}` inside `run:` blocks** | Explicitly forbidden by `tests/test_publish_workflow.py` (`test_all_workflows_pin_actions_to_full_sha_zero_inline_python_and_checkout_hygiene`) due to command-injection and untestable YAML script risks. | Pass all GitHub context/secrets via step `env:` and invoke quarantined CLI subcommands (`uv run --offline ets2-realism publish ...`). |
+| **GPL / Copyleft packages or `CC BY-SA` / OSM data in runtime outputs** | Violates `tests/test_cli_scaffold.py` 3-header `uv.lock` GPL-free gate and `ETS2R-INV-LICENSE-TAINT`. Coach (`bus`) speed-limit updates in `data/laws/countries/*.json` MUST cite official statutory/government sources (`CC BY 4.0` clean-room), using `audit/osm_speeds.py` strictly as a quarantined read-only drift checker. | Zero new PyPI deps; clean-room statutory sources in `data/laws/countries/*.json` + `data/laws/speed_audit_allowlist.json`. |
 
 ---
 
-## Legacy V1 Audit (`d:\CODE\Ets2 Mod`): Keep vs Drop
+## Stack Patterns by Variant
 
-| V1 Artifact / Library | Verdict | Rationale |
-|-----------------------|---------|-----------|
-| `uv` + Python `3.12` + `pyproject.toml` + `uv.lock` | **KEEP** | Fast, deterministic, CI-ready. |
-| `pydantic`, `httpx`, `openpyxl`, `pytest`, `ruff` | **KEEP** | Clean, well-tested core stack with zero bloat. |
-| `merge_sui.py` surgical overlay design (BOM/CRLF/LF & unknown-field preservation) | **KEEP & GENERALIZE** | Preserving unowned fields (`regions[]`, `secondary_time_zone*`, comments) is essential for Map Combo safety; generalize into a clean SII/SUI surgical library supporting both `.sui` and `speed_limits.sii`. |
-| `country_attributes.py` strict CSV + summer/winter model | **KEEP IDEA, EVOLVE** | Keep strict typed attribute validation and explicit Summer/Winter timezone pairs; move away from awkward `;`-delimited strings in CSV where structured JSON/YAML/TOML + generated schemas are cleaner. |
-| `tools/update_fuel.py` (1,632 LOC) & `tools/update_limits.py` (1,508 LOC) | **DROP STRUCTURE** | Monolithic scripts mixed HTTP fetching, XLSX parsing, CLI flags, heuristics, and SII string emission in single files. Decompose cleanly under `src/`. |
-| `pillow>=12,<13` for DDS totem baking (`dds_spike.py`) | **DROP DDS USE** | Proven **NO-GO** in V1 `docs/DDS-SPIKE-VERDICT.md`. Keep Pillow **only** if validating/generating `276x162` `.jpg` Workshop icons. |
-| Manual `scs_extractor 1.55` workflow & stale `1.60.1.7` fixtures | **REPLACE** | Replace manual baseline extraction with automated clean-room Python HashFS v1/v2 extraction + `1.62.3.3s` baseline extractor command. |
-| Missing `.github/` workflows & zero static type-checker gate | **ADD** | V1 had no `.github/` CI directory; V2 adds CI lint + `basedpyright` + `pytest` + build verification from day one. |
+### 1. SteamCMD Authentication Mode (`PUB-V2-01` & `PUB-V2-02`)
 
----
+**Primary (Default — `STEAM_CONFIG_VDF`):**
+- Use when the Steam account uses standard Steam Guard Email or official Steam Mobile App (no extracted `shared_secret`).
+- Workflow passes `STEAM_USERNAME` and `STEAM_CONFIG_VDF` (Base64) via step `env:` (never `${{ }}` in `run:`).
+- `ets2-realism publish workshop` decodes `STEAM_CONFIG_VDF` into `config/config.vdf` (`0600`) inside the SteamCMD root and `~/.local/share/Steam/config/config.vdf` + `~/Steam/config/config.vdf`, invokes `steamcmd +login <user> +workshop_build_item <vdf> +quit`, checks both exit code (`0`) and stdout (`Success.` without `ERROR! Failed to update workshop item` / `Invalid Password` / `Rate Limit Exceeded` / `License expired`), and unconditionally deletes `config.vdf` in `finally:`.
+- On auth failure (e.g., token rot / Steam Guard prompt / `License expired`), classify as `AUTH_EXPIRED`, auto-pause publishing, open/update a deduplicated GitHub Issue (`gh issue`) instructing `STEAM_CONFIG_VDF` regeneration, and fall back to the Phase A Release PR.
 
-## Installation & Target `pyproject.toml` Baseline
+**Secondary Fallback (Optional — `STEAM_SHARED_SECRET` + `STEAM_PASSWORD`):**
+- Use if the multi-day `PUB-V2-02` spike reveals unacceptable `config.vdf` invalidation frequency across rotating Azure runner IPs AND the maintainer sets up a Steam account with an extracted Base64 `shared_secret`.
+- `ets2-realism publish workshop` computes the 5-char Steam Guard code in-process right before invocation (retrying across a 30-second boundary if within `< 3s` of step rollover) and passes it via stdin or `+set_steam_guard_code <code> +login <user> <pass>` while masking code/password from all logs and exception tracebacks.
 
-```toml
-[project]
-name = "ets2-world-realism"
-version = "0.1.0"
-requires-python = ">=3.12"
-dependencies = [
-    "httpx>=0.28,<0.29",
-    "openpyxl>=3.1,<4",
-    "pydantic>=2.14,<3",
-    "pillow>=12,<14",  # Workshop 276x162 JPG icon validation/generation only (NOT DDS)
-]
+### 2. Hidden-Item Spike (`PUB-V2-02`) vs Live Friday Auto-Publish (`PUB-V2-01`)
 
-[dependency-groups]
-dev = [
-    "basedpyright>=1.40,<2",
-    "pytest>=9.2,<9.3",
-    "pytest-cov>=5,<7",
-    "ruff>=0.16",
-]
-```
+**Hidden-Item Verification Spike (`PUB-V2-02`):**
+- Separate manual/scheduled workflow (or dedicated `target: hidden-spike` dispatch mode) targeting GitHub Environment `workshop-hidden-spike` with a dedicated hidden/unlisted `WORKSHOP_ITEM_ID_SPIKE`.
+- Runs across multiple consecutive days on fresh `ubuntu-latest` VMs to empirically prove: (1) zero `config.vdf` token rot across distinct runner IPs, (2) clean ETS2 `1.62+` subscription & `game.log.txt` loading of the SteamCMD-uploaded `versions.sii` + `universal/` payload, and (3) clean re-adoption by SCS Workshop Uploader without tag/metadata loss.
 
-Quick bootstrap command:
+**Live Friday Hands-Off Pipeline (`PUB-V2-01`):**
+- Job 1 (`build-and-gate`, zero Steam secrets): Runs offline quality gates, live fetch, Phase A build, Offline SCS Workshop Validator (`00001`–`00010` + `WARN 00001`/`00002`), snapshot verify, and new **anomaly gate** (`ets2-realism publish check-anomalies` checking fetch outages, price/FX circuit-breaker trips, validator warnings/errors, unexpected country/board drops). Uploads per-edition artifacts (`workshop-summer`, `workshop-winter`, `release-meta`) via `actions/upload-artifact@v4`.
+- Job 2 (`publish-summer`, `environment: workshop-live-summer`, `needs: [build-and-gate]`, runs only when `summer_changed == 'true'` AND `anomalies_ok == 'true'`): Downloads `workshop-summer` via `actions/download-artifact@v4`, runs `ets2-realism publish workshop --edition summer`.
+- Job 3 (`publish-winter`, `environment: workshop-live-winter`, `needs: [build-and-gate, publish-summer]`, `if: always() && ...` when `winter_changed == 'true'` AND `anomalies_ok == 'true'`): Downloads `workshop-winter` via `actions/download-artifact@v4`, runs `ets2-realism publish workshop --edition winter` **sequentially** after Summer finishes to avoid concurrent Steam account logins.
+- Job 4 (`finalize-or-fallback`, `needs: [build-and-gate, publish-summer, publish-winter]`, `if: always()`): Updates `snapshots-latest` release and ledger on success; if anomaly gate paused OR either SteamCMD upload failed, preserves Phase A fallback Release PR + opens/updates a deduplicated alert issue via `gh issue`.
 
-```bash
-uv init --lib --python 3.12
-uv add "httpx>=0.28,<0.29" "openpyxl>=3.1,<4" "pydantic>=2.14,<3" "pillow>=12,<14"
-uv add --dev "basedpyright>=1.40,<2" "pytest>=9.2,<9.3" "pytest-cov>=5,<7" "ruff>=0.16"
-```
+### 3. ETS2 Baseline Drift Detection & Refresh (`PATCH-V2`)
+
+**Read-only Drift Inspection (`ets2-realism baseline diff`):**
+- Uses existing `extract_baseline(game_dir)` (auto-discovering ETS2 via `ets2_realism.paths.resolve_game_dir`) and compares the live extracted `BaselineBundle` against the committed `data/baselines/ets2_1.62_def` (or `--baseline-dir`) bundle.
+- Emits deterministic Markdown / human summary + `--json` report covering: game version change, added/removed countries, DLC `def/country` audit changes, new/removed/reclassified `gas_*` fuel boards, changed locales / `tz_*` / `fp_*` keys, changed `mass_limit_per_axle_count[]`, `regions[]`, `region_areas[]`, and `speed_limits.sii` vehicle classes (`car`/`truck`/`bus`/`train`/`tram`). Non-zero exit code option (`--fail-on-drift`) for scripted checks.
+
+**Atomic Clean-Room Refresh (`ets2-realism baseline refresh`):**
+- Reuses `extract_baseline` + `baseline diff`, stages output into a temporary sibling directory, verifies `verify_baseline_bundle` + clean-room license taint check, then atomically swaps into `--out-dir` (preserving zero raw `.sii`/`.sui` files in Git), and prints actionable follow-up checklists (e.g., if a new DLC country needs a `data/laws/countries/<iso2>.json` record or `data/mappings/ets2_countries.json` entry).
 
 ---
 
-## Confidence Assessment
+## Version Compatibility
 
-| Area | Confidence | Notes |
-|------|------------|-------|
-| **ETS2 `1.62.3.3s` file & schema layout** | **HIGH** | Directly inspected all 96 `.scs` archives, `version.scs`, `def.scs`, `locale.scs`, and diffed all 36 countries + speed limits against `1.60.1.7`. |
-| **Workshop `3668352310` & `3249064596` internals** | **HIGH** | Directly unpacked HashFS v1 & v2 archives, decoded all 36 `3nK` `speed_limits.sii` files, inspected all 36 `_vtd/*.sui` files, 375 boards, and 175 locale modules. |
-| **Online SCS Wiki `1.61`/`1.62` delta** | **HIGH** | Live-scraped `Changelog`, `Units`, `Game_data`, `Validation_errors_and_solutions_for_them`, and `Special:RecentChanges` (`2026-11-15`). |
-| **V2 Python & CI Stack** | **HIGH** | Package versions verified via PyPI/search and local toolchain (`uv 0.11.31`, Python `3.12.13`); CI action major tags (`setup-uv@v5`, `steam-workshop-deploy@v4`) verified online. |
+| Component A | Compatible With | Notes |
+|-------------|-----------------|-------|
+| `actions/upload-artifact@v4` (already pinned: `ea165f8d65b6e75b540449e92b4886f43607fa02`) | `actions/download-artifact@v4` *(pin 40-char SHA)* | **Hard requirement:** `v4` download cannot read `v3` artifacts and vice versa. Both must stay on `v4`. |
+| `ubuntu-latest` (Ubuntu 24.04 Noble; future Ubuntu 26.04 Resolute) | Native `steamcmd_linux.tar.gz` + `lib32gcc-s1` | Native execution works on Ubuntu 24.04 and avoids the Ubuntu 26.04 32-bit Docker seccomp failure documented by `game-ci/steam-deploy` PR #98. |
+| Linux SteamCMD `config.vdf` lookup paths | Tarball `<root>/config/config.vdf` + `~/.local/share/Steam/config/config.vdf` + `~/Steam/config/config.vdf` | Per `ValveSoftware/steam-for-linux#6976`, SteamCMD looks in `~/Steam` or `~/.local/share/Steam` (with `~/.steam/{root,steam}` symlinks) depending on packaging/runtime. Staging `config.vdf` consistently in the tarball root + standard user Steam dirs (and removing all copies in `finally:`) prevents path-mismatch auth failures. |
+| `steamcmd +workshop_build_item` (`appid 227300`) | ETS2 `1.62+` & SCS Workshop Uploader (`versions.sii` + `universal/`) | `contentfolder` must contain **only** `versions.sii` and `universal/` (or `universal.zip`) matching `package_version_info : .universal`. Omitting `title`/`description`/`visibility`/`previewfile` preserves live Workshop page metadata. Must be empirically validated in `PUB-V2-02`. |
+| New `src/ets2_realism/publish/*.py` & `baseline/*.py` | `tests/test_cli_scaffold.py` AST DAG walls & 3-header `uv.lock` GPL gate | `publish/` is forbidden from importing `httpx`, `openpyxl`, `fetch`, `merge`, `audit`; `baseline/` must stay offline and never import `audit` or `cli`. Zero new PyPI deps keeps `uv.lock` 100% compliant without touching the license whitelist. |
+| Existing `ets2_realism/audit/osm_speeds.py` | Coach (`bus`) speed-limit audit (`COACH-V2`) | `_VEHICLE_ORDER` already includes `"bus"`; keep `audit/` strictly quarantined behind `cli/audit_cmd.py` and keep `data/laws/` 100% clean-room (`CC BY 4.0`). |
 
 ---
 
 ## Sources
 
-- Local ETS2 `1.62.3.3s` installation (`D:\SteamLibrary\steamapps\common\Euro Truck Simulator 2\`) — inspected via read-only HashFS v2 Python check (`2026-11-15`)
-- Local Steam Workshop items `3668352310` and `3249064596` (`D:\SteamLibrary\steamapps\workshop\content\227300\`) — inspected via read-only HashFS v1/v2 + `3nK` Python check (`2026-11-15`)
-- [SCS Modding Wiki — SCS Workshop Uploader Changelog](https://modding.scssoft.com/wiki/Documentation/Tools/SCS_Workshop_Uploader/Changelog) (`oldid=5814`)
-- [SCS Modding Wiki — Documentation/Engine/Units](https://modding.scssoft.com/wiki/Documentation/Engine/Units) (`oldid=5765`)
-- [SCS Modding Wiki — Documentation/Engine/Game data](https://modding.scssoft.com/wiki/Documentation/Engine/Game_data) (`oldid=5754`)
-- [SCS Modding Wiki — Validation errors and solutions for them](https://modding.scssoft.com/wiki/Documentation/Tools/SCS_Workshop_Uploader/Validation_errors_and_solutions_for_them) (`oldid=5757`)
-- [SCS Modding Wiki — Game Archive Packer](https://modding.scssoft.com/wiki/Documentation/Tools/Game_Archive_Packer) & [Mod Manager](https://modding.scssoft.com/wiki/Documentation/Engine/Mod_manager)
-- [3nK_Transcode (`SII_3nK_Transcoder.pas`)](https://github.com/TheLazyTomcat/3nK_Transcode) — standard SCS `3nK` header & 256-byte XOR key table verification
-- [sk-zk/Extractor & TruckLib](https://github.com/sk-zk/TruckLib) / [Switch-Bros/easy-scsmodmanager](https://github.com/Switch-Bros/easy-scsmodmanager) — HashFS v1/v2 binary structure cross-check (GPL-licensed; cited for format verification only)
-- [m00nl1ght-dev/steam-workshop-deploy](https://github.com/marketplace/actions/steam-workshop-deploy) (`v4` action & security notes) and [astral-sh/setup-uv](https://github.com/astral-sh/setup-uv) (`v5`)
-- Legacy V1 repository (`D:\CODE\Ets2 Mod\pyproject.toml`, `docs/DDS-SPIKE-VERDICT.md`, `docs/SCS-REFERENCE-VERDICT.md`, `tools/`)
+- **Steamworks Official Documentation — Steam Workshop Implementation Guide (`workshop_build_item` VDF schema & update omission semantics):** https://partner.steamgames.com/doc/features/workshop/implementation — verified `appid`, `publishedfileid`, `contentfolder`, `previewfile`, `visibility`, `title`, `description`, `changenote` and that omitting metadata keys preserves existing item fields on update (**HIGH confidence**).
+- **SCS Modding Wiki (local bundled skill `.agents/skills/scs-modding-wiki`):** `docs/tools/scs_workshop_uploader/workshop_mod_structure.md` and `docs/tools/scs_workshop_uploader/versions.sii.md` — verified `versions.sii` + `universal/` package layout and root-folder validation rules (**HIGH confidence**).
+- **GitHub Security Advisory `GHSA-c5qx-p38x-qf5w` / `GHSA-mj96-mh85-r574` (CVSS 8.7 HIGH, published 2025-07-21):** https://github.com/RageAgainstThePixel/setup-steamcmd/security/advisories/GHSA-c5qx-p38x-qf5w — verified `buildalon/setup-steamcmd` `< 1.3.0` leaked `config/config.vdf` auth tokens into public GitHub Actions job logs (**HIGH confidence**).
+- **GitHub Security Advisory `GHSA-x6gv-2rvh-qmp6`:** https://github.com/advisories/GHSA-x6gv-2rvh-qmp6 — verified `m00nl1ght-dev/steam-workshop-deploy` `v1`–`v3` `.git/` directory leak into Steam Workshop uploads (**HIGH confidence**).
+- **GameCI `steam-deploy` Marketplace / README (PR #98 native runner migration & `config.vdf` / TOTP docs):** https://github.com/game-ci/steam-deploy and https://game.ci/docs/github/deployment/steam — verified Ubuntu 26.04 Docker seccomp failure driving native runner SteamCMD execution, `config.vdf` cross-OS generation & `License expired` / concurrent-login constraints, and depot-only scope (**HIGH confidence**).
+- **Valve `steam-for-linux#6976` & Ubuntu 24.04 SteamCMD directory layout:** https://github.com/ValveSoftware/steam-for-linux/issues/6976 and https://developer.valvesoftware.com/wiki/SteamCMD — verified `lib32gcc-s1`, `steamcmd_linux.tar.gz`, and `~/Steam` vs `~/.local/share/Steam` vs `~/.steam` symlink behavior (**HIGH confidence**).
+- **GitHub Actions `actions/download-artifact` v4 documentation:** https://github.com/actions/download-artifact — verified `v4` upload/download backend pairing requirement (**HIGH confidence**).
+- **Codebase primary verification:** `pyproject.toml`, `.github/workflows/phase-a-release.yml`, `.github/workflows/ci.yml`, `tests/test_publish_workflow.py`, `tests/test_cli_scaffold.py`, `src/ets2_realism/baseline/models.py`, `src/ets2_realism/audit/osm_speeds.py`, `data/laws/countries/de.json` (**HIGH confidence**).
+
+---
+*Stack research for: ETS2 Country Realism v2.0 (Automated Workshop Publishing, Coach Realism & Patch Future-Proofing)*
+*Researched: 2026-12-13*

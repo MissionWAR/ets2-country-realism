@@ -32,6 +32,7 @@ from ets2_realism.baseline.models import (
     LocalesBaseline,
     SpeedLimitsBaseline,
 )
+from ets2_realism.cli import main
 from ets2_realism.paths import DEFAULT_BASELINE_REL, find_repo_root
 from ets2_realism.sii.speed_limits import LaneSpeedRule, VehicleSpeedLimitBlock
 from ets2_realism.vfs.cityhash import hash_vfs_path
@@ -1951,3 +1952,73 @@ def test_baseline_package_public_barrel_exports_and_zero_upward_imports(
                     )
             elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
                 assert node.func.id != "print", f"Forbidden print() call in {rel_path}"
+
+
+def test_cli_baseline_diff_and_refresh_end_to_end_tracer(
+    tmp_path: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """E2E tracer: baseline diff --check-registry --markdown --fail-on-drift -> baseline refresh."""
+    game_162 = _create_synthetic_162_install(tmp_path / "game_162")
+    game_163 = _create_synthetic_163_ireland_install(tmp_path / "game_163")
+    target_162 = tmp_path / "target_162"
+    write_baseline_bundle(extract_baseline(game_162), target_162)
+
+    md_path = tmp_path / "reports" / "drift.md"
+    diff_exit = main(
+        [
+            "baseline",
+            "diff",
+            "--game-dir",
+            str(game_163),
+            "--baseline-dir",
+            str(target_162),
+            "--check-registry",
+            "--json",
+            "--markdown",
+            str(md_path),
+            "--fail-on-drift",
+        ]
+    )
+    diff_captured = capsys.readouterr()
+    assert diff_exit == 2, f"Expected exit 2, got {diff_exit}; stderr={diff_captured.err!r}"
+    assert diff_captured.err == "", f"Unexpected stderr on baseline diff: {diff_captured.err!r}"
+    diff_payload = json.loads(diff_captured.out)
+    assert diff_payload["summary"]["breaking_count"] >= 2
+    assert diff_payload["readiness"]["issue_count"] >= 5
+
+    raw_md = md_path.read_bytes()
+    assert not raw_md.startswith(b"\xef\xbb\xbf")
+    assert b"\r" not in raw_md
+    md_text = raw_md.decode("utf-8")
+    assert "Registry Readiness" in md_text
+    for expected_file in (
+        "src/ets2_realism/paths.py",
+        "pyproject.toml",
+        "data/mappings/ets2_countries.json",
+        "src/ets2_realism/validate/_contents.py",
+        "tests/test_wheel_packaging.py",
+    ):
+        assert expected_file in md_text, f"Missing migration checklist item {expected_file!r}"
+
+    refresh_exit = main(
+        [
+            "baseline",
+            "refresh",
+            "--game-dir",
+            str(game_163),
+            "--out-dir",
+            str(target_162),
+            "--json",
+        ]
+    )
+    refresh_captured = capsys.readouterr()
+    assert refresh_exit == 0, (
+        f"Expected exit 0, got {refresh_exit}; stderr={refresh_captured.err!r}"
+    )
+    refresh_payload = json.loads(refresh_captured.out)
+    assert refresh_payload["status"] == "updated"
+    assert refresh_payload["major_minor_changed"] is True
+    assert refresh_payload["readiness"] is not None
+    assert refresh_payload["readiness"]["issue_count"] >= 5
+    assert load_baseline_bundle(target_162).manifest.game_version == "1.63.0.0"

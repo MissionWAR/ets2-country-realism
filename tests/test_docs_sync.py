@@ -11,6 +11,8 @@ import pytest
 
 import ets2_realism
 from ets2_realism.cli import build_parser
+from ets2_realism.validate.invariants import check_license_taint_bytes
+from ets2_realism.validate.models import ValidationCollector
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -445,3 +447,66 @@ def test_docs_preserve_clean_room_read_only_osm_audit_boundary() -> None:
         assert boundary_re.search(text) is not None, (
             f"{rel_path} must state that quarantined OSM audit data is never an input to mod builds"
         )
+
+
+def test_docs_document_coach_bus_speed_limit_policy_and_stay_taint_free() -> None:
+    """Verify Coach (bus) policy docs in USER_GUIDE.md and README.md stay concise and taint-free."""
+    user_guide_path = REPO_ROOT / "docs" / "USER_GUIDE.md"
+    readme_path = REPO_ROOT / "README.md"
+    user_guide = user_guide_path.read_text("utf-8")
+    readme = readme_path.read_text("utf-8")
+
+    heading = "## 7. Coach (`bus`) Speed-Limit Policy"
+    assert heading in user_guide, (
+        f"Missing Coach policy section heading {heading!r} in USER_GUIDE.md"
+    )
+    section_tail = user_guide.split(heading, 1)[1]
+    section_body = heading + section_tail.split("\n## ", 1)[0]
+
+    for token in (
+        "M3 Class III",
+        "2002/85/EC",
+        "Tempo-100",
+        "60 mph",
+        "Finland",
+        "Estonia",
+        "Lithuania",
+        "Latvia",
+        "motorway.urban_limit",
+        "data/laws/countries/",
+    ):
+        assert token in section_body, f"Missing Coach policy token {token!r} in USER_GUIDE.md §7"
+
+    table_rows = [line for line in section_body.splitlines() if line.startswith("| ")]
+    assert len(table_rows) <= 15, (
+        f"USER_GUIDE.md §7 must not duplicate a 55/56-row lookup table ({len(table_rows)} rows)"
+    )
+
+    cap_heading = "### Key Technical Capabilities"
+    assert cap_heading in readme
+    cap_block = readme.split(cap_heading, 1)[1].split("\n---", 1)[0]
+    coach_bullets = [
+        line for line in cap_block.splitlines() if line.startswith("- ") and "Coach (`bus`)" in line
+    ]
+    assert len(coach_bullets) == 1, "README.md must include exactly one Coach (`bus`) bullet"
+    coach_bullet = coach_bullets[0]
+    for token in (
+        "M3 Class III",
+        "Tempo-100",
+        "2002/85/EC",
+        "60 mph",
+        "Finland",
+        "Estonia",
+        "docs/USER_GUIDE.md#7-coach-bus-speed-limit-policy",
+    ):
+        assert token in coach_bullet, f"Missing Coach policy token {token!r} in README.md bullet"
+
+    for label, payload in (
+        ("docs/USER_GUIDE.md", user_guide_path.read_bytes()),
+        ("README.md#coach-bullet", coach_bullet.encode("utf-8")),
+    ):
+        collector = ValidationCollector()
+        check_license_taint_bytes(payload, label, collector)
+        report = collector.build_report(label, "workshop")
+        assert report.ok is True, f"License taint detected in {label}: {report.issues}"
+        assert report.issues == []

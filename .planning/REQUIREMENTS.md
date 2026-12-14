@@ -19,7 +19,7 @@ Requirements for milestone v2.0. Each maps to exactly one roadmap phase (continu
 
 - [x] **COACH-01**: Summer and Winter `bus` speed limits across all 36 Vanilla+DLC countries reflect verified real-world M3 Class III touring-coach statutes (EU Directive `2002/85/EC` 100 km/h limiter, Tempo-100 policies, verified seasonal Winter drops in `FI`/`EE`/`LV` and verified non-drop in `LT KET 131.3`, plus fixing `fi.json` urban motorway inversion) with clean-room primary statutory citations (`CC BY 4.0`, zero `CC BY-SA` taint)
 - [x] **COACH-02**: Summer and Winter `bus` speed limits across all 20 European ProMods territories reflect verified national statutes with consistent `motorway.urban_limit` values (`IE`, `UA`, `BY`, `GE`) to prevent false urban speed-camera fines on urban motorway stretches
-- [ ] **COACH-03**: Automated regression tests enforce cross-class Coach speed-limit invariants (`bus <= car`, `winter <= summer`, `limit`/`max_limit` parity, `mph` bounds on `GB`/`GG`/`IM`/`JE`, preservation of `slow_road`/`uncommon` and `train`/`tram` blocks, and zero license taint), and `data/laws/speed_audit_allowlist.json` documents clean-room statutory rationales for intentional Tempo-100 / EU-limiter divergences
+- [x] **COACH-03**: Automated regression tests enforce cross-class Coach speed-limit invariants (`bus <= car`, `winter <= summer`, `limit`/`max_limit` parity, `mph` bounds on `GB`/`GG`/`IM`/`JE`, preservation of `slow_road`/`uncommon` and `train`/`tram` blocks, and zero license taint), and `data/laws/speed_audit_allowlist.json` documents clean-room statutory rationales for intentional Tempo-100 / EU-limiter divergences
 - [ ] **COACH-04**: Quarantined monthly OSM speed audit (`audit/osm_speeds.py`, strictly behind `cli/audit_cmd.py`) supports read-only `maxspeed:coach` tag probing, and project docs / Workshop changelogs document the Coach Tempo-100 and seasonal speed-limit policy
 
 ### Phase B SteamCMD Workshop Publishing (`PUB`)
@@ -68,7 +68,7 @@ Which phases cover which requirements. Populated during roadmap creation.
 | PATCH-04 | Phase 11 | Complete |
 | COACH-01 | Phase 12 | Complete |
 | COACH-02 | Phase 12 | Complete |
-| COACH-03 | Phase 12 | Pending |
+| COACH-03 | Phase 12 | Complete |
 | COACH-04 | Phase 12 | Pending |
 | PUB-01 | Phase 13 | Pending |
 | PUB-02 | Phase 13 | Pending |

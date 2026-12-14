@@ -15,6 +15,8 @@ from ets2_realism.audit import (
     DEFAULT_WESTNORDOST_RULES_URL,
     MAX_OVERPASS_ISO2S,
     OsmSpeedAuditReport,
+    OverpassSpotCheck,
+    OverpassTagCount,
     SpeedAuditAllowlist,
     fetch_overpass_speed_spot_checks,
     fetch_taginfo_maxspeed_distributions,
@@ -399,6 +401,7 @@ def test_overpass_and_taginfo_spot_checks_security_and_modal_counts() -> None:
                                 "maxspeed": "none",
                                 "maxspeed:hgv": "80",
                                 "maxspeed:bus": "100",
+                                "maxspeed:coach": "100",
                             },
                         },
                         {
@@ -467,6 +470,13 @@ def test_overpass_and_taginfo_spot_checks_security_and_modal_counts() -> None:
         assert by_iso2["DE"].top_maxspeed_by_highway["motorway"][0].count == 2
         assert by_iso2["DE"].top_maxspeed_hgv_by_highway["motorway"][0].value == "80"
         assert by_iso2["DE"].top_maxspeed_hgv_by_highway["motorway"][0].count == 3
+        coach_by_hw = cast(
+            dict[str, list[OverpassTagCount]],
+            getattr(by_iso2["DE"], "top_maxspeed_coach_by_highway", {}),
+        )
+        assert "motorway" in coach_by_hw
+        assert coach_by_hw["motorway"][0].value == "100"
+        assert coach_by_hw["motorway"][0].count == 1
         assert by_iso2["FR"].ok is False
         assert by_iso2["FR"].error is not None
         assert "429" in by_iso2["FR"].error
@@ -475,7 +485,12 @@ def test_overpass_and_taginfo_spot_checks_security_and_modal_counts() -> None:
         assert all("out+geom" not in q and "out%20geom" not in q for q in seen_queries)
 
         dists = fetch_taginfo_maxspeed_distributions(client, sleep_fn=lambda _s: None)
-        assert [d.key for d in dists] == ["maxspeed", "maxspeed:hgv", "maxspeed:bus"]
+        assert [d.key for d in dists] == [
+            "maxspeed",
+            "maxspeed:hgv",
+            "maxspeed:bus",
+            "maxspeed:coach",
+        ]
         assert all(d.ok is True for d in dists)
         assert dists[0].values[0].value == "50"
         assert dists[1].values[1].value == "80"
@@ -983,3 +998,175 @@ def test_maxspeed_coach_tag_precedence_specificity_and_unit_precision(
         ("FR", "bus", "local_road", "limit", 80, 97, "60 mph"),
         ("US", "bus", "motorway", "limit", 70, 62, "100"),
     ]
+
+
+def test_overpass_maxspeed_coach_modal_tiebreak_and_markdown_sanitization() -> None:
+    """D-11/T-12-06: Overpass coach modal tie-breaking, backward compat, and MD sanitization."""
+    # Backward-compatible construction without top_maxspeed_coach_by_highway
+    compat_spot = OverpassSpotCheck(iso2="FR", ok=True)
+    assert compat_spot.model_dump().get("top_maxspeed_coach_by_highway") == {}
+
+    malicious_hw = "trunk|bad[x]_" + ("h" * 40)
+    malicious_coach = (
+        "100 <script>`evil`</script> ![px](https://a.test) [go](https://b.test) | " + ("z" * 60)
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body_text = request.content.decode("utf-8")
+        if "AT" in body_text:
+            return httpx.Response(
+                200,
+                json={
+                    "elements": [
+                        {
+                            "type": "way",
+                            "id": 101,
+                            "tags": {"highway": "motorway", "maxspeed": "130"},
+                        }
+                    ]
+                },
+            )
+        if "DE" in body_text:
+            return httpx.Response(
+                200,
+                json={
+                    "elements": [
+                        {
+                            "type": "way",
+                            "id": 1,
+                            "tags": {
+                                "highway": "motorway",
+                                "maxspeed": "none",
+                                "maxspeed:coach": "80",
+                            },
+                        },
+                        {
+                            "type": "way",
+                            "id": 2,
+                            "tags": {
+                                "highway": "motorway",
+                                "maxspeed": "none",
+                                "maxspeed:coach": "80",
+                            },
+                        },
+                        {
+                            "type": "way",
+                            "id": 3,
+                            "tags": {
+                                "highway": "motorway",
+                                "maxspeed": "none",
+                                "maxspeed:coach": "100",
+                            },
+                        },
+                        {
+                            "type": "way",
+                            "id": 4,
+                            "tags": {
+                                "highway": "motorway",
+                                "maxspeed": "none",
+                                "maxspeed:coach": "100",
+                            },
+                        },
+                        {
+                            "type": "way",
+                            "id": 5,
+                            "tags": {
+                                "highway": "motorway",
+                                "maxspeed": "none",
+                                "maxspeed:coach": "90",
+                            },
+                        },
+                        {
+                            "type": "way",
+                            "id": 6,
+                            "tags": {
+                                "highway": "motorway",
+                                "maxspeed": "none",
+                                "maxspeed:coach": "70",
+                            },
+                        },
+                        {
+                            "type": "way",
+                            "id": 7,
+                            "tags": {
+                                "highway": "motorway",
+                                "maxspeed": "none",
+                                "maxspeed:coach": "   ",
+                            },
+                        },
+                        {
+                            "type": "way",
+                            "id": 8,
+                            "tags": {
+                                "highway": malicious_hw,
+                                "maxspeed": "100",
+                                "maxspeed:coach": malicious_coach,
+                            },
+                        },
+                    ]
+                },
+            )
+        return httpx.Response(404)
+
+    with create_http_client(transport=httpx.MockTransport(handler)) as client:
+        spots = fetch_overpass_speed_spot_checks(client, ["DE", "AT"], sleep_fn=lambda _s: None)
+
+    by_iso2 = {s.iso2: s for s in spots}
+    at_coach = cast(
+        dict[str, list[OverpassTagCount]],
+        getattr(by_iso2["AT"], "top_maxspeed_coach_by_highway", {}),
+    )
+    de_coach = cast(
+        dict[str, list[OverpassTagCount]],
+        getattr(by_iso2["DE"], "top_maxspeed_coach_by_highway", {}),
+    )
+    assert at_coach == {}
+    assert "motorway" in de_coach
+    assert [(c.value, c.count) for c in de_coach["motorway"]] == [
+        ("100", 2),
+        ("80", 2),
+        ("70", 1),
+    ]
+
+    report = OsmSpeedAuditReport(
+        schema_version=1,
+        generated_at="2026-12-14T00:00:00Z",
+        rules_source="offline-mock",
+        allowlist_path=None,
+        countries_checked=2,
+        countries_matched_in_osm=2,
+        countries_missing_in_osm=[],
+        unacknowledged_drift_count=0,
+        acknowledged_difference_count=0,
+        unacknowledged_drifts=[],
+        acknowledged_differences=[],
+        overpass_spot_checks=spots,
+        taginfo_distributions=[],
+    )
+    md = render_osm_speed_drift_markdown(report)
+    lines = md.splitlines()
+
+    at_lines = [line for line in lines if line.startswith("- **`AT`")]
+    assert at_lines == ["- **`AT` (1 ways):** motorway: `130` (1)"]
+
+    de_lines = [line for line in lines if line.startswith("- **`DE`")]
+    assert len(de_lines) == 1
+    de_line = de_lines[0]
+    assert "; maxspeed:coach: " in de_line
+    assert "motorway: `100` (2), `80` (2), `70` (1)" in de_line
+    assert "<script>" not in de_line
+    assert "`evil`" not in de_line
+    assert "![px](" not in de_line
+    assert "[go](" not in de_line
+    assert "|" not in de_line.replace("\\|", "")
+    assert "&lt;script&gt;" in de_line
+
+    coach_segment = de_line.split("; maxspeed:coach: ", 1)[1]
+    coach_entries = coach_segment.split("; ")
+    assert len(coach_entries) == 2
+    sanitized_hw, sanitized_val_part = coach_entries[1].split(": ", 1)
+    assert len(sanitized_hw) <= 32
+    assert sanitized_val_part.startswith("`")
+    assert sanitized_val_part.endswith("` (1)")
+    sanitized_val = sanitized_val_part[1 : -len("` (1)")]
+    assert len(sanitized_val) <= 40

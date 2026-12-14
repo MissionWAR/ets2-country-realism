@@ -29,6 +29,8 @@ from ets2_realism.registry.snapshot import (
     build_realism_snapshot,
     verify_snapshot_file,
 )
+from ets2_realism.validate.invariants import check_license_taint_bytes
+from ets2_realism.validate.models import ValidationCollector
 from tests._fixtures import (
     BASELINE_DIR,
     ICONS_DIR,
@@ -454,6 +456,140 @@ def test_changelog_diff_renders_max_limit_uncommon_currency_and_local_prices(
     assert "[uncommon=true]" in rendered
     assert "[RON]" in rendered and "[EUR]" in rendered
     assert "local_prices(diesel: None -> 7.45)" in rendered
+    assert "Coach (`bus`) Speed-Limit Policy" not in rendered
+
+
+def test_changelog_emits_coach_policy_callout_only_when_bus_speed_limits_change(
+    session_law_registry: LawRegistryBundle,
+    session_baselines: SessionBaselines,
+) -> None:
+    snap_summer = build_realism_snapshot(
+        session_law_registry,
+        session_baselines.countries,
+        session_baselines.locales,
+        "summer",
+    )
+    snap_winter = build_realism_snapshot(
+        session_law_registry,
+        session_baselines.countries,
+        session_baselines.locales,
+        "winter",
+    )
+    marker = "> **Coach (`bus`) Speed-Limit Policy:**"
+
+    def _diff_section(md: str) -> str:
+        heading = "## Changes Since Previous Snapshot"
+        assert heading in md
+        tail = md.split(heading, 1)[1]
+        return heading + tail.split("\n## ", 1)[0]
+
+    # 1. Real Summer -> Winter diff (FI and EE seasonal bus speed drops)
+    diff_bytes = render_edition_changelog(
+        "winter",
+        "1.62-2026.48",
+        "a" * 64,
+        "b" * 64,
+        snap_winter,
+        previous_snapshot=snap_summer,
+    )
+    assert not diff_bytes.startswith(b"\xef\xbb\xbf")
+    assert b"\r" not in diff_bytes
+    diff_text = diff_bytes.decode("utf-8")
+    seasonal_section = _diff_section(diff_text)
+    callout_lines = [line for line in seasonal_section.splitlines() if line.startswith(marker)]
+    assert len(callout_lines) == 1
+    callout = callout_lines[0]
+    for token in ("M3 Class III", "Tempo-100", "2002/85/EC", "60 mph", "Finland", "Estonia"):
+        assert token in callout, f"Missing Coach policy token {token!r} in changelog callout"
+
+    collector = ValidationCollector()
+    check_license_taint_bytes(diff_bytes, "CHANGELOG_WINTER.md", collector)
+    report = collector.build_report("CHANGELOG_WINTER.md", "workshop")
+    assert report.ok is True
+    assert report.issues == []
+
+    # 2. Synthetic single-country bus-only diff (DE bus motorway mutated)
+    bus_snap = snap_summer.model_copy(deep=True)
+    de_bus_lanes = [
+        lane.model_copy(update={"limit": 90, "max_limit": 90})
+        if lane.lane_speed_class == "motorway"
+        else lane
+        for lane in bus_snap.countries["DE"].speed_limits["bus"]
+    ]
+    bus_snap.countries["DE"] = bus_snap.countries["DE"].model_copy(
+        update={"speed_limits": {**bus_snap.countries["DE"].speed_limits, "bus": de_bus_lanes}}
+    )
+    bus_md = render_edition_changelog(
+        "summer",
+        "1.62-2026.48",
+        "c" * 64,
+        "d" * 64,
+        bus_snap,
+        previous_snapshot=snap_summer,
+    ).decode("utf-8")
+    bus_section = _diff_section(bus_md)
+    assert len([line for line in bus_section.splitlines() if line.startswith(marker)]) == 1
+
+    # 3. Fuel-only diff -> zero Coach policy callout
+    fuel_snap = snap_summer.model_copy(deep=True)
+    de_fuel = fuel_snap.countries["DE"].fuel
+    fuel_snap.countries["DE"] = fuel_snap.countries["DE"].model_copy(
+        update={
+            "fuel": de_fuel.model_copy(
+                update={
+                    "eur_per_liter": round(de_fuel.eur_per_liter + 0.05, 3),
+                    "local_prices": {
+                        **de_fuel.local_prices,
+                        "diesel": round(de_fuel.local_prices.get("diesel", 1.50) + 0.05, 3),
+                    },
+                }
+            )
+        }
+    )
+    fuel_md = render_edition_changelog(
+        "summer",
+        "1.62-2026.48",
+        "e" * 64,
+        "f" * 64,
+        fuel_snap,
+        previous_snapshot=snap_summer,
+    ).decode("utf-8")
+    assert "Coach (`bus`) Speed-Limit Policy" not in fuel_md
+    assert "fuel:" in fuel_md
+
+    # 4. Car-only diff -> zero Coach policy callout
+    car_snap = snap_summer.model_copy(deep=True)
+    fr_car_lanes = [
+        lane.model_copy(update={"limit": 120, "max_limit": 120})
+        if lane.lane_speed_class == "motorway"
+        else lane
+        for lane in car_snap.countries["FR"].speed_limits["car"]
+    ]
+    car_snap.countries["FR"] = car_snap.countries["FR"].model_copy(
+        update={"speed_limits": {**car_snap.countries["FR"].speed_limits, "car": fr_car_lanes}}
+    )
+    car_md = render_edition_changelog(
+        "summer",
+        "1.62-2026.48",
+        "1" * 64,
+        "2" * 64,
+        car_snap,
+        previous_snapshot=snap_summer,
+    ).decode("utf-8")
+    assert "Coach (`bus`) Speed-Limit Policy" not in car_md
+    assert "- **`FR`" in car_md and "speed_limits:" in car_md
+
+    # 5. Identical-snapshot diff -> zero Coach policy callout
+    same_md = render_edition_changelog(
+        "summer",
+        "1.62-2026.48",
+        "3" * 64,
+        "4" * 64,
+        snap_summer,
+        previous_snapshot=snap_summer,
+    ).decode("utf-8")
+    assert "Coach (`bus`) Speed-Limit Policy" not in same_md
+    assert "- No country law field changes" in same_md
 
 
 def test_cli_publish_release_previous_snapshots_dir_and_registry_validate_error_guard(

@@ -3,13 +3,13 @@ gsd_state_version: "1.0"
 milestone: v2.0
 milestone_name: Automated Workshop Publishing, Coach Realism & Patch Future-Proofing
 current_phase: 12
-current_phase_name: Real-World Summer & Winter Coach (bus) Speed Limits Audit
+current_phase_name: Real-World Summer & Winter Coach (`bus`) Speed Limits Audit
 status: executing
 stopped_at: Phase 12 context gathered
-last_updated: "2026-12-13T21:19:51.384Z"
-last_activity: 2026-12-13
-last_activity_desc: Phase 11 complete, transitioned to Phase 12
-state_head: b39453dcd2dce92f2a24998df974116570c72f9e
+last_updated: "2026-12-14T13:44:12.910Z"
+last_activity: 2026-12-14
+last_activity_desc: Phase ETS2R-12 execution started
+state_head: a767c10715e6e076be0b99c0982cc5229d57f55b
 progress:
   total_phases: 4
   completed_phases: 1
@@ -25,14 +25,14 @@ progress:
 See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-12-13), [.planning/ROADMAP.md](ROADMAP.md), [.planning/REQUIREMENTS.md](REQUIREMENTS.md), and [.planning/MILESTONES.md](MILESTONES.md)
 
 **Core value:** One public, open-source (`MIT` / `CC BY 4.0`), reproducible pipeline generating bug-free **Summer** and **Winter** ETS2 `1.62+` country realism mods and Zero-DDS multi-currency gas-station totems — preserving map-mod geometry, zones, and regions cleanly across Vanilla+DLC, ProMods (`EU + ME + MA + TGS`), and arbitrary global map combos via `ets2-realism compose-local`.
-**Current focus:** Phase 11 — ETS2 Game-Patch Drift Detector & Baseline Refresh CLI
+**Current focus:** Phase ETS2R-12 — Real-World Summer & Winter Coach (`bus`) Speed Limits Audit
 
 ## Current Position
 
-Phase: 12 (Real-World Summer & Winter Coach (bus) Speed Limits Audit) — READY TO EXECUTE
-Plan: Not started
-Status: Ready to execute
-Last activity: 2026-12-13 — Phase 11 complete, transitioned to Phase 12
+Phase: ETS2R-12 (Real-World Summer & Winter Coach (`bus`) Speed Limits Audit) — EXECUTING
+Plan: 1 of 6
+Status: Executing Phase ETS2R-12
+Last activity: 2026-12-14 — Phase ETS2R-12 execution started
 
 Progress: [███░░░░░░░] 25%
 

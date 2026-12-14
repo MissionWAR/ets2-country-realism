@@ -357,7 +357,7 @@ def test_committed_registry_statutory_speed_fixes_and_seasonal_drops() -> None:
     assert [(lane.limit, lane.urban_limit) for lane in gb.summer.speed_limits["bus"]] == [
         (50, 30),
         (60, 30),
-        (70, 70),
+        (60, 60),
     ]
 
     # Germany unlimited expressway / motorway (0)

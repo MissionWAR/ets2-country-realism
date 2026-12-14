@@ -283,7 +283,7 @@ def _extract_osm_country_speeds(
 ) -> dict[tuple[RoadBucket, VehicleSpeedClass], tuple[int, str]]:
     """Extract normalized OSM speed limits per (road_bucket, vehicle_class) from rule objects."""
     extracted: dict[tuple[RoadBucket, VehicleSpeedClass], tuple[int, str]] = {}
-    extracted_specificity: dict[tuple[RoadBucket, VehicleSpeedClass], int] = {}
+    extracted_priority: dict[tuple[RoadBucket, VehicleSpeedClass], tuple[int, int]] = {}
 
     for rule_obj in rules:
         if not isinstance(rule_obj, dict):
@@ -298,21 +298,27 @@ def _extract_osm_country_speeds(
         tag_candidates: dict[VehicleSpeedClass, tuple[str, ...]] = {
             "car": ("maxspeed",),
             "truck": ("maxspeed:hgv", "maxspeed:hgv:conditional", "maxspeed:goods"),
-            "bus": ("maxspeed:bus", "maxspeed:bus:conditional"),
+            "bus": (
+                "maxspeed:coach",
+                "maxspeed:coach:conditional",
+                "maxspeed:bus",
+                "maxspeed:bus:conditional",
+            ),
         }
 
         for vehicle_cls in _VEHICLE_ORDER:
             key = (bucket, vehicle_cls)
-            prev_spec = extracted_specificity.get(key)
-            if prev_spec is not None and specificity >= prev_spec:
-                continue
-            for tag_key in tag_candidates[vehicle_cls]:
+            prev_priority = extracted_priority.get(key)
+            for tag_rank, tag_key in enumerate(tag_candidates[vehicle_cls]):
                 if tag_key not in tags:
                     continue
+                candidate_priority = (specificity, tag_rank)
+                if prev_priority is not None and candidate_priority >= prev_priority:
+                    break
                 parsed = _parse_osm_speed_value(tags[tag_key], target_unit=target_unit)
                 if parsed is not None:
                     extracted[key] = parsed
-                    extracted_specificity[key] = specificity
+                    extracted_priority[key] = candidate_priority
                     break
 
     return extracted

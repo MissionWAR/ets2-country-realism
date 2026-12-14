@@ -12,11 +12,12 @@
     40000
   ],
   "sources": [
+    "https://www.consellgeneral.ad/",
     "https://www.mobilitat.ad/"
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Andorra Codi de la Circulacio: 40 km/h urban, 90 km/h rural cars, 70 km/h heavy vehicles."
+    "Andorra Llei 12/2021, del 13 de maig, del Codi de la circulacio Art. 8: 40 km/h signed urban, 90 km/h cars, 70 km/h mountain-network heavy-vehicle and touring-coach cap; no motorways (motorway urban_limit retained at 40 km/h)."
   ],
   "summer": {
     "lights_mandatory": false,

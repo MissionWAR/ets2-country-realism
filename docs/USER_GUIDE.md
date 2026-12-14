@@ -419,3 +419,26 @@ After enabling your generated mod in ETS2 Mod Manager and loading into the truck
    # Validate a Vanilla+DLC Core local ZIP
    ets2-realism validate local dist/local/ETS2_Country_Realism_Core_Summer.zip --profile core
    ```
+
+---
+
+## 7. Coach (`bus`) Speed-Limit Policy
+
+ETS2 Country Realism models the `bus` vehicle class consistently as a modern **M3 Class III belted touring coach** (all seats fitted with seatbelts, zero standing passengers) across all **36 Vanilla + DLC** countries and **20 European ProMods** territories. Every per-country Summer and Winter limit lives in a single canonical source under `data/laws/countries/` (`55` unique European JSON files — intentionally not duplicated here as a 56-row lookup table).
+
+### Core Statutory Rules
+
+| Policy Pillar | Applied Rule | Scope & Statutory Basis |
+| --- | --- | --- |
+| **EU Speed Limiter** | `100 km/h` motorway ceiling | Council Directive `92/6/EEC` as amended by **EU Directive `2002/85/EC`** enforced uniformly across EU member states (including `CZ` `130 -> 100` and `RO` `110 -> 100` under *OUG 195/2002 Art. 50(1)(b)*). |
+| **Tempo-100 Recognition** | Certified `100 km/h` touring-coach tier | Applied where statutory for belted M3 Class III coaches: **`DE`** (*StVO §18 Abs. 5 Nr. 3* on both motorways and dual-carriageway expressways), **`DK`**, **`NL`** (*RVV 1990 Art. 22*), **`PL`**, **`HU`**, **`SE`**, and **`NO`** (alongside `AT` and `CH`). |
+| **UK `>12m` Touring Coach** | `30 / 50 / 60 / 60 mph` | Caps UK (`GB`) motorway `bus` speed at **`60 mph`** under *RTRA 1984 Sch. 6* / *Highway Code Rule 124*, matching full-size `>12m` coaches and the `100 km/h` (`~62 mph`) limiter. |
+| **Seasonal Summer vs Winter** | Drops in **Finland** & **Estonia** only | **Finland (`FI`)** drops expressway `100 -> 80` in Winter (motorway stays `100`); **Estonia (`EE`)** drops expressway & motorway `100 -> 90` in Winter (preserving urban motorway `90 <= car 90`). |
+| **Verified Baltic Non-Drops** | **Lithuania** & **Latvia** stay year-round | **Lithuania (`LT`)** keeps `50 / 80 / 90 / 100` year-round (*KET Art. 131.3*, since winter `car` limits remain `110 >= 100`); **Latvia (`LV`)** keeps `50 / 90 / 90 / 90` year-round (*CSN Cabinet Reg. 279*). |
+
+### Key Vanilla + DLC and European ProMods Fixes
+
+- **Zero `bus > car` inversions:** Resolved all live Vanilla + DLC inversions strictly within `bus` without mutating `car` — clamping `ES` expressway `100 -> 90` (*RGC Art. 48*), clamping motorway `urban_limit` in `CZ` (`130 -> 80`), `FI` (`100 -> 80`), `GR` (`100 -> 80`), and `SK` (`100 -> 90`), and correcting `LV` (`50 / 90 / 90 / 90`) and `RO` (`50 / 80 / 90 / 100`, preserving `slow_road: 30`).
+- **Additional statutory corrections:** Updated Belgium (`BE` `70 / 90 / 100`), Kosovo (`XK` `120 -> 100` motorway), Cyprus (`CY` `100` motorway), and Moldova (`MD` `90` touring coach) directly from primary national road-traffic statutes.
+- **European ProMods `motorway.urban_limit` alignment:** In all 6 motorway-having European ProMods territories (`BY`, `CY`, `GE`, `IE`, `MD`, `UA`), `motorway.urban_limit` is aligned to `motorway.limit` across all three classes (`car`, `truck`, `bus`) in both Summer and Winter to prevent false urban-motorway speed-camera fines while maintaining `bus <= car` parity.
+

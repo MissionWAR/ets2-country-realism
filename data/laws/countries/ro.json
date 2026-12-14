@@ -18,7 +18,7 @@
   "speed_unit": "kmh",
   "statutory_notes": [
     "OUG nr. 195/2002 Art. 44(2) amended by Legea nr. 168/2023: daytime headlights mandatory year-round on all roads including urban areas.",
-    "OUG 195/2002 Art. 50: preserves slow_road (30 km/h), uncommon flags, and truck expressway max_limit 100 km/h."
+    "OUG 195/2002 Art. 50(1)(b) & EU Directive 2002/85/EC: Cat D touring coaches 50/80/90/100 km/h (100 km/h limiter); preserves slow_road (30 km/h), uncommon flags, and truck expressway max_limit 100 km/h."
   ],
   "summer": {
     "lights_mandatory": true,
@@ -26,24 +26,24 @@
       "bus": [
         {
           "lane_speed_class": "local_road",
+          "limit": 80,
+          "max_limit": 80,
+          "uncommon": false,
+          "urban_limit": 50
+        },
+        {
+          "lane_speed_class": "expressway",
           "limit": 90,
           "max_limit": 90,
           "uncommon": false,
           "urban_limit": 50
         },
         {
-          "lane_speed_class": "expressway",
-          "limit": 110,
-          "max_limit": 110,
-          "uncommon": false,
-          "urban_limit": 50
-        },
-        {
           "lane_speed_class": "motorway",
-          "limit": 110,
-          "max_limit": 110,
+          "limit": 100,
+          "max_limit": 100,
           "uncommon": false,
-          "urban_limit": 110
+          "urban_limit": 100
         },
         {
           "lane_speed_class": "slow_road",
@@ -121,24 +121,24 @@
       "bus": [
         {
           "lane_speed_class": "local_road",
+          "limit": 80,
+          "max_limit": 80,
+          "uncommon": false,
+          "urban_limit": 50
+        },
+        {
+          "lane_speed_class": "expressway",
           "limit": 90,
           "max_limit": 90,
           "uncommon": false,
           "urban_limit": 50
         },
         {
-          "lane_speed_class": "expressway",
-          "limit": 110,
-          "max_limit": 110,
-          "uncommon": false,
-          "urban_limit": 50
-        },
-        {
           "lane_speed_class": "motorway",
-          "limit": 110,
-          "max_limit": 110,
+          "limit": 100,
+          "max_limit": 100,
           "uncommon": false,
-          "urban_limit": 110
+          "urban_limit": 100
         },
         {
           "lane_speed_class": "slow_road",

@@ -662,7 +662,20 @@ def render_osm_speed_drift_markdown(report: OsmSpeedAuditReport) -> str:
                 )
                 summary_parts.append(f"{_sanitize_markdown_inline(hw, max_len=32)}: {vals}")
             joined = "; ".join(summary_parts) if summary_parts else "no maxspeed tags sampled"
-            lines.append(f"- **`{spot.iso2}` ({spot.ways_sampled} ways):** {joined}")
+            if spot.top_maxspeed_coach_by_highway:
+                coach_parts: list[str] = []
+                for hw, counts in sorted(spot.top_maxspeed_coach_by_highway.items()):
+                    vals = ", ".join(
+                        f"`{_sanitize_markdown_inline(c.value, max_len=40)}` ({c.count})"
+                        for c in counts
+                    )
+                    coach_parts.append(f"{_sanitize_markdown_inline(hw, max_len=32)}: {vals}")
+                lines.append(
+                    f"- **`{spot.iso2}` ({spot.ways_sampled} ways):** "
+                    f"{joined}; maxspeed:coach: {'; '.join(coach_parts)}"
+                )
+            else:
+                lines.append(f"- **`{spot.iso2}` ({spot.ways_sampled} ways):** {joined}")
 
     if report.taginfo_distributions:
         lines.extend(["", "## Taginfo Global Maxspeed Distributions", ""])

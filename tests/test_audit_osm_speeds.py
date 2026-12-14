@@ -16,7 +16,6 @@ from ets2_realism.audit import (
     MAX_OVERPASS_ISO2S,
     OsmSpeedAuditReport,
     OverpassSpotCheck,
-    OverpassTagCount,
     SpeedAuditAllowlist,
     fetch_overpass_speed_spot_checks,
     fetch_taginfo_maxspeed_distributions,
@@ -470,13 +469,8 @@ def test_overpass_and_taginfo_spot_checks_security_and_modal_counts() -> None:
         assert by_iso2["DE"].top_maxspeed_by_highway["motorway"][0].count == 2
         assert by_iso2["DE"].top_maxspeed_hgv_by_highway["motorway"][0].value == "80"
         assert by_iso2["DE"].top_maxspeed_hgv_by_highway["motorway"][0].count == 3
-        coach_by_hw = cast(
-            dict[str, list[OverpassTagCount]],
-            getattr(by_iso2["DE"], "top_maxspeed_coach_by_highway", {}),
-        )
-        assert "motorway" in coach_by_hw
-        assert coach_by_hw["motorway"][0].value == "100"
-        assert coach_by_hw["motorway"][0].count == 1
+        assert by_iso2["DE"].top_maxspeed_coach_by_highway["motorway"][0].value == "100"
+        assert by_iso2["DE"].top_maxspeed_coach_by_highway["motorway"][0].count == 1
         assert by_iso2["FR"].ok is False
         assert by_iso2["FR"].error is not None
         assert "429" in by_iso2["FR"].error
@@ -1004,7 +998,7 @@ def test_overpass_maxspeed_coach_modal_tiebreak_and_markdown_sanitization() -> N
     """D-11/T-12-06: Overpass coach modal tie-breaking, backward compat, and MD sanitization."""
     # Backward-compatible construction without top_maxspeed_coach_by_highway
     compat_spot = OverpassSpotCheck(iso2="FR", ok=True)
-    assert compat_spot.model_dump().get("top_maxspeed_coach_by_highway") == {}
+    assert compat_spot.top_maxspeed_coach_by_highway == {}
 
     malicious_hw = "trunk|bad[x]_" + ("h" * 40)
     malicious_coach = (
@@ -1112,17 +1106,11 @@ def test_overpass_maxspeed_coach_modal_tiebreak_and_markdown_sanitization() -> N
         spots = fetch_overpass_speed_spot_checks(client, ["DE", "AT"], sleep_fn=lambda _s: None)
 
     by_iso2 = {s.iso2: s for s in spots}
-    at_coach = cast(
-        dict[str, list[OverpassTagCount]],
-        getattr(by_iso2["AT"], "top_maxspeed_coach_by_highway", {}),
-    )
-    de_coach = cast(
-        dict[str, list[OverpassTagCount]],
-        getattr(by_iso2["DE"], "top_maxspeed_coach_by_highway", {}),
-    )
-    assert at_coach == {}
-    assert "motorway" in de_coach
-    assert [(c.value, c.count) for c in de_coach["motorway"]] == [
+    assert by_iso2["AT"].top_maxspeed_coach_by_highway == {}
+    assert "motorway" in by_iso2["DE"].top_maxspeed_coach_by_highway
+    assert [
+        (c.value, c.count) for c in by_iso2["DE"].top_maxspeed_coach_by_highway["motorway"]
+    ] == [
         ("100", 2),
         ("80", 2),
         ("70", 1),
@@ -1162,7 +1150,7 @@ def test_overpass_maxspeed_coach_modal_tiebreak_and_markdown_sanitization() -> N
     assert "&lt;script&gt;" in de_line
 
     coach_segment = de_line.split("; maxspeed:coach: ", 1)[1]
-    coach_entries = coach_segment.split("; ")
+    coach_entries = coach_segment.split("; ", 1)
     assert len(coach_entries) == 2
     sanitized_hw, sanitized_val_part = coach_entries[1].split(": ", 1)
     assert len(sanitized_hw) <= 32

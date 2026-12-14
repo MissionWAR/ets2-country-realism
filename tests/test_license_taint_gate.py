@@ -7,6 +7,7 @@ import zipfile
 
 import pytest
 
+from ets2_realism.audit import load_speed_audit_allowlist
 from ets2_realism.audit.models import TaintScanReport, TaintViolation
 from ets2_realism.audit.taint import (
     FORBIDDEN_LICENSE_TAINT_PATTERNS as AUDIT_TAINT_PATTERNS,
@@ -29,6 +30,7 @@ from tests._fixtures import (
     MAPPINGS_PATH,
     REPO_ROOT,
 )
+from tests.test_coach_speed_limits import AUDITED_EUROPEAN_ISO2S
 
 
 def test_audit_and_validate_taint_pattern_labels_stay_in_sync() -> None:
@@ -259,3 +261,32 @@ def test_taint_catches_multiline_underscore_changelogs_and_enforces_size_cap_md0
     cap = capsys.readouterr()
     assert rc == 1
     assert "error: audit taint failed:" in cap.err
+
+
+def test_coach_allowlist_and_audited_european_laws_pass_license_taint_gate() -> None:
+    """D-09/D-12: Bus allowlist entries and all 55 audited European law files have zero taint."""
+    allowlist_path = LAWS_DIR / "speed_audit_allowlist.json"
+    allowlist = load_speed_audit_allowlist(allowlist_path)
+    bus_entries = [entry for entry in allowlist.entries if entry.vehicle_class == "bus"]
+    assert len(bus_entries) >= 33
+
+    collector = ValidationCollector()
+    check_license_taint_bytes(
+        allowlist_path.read_bytes(),
+        "data/laws/speed_audit_allowlist.json",
+        collector,
+    )
+
+    assert len(AUDITED_EUROPEAN_ISO2S) == 55
+    for iso2 in sorted(AUDITED_EUROPEAN_ISO2S):
+        law_file = LAWS_DIR / "countries" / f"{iso2.lower()}.json"
+        assert law_file.is_file(), f"Missing audited European law file: {law_file}"
+        check_license_taint_bytes(
+            law_file.read_bytes(),
+            f"data/laws/countries/{iso2.lower()}.json",
+            collector,
+        )
+
+    report = collector.build_report("coach-clean-room", "workshop")
+    assert report.ok is True, report.issues
+    assert not any(issue.code == "ETS2R-INV-LICENSE-TAINT" for issue in report.issues)

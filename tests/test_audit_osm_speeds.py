@@ -790,3 +790,196 @@ def test_audit_osm_speeds_external_cwd_bundled_defaults_and_allowlist_none_opt_o
     assert report_no_allowlist.allowlist_path is None
     assert report_no_allowlist.acknowledged_difference_count == 0
     assert report_no_allowlist.unacknowledged_drift_count >= 1
+
+
+def test_maxspeed_coach_tag_precedence_specificity_and_unit_precision(
+    tmp_path: pathlib.Path,
+) -> None:
+    """D-10/D-12: (specificity, tag_rank) maxspeed:coach precedence and kmh/mph rounding."""
+    # File 1: within-rule & cross-rule equal-specificity maxspeed:coach precedence on FR
+    # fr.json bus limits: urban=50, local_road=80, expressway=90, motorway=100
+    coach_precedence_payload: dict[str, object] = {
+        "speedLimitsByCountryCode": {
+            "FR": [
+                {
+                    "name": "urban",
+                    "filter": "urban=true",
+                    "tags": {
+                        "maxspeed:coach:conditional": "30 @ (wet)",
+                        "maxspeed:bus": "50",
+                    },
+                },
+                {
+                    "name": "rural",
+                    "filter": "urban=false",
+                    "tags": {
+                        "maxspeed:coach:conditional": "80 @ (weight>3.5)",
+                        "maxspeed:bus": "60",
+                    },
+                },
+                {
+                    "name": "motorroad",
+                    "filter": "motorroad=yes",
+                    "tags": {"maxspeed:bus": "70"},
+                },
+                {
+                    "name": "trunk",
+                    "filter": "highway=trunk",
+                    "tags": {"maxspeed:coach": "90"},
+                },
+                {
+                    "name": "expressway",
+                    "filter": "expressway=yes",
+                    "tags": {"maxspeed:coach": "60"},
+                },
+                {
+                    "name": "dual_carriageway",
+                    "filter": "dual_carriageway=yes",
+                    "tags": {"maxspeed:bus": "55"},
+                },
+                {
+                    "name": "motorway",
+                    "filter": "highway=motorway",
+                    "tags": {
+                        "maxspeed:bus": "80",
+                        "maxspeed:coach": "100",
+                    },
+                },
+            ]
+        }
+    }
+    precedence_path = tmp_path / "coach_precedence.json"
+    precedence_path.write_text(
+        json.dumps(coach_precedence_payload, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+
+    precedence_report = run_osm_speed_audit(
+        laws_dir=LAWS_DIR,
+        mappings_path=MAPPINGS_PATH,
+        allowlist_path=ALLOWLIST_PATH,
+        rules_file=precedence_path,
+        iso2_filter=["FR"],
+    )
+    assert precedence_report.countries_checked == 1
+    assert precedence_report.countries_matched_in_osm == 1
+    assert precedence_report.unacknowledged_drift_count == 0, (
+        precedence_report.unacknowledged_drifts
+    )
+
+    # File 2: specificity=0 maxspeed:bus beats specificity=1 maxspeed:coach in either order,
+    # plus pure maxspeed:bus fallback with no coach tag
+    specificity_guard_payload: dict[str, object] = {
+        "speedLimitsByCountryCode": {
+            "FR": [
+                {
+                    "name": "motorway",
+                    "filter": "highway=motorway and width<5",
+                    "tags": {"maxspeed:coach": "70"},
+                },
+                {
+                    "name": "motorway",
+                    "filter": "highway=motorway",
+                    "tags": {"maxspeed:bus": "100"},
+                },
+                {
+                    "name": "motorroad",
+                    "filter": "motorroad=yes",
+                    "tags": {"maxspeed:bus": "90"},
+                },
+                {
+                    "name": "motorroad",
+                    "filter": "motorroad=yes and width<5",
+                    "tags": {"maxspeed:coach": "60"},
+                },
+                {
+                    "name": "rural",
+                    "filter": "urban=false",
+                    "tags": {"maxspeed:bus": "80"},
+                },
+            ]
+        }
+    }
+    specificity_path = tmp_path / "specificity_guard.json"
+    specificity_path.write_text(
+        json.dumps(specificity_guard_payload, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+
+    specificity_report = run_osm_speed_audit(
+        laws_dir=LAWS_DIR,
+        mappings_path=MAPPINGS_PATH,
+        allowlist_path=ALLOWLIST_PATH,
+        rules_file=specificity_path,
+        iso2_filter=["FR"],
+    )
+    assert specificity_report.countries_checked == 1
+    assert specificity_report.countries_matched_in_osm == 1
+    assert specificity_report.unacknowledged_drift_count == 0, (
+        specificity_report.unacknowledged_drifts
+    )
+
+    # File 3: exact integer kmh/mph unit conversion rounding on maxspeed:coach
+    # us.json bus limits (mph): expressway=65, motorway=70
+    # fr.json bus limits (kmh): local_road=80
+    unit_precision_payload: dict[str, object] = {
+        "speedLimitsByCountryCode": {
+            "US": [
+                {
+                    "name": "motorway",
+                    "filter": "highway=motorway",
+                    "tags": {
+                        "maxspeed:bus": "70 mph",
+                        "maxspeed:coach": "100",
+                    },
+                },
+                {
+                    "name": "trunk",
+                    "filter": "highway=trunk",
+                    "tags": {"maxspeed:coach": "65 mph"},
+                },
+            ],
+            "FR": [
+                {
+                    "name": "rural",
+                    "filter": "urban=false",
+                    "tags": {
+                        "maxspeed:bus": "80",
+                        "maxspeed:coach": "60 mph",
+                    },
+                }
+            ],
+        }
+    }
+    unit_precision_path = tmp_path / "unit_precision.json"
+    unit_precision_path.write_text(
+        json.dumps(unit_precision_payload, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+
+    precision_report = run_osm_speed_audit(
+        laws_dir=LAWS_DIR,
+        mappings_path=MAPPINGS_PATH,
+        allowlist_path=None,
+        rules_file=unit_precision_path,
+        iso2_filter=["US", "FR"],
+    )
+    assert precision_report.countries_checked == 2
+    assert precision_report.countries_matched_in_osm == 2
+    assert precision_report.unacknowledged_drift_count == 2
+    findings = [
+        (
+            f.iso2,
+            f.vehicle_class,
+            f.lane_speed_class,
+            f.field,
+            f.law_value,
+            f.osm_value,
+            f.osm_raw,
+        )
+        for f in precision_report.unacknowledged_drifts
+    ]
+    assert findings == [
+        ("FR", "bus", "local_road", "limit", 80, 97, "60 mph"),
+        ("US", "bus", "motorway", "limit", 70, 62, "100"),
+    ]

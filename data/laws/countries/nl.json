@@ -19,7 +19,7 @@
   "speed_unit": "kmh",
   "statutory_notes": [
     "RVV 1990 Art. 32 & SWOV: fixes vanilla 1.62 lights_mandatory from true to false (no general clear-daytime headlight mandate in the Netherlands).",
-    "RVV 1990 Art. 21: 130 km/h statutory car motorway ceiling (no ETS2 daytime 06:00-19:00 split), trucks 80 km/h nationwide; preserves 60t LZV axle ladder."
+    "RVV 1990 Art. 21-22: 130 km/h statutory car motorway ceiling (no ETS2 daytime 06:00-19:00 split), trucks 80 km/h nationwide, RVV 1990 Art. 22 T100-bus 80/100/100 km/h on autowegen and autosnelwegen; preserves 60t LZV axle ladder."
   ],
   "summer": {
     "lights_mandatory": false,
@@ -34,8 +34,8 @@
         },
         {
           "lane_speed_class": "expressway",
-          "limit": 80,
-          "max_limit": 80,
+          "limit": 100,
+          "max_limit": 100,
           "uncommon": null,
           "urban_limit": 50
         },
@@ -108,8 +108,8 @@
         },
         {
           "lane_speed_class": "expressway",
-          "limit": 80,
-          "max_limit": 80,
+          "limit": 100,
+          "max_limit": 100,
           "uncommon": null,
           "urban_limit": 50
         },

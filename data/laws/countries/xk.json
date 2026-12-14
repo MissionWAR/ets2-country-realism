@@ -16,7 +16,7 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Kosovo Road Traffic Law 05/L-088: year-round mandatory daytime headlights/DRL; preserves ETS2 1.62 baseline car/truck/bus speed classes.",
+    "Kosovo Law No. 08/L-186 Art. 54(1)-(2): cars 80/100/130, trucks 70/85/85, buses 80/100/100 km/h on rural, motoristradë, and autostradë; year-round mandatory daytime headlights/DRL.",
     "Uses user-assigned ISO-3166 alpha-2 code XK (matching ETS2 locale keys fp_xk_*) and unilateral EUR currency."
   ],
   "summer": {
@@ -39,10 +39,10 @@
         },
         {
           "lane_speed_class": "motorway",
-          "limit": 120,
-          "max_limit": 120,
+          "limit": 100,
+          "max_limit": 100,
           "uncommon": null,
-          "urban_limit": 120
+          "urban_limit": 100
         }
       ],
       "car": [
@@ -113,10 +113,10 @@
         },
         {
           "lane_speed_class": "motorway",
-          "limit": 120,
-          "max_limit": 120,
+          "limit": 100,
+          "max_limit": 100,
           "uncommon": null,
-          "urban_limit": 120
+          "urban_limit": 100
         }
       ],
       "car": [

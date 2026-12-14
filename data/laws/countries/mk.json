@@ -17,7 +17,7 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "ZBSRP Art. 35-36: cars 90/110/130, >7.5t trucks 70/80/80, buses 80/80/100 km/h.",
+    "ZBSRP Art. 35, 36, 40: cars 90/110/130, >7.5t trucks 70/80/80, heavy buses >3.5t 80/80/80 km/h (100 km/h applies strictly to light buses <=3.5t).",
     "Year-round mandatory daytime dipped headlights/DRL."
   ],
   "summer": {
@@ -40,10 +40,10 @@
         },
         {
           "lane_speed_class": "motorway",
-          "limit": 100,
-          "max_limit": 100,
+          "limit": 80,
+          "max_limit": 80,
           "uncommon": null,
-          "urban_limit": 100
+          "urban_limit": 80
         }
       ],
       "car": [
@@ -114,10 +114,10 @@
         },
         {
           "lane_speed_class": "motorway",
-          "limit": 100,
-          "max_limit": 100,
+          "limit": 80,
+          "max_limit": 80,
           "uncommon": null,
-          "urban_limit": 100
+          "urban_limit": 80
         }
       ],
       "car": [

@@ -5,18 +5,18 @@
       "baseline_game_version": "1.62.3.3",
       "country_count": 36,
       "file_count": 579,
-      "package_version": "1.62-2026.50",
-      "payload_sha256": "531c9d2aa0dedd6d036fe81e12e10d471ff24f9fbb95fc1afcce2752dcf7be2d",
-      "snapshot_sha256": "ecd2d65412c09e4eb3610adb675568395db6819c77c46c886d1c0f2832433194"
+      "package_version": "1.62-2026.51",
+      "payload_sha256": "87f73769d4479959c0d31bb5dc9695db924acfaa02603321f0107264a5432f70",
+      "snapshot_sha256": "5eb628e5ce1955faa60419d5af4d391c282350788a10b36fd4e9167e0405c347"
     },
     "winter": {
       "anchor_date": "2026-01-15",
       "baseline_game_version": "1.62.3.3",
       "country_count": 36,
       "file_count": 579,
-      "package_version": "1.62-2026.50",
-      "payload_sha256": "b62d8af7a1fd2af777d52de8ca1a6e191692ef2440212e91b6fc35eafbc4350c",
-      "snapshot_sha256": "078573483f959f6b925a855e3bcc905ae04528dab6c883053a41e32d5558c7ad"
+      "package_version": "1.62-2026.51",
+      "payload_sha256": "bdb54d08d2917b9a1c7852610ecd273f96c5725692a2e795b22bb8f126282a3a",
+      "snapshot_sha256": "61d0117938f9ca042a61937d36eda935da7d3eadcae070842a6ffa4af039ffce"
     }
   },
   "schema_version": 1

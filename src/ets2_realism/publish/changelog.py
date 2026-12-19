@@ -427,6 +427,9 @@ def _render_initial_highlights(edition: Season, snapshot: RealismSnapshot) -> li
         "",
         f"- **Seasonal Timezones ({snapshot.anchor_date}):** {dst_summary}",
         f"- **Statutory Speed Limits:** {seasonal_speed_summary}",
+        "- **Touring-Coach (`bus`) Policy:** Models M3 Class III belted touring coaches "
+        "(Tempo-100 where statutory, EU Directive 2002/85/EC 100 km/h limiter, "
+        "UK >12m 60 mph motorway, and Finland/Estonia Winter reductions).",
         f"- **Daytime Running Lights:** {drl_summary}",
         "- **ETS2 1.62 Baseline Integrity:** Preserves all 36 Vanilla+DLC country identities, "
         "`regions[]`/`region_areas[]`, Russia Kaliningrad secondary timezone, Iceland 5-axle 60t "

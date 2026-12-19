@@ -98,6 +98,21 @@ def test_render_edition_changelog_initial_and_diff(
     assert "MIT" in initial_text
     assert "CC BY 4.0" in initial_text
     assert "a" * 64 in initial_text
+    for coach_token in (
+        "- **Touring-Coach (`bus`) Policy:**",
+        "M3 Class III",
+        "Tempo-100",
+        "2002/85/EC",
+        "60 mph",
+        "Finland",
+        "Estonia",
+    ):
+        assert coach_token in initial_text, f"Missing initial-release Coach token {coach_token!r}"
+    initial_collector = ValidationCollector()
+    check_license_taint_bytes(initial_bytes, "CHANGELOG_SUMMER.md", initial_collector)
+    initial_taint_report = initial_collector.build_report("CHANGELOG_SUMMER.md", "workshop")
+    assert initial_taint_report.ok is True
+    assert initial_taint_report.issues == []
 
     # Deterministic repeat rendering
     assert (

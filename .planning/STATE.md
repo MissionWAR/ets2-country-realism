@@ -5,8 +5,8 @@ milestone_name: Automated Workshop Publishing, Coach Realism & Patch Future-Proo
 current_phase: 13
 current_phase_name: Phase B Publishing Primitives & Multi-Day Hidden-Item Verification Spike
 status: planning
-stopped_at: Phase 12 complete, ready to plan Phase 13
-last_updated: "2026-12-19T22:58:30.434Z"
+stopped_at: Phase 13 context gathered
+last_updated: "2026-12-19T23:38:00Z"
 last_activity: 2026-12-20
 last_activity_desc: Phase 12 complete, transitioned to Phase 13
 state_head: adfbfa0b9362966102e50958ee84c1ffe005a8d3
@@ -93,7 +93,7 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-13T20:02:55.666Z
-Stopped at: Phase 12 complete, ready to plan Phase 13
-Resume file: .planning/ROADMAP.md
-Next action: Review roadmap and begin Phase 11 (`/gsd-discuss-phase 11` or `/gsd-plan-phase 11`)
+Last session: 2026-12-20T02:38:00+03:00
+Stopped at: Phase 13 context gathered
+Resume file: .planning/phases/13-phase-b-publishing-primitives-multi-day-hidden-item-verification-spike/13-CONTEXT.md
+Next action: Plan Phase 13 (`/gsd-plan-phase 13`)

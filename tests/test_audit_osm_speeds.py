@@ -1288,3 +1288,76 @@ def test_committed_bus_allowlist_absorbs_tempo100_eu_limiter_uk_and_seasonal_dri
         assert finding.statutory_rationale is not None
         assert finding.statutory_rationale.strip() != ""
         assert finding.verified_date == "2026-12-13"
+
+
+def test_seasonal_month_range_conditionals_skipped_and_fall_back_to_maxspeed_bus(
+    tmp_path: pathlib.Path,
+) -> None:
+    """WR-01: Month-range opening_hours conditionals skip coach:conditional and fall back to bus."""
+    # fr.json bus limits: urban=50, local_road=80, expressway=90, motorway=100
+    rules_payload: dict[str, object] = {
+        "speedLimitsByCountryCode": {
+            "FR": [
+                {
+                    "name": "urban",
+                    "filter": "urban=true",
+                    "tags": {
+                        "maxspeed:coach:conditional": "30 @ (May-Sep)",
+                        "maxspeed:bus": "50",
+                    },
+                },
+                {
+                    "name": "rural",
+                    "filter": "urban=false",
+                    "tags": {
+                        "maxspeed:coach:conditional": "60 @ (November-March)",
+                        "maxspeed:bus": "80",
+                    },
+                },
+                {
+                    "name": "trunk",
+                    "filter": "motorroad=yes",
+                    "tags": {
+                        "maxspeed:coach:conditional": "70 @ (Oct 15-Apr 15)",
+                        "maxspeed:bus": "90",
+                    },
+                },
+                {
+                    "name": "motorway",
+                    "filter": "highway=motorway",
+                    "tags": {
+                        "maxspeed:coach:conditional": "80 @ (Nov-Mar)",
+                        "maxspeed:bus": "100",
+                    },
+                },
+            ],
+            "DE": [
+                # Mixed conditional: seasonal month clause skipped, general weight clause kept
+                {
+                    "name": "motorway",
+                    "filter": "highway=motorway",
+                    "tags": {
+                        "maxspeed:coach:conditional": "80 @ (Nov-Mar); 100 @ (weight>3.5)",
+                        "maxspeed:bus": "80",
+                    },
+                },
+            ],
+        }
+    }
+    rules_path = tmp_path / "seasonal_month_conditionals.json"
+    rules_path.write_text(
+        json.dumps(rules_payload, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+
+    report = run_osm_speed_audit(
+        laws_dir=LAWS_DIR,
+        mappings_path=MAPPINGS_PATH,
+        allowlist_path=ALLOWLIST_PATH,
+        rules_file=rules_path,
+        iso2_filter=["FR", "DE"],
+    )
+    assert report.countries_checked == 2
+    assert report.countries_matched_in_osm == 2
+    assert report.unacknowledged_drift_count == 0, report.unacknowledged_drifts
+    assert report.acknowledged_difference_count == 0, report.acknowledged_differences

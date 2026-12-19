@@ -63,7 +63,10 @@ _KMH_SPEED_RE: Final[re.Pattern[str]] = re.compile(
 )
 _CONDITIONAL_NON_GENERAL_RE: Final[re.Pattern[str]] = re.compile(
     r"\b(?:wet|snow|rain|fog|ice|winter|summer|night|dusk|dawn|sunrise|sunset|school|"
-    r"mo|tu|we|th|fr|sa|su)\b|\b\d{1,2}:\d{2}\b",
+    r"mo|tu|we|th|fr|sa|su|"
+    r"jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|"
+    r"january|february|march|april|june|july|august|september|october|november|december)\b"
+    r"|\b\d{1,2}:\d{2}\b",
     re.IGNORECASE,
 )
 _NEGATED_CLAUSE_RE: Final[re.Pattern[str]] = re.compile(

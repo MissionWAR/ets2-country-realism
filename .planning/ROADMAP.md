@@ -37,7 +37,7 @@ Full phase details archived in [milestones/v1.1-ROADMAP.md](milestones/v1.1-ROAD
 ### 🚧 v2.0 — Automated Workshop Publishing, Coach Realism & Patch Future-Proofing
 
 - [x] **Phase 11: ETS2 Game-Patch Drift Detector & Baseline Refresh CLI** - Read-only 6-domain `baseline diff` + `--check-registry` checklist, guarded atomic `baseline refresh` (`--dry-run`, `--verify-build`), stripped-root HashFS v2 `dlc_*.scs` probing, and baseline-driven `leftside_traffic`/`imperial_units` validation for ETS2 `1.63+` & future map DLCs. (completed 2026-12-13)
-- [ ] **Phase 12: Real-World Summer & Winter Coach (`bus`) Speed Limits Audit** - Statutory M3 Class III touring-coach Summer/Winter `bus` speed limits across all 36 Vanilla+DLC countries and 20 European ProMods territories, cross-class Coach regression tests + allowlist rationales, quarantined `maxspeed:coach` OSM probing, and Coach policy documentation.
+- [x] **Phase 12: Real-World Summer & Winter Coach (`bus`) Speed Limits Audit** - Statutory M3 Class III touring-coach Summer/Winter `bus` speed limits across all 36 Vanilla+DLC countries and 20 European ProMods territories, cross-class Coach regression tests + allowlist rationales, quarantined `maxspeed:coach` OSM probing, and Coach policy documentation. (completed 2026-12-20)
 - [ ] **Phase 13: Phase B Publishing Primitives & Multi-Day Hidden-Item Verification Spike** - Zero-dependency Python SteamCMD VDF/TOTP/runner primitives, Core-vs-Extended anomaly gate, selective per-edition ledger finalizer, and mandatory `>= 2–3` day hidden-item (`visibility: 2`) empirical spike proving auth durability, metadata preservation, ETS2 `1.62+` clean mount, and `SCS Workshop Uploader` (`421800`) re-adoption.
 - [ ] **Phase 14: Live Friday Phase B Auto-Publish Cutover & Fallback Hardening** - 4-job sequential isolated Phase A→B Friday `06:00 UTC` pipeline in `phase-a-release.yml`, automatic fallback Release PR + deduplicated `workshop-publish-alert` issue on failure, safe `workflow_dispatch` controls, and job-scoped workflow security contract tests.
 
@@ -74,7 +74,7 @@ Full phase details archived in [milestones/v1.1-ROADMAP.md](milestones/v1.1-ROAD
   3. Automated offline regression tests enforce `bus <= car`, `winter <= summer`, `limit`/`max_limit` parity, `mph` range bounds on `GB`/`GG`/`IM`/`JE`, preservation of `slow_road`/`uncommon` and `train`/`tram` speed blocks, and zero license taint (`ETS2R-INV-LICENSE-TAINT`), while `data/laws/speed_audit_allowlist.json` documents clean-room statutory rationales for intentional Tempo-100 / EU-limiter divergences.
   4. Quarantined `audit/osm_speeds.py` (strictly behind `cli/audit_cmd.py`) supports read-only `maxspeed:coach` tag probing without tainting `CC BY 4.0` outputs, and project docs / Workshop changelogs clearly document the Coach Tempo-100 and seasonal speed-limit policy.
 
-**Plans**: 6/6 plans executed
+**Plans**: 6/6 plans complete
 **Wave 1**
 - [x] 12-01-PLAN.md — Audit headline & seasonal Vanilla+DLC Coach law files (`gb`, `ro`, `de`, `ee`, `fi`) + `GB 60 mph` contract pin sync
 
@@ -137,6 +137,6 @@ Full phase details archived in [milestones/v1.1-ROADMAP.md](milestones/v1.1-ROAD
 | 9. Core Module Decomposition, Shared Fast Fixtures & Coverage Architecture | v1.1 | 8/8 | Complete | 2026-12-06 |
 | 10. CI Supply-Chain Hardening, Workflow CLI Summary Helpers & Release Docs | v1.1 | 6/6 | Complete | 2026-12-07 |
 | 11. ETS2 Game-Patch Drift Detector & Baseline Refresh CLI | v2.0 | 5/5 | Complete    | 2026-12-13 |
-| 12. Real-World Summer & Winter Coach (`bus`) Speed Limits Audit | v2.0 | 6/6 | In Progress | - |
+| 12. Real-World Summer & Winter Coach (`bus`) Speed Limits Audit | v2.0 | 6/6 | Complete    | 2026-12-20 |
 | 13. Phase B Publishing Primitives & Multi-Day Hidden-Item Verification Spike | v2.0 | 0/TBD | Not started | - |
 | 14. Live Friday Phase B Auto-Publish Cutover & Fallback Hardening | v2.0 | 0/TBD | Not started | - |

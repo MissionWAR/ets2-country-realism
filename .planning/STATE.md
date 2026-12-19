@@ -2,20 +2,20 @@
 gsd_state_version: "1.0"
 milestone: v2.0
 milestone_name: Automated Workshop Publishing, Coach Realism & Patch Future-Proofing
-current_phase: 12
-current_phase_name: Real-World Summer & Winter Coach (`bus`) Speed Limits Audit
-status: executing
-stopped_at: Phase 12 context gathered
-last_updated: "2026-12-14T13:44:12.910Z"
-last_activity: 2026-12-14
-last_activity_desc: Phase ETS2R-12 execution started
-state_head: a767c10715e6e076be0b99c0982cc5229d57f55b
+current_phase: 13
+current_phase_name: Phase B Publishing Primitives & Multi-Day Hidden-Item Verification Spike
+status: planning
+stopped_at: Phase 12 complete, ready to plan Phase 13
+last_updated: "2026-12-19T22:58:30.434Z"
+last_activity: 2026-12-20
+last_activity_desc: Phase 12 complete, transitioned to Phase 13
+state_head: adfbfa0b9362966102e50958ee84c1ffe005a8d3
 progress:
   total_phases: 4
-  completed_phases: 1
+  completed_phases: 2
   total_plans: 11
-  completed_plans: 5
-  percent: 25
+  completed_plans: 11
+  percent: 50
 ---
 
 # Project State
@@ -29,17 +29,17 @@ See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-12-13), [.planning/ROADMAP
 
 ## Current Position
 
-Phase: ETS2R-12 (Real-World Summer & Winter Coach (`bus`) Speed Limits Audit) — EXECUTING
-Plan: 1 of 6
-Status: Executing Phase ETS2R-12
-Last activity: 2026-12-14 — Phase ETS2R-12 execution started
+Phase: 13 — Phase B Publishing Primitives & Multi-Day Hidden-Item Verification Spike
+Plan: Not started
+Status: Ready to plan
+Last activity: 2026-12-20 — Phase 12 complete, transitioned to Phase 13
 
-Progress: [███░░░░░░░] 25%
+Progress: [█████░░░░░] 50%
 
 ## Performance Metrics
 
 ### v2.0 Current Milestone
-- Total plans completed: 5 (`0/15` v2.0 requirements across Phases 11–14)
+- Total plans completed: 11 (`0/15` v2.0 requirements across Phases 11–14)
 
 | Phase | Plans | Total | Avg/Plan |
 |-------|-------|-------|----------|
@@ -48,6 +48,7 @@ Progress: [███░░░░░░░] 25%
 | 13. Phase B Spike | 0/TBD | - | - |
 | 14. Phase B Cutover | 0/TBD | - | - |
 | 11 | 5 | - | - |
+| 12 | 6 | - | - |
 
 ### Shipped Baselines (Archived)
 - **v1.1:** 27 plans (`20/20` reqs, `~9.4h`, `~21 min`/plan across Phases 6–10)
@@ -93,6 +94,6 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-12-13T20:02:55.666Z
-Stopped at: Phase 12 context gathered
+Stopped at: Phase 12 complete, ready to plan Phase 13
 Resume file: .planning/ROADMAP.md
 Next action: Review roadmap and begin Phase 11 (`/gsd-discuss-phase 11` or `/gsd-plan-phase 11`)

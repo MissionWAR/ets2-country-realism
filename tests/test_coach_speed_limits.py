@@ -219,12 +219,16 @@ def _collect_coach_invariant_violations(records: Mapping[str, CountryLawRecord])
                             f"{iso2} {season} bus.{lsc}: bus.max_limit={bus_lane.max_limit} "
                             f"!= bus.limit={bus_lane.limit}"
                         )
-                    if car_lane.limit > 0 and bus_lane.limit > car_lane.limit:
+                    if car_lane.limit > 0 and (
+                        bus_lane.limit == 0 or bus_lane.limit > car_lane.limit
+                    ):
                         violations.append(
                             f"{iso2} {season} {lsc}: bus.limit={bus_lane.limit} "
                             f"> car.limit={car_lane.limit}"
                         )
-                    if car_lane.urban_limit > 0 and bus_lane.urban_limit > car_lane.urban_limit:
+                    if car_lane.urban_limit > 0 and (
+                        bus_lane.urban_limit == 0 or bus_lane.urban_limit > car_lane.urban_limit
+                    ):
                         violations.append(
                             f"{iso2} {season} {lsc}: bus.urban_limit={bus_lane.urban_limit} "
                             f"> car.urban_limit={car_lane.urban_limit}"
@@ -258,12 +262,14 @@ def _collect_coach_invariant_violations(records: Mapping[str, CountryLawRecord])
             else:
                 for s_lane, w_lane in zip(summer_lanes, winter_lanes, strict=True):
                     lsc = s_lane.lane_speed_class
-                    if s_lane.limit > 0 and w_lane.limit > s_lane.limit:
+                    if s_lane.limit > 0 and (w_lane.limit == 0 or w_lane.limit > s_lane.limit):
                         violations.append(
                             f"{iso2} {vehicle_class}.{lsc}: winter.limit={w_lane.limit} "
                             f"> summer.limit={s_lane.limit}"
                         )
-                    if s_lane.urban_limit > 0 and w_lane.urban_limit > s_lane.urban_limit:
+                    if s_lane.urban_limit > 0 and (
+                        w_lane.urban_limit == 0 or w_lane.urban_limit > s_lane.urban_limit
+                    ):
                         violations.append(
                             f"{iso2} {vehicle_class}.{lsc}: winter.urban_limit="
                             f"{w_lane.urban_limit} > summer.urban_limit={s_lane.urban_limit}"
@@ -353,6 +359,52 @@ def test_global_225_country_coach_structural_invariants(
     )
     v_winter_gt_summer = _collect_coach_invariant_violations({"FI": bad_winter_gt_summer})
     assert any("winter.limit" in msg for msg in v_winter_gt_summer), v_winter_gt_summer
+
+    # WR-03: 0 == unlimited sentinel must be flagged against any finite positive car/Summer limit
+    bad_bus_unlimited = _replace_lane(
+        fi_rec,
+        season="summer",
+        vehicle_class="bus",
+        lane_index=0,
+        new_lane=fi_bus_local.model_copy(update={"limit": 0, "max_limit": 0}),
+    )
+    v_bus_unlimited = _collect_coach_invariant_violations({"FI": bad_bus_unlimited})
+    assert any("bus.limit=0" in msg for msg in v_bus_unlimited), v_bus_unlimited
+
+    bad_bus_urban_unlimited = _replace_lane(
+        fi_rec,
+        season="summer",
+        vehicle_class="bus",
+        lane_index=2,
+        new_lane=fi_bus_mw.model_copy(update={"urban_limit": 0}),
+    )
+    v_bus_urban_unlimited = _collect_coach_invariant_violations({"FI": bad_bus_urban_unlimited})
+    assert any("bus.urban_limit=0" in msg for msg in v_bus_urban_unlimited), v_bus_urban_unlimited
+
+    fi_winter_bus_mw = fi_rec.winter.speed_limits["bus"][2]
+    bad_winter_unlimited = _replace_lane(
+        fi_rec,
+        season="winter",
+        vehicle_class="bus",
+        lane_index=2,
+        new_lane=fi_winter_bus_mw.model_copy(update={"limit": 0, "max_limit": 0}),
+    )
+    v_winter_unlimited = _collect_coach_invariant_violations({"FI": bad_winter_unlimited})
+    assert any("winter.limit=0" in msg for msg in v_winter_unlimited), v_winter_unlimited
+
+    bad_winter_urban_unlimited = _replace_lane(
+        fi_rec,
+        season="winter",
+        vehicle_class="bus",
+        lane_index=2,
+        new_lane=fi_winter_bus_mw.model_copy(update={"urban_limit": 0}),
+    )
+    v_winter_urban_unlimited = _collect_coach_invariant_violations(
+        {"FI": bad_winter_urban_unlimited}
+    )
+    assert any("winter.urban_limit=0" in msg for msg in v_winter_urban_unlimited), (
+        v_winter_urban_unlimited
+    )
 
     gb_rec = laws["GB"]
     gb_car_mw = gb_rec.summer.speed_limits["car"][2]

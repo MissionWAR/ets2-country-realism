@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import math
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final, Literal, cast
@@ -17,6 +17,7 @@ from ets2_realism.audit.models import (
     LaneSpeedClass,
     OsmSpeedAuditReport,
     OverpassSpotCheck,
+    OverpassTagCount,
     SpeedAuditAllowlist,
     SpeedAuditAllowlistEntry,
     SpeedDriftFinding,
@@ -582,6 +583,19 @@ def run_osm_speed_audit(
     )
 
 
+def _format_overpass_highway_counts(
+    counts_by_highway: Mapping[str, Sequence[OverpassTagCount]],
+) -> str:
+    """Format sanitized per-highway Overpass tag counts into a semicolon-separated summary."""
+    parts: list[str] = []
+    for hw, counts in sorted(counts_by_highway.items()):
+        vals = ", ".join(
+            f"`{_sanitize_markdown_inline(c.value, max_len=40)}` ({c.count})" for c in counts
+        )
+        parts.append(f"{_sanitize_markdown_inline(hw, max_len=32)}: {vals}")
+    return "; ".join(parts)
+
+
 def render_osm_speed_drift_markdown(report: OsmSpeedAuditReport) -> str:
     """Render a sanitized deterministic UTF-8 LF Markdown report for CI summaries and issues."""
     lines: list[str] = [
@@ -657,25 +671,15 @@ def render_osm_speed_drift_markdown(report: OsmSpeedAuditReport) -> str:
                 err = _sanitize_markdown_inline(spot.error or "unknown error", max_len=180)
                 lines.append(f"- **`{spot.iso2}` (failed):** {err}")
                 continue
-            summary_parts: list[str] = []
-            for hw, counts in sorted(spot.top_maxspeed_by_highway.items()):
-                vals = ", ".join(
-                    f"`{_sanitize_markdown_inline(c.value, max_len=40)}` ({c.count})"
-                    for c in counts
-                )
-                summary_parts.append(f"{_sanitize_markdown_inline(hw, max_len=32)}: {vals}")
-            joined = "; ".join(summary_parts) if summary_parts else "no maxspeed tags sampled"
+            joined = (
+                _format_overpass_highway_counts(spot.top_maxspeed_by_highway)
+                or "no maxspeed tags sampled"
+            )
             if spot.top_maxspeed_coach_by_highway:
-                coach_parts: list[str] = []
-                for hw, counts in sorted(spot.top_maxspeed_coach_by_highway.items()):
-                    vals = ", ".join(
-                        f"`{_sanitize_markdown_inline(c.value, max_len=40)}` ({c.count})"
-                        for c in counts
-                    )
-                    coach_parts.append(f"{_sanitize_markdown_inline(hw, max_len=32)}: {vals}")
+                coach_joined = _format_overpass_highway_counts(spot.top_maxspeed_coach_by_highway)
                 lines.append(
                     f"- **`{spot.iso2}` ({spot.ways_sampled} ways):** "
-                    f"{joined}; maxspeed:coach: {'; '.join(coach_parts)}"
+                    f"{joined}; maxspeed:coach: {coach_joined}"
                 )
             else:
                 lines.append(f"- **`{spot.iso2}` ({spot.ways_sampled} ways):** {joined}")

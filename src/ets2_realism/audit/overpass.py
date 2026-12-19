@@ -195,10 +195,17 @@ def fetch_taginfo_maxspeed_distributions(
     if not math.isfinite(sleep_seconds) or sleep_seconds < 0.0:
         raise ValueError(f"sleep_seconds must be finite and >= 0.0, got {sleep_seconds!r}")
 
+    normalized_keys: list[str] = []
+    for raw_key in keys:
+        key = raw_key.strip()
+        if not key:
+            raise ValueError(f"Taginfo key must be non-empty, got {raw_key!r}")
+        normalized_keys.append(key)
+
     sleeper = sleep_fn if sleep_fn is not None else time.sleep
     results: list[TaginfoDistribution] = []
 
-    for idx, key in enumerate(keys):
+    for idx, key in enumerate(normalized_keys):
         if idx > 0 and sleep_seconds > 0.0:
             sleeper(sleep_seconds)
         try:

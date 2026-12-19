@@ -1361,3 +1361,35 @@ def test_seasonal_month_range_conditionals_skipped_and_fall_back_to_maxspeed_bus
     assert report.countries_matched_in_osm == 2
     assert report.unacknowledged_drift_count == 0, report.unacknowledged_drifts
     assert report.acknowledged_difference_count == 0, report.acknowledged_differences
+
+
+def test_taginfo_rejects_empty_or_whitespace_keys_before_http() -> None:
+    """WR-02: fetch_taginfo_maxspeed_distributions validates & strips keys upfront before HTTP."""
+    seen_keys: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_keys.append(request.url.params.get("key", ""))
+        return httpx.Response(
+            200,
+            json={"data": [{"value": "100", "count": 42, "fraction": 0.5}]},
+        )
+
+    with create_http_client(transport=httpx.MockTransport(handler)) as client:
+        for bad_keys in (("",), ("   ",), ("maxspeed", ""), ("maxspeed", "\t\n")):
+            with pytest.raises(ValueError, match="non-empty"):
+                fetch_taginfo_maxspeed_distributions(
+                    client,
+                    keys=bad_keys,
+                    sleep_fn=lambda _s: None,
+                )
+        assert seen_keys == []
+
+        dists = fetch_taginfo_maxspeed_distributions(
+            client,
+            keys=("  maxspeed:coach  ",),
+            sleep_fn=lambda _s: None,
+        )
+        assert seen_keys == ["maxspeed:coach"]
+        assert len(dists) == 1
+        assert dists[0].key == "maxspeed:coach"
+        assert dists[0].ok is True

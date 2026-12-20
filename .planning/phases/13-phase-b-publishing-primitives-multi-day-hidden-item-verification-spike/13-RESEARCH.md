@@ -558,16 +558,16 @@ _RUNTIME_FALLBACK_ALERT_CODES: Final[frozenset[str]] = frozenset(
 | A3 | `STEAM_CONFIG_VDF` (`ConnectCache`) durability vs `STEAM_SHARED_SECRET` TOTP across `>= 2–3` consecutive days on rotating `ubuntu-latest` IPs. | D-02 / PUB-05 | Medium — `game-ci/steam-deploy#56` reports `config.vdf` token rot on rotating runner IPs; that is precisely why `totp` is primary and `workshop-spike.yml` tests multi-day durability before Phase 14 cutover. |
 | A4 | `steamcmd.sh +quit` handles internal exit code `42` self-update restart loop and exits `0` once bootstrapped on `ubuntu-latest`. | Pattern 3 / `publish/steamcmd.py` | Low — Verified behavior of Valve's Linux `steamcmd.sh` wrapper script; empirically confirmed on first `workshop-spike.yml` run. |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **Exact Linux `steamcmd_linux.tar.gz` stdout lines on `workshop_build_item` update (`A1`):**
+1. **Exact Linux `steamcmd_linux.tar.gz` stdout lines on `workshop_build_item` update (`A1`) — RESOLVED:**
    - What we know: Valve docs and community logs confirm `Preparing content...`, `Uploading content...`, `Committing update...Success.`, and automatic VDF `"publishedfileid"` write-back.
    - What's unclear: Whether the current Linux `steamcmd` build echoes the numeric `publishedfileid` in stdout on *updates* (`publishedfileid > 0`), or only on initial creation / inside the VDF file.
-   - Recommendation: Per D-03/PUB-02, enforce `exit_code == 0`, explicit `Success.` with zero `ERROR!`/`FAILED`, exact `publishedfileid` confirmation in stdout (excluding echoed command/filename lines) AND post-run VDF parity check, and explicitly note this as a Day-1 empirical verification item in `docs/WORKSHOP_PUBLISHING.md`.
-2. **Maintainer's `workshop-sandbox` secret readiness (`D-12`):**
+   - **Disposition (RESOLVED):** Implemented in `13-03-PLAN.md` (`src/ets2_realism/publish/steamcmd.py`) per locked decision `D-03` and `PUB-02`: `run_steamcmd_publish()` enforces `bootstrap_exit_code == 0`, `exit_code == 0`, explicit `Success.` (including single-line `Committing update...Success.`) with zero `ERROR!`/`FAILED (`, non-command-echo `publishedfileid` confirmation in stdout, AND post-run VDF `"publishedfileid"` parity while recording allowlisted stage lines in `SteamCmdPublishReceipt.diagnostics`. Day-1 empirical confirmation of the exact `ubuntu-latest` Linux SteamCMD update stdout is documented as an explicit verification step in `docs/WORKSHOP_PUBLISHING.md` (`13-06-PLAN.md`).
+2. **Maintainer's `workshop-sandbox` secret readiness (`D-12`) — RESOLVED:**
    - What we know: Maintainer's existing main Steam account (`76561198446171414`) has live Workshop items and phone Steam Guard enabled; Phase 13 must not touch it or require secrets to be populated during code implementation.
    - What's unclear: When the maintainer will provision `workshop-sandbox` (either a dedicated `$5+` Steam account with `STEAM_SHARED_SECRET` or an experimental `STEAM_CONFIG_VDF` test) and execute the 3-day spike.
-   - Recommendation: Keep `.github/workflows/workshop-spike.yml` dormant-by-default (`workflow_dispatch` active + commented-out daily cron) and gate Phase 14 cutover on documented empirical spike PASS (or local-only choice) in `docs/WORKSHOP_PUBLISHING.md`.
+   - **Disposition (RESOLVED):** Resolved per locked decisions `D-01`, `D-10`, `D-11`, and `D-12` in `13-06-PLAN.md`: `.github/workflows/workshop-spike.yml` ships dormant by default (`workflow_dispatch` active + commented-out daily cron `# schedule:` / `#   - cron: "0 9 * * *"`), zero cloud secrets are required for Phase 13 offline gates, live Workshop items on account `76561198446171414` are untouched, and Phase 14 live cutover remains hard-gated on maintainer-executed empirical spike PASS (or explicit local-only choice) in `docs/WORKSHOP_PUBLISHING.md`.
 
 ## Environment Availability
 

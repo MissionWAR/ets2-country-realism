@@ -106,7 +106,22 @@ Full phase details archived in [milestones/v1.1-ROADMAP.md](milestones/v1.1-ROAD
   4. Selective per-edition ledger finalizer (`publish/ledger.py`, `cli/publish_cmd.py`) decouples artifact compilation from `state/published.json` recording so each edition's SHA-256 and changelog only advance after confirmed SteamCMD upload success, enabling idempotent partial-publish recovery if one edition fails.
   5. Isolated `.github/workflows/workshop-spike.yml` (`environment: workshop-sandbox`, native `steamcmd_linux.tar.gz`, 40-char SHA-pinned Actions, zero inline Python heredocs) passes a `>= 2–3` consecutive-day empirical spike against a hidden (`visibility: 2`) test Workshop item proving zero auth token rot, Workshop metadata preservation, clean ETS2 `1.62+` `game.log.txt` loading (`0` `[unit]`/`[mods]` errors), and `SCS Workshop Uploader` (`421800`) GUI re-adoption after clearing `mod_items_data.sii`.
 
-**Plans**: TBD
+**Plans**: 6 plans
+**Wave 1**
+- [ ] 13-01-PLAN.md — Implement zero-dependency Steam Guard 5-char TOTP (`publish/totp.py`) and strict 4-key update VDF, `<= 8,000`-byte plain-text changenote, and `--layout dir|zip` Workshop staging (`publish/vdf.py`)
+- [ ] 13-02-PLAN.md — Implement DAG-clean Core-vs-Extended anomaly gate (`publish/gate.py`) with seeded-source fallback exclusion, validator error/warning blocking, and `0`/`2`/`1` verdict mapping
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 13-03-PLAN.md — Implement dual-mode sanitized SteamCMD runner (`publish/steamcmd.py`) with post-bootstrap `+quit`-before-TOTP flow, isolated `0700` `HOME` `config_vdf`, `0600` shredded `+runscript`, secret scrubbing, and `Success.` + `publishedfileid` proof
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 13-04-PLAN.md — Decouple `EditionReleaseResult.candidate_state` (`publish/release.py`) and implement selective per-edition `finalize_published_ledger()` (`publish/ledger.py`) for idempotent partial-publish recovery
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [ ] 13-05-PLAN.md — Wire `publish/__init__.py` barrel, sanitized receipt step summary (`publish/workflow_summary.py`), 4 new `cli/publish_cmd.py` subcommands (`gate`, `steamcmd-prep`, `steamcmd-run`, `finalize-ledger`), `format-summary --mode receipt-summary`, and `docs/CLI_REFERENCE.md` sync
+
+**Wave 5** *(blocked on Wave 4 completion)*
+- [ ] 13-06-PLAN.md — Author dormant 2-job secret-isolated `.github/workflows/workshop-spike.yml` (`workshop-sandbox`), local+spike runbook `docs/WORKSHOP_PUBLISHING.md`, and extend `tests/test_publish_workflow.py` contract guards
 
 ### Phase 14: Live Friday Phase B Auto-Publish Cutover & Fallback Hardening
 
@@ -138,5 +153,5 @@ Full phase details archived in [milestones/v1.1-ROADMAP.md](milestones/v1.1-ROAD
 | 10. CI Supply-Chain Hardening, Workflow CLI Summary Helpers & Release Docs | v1.1 | 6/6 | Complete | 2026-12-07 |
 | 11. ETS2 Game-Patch Drift Detector & Baseline Refresh CLI | v2.0 | 5/5 | Complete    | 2026-12-13 |
 | 12. Real-World Summer & Winter Coach (`bus`) Speed Limits Audit | v2.0 | 6/6 | Complete    | 2026-12-20 |
-| 13. Phase B Publishing Primitives & Multi-Day Hidden-Item Verification Spike | v2.0 | 0/TBD | Not started | - |
+| 13. Phase B Publishing Primitives & Multi-Day Hidden-Item Verification Spike | v2.0 | 0/6 | Planned | - |
 | 14. Live Friday Phase B Auto-Publish Cutover & Fallback Hardening | v2.0 | 0/TBD | Not started | - |

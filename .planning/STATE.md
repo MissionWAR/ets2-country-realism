@@ -5,11 +5,11 @@ milestone_name: Automated Workshop Publishing, Coach Realism & Patch Future-Proo
 current_phase: 14
 current_phase_name: Live Friday Phase B Auto-Publish Cutover & Fallback Hardening
 status: planning
-stopped_at: Phase 13 complete, ready to plan Phase 14
-last_updated: "2026-12-20T20:36:19.535Z"
+stopped_at: Phase 14 context gathered
+last_updated: "2026-12-20T21:37:33.028Z"
 last_activity: 2026-12-20
 last_activity_desc: Phase 13 complete, transitioned to Phase 14
-state_head: f7f6eddd4799fd85d7148a40c243ca103b457c4f
+state_head: f9501d35e616388a199dc834be53169799d6124a
 progress:
   total_phases: 4
   completed_phases: 3
@@ -113,7 +113,7 @@ Key v2.0 planning decisions from [SUMMARY.md](research/SUMMARY.md):
 
 ## Session Continuity
 
-Last session: 2026-12-20T20:36:19.535Z
-Stopped at: Phase 13 complete, ready to discuss/plan Phase 14
+Last session: 2026-12-20T21:37:32.310Z
+Stopped at: Phase 14 context gathered
 Resume file: None
 Next action: Discuss Phase 14 (`/gsd-discuss-phase 14`)

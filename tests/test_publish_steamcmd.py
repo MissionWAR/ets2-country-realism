@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import ast
+import concurrent.futures
 import hashlib
+import math
 import re
 import zipfile
 from pathlib import Path
@@ -11,7 +14,16 @@ import pytest
 from pydantic import ValidationError
 
 from ets2_realism.package import BuiltEditionPaths
-from ets2_realism.publish.totp import mint_steam_totp
+from ets2_realism.publish import totp as totp_module
+from ets2_realism.publish import vdf as vdf_module
+from ets2_realism.publish.totp import (
+    BOUNDARY_SAFETY_MARGIN_SECONDS,
+    STEAM_TOTP_ALPHABET,
+    STEAM_TOTP_DIGITS,
+    decode_shared_secret,
+    generate_steam_totp_code,
+    mint_steam_totp,
+)
 from ets2_realism.publish.vdf import (
     ETS2_APP_ID,
     FORBIDDEN_UPDATE_VDF_KEYS,
@@ -83,13 +95,22 @@ def test_tracer_end_to_end_dir_prep_real_changelog_and_totp(
     for forbidden in FORBIDDEN_UPDATE_VDF_KEYS:
         assert f'"{forbidden}"' not in vdf_text
 
-    totp = mint_steam_totp(
+    totp_t59 = mint_steam_totp(
         "MTIzNDU2Nzg5MDEyMzQ1Njc4OTA=",
+        min_remaining_seconds=0.0,
         clock=lambda: 59.0,
     )
-    assert totp.code == "PV9M4"
-    assert totp.timestamp == 59
-    assert totp.waited_for_boundary is False
+    assert totp_t59.code == "PV9M4"
+    assert totp_t59.timestamp == 59
+    assert totp_t59.waited_for_boundary is False
+
+    totp_t35 = mint_steam_totp(
+        "MTIzNDU2Nzg5MDEyMzQ1Njc4OTA=",
+        clock=lambda: 35.0,
+    )
+    assert totp_t35.code == "PV9M4"
+    assert totp_t35.timestamp == 35
+    assert totp_t35.waited_for_boundary is False
 
 
 def test_vdf_layout_zip_stages_two_files_validates_and_is_byte_idempotent(
@@ -414,3 +435,197 @@ def test_vdf_staging_rejects_symlinks_junctions_overlap_and_validator_failures(
             baseline_dir=BASELINE_DIR,
         )
     assert not vdf_never_written.exists()
+
+
+def test_totp_known_rfc6238_steam_guard_vectors() -> None:
+    """Verify exact 5-char Steam Guard HMAC-SHA1 outputs for RFC 6238 SHA-1 test seed."""
+    seed_b64 = "MTIzNDU2Nzg5MDEyMzQ1Njc4OTA="
+    assert decode_shared_secret(seed_b64) == b"12345678901234567890"
+    assert decode_shared_secret(f"  {seed_b64}\n") == b"12345678901234567890"
+
+    vectors = (
+        (0.0, "GG5F5"),
+        (59.0, "PV9M4"),
+        (1_111_111_109.0, "PY4YB"),
+    )
+    for ts, expected in vectors:
+        code = generate_steam_totp_code(seed_b64, timestamp=ts)
+        assert code == expected
+        assert len(code) == STEAM_TOTP_DIGITS
+        assert all(ch in STEAM_TOTP_ALPHABET for ch in code)
+
+
+def test_totp_waits_across_30s_boundary_when_remaining_under_threshold() -> None:
+    """Wait remaining + 0.25s and re-read clock when <5s remain in the 30s TOTP window."""
+    seed_b64 = "MTIzNDU2Nzg5MDEyMzQ1Njc4OTA="
+    ticks = iter([27.0, 30.25])
+    slept: list[float] = []
+
+    result = mint_steam_totp(
+        seed_b64,
+        clock=lambda: next(ticks),
+        sleeper=slept.append,
+    )
+
+    assert slept == [pytest.approx(3.0 + BOUNDARY_SAFETY_MARGIN_SECONDS)]
+    assert result.waited_for_boundary is True
+    assert result.timestamp == 30
+    assert result.seconds_remaining == pytest.approx(29.75)
+    assert result.code == "PV9M4"
+
+
+def test_totp_does_not_wait_when_remaining_meets_or_exceeds_threshold() -> None:
+    """Do not sleep when seconds remaining meets or exceeds min_remaining_seconds."""
+    seed_b64 = "MTIzNDU2Nzg5MDEyMzQ1Njc4OTA="
+    for ts, expected_remaining in ((24.0, 6.0), (25.0, 5.0)):
+        slept: list[float] = []
+        result = mint_steam_totp(
+            seed_b64,
+            clock=lambda t=ts: t,
+            sleeper=slept.append,
+        )
+        assert slept == []
+        assert result.waited_for_boundary is False
+        assert result.timestamp == int(ts)
+        assert result.seconds_remaining == pytest.approx(expected_remaining)
+        assert result.code == "GG5F5"
+
+
+def test_totp_rejects_empty_and_invalid_secret_without_echoing_secret_material() -> None:
+    """Empty, whitespace, and malformed base64 secrets fail safely without echoing secret text."""
+    for empty_secret in ("", "   ", "\t\n  "):
+        with pytest.raises(ValueError):
+            decode_shared_secret(empty_secret)
+        with pytest.raises(ValueError):
+            mint_steam_totp(empty_secret, clock=lambda: 35.0)
+
+    sentinel = "SUPER_SECRET_NOT_BASE64!!!"
+    with pytest.raises(ValueError) as exc_info:
+        generate_steam_totp_code(sentinel, timestamp=35.0)
+    assert sentinel not in str(exc_info.value)
+    assert sentinel not in repr(exc_info.value)
+    assert "SUPER_SECRET" not in str(exc_info.value)
+    assert exc_info.value.__cause__ is None
+
+
+def test_totp_rejects_negative_nan_inf_timestamp_and_invalid_threshold() -> None:
+    """Reject negative, NaN, and Inf timestamps as well as out-of-range thresholds."""
+    seed_b64 = "MTIzNDU2Nzg5MDEyMzQ1Njc4OTA="
+    for bad_ts in (-1.0, -0.001, math.nan, math.inf, -math.inf):
+        with pytest.raises(ValueError, match="timestamp"):
+            generate_steam_totp_code(seed_b64, timestamp=bad_ts)
+        with pytest.raises(ValueError, match="timestamp"):
+            mint_steam_totp(seed_b64, clock=lambda t=bad_ts: t, sleeper=lambda _: None)
+
+    for bad_threshold in (-0.1, 30.0, 35.0, math.nan, math.inf, -math.inf):
+        with pytest.raises(ValueError, match="min_remaining_seconds"):
+            mint_steam_totp(
+                seed_b64,
+                min_remaining_seconds=bad_threshold,
+                clock=lambda: 35.0,
+                sleeper=lambda _: None,
+            )
+
+    # Also validate post-sleep clock() result
+    bad_post_ticks = iter([27.0, math.nan])
+    with pytest.raises(ValueError, match="timestamp"):
+        mint_steam_totp(
+            seed_b64,
+            clock=lambda: next(bad_post_ticks),
+            sleeper=lambda _: None,
+        )
+
+
+def test_publish_totp_and_vdf_have_no_print_or_logging_and_sorted_all() -> None:
+    """Enforce zero print()/logging calls, clean AST imports, and RUF022-sorted __all__."""
+    assert totp_module.__all__ == sorted(totp_module.__all__)
+    assert vdf_module.__all__ == sorted(vdf_module.__all__)
+
+    forbidden_imports = {"logging", "httpx", "openpyxl"}
+    forbidden_subpackages = {"fetch", "merge", "audit", "cli"}
+
+    for rel_path in (
+        Path("src/ets2_realism/publish/totp.py"),
+        Path("src/ets2_realism/publish/vdf.py"),
+    ):
+        source = (REPO_ROOT / rel_path).read_text("utf-8")
+        tree = ast.parse(source, filename=str(rel_path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    root = alias.name.split(".", 1)[0]
+                    assert root not in forbidden_imports, f"Forbidden import {alias.name}"
+                    if alias.name.startswith("ets2_realism."):
+                        subpkg = alias.name.split(".")[1]
+                        assert subpkg not in forbidden_subpackages, f"DAG breach: {alias.name}"
+            elif isinstance(node, ast.ImportFrom) and node.module is not None:
+                root = node.module.split(".", 1)[0]
+                assert root not in forbidden_imports, f"Forbidden import from {node.module}"
+                if node.module.startswith("ets2_realism."):
+                    subpkg = node.module.split(".")[1]
+                    assert subpkg not in forbidden_subpackages, f"DAG breach: {node.module}"
+            elif (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "print"
+            ):
+                pytest.fail(f"Domain module {rel_path} must not call print()")
+
+
+def test_prepare_steamcmd_upload_isolated_targets_concurrent_safe(
+    session_core_editions: dict[str, BuiltEditionPaths],
+    tmp_path: Path,
+) -> None:
+    """Parallel prepare_steamcmd_upload calls targeting distinct directories never interfere."""
+    summer_src = clone_workshop(
+        session_core_editions["summer"].workshop_dir,
+        tmp_path / "src_conc_summer",
+    )
+    winter_src = clone_workshop(
+        session_core_editions["winter"].workshop_dir,
+        tmp_path / "src_conc_winter",
+    )
+
+    def _run_summer() -> vdf_module.PreparedSteamCmdUpload:
+        return prepare_steamcmd_upload(
+            edition="summer",
+            publishedfileid=3111111111,
+            source_workshop_dir=summer_src,
+            staging_dir=tmp_path / "stage_conc_summer",
+            vdf_path=tmp_path / "vdf_conc" / "summer.vdf",
+            changenote_markdown="# Summer\n- Parallel dir run\n",
+            layout="dir",
+            baseline_dir=BASELINE_DIR,
+        )
+
+    def _run_winter() -> vdf_module.PreparedSteamCmdUpload:
+        return prepare_steamcmd_upload(
+            edition="winter",
+            publishedfileid=3222222222,
+            source_workshop_dir=winter_src,
+            staging_dir=tmp_path / "stage_conc_winter",
+            vdf_path=tmp_path / "vdf_conc" / "winter.vdf",
+            changenote_markdown="# Winter\n- Parallel zip run\n",
+            layout="zip",
+            baseline_dir=BASELINE_DIR,
+        )
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        fut_summer = pool.submit(_run_summer)
+        fut_winter = pool.submit(_run_winter)
+        res_summer = fut_summer.result()
+        res_winter = fut_winter.result()
+
+    assert res_summer.edition == "summer"
+    assert res_summer.layout == "dir"
+    assert res_summer.publishedfileid == 3111111111
+    assert res_summer.validation_ok is True
+    assert parse_vdf_publishedfileid(res_summer.vdf_path.read_text("utf-8")) == 3111111111
+
+    assert res_winter.edition == "winter"
+    assert res_winter.layout == "zip"
+    assert res_winter.publishedfileid == 3222222222
+    assert res_winter.validation_ok is True
+    assert res_winter.staged_file_count == 2
+    assert res_winter.universal_zip_sha256 is not None
+    assert parse_vdf_publishedfileid(res_winter.vdf_path.read_text("utf-8")) == 3222222222

@@ -1824,3 +1824,591 @@ def test_publish_steamcmd_has_no_print_logging_or_cyclic_imports() -> None:
             and node.func.id == "print"
         ):
             pytest.fail(f"Domain module {rel_path} must not call print()")
+
+
+# ---------------------------------------------------------------------------
+# Plan 13-05 (Wave 4): CLI publish steamcmd-prep and publish steamcmd-run
+# ---------------------------------------------------------------------------
+
+
+def _write_minimal_update_vdf(vdf_path: Path, content_dir: Path, publishedfileid: int) -> None:
+    content_dir.mkdir(parents=True, exist_ok=True)
+    vdf_path.parent.mkdir(parents=True, exist_ok=True)
+    vdf_path.write_text(
+        '"workshopitem"\n'
+        "{\n"
+        '\t"appid"\t\t"227300"\n'
+        f'\t"publishedfileid"\t\t"{publishedfileid}"\n'
+        f'\t"contentfolder"\t\t"{content_dir.resolve().as_posix()}"\n'
+        '\t"changenote"\t\t"Update"\n'
+        "}\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+
+def test_cli_publish_steamcmd_prep_dir_and_zip_and_error_exits(
+    session_core_editions: dict[str, BuiltEditionPaths],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Verify publish steamcmd-prep supports dir/zip layouts and rejects invalid inputs."""
+    import json
+
+    from ets2_realism.cli import main
+
+    source_workshop = clone_workshop(
+        session_core_editions["summer"].workshop_dir,
+        tmp_path / "source_summer",
+    )
+
+    # 1. --layout dir (default) with --json and --out
+    staging_dir = tmp_path / "staged_dir"
+    vdf_dir = tmp_path / "vdf_dir" / "workshop.vdf"
+    prep_json = tmp_path / "prep_dir.json"
+    rc_dir = main(
+        [
+            "publish",
+            "steamcmd-prep",
+            "--edition",
+            "summer",
+            "--publishedfileid",
+            "3123456789",
+            "--source-dir",
+            str(source_workshop),
+            "--staging-dir",
+            str(staging_dir),
+            "--vdf-out",
+            str(vdf_dir),
+            "--changelog",
+            str(REPO_ROOT / "CHANGELOG_SUMMER.md"),
+            "--layout",
+            "dir",
+            "--baseline-dir",
+            str(BASELINE_DIR),
+            "--json",
+            "--out",
+            str(prep_json),
+        ]
+    )
+    cap_dir = capsys.readouterr()
+    assert rc_dir == 0
+    assert cap_dir.out == ""
+    assert cap_dir.err == ""
+    assert vdf_dir.is_file()
+    assert not vdf_dir.resolve().is_relative_to(staging_dir.resolve())
+
+    prep_bytes = prep_json.read_bytes()
+    assert not prep_bytes.startswith(b"\xef\xbb\xbf")
+    assert b"\r" not in prep_bytes
+    assert prep_bytes.endswith(b"\n")
+    prep_data = json.loads(prep_bytes.decode("utf-8"))
+    assert prep_data["edition"] == "summer"
+    assert prep_data["layout"] == "dir"
+    assert prep_data["publishedfileid"] == 3123456789
+    assert prep_data["changenote_truncated"] is True
+    assert 1 <= prep_data["changenote_bytes"] <= MAX_CHANGENOTE_UTF8_BYTES
+    assert prep_data["validation_ok"] is True
+
+    # 2. --layout zip stages versions.sii + universal.zip (2 files)
+    staging_zip = tmp_path / "staged_zip"
+    vdf_zip = tmp_path / "vdf_zip" / "workshop.vdf"
+    rc_zip = main(
+        [
+            "publish",
+            "steamcmd-prep",
+            "--edition",
+            "summer",
+            "--publishedfileid",
+            "3123456789",
+            "--source-dir",
+            str(source_workshop),
+            "--staging-dir",
+            str(staging_zip),
+            "--vdf-out",
+            str(vdf_zip),
+            "--changelog",
+            str(REPO_ROOT / "CHANGELOG_SUMMER.md"),
+            "--layout",
+            "zip",
+            "--baseline-dir",
+            str(BASELINE_DIR),
+            "--json",
+        ]
+    )
+    cap_zip = capsys.readouterr()
+    assert rc_zip == 0
+    assert cap_zip.err == ""
+    zip_data = json.loads(cap_zip.out)
+    assert zip_data["layout"] == "zip"
+    assert zip_data["staged_file_count"] == 2
+    assert isinstance(zip_data["universal_zip_sha256"], str)
+    assert len(zip_data["universal_zip_sha256"]) == 64
+    assert sorted(p.name for p in staging_zip.iterdir()) == ["universal.zip", "versions.sii"]
+
+    # 3. Error exits: publishedfileid=0, VDF inside staging_dir, missing changelog, BOM changelog
+    bad_vdf_zero = tmp_path / "bad_zero.vdf"
+    rc_zero = main(
+        [
+            "publish",
+            "steamcmd-prep",
+            "--edition",
+            "summer",
+            "--publishedfileid",
+            "0",
+            "--source-dir",
+            str(source_workshop),
+            "--staging-dir",
+            str(tmp_path / "stage_zero"),
+            "--vdf-out",
+            str(bad_vdf_zero),
+            "--changelog",
+            str(REPO_ROOT / "CHANGELOG_SUMMER.md"),
+        ]
+    )
+    cap_zero = capsys.readouterr()
+    assert rc_zero == 1
+    assert "error:" in cap_zero.err
+    assert not bad_vdf_zero.exists()
+
+    inside_stage = tmp_path / "stage_inside"
+    inside_vdf = inside_stage / "workshop.vdf"
+    rc_inside = main(
+        [
+            "publish",
+            "steamcmd-prep",
+            "--edition",
+            "summer",
+            "--publishedfileid",
+            "3123456789",
+            "--source-dir",
+            str(source_workshop),
+            "--staging-dir",
+            str(inside_stage),
+            "--vdf-out",
+            str(inside_vdf),
+            "--changelog",
+            str(REPO_ROOT / "CHANGELOG_SUMMER.md"),
+        ]
+    )
+    cap_inside = capsys.readouterr()
+    assert rc_inside == 1
+    assert "error:" in cap_inside.err
+    assert not inside_vdf.exists()
+
+    missing_vdf = tmp_path / "missing_cl.vdf"
+    rc_missing = main(
+        [
+            "publish",
+            "steamcmd-prep",
+            "--edition",
+            "summer",
+            "--publishedfileid",
+            "3123456789",
+            "--source-dir",
+            str(source_workshop),
+            "--staging-dir",
+            str(tmp_path / "stage_missing"),
+            "--vdf-out",
+            str(missing_vdf),
+            "--changelog",
+            str(tmp_path / "nonexistent.md"),
+        ]
+    )
+    cap_missing = capsys.readouterr()
+    assert rc_missing == 1
+    assert "error:" in cap_missing.err
+    assert not missing_vdf.exists()
+
+    bom_cl = tmp_path / "bom_changelog.md"
+    bom_cl.write_bytes(b"\xef\xbb\xbf# Release\n\n- Updated prices.\n")
+    bom_vdf = tmp_path / "bom_cl.vdf"
+    rc_bom = main(
+        [
+            "publish",
+            "steamcmd-prep",
+            "--edition",
+            "summer",
+            "--publishedfileid",
+            "3123456789",
+            "--source-dir",
+            str(source_workshop),
+            "--staging-dir",
+            str(tmp_path / "stage_bom"),
+            "--vdf-out",
+            str(bom_vdf),
+            "--changelog",
+            str(bom_cl),
+        ]
+    )
+    cap_bom = capsys.readouterr()
+    assert rc_bom == 1
+    assert "error:" in cap_bom.err
+    assert not bom_vdf.exists()
+
+
+def test_cli_publish_steamcmd_run_forbids_credential_argv_flags_and_rejects_missing_env(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Ensure publish steamcmd-run defines zero secret argv flags and fails fast on missing env."""
+    import argparse
+    from typing import cast
+
+    from ets2_realism.cli import build_parser, main
+
+    parser = build_parser()
+    # Navigate to publish -> steamcmd-run subparser
+    publish_parser: argparse.ArgumentParser | None = None
+    for action in getattr(parser, "_actions", ()):
+        choices = getattr(action, "choices", None)
+        if isinstance(choices, dict) and "publish" in choices:
+            publish_parser = cast(argparse.ArgumentParser, choices["publish"])
+            break
+    assert publish_parser is not None
+
+    run_parser: argparse.ArgumentParser | None = None
+    for action in getattr(publish_parser, "_actions", ()):
+        choices = getattr(action, "choices", None)
+        if isinstance(choices, dict) and "steamcmd-run" in choices:
+            run_parser = cast(argparse.ArgumentParser, choices["steamcmd-run"])
+            break
+    assert run_parser is not None, "publish steamcmd-run subparser is not registered"
+
+    option_strings: set[str] = set()
+    for action in getattr(run_parser, "_actions", ()):
+        for opt in getattr(action, "option_strings", ()):
+            option_strings.add(str(opt))
+
+    forbidden_flags = {
+        "--password",
+        "--shared-secret",
+        "--config-vdf",
+        "--secret",
+        "--token",
+        "--username",
+    }
+    assert option_strings.isdisjoint(forbidden_flags), (
+        f"Credential flags must never exist on steamcmd-run: {option_strings & forbidden_flags}"
+    )
+
+    vdf_path = tmp_path / "workshop.vdf"
+    _write_minimal_update_vdf(vdf_path, tmp_path / "content", 3123456789)
+    fake_bin = tmp_path / "steamcmd"
+    fake_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    subprocess_called = False
+
+    def _forbid_subprocess(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        nonlocal subprocess_called
+        subprocess_called = True
+        raise AssertionError("subprocess.run must not be called when required env vars are missing")
+
+    monkeypatch.setattr(subprocess, "run", _forbid_subprocess)
+
+    for env_key in ("STEAM_USERNAME", "STEAM_PASSWORD", "STEAM_SHARED_SECRET", "STEAM_CONFIG_VDF"):
+        monkeypatch.delenv(env_key, raising=False)
+
+    base_argv = [
+        "publish",
+        "steamcmd-run",
+        "--steamcmd",
+        str(fake_bin),
+        "--vdf",
+        str(vdf_path),
+        "--edition",
+        "summer",
+        "--publishedfileid",
+        "3123456789",
+        "--receipt-out",
+        str(tmp_path / "receipt.json"),
+    ]
+
+    # Missing STEAM_USERNAME
+    rc = main([*base_argv, "--auth-mode", "totp"])
+    cap = capsys.readouterr()
+    assert rc == 1
+    assert "STEAM_USERNAME" in cap.err
+    assert subprocess_called is False
+
+    # Missing STEAM_PASSWORD (totp)
+    monkeypatch.setenv("STEAM_USERNAME", "pub_bot")
+    rc = main([*base_argv, "--auth-mode", "totp"])
+    cap = capsys.readouterr()
+    assert rc == 1
+    assert "STEAM_PASSWORD" in cap.err
+    assert "pub_bot" not in cap.err
+    assert subprocess_called is False
+
+    # Missing STEAM_SHARED_SECRET (totp)
+    monkeypatch.setenv("STEAM_PASSWORD", "SuperSecretPass!42")
+    rc = main([*base_argv, "--auth-mode", "totp"])
+    cap = capsys.readouterr()
+    assert rc == 1
+    assert "STEAM_SHARED_SECRET" in cap.err
+    assert "SuperSecretPass!42" not in cap.err
+    assert subprocess_called is False
+
+    # Missing STEAM_CONFIG_VDF (config_vdf)
+    rc = main([*base_argv, "--auth-mode", "config_vdf"])
+    cap = capsys.readouterr()
+    assert rc == 1
+    assert "STEAM_CONFIG_VDF" in cap.err
+    assert subprocess_called is False
+
+
+def test_cli_publish_steamcmd_run_totp_masks_dynamic_code_in_github_actions_and_writes_receipt(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Under GITHUB_ACTIONS=true, publish steamcmd-run emits ::add-mask::PV9M4 & writes receipt."""
+    import time
+
+    from ets2_realism.cli import main
+
+    vdf_path = tmp_path / "workshop.vdf"
+    _write_minimal_update_vdf(vdf_path, tmp_path / "content", 3123456789)
+    fake_bin = tmp_path / "steamcmd"
+    fake_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    receipt_out = tmp_path / "receipts" / "summer.json"
+
+    secret_user = "gh_actions_publisher"
+    secret_pass = "UltraSecretPass!999"
+    secret_b64 = "MTIzNDU2Nzg5MDEyMzQ1Njc4OTA="
+
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("STEAM_USERNAME", secret_user)
+    monkeypatch.setenv("STEAM_PASSWORD", secret_pass)
+    monkeypatch.setenv("STEAM_SHARED_SECRET", secret_b64)
+    monkeypatch.delenv("STEAM_CONFIG_VDF", raising=False)
+    monkeypatch.setattr(time, "time", lambda: 59.0)
+    monkeypatch.setattr(time, "sleep", lambda _s: None)
+
+    def _fake_run(
+        args: Sequence[str],
+        **_kwargs: object,
+    ) -> subprocess.CompletedProcess[str]:
+        if "+quit" in args:
+            return subprocess.CompletedProcess(args=list(args), returncode=0, stdout="", stderr="")
+        return subprocess.CompletedProcess(
+            args=list(args),
+            returncode=0,
+            stdout=(
+                f"Logging in user {secret_user} with {secret_pass} PV9M4\n"
+                "PublishedFileID: 3123456789\n"
+                "Committing update...Success.\n"
+            ),
+            stderr="",
+        )
+
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+
+    sha = "a" * 64
+    rc = main(
+        [
+            "publish",
+            "steamcmd-run",
+            "--steamcmd",
+            str(fake_bin),
+            "--vdf",
+            str(vdf_path),
+            "--edition",
+            "summer",
+            "--publishedfileid",
+            "3123456789",
+            "--auth-mode",
+            "totp",
+            "--layout",
+            "dir",
+            "--receipt-out",
+            str(receipt_out),
+            "--temp-root",
+            str(tmp_path / "temp_root"),
+            "--payload-sha256",
+            sha,
+            "--package-version",
+            "1.62-2026.50",
+        ]
+    )
+    cap = capsys.readouterr()
+    assert rc == 0
+    assert cap.err == ""
+    assert "::add-mask::PV9M4\n" in cap.out
+    assert secret_user not in cap.out
+    assert secret_pass not in cap.out
+    assert secret_b64 not in cap.out
+
+    assert receipt_out.is_file()
+    raw_receipt_text = receipt_out.read_text("utf-8")
+    assert secret_user not in raw_receipt_text
+    assert secret_pass not in raw_receipt_text
+    assert secret_b64 not in raw_receipt_text
+    assert "PV9M4" not in raw_receipt_text
+
+    loaded = load_publish_receipt(receipt_out)
+    assert loaded.ok is True
+    assert loaded.edition == "summer"
+    assert loaded.auth_mode == "totp"
+    assert loaded.layout == "dir"
+    assert loaded.publishedfileid == 3123456789
+    assert loaded.payload_sha256 == sha
+    assert loaded.package_version == "1.62-2026.50"
+
+
+def test_cli_publish_steamcmd_run_local_json_and_config_vdf_and_failure_receipt_exit_1(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Verify local --json omits ::add-mask::, config_vdf works, and failures persist receipt."""
+    import json
+    import time
+
+    from ets2_realism.cli import main
+
+    vdf_path = tmp_path / "workshop.vdf"
+    _write_minimal_update_vdf(vdf_path, tmp_path / "content", 3123456789)
+    fake_bin = tmp_path / "steamcmd"
+    fake_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.setenv("STEAM_USERNAME", "local_pub")
+    monkeypatch.setenv("STEAM_PASSWORD", "LocalPass!77")
+    monkeypatch.setenv("STEAM_SHARED_SECRET", "MTIzNDU2Nzg5MDEyMzQ1Njc4OTA=")
+    monkeypatch.delenv("STEAM_CONFIG_VDF", raising=False)
+    monkeypatch.setattr(time, "time", lambda: 35.0)
+
+    def _ok_run(
+        args: Sequence[str],
+        **_kwargs: object,
+    ) -> subprocess.CompletedProcess[str]:
+        if "+quit" in args:
+            return subprocess.CompletedProcess(args=list(args), returncode=0, stdout="", stderr="")
+        return subprocess.CompletedProcess(
+            args=list(args),
+            returncode=0,
+            stdout="PublishedFileID: 3123456789\nCommitting update...Success.\n",
+            stderr="",
+        )
+
+    monkeypatch.setattr(subprocess, "run", _ok_run)
+
+    # 1. Local mode --json emits pure JSON with zero ::add-mask::
+    local_receipt = tmp_path / "local_receipt.json"
+    rc_local = main(
+        [
+            "publish",
+            "steamcmd-run",
+            "--steamcmd",
+            str(fake_bin),
+            "--vdf",
+            str(vdf_path),
+            "--edition",
+            "summer",
+            "--publishedfileid",
+            "3123456789",
+            "--auth-mode",
+            "totp",
+            "--layout",
+            "dir",
+            "--receipt-out",
+            str(local_receipt),
+            "--temp-root",
+            str(tmp_path / "tmp_local"),
+            "--json",
+        ]
+    )
+    cap_local = capsys.readouterr()
+    assert rc_local == 0
+    assert cap_local.err == ""
+    assert "::add-mask::" not in cap_local.out
+    parsed_local = json.loads(cap_local.out)
+    assert parsed_local["ok"] is True
+    assert load_publish_receipt(local_receipt).ok is True
+
+    # 2. config_vdf mode with STEAM_USERNAME + STEAM_CONFIG_VDF only
+    cfg_vdf_text = '"InstallConfigStore"\n{\n\t"ConnectCache"\n\t{\n\t\t"123" "deadbeef"\n\t}\n}\n'
+    monkeypatch.delenv("STEAM_PASSWORD", raising=False)
+    monkeypatch.delenv("STEAM_SHARED_SECRET", raising=False)
+    monkeypatch.setenv("STEAM_CONFIG_VDF", base64.b64encode(cfg_vdf_text.encode("utf-8")).decode())
+
+    cfg_receipt = tmp_path / "cfg_receipt.json"
+    rc_cfg = main(
+        [
+            "publish",
+            "steamcmd-run",
+            "--steamcmd",
+            str(fake_bin),
+            "--vdf",
+            str(vdf_path),
+            "--edition",
+            "winter",
+            "--publishedfileid",
+            "3123456789",
+            "--auth-mode",
+            "config_vdf",
+            "--layout",
+            "zip",
+            "--receipt-out",
+            str(cfg_receipt),
+            "--temp-root",
+            str(tmp_path / "tmp_cfg"),
+            "--json",
+        ]
+    )
+    cap_cfg = capsys.readouterr()
+    assert rc_cfg == 0
+    assert cap_cfg.err == ""
+    loaded_cfg = load_publish_receipt(cfg_receipt)
+    assert loaded_cfg.ok is True
+    assert loaded_cfg.auth_mode == "config_vdf"
+    assert loaded_cfg.layout == "zip"
+
+    # 3. Upload failure STILL writes sanitized receipt JSON and returns exit code 1
+    def _fail_run(
+        args: Sequence[str],
+        **_kwargs: object,
+    ) -> subprocess.CompletedProcess[str]:
+        if "+quit" in args:
+            return subprocess.CompletedProcess(args=list(args), returncode=0, stdout="", stderr="")
+        return subprocess.CompletedProcess(
+            args=list(args),
+            returncode=5,
+            stdout="FAILED (Invalid Login Auth Code)\n",
+            stderr="",
+        )
+
+    monkeypatch.setattr(subprocess, "run", _fail_run)
+    fail_receipt = tmp_path / "fail_receipt.json"
+    rc_fail = main(
+        [
+            "publish",
+            "steamcmd-run",
+            "--steamcmd",
+            str(fake_bin),
+            "--vdf",
+            str(vdf_path),
+            "--edition",
+            "summer",
+            "--publishedfileid",
+            "3123456789",
+            "--auth-mode",
+            "config_vdf",
+            "--receipt-out",
+            str(fail_receipt),
+            "--temp-root",
+            str(tmp_path / "tmp_fail"),
+        ]
+    )
+    cap_fail = capsys.readouterr()
+    assert rc_fail == 1
+    assert fail_receipt.is_file()
+    loaded_fail = load_publish_receipt(fail_receipt)
+    assert loaded_fail.ok is False
+    assert loaded_fail.exit_code == 5
+    assert loaded_fail.auth_failure_reason == "invalid_auth_code"
+    assert "deadbeef" not in fail_receipt.read_text("utf-8")
+    assert "deadbeef" not in cap_fail.out
+    assert "deadbeef" not in cap_fail.err

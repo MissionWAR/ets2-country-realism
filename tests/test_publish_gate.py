@@ -1025,3 +1025,111 @@ def test_publish_gate_has_no_print_logging_or_fetch_imports_and_sorted_all() -> 
         key=lambda name: (0 if name.isupper() else (1 if name[:1].isupper() else 2), name),
     )
     assert exported == expected_sorted
+
+
+def test_tracer_release_candidate_state_flows_into_selective_summer_only_ledger_finalization(
+    tmp_path: Path,
+) -> None:
+    from datetime import date
+
+    from ets2_realism.publish.ledger import (
+        PublishedLedger,
+        finalize_published_ledger,
+        load_published_ledger,
+        write_published_ledger,
+    )
+    from ets2_realism.publish.release import PhaseAReleaseSummary, run_phase_a_release
+    from ets2_realism.publish.steamcmd import SteamCmdPublishReceipt
+    from tests._fixtures import BASELINE_DIR, ICONS_DIR, LAWS_DIR, MAPPINGS_PATH
+
+    state_path = tmp_path / "state" / "published.json"
+    out_dir = tmp_path / "dist"
+    changelogs_dir = tmp_path / "changelogs"
+    initial_bytes = write_published_ledger(PublishedLedger(), state_path)
+
+    summary = run_phase_a_release(
+        state_path=state_path,
+        out_dir=out_dir,
+        changelogs_dir=changelogs_dir,
+        laws_dir=LAWS_DIR,
+        mappings_path=MAPPINGS_PATH,
+        baseline_dir=BASELINE_DIR,
+        icons_dir=ICONS_DIR,
+        build_date=date(2026, 11, 20),
+        write_state=False,
+    )
+    assert state_path.read_bytes() == initial_bytes
+    assert load_published_ledger(state_path) == PublishedLedger()
+
+    roundtripped = PhaseAReleaseSummary.model_validate_json(
+        (out_dir / "release_summary.json").read_text("utf-8")
+    )
+    assert roundtripped == summary
+    summer_candidate = roundtripped.editions["summer"].candidate_state
+    winter_candidate = roundtripped.editions["winter"].candidate_state
+    assert summer_candidate is not None
+    assert winter_candidate is not None
+    assert summer_candidate.country_count == 36
+    assert summer_candidate.file_count > 0
+    assert summer_candidate.package_version == roundtripped.editions["summer"].package_version
+    assert summer_candidate.payload_sha256 == roundtripped.editions["summer"].payload_sha256
+    assert summer_candidate.snapshot_sha256 == roundtripped.editions["summer"].snapshot_sha256
+    assert winter_candidate.country_count == 36
+    assert winter_candidate.file_count > 0
+    assert winter_candidate.package_version == roundtripped.editions["winter"].package_version
+    assert winter_candidate.payload_sha256 == roundtripped.editions["winter"].payload_sha256
+    assert winter_candidate.snapshot_sha256 == roundtripped.editions["winter"].snapshot_sha256
+
+    summer_receipt = SteamCmdPublishReceipt(
+        edition="summer",
+        auth_mode="totp",
+        layout="dir",
+        publishedfileid=3123456789,
+        ok=True,
+        exit_code=0,
+        bootstrap_exit_code=0,
+        success_confirmed=True,
+        publishedfileid_confirmed=True,
+        vdf_publishedfileid_matched=True,
+        payload_sha256=summer_candidate.payload_sha256,
+        package_version=summer_candidate.package_version,
+    )
+
+    existing_ledger = load_published_ledger(state_path)
+    candidate_states = {
+        edition: result.candidate_state for edition, result in roundtripped.editions.items()
+    }
+    snapshot_changed = [
+        edition for edition, result in roundtripped.editions.items() if result.snapshot_changed
+    ]
+    finalized = finalize_published_ledger(
+        existing_ledger,
+        candidate_states,
+        [summer_receipt],
+        changed_editions=roundtripped.changed_editions,
+        snapshot_changed_editions=snapshot_changed,
+        state_path=state_path,
+        write_state=True,
+    )
+
+    assert finalized.ledger_changed is True
+    assert finalized.wrote_ledger is True
+    assert finalized.advanced_editions == ["summer"]
+    assert finalized.failed_editions == []
+    assert finalized.retained_editions == ["winter"]
+
+    loaded = load_published_ledger(state_path)
+    assert loaded.schema_version == 1
+    assert set(loaded.editions.keys()) == {"summer"}
+    assert loaded.editions["summer"] == summer_candidate
+    assert "winter" not in loaded.editions
+
+    raw_state = state_path.read_bytes()
+    assert not raw_state.startswith(b"\xef\xbb\xbf")
+    assert b"\r" not in raw_state
+    assert raw_state.endswith(b"\n")
+    parsed_state: object = json.loads(raw_state.decode("utf-8"))
+    expected_state_bytes = (
+        json.dumps(parsed_state, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+    ).encode("utf-8")
+    assert raw_state == expected_state_bytes

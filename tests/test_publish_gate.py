@@ -2294,3 +2294,358 @@ def test_render_publish_receipt_step_summary_pass_fail_and_sanitization() -> Non
     assert r"\|" in rendered_fail
     assert "'secret'" in rendered_fail
     assert "#### Allowlisted Diagnostics" not in rendered_fail
+
+
+def test_cli_publish_finalize_ledger_partial_publish_and_selective_changelog_promotion(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Verify publish finalize-ledger advances only confirmed editions and promotes their logs."""
+    from datetime import date
+
+    from ets2_realism.cli import main
+    from ets2_realism.publish import (
+        PublishedLedger,
+        SteamCmdPublishReceipt,
+        load_published_ledger,
+        run_phase_a_release,
+        write_publish_receipt,
+        write_published_ledger,
+    )
+    from tests._fixtures import BASELINE_DIR, ICONS_DIR, LAWS_DIR, MAPPINGS_PATH
+
+    state_path = tmp_path / "state" / "published.json"
+    write_published_ledger(PublishedLedger(), state_path)
+
+    out_dir = tmp_path / "dist"
+    cl_in = tmp_path / "changelogs_in"
+    cl_out = tmp_path / "changelogs_out"
+    cl_in.mkdir(parents=True, exist_ok=True)
+    cl_out.mkdir(parents=True, exist_ok=True)
+
+    summary = run_phase_a_release(
+        state_path=state_path,
+        prices_lock_path=REPO_ROOT / "state" / "prices.lock.json",
+        out_dir=out_dir,
+        changelogs_dir=cl_in,
+        laws_dir=LAWS_DIR,
+        mappings_path=MAPPINGS_PATH,
+        baseline_dir=BASELINE_DIR,
+        icons_dir=ICONS_DIR,
+        build_date=date(2026, 11, 20),
+        write_state=False,
+    )
+    summer_cand = summary.editions["summer"].candidate_state
+    winter_cand = summary.editions["winter"].candidate_state
+    assert summer_cand is not None
+    assert winter_cand is not None
+    assert (cl_in / "CHANGELOG_SUMMER.md").is_file()
+    assert (cl_in / "CHANGELOG_WINTER.md").is_file()
+
+    summer_receipt = tmp_path / "receipts" / "summer.json"
+    winter_receipt = tmp_path / "receipts" / "winter.json"
+    write_publish_receipt(
+        SteamCmdPublishReceipt(
+            edition="summer",
+            auth_mode="totp",
+            layout="dir",
+            publishedfileid=3111111111,
+            ok=True,
+            exit_code=0,
+            bootstrap_exit_code=0,
+            success_confirmed=True,
+            publishedfileid_confirmed=True,
+            vdf_publishedfileid_matched=True,
+            payload_sha256=summer_cand.payload_sha256,
+            package_version=summer_cand.package_version,
+        ),
+        summer_receipt,
+    )
+    write_publish_receipt(
+        SteamCmdPublishReceipt(
+            edition="winter",
+            auth_mode="totp",
+            layout="dir",
+            publishedfileid=3222222222,
+            ok=False,
+            exit_code=5,
+            bootstrap_exit_code=0,
+            success_confirmed=False,
+            publishedfileid_confirmed=False,
+            vdf_publishedfileid_matched=True,
+            auth_failure_reason="invalid_auth_code",
+            error_summary="Invalid Login Auth Code",
+            payload_sha256=winter_cand.payload_sha256,
+            package_version=winter_cand.package_version,
+        ),
+        winter_receipt,
+    )
+
+    final_out = tmp_path / "finalization.json"
+    rc = main(
+        [
+            "publish",
+            "finalize-ledger",
+            "--state",
+            str(state_path),
+            "--release-summary",
+            str(out_dir / "release_summary.json"),
+            "--receipt",
+            str(summer_receipt),
+            "--receipt",
+            str(winter_receipt),
+            "--write-state",
+            "--changelogs-in-dir",
+            str(cl_in),
+            "--changelogs-out-dir",
+            str(cl_out),
+            "--json",
+            "--out",
+            str(final_out),
+        ]
+    )
+    cap = capsys.readouterr()
+    assert rc == 0
+    assert cap.out == ""
+    assert cap.err == ""
+
+    final_bytes = final_out.read_bytes()
+    assert not final_bytes.startswith(b"\xef\xbb\xbf")
+    assert b"\r" not in final_bytes
+    assert final_bytes.endswith(b"\n")
+    final_data = json.loads(final_bytes.decode("utf-8"))
+    assert final_data["ledger_changed"] is True
+    assert final_data["wrote_ledger"] is True
+    assert final_data["advanced_editions"] == ["summer"]
+    assert final_data["failed_editions"] == ["winter"]
+
+    loaded_ledger = load_published_ledger(state_path)
+    assert set(loaded_ledger.editions.keys()) == {"summer"}
+    assert loaded_ledger.editions["summer"] == summer_cand
+    assert "winter" not in loaded_ledger.editions
+
+    assert (cl_out / "CHANGELOG_SUMMER.md").is_file()
+    assert (cl_out / "CHANGELOG_SUMMER.md").read_bytes() == (
+        cl_in / "CHANGELOG_SUMMER.md"
+    ).read_bytes()
+    assert not (cl_out / "CHANGELOG_WINTER.md").exists()
+
+
+def test_cli_publish_finalize_ledger_zero_receipts_noop_and_error_exits(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Verify zero-receipt no-op (exit 0) and duplicate/stale/missing/half-dir errors (exit 1)."""
+    from ets2_realism.cli import main
+    from ets2_realism.publish import (
+        PublishedEditionState,
+        PublishedLedger,
+        SteamCmdPublishReceipt,
+        write_publish_receipt,
+        write_published_ledger,
+    )
+
+    summer_prev = cast(
+        PublishedEditionState,
+        _sample_published_state(
+            package_version="1.62-2026.50",
+            payload_sha256="1" * 64,
+            snapshot_sha256="2" * 64,
+        ),
+    )
+    summer_next = cast(
+        PublishedEditionState,
+        _sample_published_state(
+            package_version="1.62-2026.51",
+            payload_sha256="a" * 64,
+            snapshot_sha256="b" * 64,
+        ),
+    )
+    winter_prev = cast(
+        PublishedEditionState,
+        _sample_published_state(
+            package_version="1.62-2026.50",
+            payload_sha256="3" * 64,
+            snapshot_sha256="4" * 64,
+            anchor_date="2026-01-15",
+        ),
+    )
+
+    state_path = tmp_path / "state" / "published.json"
+    initial_bytes = write_published_ledger(
+        PublishedLedger(editions={"summer": summer_prev, "winter": winter_prev}),
+        state_path,
+    )
+
+    summary_payload = _sample_release_summary_payload()
+    editions_map = cast(dict[str, dict[str, object]], summary_payload["editions"])
+    editions_map["summer"]["candidate_state"] = summer_next.model_dump(mode="json")
+    editions_map["summer"]["snapshot_changed"] = False
+    editions_map["winter"]["candidate_state"] = winter_prev.model_dump(mode="json")
+    editions_map["winter"]["snapshot_changed"] = False
+
+    summary_path = tmp_path / "release_summary.json"
+    summary_path.write_text(json.dumps(summary_payload), encoding="utf-8")
+
+    # 1. Zero receipts, dry-run -> exit 0 no-op, state untouched
+    rc_noop = main(
+        [
+            "publish",
+            "finalize-ledger",
+            "--state",
+            str(state_path),
+            "--release-summary",
+            str(summary_path),
+            "--json",
+        ]
+    )
+    cap_noop = capsys.readouterr()
+    assert rc_noop == 0
+    assert cap_noop.err == ""
+    noop_data = json.loads(cap_noop.out)
+    assert noop_data["ledger_changed"] is False
+    assert noop_data["wrote_ledger"] is False
+    assert state_path.read_bytes() == initial_bytes
+
+    # 2. Duplicate receipts -> exit 1, state untouched
+    r1 = tmp_path / "r1.json"
+    r2 = tmp_path / "r2.json"
+    ok_receipt = SteamCmdPublishReceipt(
+        edition="summer",
+        auth_mode="totp",
+        layout="dir",
+        publishedfileid=3111111111,
+        ok=True,
+        exit_code=0,
+        bootstrap_exit_code=0,
+        success_confirmed=True,
+        publishedfileid_confirmed=True,
+        vdf_publishedfileid_matched=True,
+        payload_sha256=summer_next.payload_sha256,
+        package_version=summer_next.package_version,
+    )
+    write_publish_receipt(ok_receipt, r1)
+    write_publish_receipt(ok_receipt, r2)
+
+    rc_dup = main(
+        [
+            "publish",
+            "finalize-ledger",
+            "--state",
+            str(state_path),
+            "--release-summary",
+            str(summary_path),
+            "--receipt",
+            str(r1),
+            "--receipt",
+            str(r2),
+            "--write-state",
+        ]
+    )
+    cap_dup = capsys.readouterr()
+    assert rc_dup == 1
+    assert "error:" in cap_dup.err
+    assert state_path.read_bytes() == initial_bytes
+
+    # 3. Stale/mismatched payload_sha256 receipt -> exit 1, state untouched
+    stale_receipt = tmp_path / "stale.json"
+    write_publish_receipt(
+        ok_receipt.model_copy(update={"payload_sha256": "f" * 64}),
+        stale_receipt,
+    )
+    rc_stale = main(
+        [
+            "publish",
+            "finalize-ledger",
+            "--state",
+            str(state_path),
+            "--release-summary",
+            str(summary_path),
+            "--receipt",
+            str(stale_receipt),
+            "--write-state",
+        ]
+    )
+    cap_stale = capsys.readouterr()
+    assert rc_stale == 1
+    assert "error:" in cap_stale.err
+    assert state_path.read_bytes() == initial_bytes
+
+    # 4. Missing --release-summary -> exit 1, state untouched
+    rc_missing = main(
+        [
+            "publish",
+            "finalize-ledger",
+            "--state",
+            str(state_path),
+            "--release-summary",
+            str(tmp_path / "does_not_exist.json"),
+        ]
+    )
+    cap_missing = capsys.readouterr()
+    assert rc_missing == 1
+    assert "error:" in cap_missing.err
+    assert state_path.read_bytes() == initial_bytes
+
+    # 5. --changelogs-in-dir without --changelogs-out-dir -> exit 1, state untouched
+    rc_half = main(
+        [
+            "publish",
+            "finalize-ledger",
+            "--state",
+            str(state_path),
+            "--release-summary",
+            str(summary_path),
+            "--receipt",
+            str(r1),
+            "--changelogs-in-dir",
+            str(tmp_path),
+            "--write-state",
+        ]
+    )
+    cap_half = capsys.readouterr()
+    assert rc_half == 1
+    assert "error:" in cap_half.err
+    assert state_path.read_bytes() == initial_bytes
+
+
+def test_cli_publish_help_lists_all_six_subcommands_and_domain_modules_have_no_print_or_logging(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Verify publish help exposes all 6 subcommands and domain modules avoid print/logging."""
+    from ets2_realism.cli import main
+
+    rc_help = main(["publish", "--help"])
+    assert rc_help == 0
+    help_out = capsys.readouterr().out
+    for subcmd in (
+        "release",
+        "format-summary",
+        "gate",
+        "steamcmd-prep",
+        "steamcmd-run",
+        "finalize-ledger",
+    ):
+        assert subcmd in help_out, f"Missing subcommand {subcmd!r} in `publish --help`"
+
+    for rel_path in (
+        Path("src/ets2_realism/publish/workflow_summary.py"),
+        Path("src/ets2_realism/publish/__init__.py"),
+    ):
+        tree = ast.parse((REPO_ROOT / rel_path).read_text("utf-8"), filename=str(rel_path))
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "print"
+            ):
+                pytest.fail(f"{rel_path} must not call print()")
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    assert alias.name.split(".", 1)[0] != "logging", (
+                        f"{rel_path} must not import logging"
+                    )
+            if isinstance(node, ast.ImportFrom) and node.module is not None:
+                assert node.module.split(".", 1)[0] != "logging", (
+                    f"{rel_path} must not import from logging"
+                )

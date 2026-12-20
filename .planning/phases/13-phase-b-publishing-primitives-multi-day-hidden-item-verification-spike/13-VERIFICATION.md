@@ -1,6 +1,6 @@
 ---
 phase: 13-phase-b-publishing-primitives-multi-day-hidden-item-verification-spike
-verified: 2026-12-20T18:12:00Z
+verified: 2026-12-20T20:11:00Z
 status: human_needed
 score: 6/7 must-haves verified
 covered_files:
@@ -33,7 +33,7 @@ covered_files:
   - tests/test_publish_steamcmd.py
   - tests/test_publish_workflow.py
   - tests/test_workflow_summary.py
-covered_digest: "v4:sha256:65d795aba8eda18336312c828a0cc39cb6169ef6ab6c234b093e50e0a205e2e2"
+covered_digest: "v4:sha256:b1e2d93a5540ded3215d7b1699746fdb8cbe6ae3f3959c9406c6c08d04a6cd37"
 behavior_unverified: 0
 overrides_applied: 0
 human_verification:

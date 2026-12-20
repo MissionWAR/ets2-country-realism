@@ -1135,3 +1135,624 @@ def test_tracer_release_candidate_state_flows_into_selective_summer_only_ledger_
         json.dumps(parsed_state, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
     ).encode("utf-8")
     assert raw_state == expected_state_bytes
+
+
+def _sample_published_state(
+    *,
+    package_version: str = "1.62-2026.47",
+    payload_sha256: str = "1" * 64,
+    snapshot_sha256: str = "2" * 64,
+    anchor_date: str = "2026-07-15",
+    file_count: int = 579,
+) -> object:
+    from ets2_realism.publish.ledger import PublishedEditionState
+
+    return PublishedEditionState(
+        anchor_date=anchor_date,
+        baseline_game_version="1.62.3.3",
+        country_count=36,
+        file_count=file_count,
+        package_version=package_version,
+        payload_sha256=payload_sha256,
+        snapshot_sha256=snapshot_sha256,
+    )
+
+
+def _sample_receipt(
+    *,
+    edition: str = "summer",
+    ok: bool = True,
+    publishedfileid: int = 3123456789,
+    payload_sha256: str | None = "a" * 64,
+    package_version: str | None = "1.62-2026.48",
+) -> object:
+    from ets2_realism.publish.steamcmd import SteamCmdPublishReceipt
+    from ets2_realism.registry.models import Season
+
+    season = cast(Season, edition)
+    return SteamCmdPublishReceipt(
+        edition=season,
+        auth_mode="totp",
+        layout="dir",
+        publishedfileid=publishedfileid,
+        ok=ok,
+        exit_code=0 if ok else 5,
+        bootstrap_exit_code=0,
+        success_confirmed=ok,
+        publishedfileid_confirmed=ok,
+        vdf_publishedfileid_matched=ok,
+        auth_failure_reason=None if ok else "invalid_auth_code",
+        error_summary=None if ok else "SteamCMD authentication failed (invalid_auth_code)",
+        payload_sha256=payload_sha256,
+        package_version=package_version,
+    )
+
+
+def test_finalize_ledger_partial_publish_recovery_and_idempotent_repeat(
+    tmp_path: Path,
+) -> None:
+    from ets2_realism.publish.ledger import (
+        PublishedEditionState,
+        PublishedLedger,
+        finalize_published_ledger,
+        load_published_ledger,
+        write_published_ledger,
+    )
+    from ets2_realism.publish.steamcmd import SteamCmdPublishReceipt
+    from ets2_realism.registry.models import Season
+
+    summer_v47 = cast(
+        PublishedEditionState,
+        _sample_published_state(
+            package_version="1.62-2026.47",
+            payload_sha256="1" * 64,
+            snapshot_sha256="2" * 64,
+            anchor_date="2026-07-15",
+        ),
+    )
+    winter_v47 = cast(
+        PublishedEditionState,
+        _sample_published_state(
+            package_version="1.62-2026.47",
+            payload_sha256="3" * 64,
+            snapshot_sha256="4" * 64,
+            anchor_date="2026-01-15",
+        ),
+    )
+    summer_v48 = cast(
+        PublishedEditionState,
+        _sample_published_state(
+            package_version="1.62-2026.48",
+            payload_sha256="a" * 64,
+            snapshot_sha256="b" * 64,
+            anchor_date="2026-07-15",
+        ),
+    )
+    winter_v48 = cast(
+        PublishedEditionState,
+        _sample_published_state(
+            package_version="1.62-2026.48",
+            payload_sha256="c" * 64,
+            snapshot_sha256="d" * 64,
+            anchor_date="2026-01-15",
+        ),
+    )
+
+    state_path = tmp_path / "state" / "published.json"
+    initial_ledger = PublishedLedger(editions={"summer": summer_v47, "winter": winter_v47})
+    write_published_ledger(initial_ledger, state_path)
+
+    candidates: dict[Season, PublishedEditionState | None] = {
+        "summer": summer_v48,
+        "winter": winter_v48,
+    }
+    summer_ok = cast(
+        SteamCmdPublishReceipt,
+        _sample_receipt(
+            edition="summer",
+            ok=True,
+            publishedfileid=3111111111,
+            payload_sha256=summer_v48.payload_sha256,
+            package_version=summer_v48.package_version,
+        ),
+    )
+    winter_fail = cast(
+        SteamCmdPublishReceipt,
+        _sample_receipt(
+            edition="winter",
+            ok=False,
+            publishedfileid=3222222222,
+            payload_sha256=winter_v48.payload_sha256,
+            package_version=winter_v48.package_version,
+        ),
+    )
+
+    # Run 1: Summer succeeds, Winter fails -> advance ONLY Summer.
+    run1 = finalize_published_ledger(
+        initial_ledger,
+        candidates,
+        [summer_ok, winter_fail],
+        changed_editions=["summer", "winter"],
+        state_path=state_path,
+        write_state=True,
+    )
+    assert run1.ledger_changed is True
+    assert run1.wrote_ledger is True
+    assert run1.advanced_editions == ["summer"]
+    assert run1.failed_editions == ["winter"]
+    assert run1.retained_editions == ["winter"]
+    loaded_run1 = load_published_ledger(state_path)
+    assert loaded_run1.editions["summer"] == summer_v48
+    assert loaded_run1.editions["winter"] == winter_v47
+
+    # Run 2: Retry ONLY Winter with ok=True -> advances Winter, keeps Summer untouched.
+    winter_ok = cast(
+        SteamCmdPublishReceipt,
+        _sample_receipt(
+            edition="winter",
+            ok=True,
+            publishedfileid=3222222222,
+            payload_sha256=winter_v48.payload_sha256,
+            package_version=winter_v48.package_version,
+        ),
+    )
+    run2 = finalize_published_ledger(
+        loaded_run1,
+        candidates,
+        [winter_ok],
+        changed_editions=["winter"],
+        state_path=state_path,
+        write_state=True,
+    )
+    assert run2.ledger_changed is True
+    assert run2.wrote_ledger is True
+    assert run2.advanced_editions == ["winter"]
+    assert run2.failed_editions == []
+    assert run2.retained_editions == ["summer"]
+    loaded_run2 = load_published_ledger(state_path)
+    assert loaded_run2.editions["summer"] == summer_v48
+    assert loaded_run2.editions["winter"] == winter_v48
+    bytes_after_run2 = state_path.read_bytes()
+
+    # Run 3: Re-submitting already-applied ok=True receipts is a pure idempotent no-op.
+    run3 = finalize_published_ledger(
+        loaded_run2,
+        candidates,
+        [summer_ok, winter_ok],
+        changed_editions=[],
+        state_path=state_path,
+        write_state=True,
+    )
+    assert run3.ledger_changed is False
+    assert run3.wrote_ledger is False
+    assert run3.advanced_editions == []
+    assert run3.failed_editions == []
+    assert run3.retained_editions == ["summer", "winter"]
+    assert state_path.read_bytes() == bytes_after_run2
+
+
+def test_finalize_ledger_snapshot_only_advances_snapshot_sha_preserving_core_version(
+    tmp_path: Path,
+) -> None:
+    from ets2_realism.publish.ledger import (
+        PublishedEditionState,
+        PublishedLedger,
+        finalize_published_ledger,
+        load_published_ledger,
+        write_published_ledger,
+    )
+    from ets2_realism.registry.models import Season
+
+    summer_prev = cast(
+        PublishedEditionState,
+        _sample_published_state(
+            package_version="1.62-2026.47",
+            payload_sha256="1" * 64,
+            snapshot_sha256="2" * 64,
+            anchor_date="2026-07-15",
+            file_count=579,
+        ),
+    )
+    winter_prev = cast(
+        PublishedEditionState,
+        _sample_published_state(
+            package_version="1.62-2026.47",
+            payload_sha256="3" * 64,
+            snapshot_sha256="4" * 64,
+            anchor_date="2026-01-15",
+            file_count=579,
+        ),
+    )
+    summer_candidate_snap_only = summer_prev.model_copy(
+        update={
+            "snapshot_sha256": "9" * 64,
+            "package_version": "1.62-2026.99",
+            "payload_sha256": "f" * 64,
+        }
+    )
+
+    state_path = tmp_path / "state" / "published.json"
+    existing = PublishedLedger(editions={"summer": summer_prev, "winter": winter_prev})
+    write_published_ledger(existing, state_path)
+
+    candidates: dict[Season, PublishedEditionState | None] = {
+        "summer": summer_candidate_snap_only,
+        "winter": winter_prev,
+    }
+    res = finalize_published_ledger(
+        existing,
+        candidates,
+        [],
+        changed_editions=[],
+        snapshot_changed_editions=["summer"],
+        state_path=state_path,
+        write_state=True,
+    )
+
+    assert res.ledger_changed is True
+    assert res.wrote_ledger is True
+    assert res.advanced_editions == []
+    assert res.snapshot_only_advanced_editions == ["summer"]
+    assert res.retained_editions == ["winter"]
+    assert res.failed_editions == []
+
+    loaded = load_published_ledger(state_path)
+    assert loaded.editions["summer"].snapshot_sha256 == "9" * 64
+    assert loaded.editions["summer"].package_version == summer_prev.package_version
+    assert loaded.editions["summer"].payload_sha256 == summer_prev.payload_sha256
+    assert loaded.editions["summer"].anchor_date == summer_prev.anchor_date
+    assert loaded.editions["summer"].baseline_game_version == summer_prev.baseline_game_version
+    assert loaded.editions["summer"].country_count == summer_prev.country_count
+    assert loaded.editions["summer"].file_count == summer_prev.file_count
+    assert loaded.editions["winter"] == winter_prev
+
+    # Re-running snapshot-only finalization when snapshot_sha256 already matches is a no-op.
+    repeat = finalize_published_ledger(
+        loaded,
+        candidates,
+        [],
+        changed_editions=[],
+        snapshot_changed_editions=["summer"],
+        state_path=state_path,
+        write_state=True,
+    )
+    assert repeat.ledger_changed is False
+    assert repeat.wrote_ledger is False
+    assert repeat.snapshot_only_advanced_editions == []
+    assert repeat.retained_editions == ["summer", "winter"]
+
+
+def test_finalize_ledger_empty_receipts_and_missing_candidate_or_arg_errors(
+    tmp_path: Path,
+) -> None:
+    from ets2_realism.publish.ledger import (
+        PublishedEditionState,
+        PublishedLedger,
+        finalize_published_ledger,
+        write_published_ledger,
+    )
+    from ets2_realism.publish.steamcmd import SteamCmdPublishReceipt
+    from ets2_realism.registry.models import Season
+
+    summer_state = cast(PublishedEditionState, _sample_published_state(payload_sha256="a" * 64))
+    winter_state = cast(PublishedEditionState, _sample_published_state(payload_sha256="b" * 64))
+
+    # 1. Zero receipts on non-empty ledger preserves bytes untouched even with changed_editions.
+    state_path = tmp_path / "state" / "published.json"
+    non_empty = PublishedLedger(editions={"summer": summer_state, "winter": winter_state})
+    original_bytes = write_published_ledger(non_empty, state_path)
+
+    noop_non_empty = finalize_published_ledger(
+        non_empty,
+        {"summer": summer_state, "winter": winter_state},
+        [],
+        changed_editions=["summer", "winter"],
+        state_path=state_path,
+        write_state=True,
+    )
+    assert noop_non_empty.ledger_changed is False
+    assert noop_non_empty.wrote_ledger is False
+    assert noop_non_empty.ledger == non_empty
+    assert noop_non_empty.advanced_editions == []
+    assert noop_non_empty.retained_editions == ["summer", "winter"]
+    assert state_path.read_bytes() == original_bytes
+
+    # 2. Zero receipts on empty ledger preserves empty ledger byte-for-byte.
+    empty_path = tmp_path / "state" / "empty.json"
+    empty_ledger = PublishedLedger()
+    empty_bytes = write_published_ledger(empty_ledger, empty_path)
+    noop_empty = finalize_published_ledger(
+        empty_ledger,
+        {"summer": summer_state, "winter": winter_state},
+        [],
+        changed_editions=["summer", "winter"],
+        state_path=empty_path,
+        write_state=True,
+    )
+    assert noop_empty.ledger_changed is False
+    assert noop_empty.wrote_ledger is False
+    assert noop_empty.ledger == empty_ledger
+    assert noop_empty.retained_editions == ["summer", "winter"]
+    assert empty_path.read_bytes() == empty_bytes
+
+    # 3. Missing/None candidate_state for confirmed receipt, changed, or snapshot_changed raises.
+    summer_ok = cast(
+        SteamCmdPublishReceipt,
+        _sample_receipt(
+            edition="summer",
+            ok=True,
+            payload_sha256=summer_state.payload_sha256,
+            package_version=summer_state.package_version,
+        ),
+    )
+    missing_candidates: dict[Season, PublishedEditionState | None] = {
+        "summer": None,
+        "winter": winter_state,
+    }
+    with pytest.raises(ValueError, match="candidate_state"):
+        finalize_published_ledger(
+            non_empty,
+            missing_candidates,
+            [summer_ok],
+            state_path=state_path,
+            write_state=True,
+        )
+    with pytest.raises(ValueError, match="candidate_state"):
+        finalize_published_ledger(
+            non_empty,
+            missing_candidates,
+            [],
+            changed_editions=["summer"],
+            state_path=state_path,
+            write_state=True,
+        )
+    with pytest.raises(ValueError, match="candidate_state"):
+        finalize_published_ledger(
+            non_empty,
+            missing_candidates,
+            [],
+            snapshot_changed_editions=["summer"],
+            state_path=state_path,
+            write_state=True,
+        )
+    assert state_path.read_bytes() == original_bytes
+
+    # 4. write_state=True without state_path raises ValueError.
+    with pytest.raises(ValueError, match="state_path"):
+        finalize_published_ledger(
+            non_empty,
+            {"summer": summer_state, "winter": winter_state},
+            [],
+            write_state=True,
+        )
+
+    # 5. Half-specified changelogs_in_dir / changelogs_out_dir raises ValueError.
+    with pytest.raises(ValueError, match="changelogs"):
+        finalize_published_ledger(
+            non_empty,
+            {"summer": summer_state, "winter": winter_state},
+            [],
+            changelogs_in_dir=tmp_path / "in",
+        )
+    with pytest.raises(ValueError, match="changelogs"):
+        finalize_published_ledger(
+            non_empty,
+            {"summer": summer_state, "winter": winter_state},
+            [],
+            changelogs_out_dir=tmp_path / "out",
+        )
+
+
+def test_finalize_ledger_receipt_order_invariance_produces_byte_identical_json(
+    tmp_path: Path,
+) -> None:
+    from ets2_realism.publish.ledger import (
+        PublishedEditionState,
+        PublishedLedger,
+        finalize_published_ledger,
+        serialize_finalization_result_bytes,
+    )
+    from ets2_realism.publish.steamcmd import SteamCmdPublishReceipt
+    from ets2_realism.registry.models import Season
+
+    summer_cand = cast(
+        PublishedEditionState,
+        _sample_published_state(
+            package_version="1.62-2026.48",
+            payload_sha256="a" * 64,
+            snapshot_sha256="b" * 64,
+            anchor_date="2026-07-15",
+        ),
+    )
+    winter_cand = cast(
+        PublishedEditionState,
+        _sample_published_state(
+            package_version="1.62-2026.48",
+            payload_sha256="c" * 64,
+            snapshot_sha256="d" * 64,
+            anchor_date="2026-01-15",
+        ),
+    )
+    summer_ok = cast(
+        SteamCmdPublishReceipt,
+        _sample_receipt(
+            edition="summer",
+            ok=True,
+            payload_sha256=summer_cand.payload_sha256,
+            package_version=summer_cand.package_version,
+        ),
+    )
+    winter_ok = cast(
+        SteamCmdPublishReceipt,
+        _sample_receipt(
+            edition="winter",
+            ok=True,
+            publishedfileid=3222222222,
+            payload_sha256=winter_cand.payload_sha256,
+            package_version=winter_cand.package_version,
+        ),
+    )
+
+    candidates: dict[Season, PublishedEditionState | None] = {
+        "winter": winter_cand,
+        "summer": summer_cand,
+    }
+    path_ab = tmp_path / "ab" / "published.json"
+    path_ba = tmp_path / "ba" / "published.json"
+
+    res_ab = finalize_published_ledger(
+        PublishedLedger(),
+        candidates,
+        [summer_ok, winter_ok],
+        changed_editions=["winter", "summer"],
+        state_path=path_ab,
+        write_state=True,
+    )
+    res_ba = finalize_published_ledger(
+        PublishedLedger(),
+        candidates,
+        [winter_ok, summer_ok],
+        changed_editions=["summer", "winter"],
+        state_path=path_ba,
+        write_state=True,
+    )
+
+    assert res_ab.advanced_editions == ["summer", "winter"]
+    assert res_ba.advanced_editions == ["summer", "winter"]
+    assert path_ab.read_bytes() == path_ba.read_bytes()
+    assert serialize_finalization_result_bytes(res_ab) == serialize_finalization_result_bytes(
+        res_ba
+    )
+
+
+def test_finalize_ledger_rejects_duplicate_and_stale_or_cross_edition_receipts(
+    tmp_path: Path,
+) -> None:
+    from ets2_realism.publish.ledger import (
+        PublishedEditionState,
+        PublishedLedger,
+        finalize_published_ledger,
+        write_published_ledger,
+    )
+    from ets2_realism.publish.steamcmd import SteamCmdPublishReceipt
+    from ets2_realism.registry.models import Season
+
+    summer_cand = cast(
+        PublishedEditionState,
+        _sample_published_state(
+            package_version="1.62-2026.48",
+            payload_sha256="a" * 64,
+            snapshot_sha256="b" * 64,
+        ),
+    )
+    winter_cand = cast(
+        PublishedEditionState,
+        _sample_published_state(
+            package_version="1.62-2026.48",
+            payload_sha256="c" * 64,
+            snapshot_sha256="d" * 64,
+        ),
+    )
+    candidates: dict[Season, PublishedEditionState | None] = {
+        "summer": summer_cand,
+        "winter": winter_cand,
+    }
+    state_path = tmp_path / "state" / "published.json"
+    original_bytes = write_published_ledger(PublishedLedger(), state_path)
+
+    # Duplicate receipts for the same edition (ok=True + ok=True, and ok=False + ok=True).
+    summer_ok = cast(
+        SteamCmdPublishReceipt,
+        _sample_receipt(
+            edition="summer",
+            ok=True,
+            payload_sha256=summer_cand.payload_sha256,
+            package_version=summer_cand.package_version,
+        ),
+    )
+    summer_fail = cast(
+        SteamCmdPublishReceipt,
+        _sample_receipt(
+            edition="summer",
+            ok=False,
+            payload_sha256=summer_cand.payload_sha256,
+            package_version=summer_cand.package_version,
+        ),
+    )
+    with pytest.raises(ValueError, match="Duplicate publish receipt"):
+        finalize_published_ledger(
+            PublishedLedger(),
+            candidates,
+            [summer_ok, summer_ok],
+            state_path=state_path,
+            write_state=True,
+        )
+    with pytest.raises(ValueError, match="Duplicate publish receipt"):
+        finalize_published_ledger(
+            PublishedLedger(),
+            candidates,
+            [summer_fail, summer_ok],
+            state_path=state_path,
+            write_state=True,
+        )
+
+    # Cross-edition / stale payload_sha256 replay rejected.
+    cross_edition_sha = cast(
+        SteamCmdPublishReceipt,
+        _sample_receipt(
+            edition="summer",
+            ok=True,
+            payload_sha256=winter_cand.payload_sha256,
+            package_version=summer_cand.package_version,
+        ),
+    )
+    with pytest.raises(ValueError, match="payload_sha256"):
+        finalize_published_ledger(
+            PublishedLedger(),
+            candidates,
+            [cross_edition_sha],
+            state_path=state_path,
+            write_state=True,
+        )
+
+    # Stale package_version mismatch rejected.
+    stale_version = cast(
+        SteamCmdPublishReceipt,
+        _sample_receipt(
+            edition="summer",
+            ok=True,
+            payload_sha256=summer_cand.payload_sha256,
+            package_version="1.62-2026.47",
+        ),
+    )
+    with pytest.raises(ValueError, match="package_version"):
+        finalize_published_ledger(
+            PublishedLedger(),
+            candidates,
+            [stale_version],
+            state_path=state_path,
+            write_state=True,
+        )
+    assert state_path.read_bytes() == original_bytes
+
+    # Optional payload_sha256=None and package_version=None on ok=True receipt accepted.
+    minimal_ok = cast(
+        SteamCmdPublishReceipt,
+        _sample_receipt(
+            edition="summer",
+            ok=True,
+            payload_sha256=None,
+            package_version=None,
+        ),
+    )
+    accepted = finalize_published_ledger(
+        PublishedLedger(),
+        candidates,
+        [minimal_ok],
+        changed_editions=["summer"],
+        state_path=state_path,
+        write_state=True,
+    )
+    assert accepted.ledger_changed is True
+    assert accepted.advanced_editions == ["summer"]
+    assert accepted.ledger.editions["summer"] == summer_cand

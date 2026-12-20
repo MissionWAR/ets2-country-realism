@@ -1,28 +1,27 @@
 ---
 phase: 13-phase-b-publishing-primitives-multi-day-hidden-item-verification-spike
-updated: 2026-12-20T18:15:00Z
+updated: 2026-12-20T20:04:00Z
 source: 13-REVIEW.md
 counts:
   total: 10
-  open: 10
-  fixed: 0
+  open: 4
+  fixed: 6
   skipped: 0
   deferred: 0
 ---
 
 # Phase 13: Code Review Finding Dispositions
 
-Recorded from `13-REVIEW.md` (`status: issues_found`, `0 critical`, `6 warning`, `4 info`).
-Update any row to `deferred` with a rationale or run `/gsd-code-review 13 --fix` to apply fixes.
+Recorded from `13-REVIEW.md` and reconciled with `13-REVIEW-FIX.md` (`status: all_fixed`, `6/6` in-scope warnings fixed; `4` out-of-scope info items remain open).
 
 | ID | Severity | Disposition | Source |
 |----|----------|-------------|--------|
-| WR-01 | warning | open | `13-REVIEW.md` — `publish steamcmd-prep` silently skips all 1.62 baseline realism and totem invariants when `--baseline-dir` is omitted |
-| WR-02 | warning | open | `13-REVIEW.md` — Case-sensitive username scrubbing in `scrub_steamcmd_output()` can leak lowercase-normalized Steam account names into receipts and CI step summaries |
-| WR-03 | warning | open | `13-REVIEW.md` — `publish steamcmd-run --json` under `GITHUB_ACTIONS=true` mixes `::add-mask::<code>` into stdout, corrupting JSON and risking unmasked TOTP capture |
-| WR-04 | warning | open | `13-REVIEW.md` — `SteamCmdPublishReceipt` does not validate internal consistency of `ok=True` at deserialization, weakening the `finalize-ledger` trust boundary |
-| WR-05 | warning | open | `13-REVIEW.md` — `bootstrap_timeout_seconds` and `upload_timeout_seconds` are not validated for finiteness or positivity |
-| WR-06 | warning | open | `13-REVIEW.md` — Ephemeral `0600` secret files are registered in `shred_targets` after writing, skipping shredding on mid-write errors |
+| WR-01 | warning | fixed | `13-REVIEW-FIX.md` (`2fdfe7a`) — resolved bundled `DEFAULT_BASELINE_REL` in `prepare_steamcmd_upload()` |
+| WR-02 | warning | fixed | `13-REVIEW-FIX.md` (`2732e6c`) — case-insensitive username + user-status line scrubbing in `scrub_steamcmd_output()` |
+| WR-03 | warning | fixed | `13-REVIEW-FIX.md` (`de356e9`) — reject `--json` with `GITHUB_ACTIONS=true` in `totp` mode |
+| WR-04 | warning | fixed | `13-REVIEW-FIX.md` (`95165f6`) — `@model_validator` enforcing `ok=True` proof invariants on `SteamCmdPublishReceipt` |
+| WR-05 | warning | fixed | `13-REVIEW-FIX.md` (`8dd24c8`) — finite positive timeout validation in `run_steamcmd_publish()` |
+| WR-06 | warning | fixed | `13-REVIEW-FIX.md` (`21c8a96`) — register ephemeral `0600` secret files in `shred_targets` before writing |
 | IN-01 | info | open | `13-REVIEW.md` — Unused `edition` parameter in `format_plain_text_changenote()` and unstripped single-asterisk italics |
 | IN-02 | info | open | `13-REVIEW.md` — Duplicated `_write_bytes_atomic()` and `_is_dir_junction()` helpers across `publish/` |
 | IN-03 | info | open | `13-REVIEW.md` — Unconstrained `SteamCmdPublishReceipt.payload_sha256`/`package_version` fields and unbounded `totp.py` timestamp overflow |

@@ -306,10 +306,17 @@ def _handle_publish_steamcmd_run(args: argparse.Namespace) -> int:
     as_json = cast(bool, args.json)
 
     try:
+        in_github_actions = os.environ.get("GITHUB_ACTIONS", "").strip().lower() == "true"
+        if in_github_actions and as_json and auth_mode == "totp":
+            raise ValueError(
+                "--json cannot be combined with GITHUB_ACTIONS=true in totp mode "
+                "(read machine-readable JSON from --receipt-out so stdout preserves ::add-mask::)"
+            )
+
         credentials = _read_steamcmd_credentials_from_env(auth_mode)
 
         on_dynamic_secret: Callable[[str], None] | None = None
-        if os.environ.get("GITHUB_ACTIONS", "").strip().lower() == "true":
+        if in_github_actions:
 
             def _mask_github_secret(code: str) -> None:
                 sys.stdout.write(f"::add-mask::{code}\n")

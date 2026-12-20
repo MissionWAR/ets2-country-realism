@@ -2584,3 +2584,109 @@ def test_wr02_scrub_steamcmd_output_redacts_case_insensitive_usernames_and_user_
     for rendered in ("\n".join(receipt.diagnostics), serialized, summary_md):
         assert "ets2pubbot" not in rendered.lower()
         assert "secret!99" not in rendered.lower()
+
+
+def test_wr03_cli_publish_steamcmd_run_rejects_json_with_github_actions_in_totp_mode(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """WR-03: Reject --json under GITHUB_ACTIONS=true in totp mode; allow config_vdf."""
+    import json
+
+    from ets2_realism.cli import main
+
+    vdf_path = tmp_path / "workshop.vdf"
+    _write_minimal_update_vdf(vdf_path, tmp_path / "content", 3123456789)
+    fake_bin = tmp_path / "steamcmd"
+    fake_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("STEAM_USERNAME", "gh_bot")
+    monkeypatch.setenv("STEAM_PASSWORD", "GhSecretPass!1")
+    monkeypatch.setenv("STEAM_SHARED_SECRET", "MTIzNDU2Nzg5MDEyMzQ1Njc4OTA=")
+
+    subprocess_called = False
+
+    def _forbid_run(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        nonlocal subprocess_called
+        subprocess_called = True
+        raise AssertionError("subprocess.run must not be called when --json + GITHUB_ACTIONS totp")
+
+    monkeypatch.setattr(subprocess, "run", _forbid_run)
+
+    totp_receipt = tmp_path / "totp_receipt.json"
+    rc_totp = main(
+        [
+            "publish",
+            "steamcmd-run",
+            "--steamcmd",
+            str(fake_bin),
+            "--vdf",
+            str(vdf_path),
+            "--edition",
+            "summer",
+            "--publishedfileid",
+            "3123456789",
+            "--auth-mode",
+            "totp",
+            "--receipt-out",
+            str(totp_receipt),
+            "--json",
+        ]
+    )
+    cap_totp = capsys.readouterr()
+    assert rc_totp == 1
+    assert cap_totp.out == ""
+    assert "--receipt-out" in cap_totp.err
+    assert "::add-mask::" in cap_totp.err
+    assert subprocess_called is False
+    assert not totp_receipt.exists()
+
+    # config_vdf mode emits no ::add-mask:: codes and still allows --json under GITHUB_ACTIONS=true
+    cfg_vdf_text = '"InstallConfigStore"\n{\n\t"ConnectCache"\n\t{\n\t\t"123" "deadbeef"\n\t}\n}\n'
+    monkeypatch.setenv("STEAM_CONFIG_VDF", base64.b64encode(cfg_vdf_text.encode("utf-8")).decode())
+
+    def _ok_run(
+        args: Sequence[str],
+        **_kwargs: object,
+    ) -> subprocess.CompletedProcess[str]:
+        if "+quit" in args:
+            return subprocess.CompletedProcess(args=list(args), returncode=0, stdout="", stderr="")
+        return subprocess.CompletedProcess(
+            args=list(args),
+            returncode=0,
+            stdout="PublishedFileID: 3123456789\nCommitting update...Success.\n",
+            stderr="",
+        )
+
+    monkeypatch.setattr(subprocess, "run", _ok_run)
+    cfg_receipt = tmp_path / "cfg_receipt.json"
+    rc_cfg = main(
+        [
+            "publish",
+            "steamcmd-run",
+            "--steamcmd",
+            str(fake_bin),
+            "--vdf",
+            str(vdf_path),
+            "--edition",
+            "winter",
+            "--publishedfileid",
+            "3123456789",
+            "--auth-mode",
+            "config_vdf",
+            "--receipt-out",
+            str(cfg_receipt),
+            "--temp-root",
+            str(tmp_path / "tmp_cfg_gh"),
+            "--json",
+        ]
+    )
+    cap_cfg = capsys.readouterr()
+    assert rc_cfg == 0
+    assert cap_cfg.err == ""
+    assert "::add-mask::" not in cap_cfg.out
+    parsed_cfg = json.loads(cap_cfg.out)
+    assert parsed_cfg["ok"] is True
+    assert parsed_cfg["auth_mode"] == "config_vdf"

@@ -821,7 +821,11 @@ def test_steamcmd_config_vdf_uses_isolated_temp_home_and_never_mutates_real_home
     canary_vdf.parent.mkdir(parents=True)
     canary_bytes = b'"InstallConfigStore"\n{\n\t"Canary"\t"DO_NOT_TOUCH"\n}\n'
     canary_vdf.write_bytes(canary_bytes)
-    monkeypatch.setattr(Path, "home", classmethod(lambda cls: real_home))
+
+    def _fake_home() -> Path:
+        return real_home
+
+    monkeypatch.setattr(Path, "home", staticmethod(_fake_home))
     monkeypatch.setenv("HOME", str(real_home))
 
     connect_token = "a1b2c3d4e5f60718293a4b5c6d7e8f90deadbeef1234"

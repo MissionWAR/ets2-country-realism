@@ -19,7 +19,11 @@ from typing import Final, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ets2_realism.publish.totp import DEFAULT_MIN_REMAINING_SECONDS, mint_steam_totp
+from ets2_realism.publish.totp import (
+    DEFAULT_MIN_REMAINING_SECONDS,
+    decode_shared_secret,
+    mint_steam_totp,
+)
 from ets2_realism.publish.vdf import StagingLayout, parse_vdf_publishedfileid
 from ets2_realism.registry.models import Season
 
@@ -31,6 +35,43 @@ MAX_DIAGNOSTIC_LINES: Final[int] = 40
 REDACTED_TOKEN: Final[str] = "[REDACTED]"
 
 _LINE_SUCCESS_RE: Final[re.Pattern[str]] = re.compile(r"(?m)^\s*Success\.\s*$")
+_LOGIN_LINE_RE: Final[re.Pattern[str]] = re.compile(r"(?im)^(\s*(?:Steam>\s*)?login\b).*$")
+_PLUS_LOGIN_RE: Final[re.Pattern[str]] = re.compile(r"(?i)(\+login\b)[^\n]*")
+_CONNECT_CACHE_BLOCK_RE: Final[re.Pattern[str]] = re.compile(r'(?is)"?ConnectCache"?\s*\{[^}]*\}')
+_CONNECT_CACHE_INLINE_RE: Final[re.Pattern[str]] = re.compile(
+    r'(?i)("?ConnectCache"?\s*[:=]?\s*)"?[^\s"{}]+"?'
+)
+_CONNECT_CACHE_QUOTED_VAL_RE: Final[re.Pattern[str]] = re.compile(r'"[^"]+"\s+"([^"]+)"')
+_HEX_TOKEN_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?<![0-9a-fA-F])[0-9a-fA-F]{32,}(?![0-9a-fA-F])"
+)
+_ALLOWLISTED_DIAGNOSTIC_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?i)(?:"
+    r"^\s*Redirecting stderr\b"
+    r"|^\s*Steam Console Client\b"
+    r"|^\s*Loading Steam API\b"
+    r"|^\s*Logging in user\b"
+    r"|^\s*Logged in OK\b"
+    r"|^\s*Waiting for user info\b"
+    r"|^\s*Preparing update\b"
+    r"|^\s*Preparing content\b"
+    r"|^\s*Uploading content\b"
+    r"|^\s*Uploading preview\b"
+    r"|^\s*Committing update\b"
+    r"|^\s*Success\."
+    r"|^\s*ERROR!"
+    r"|\bFAILED\s*\("
+    r"|\bInvalid Login Auth Code\b"
+    r"|\bAccess Denied\b"
+    r"|\bRate Limit Exceeded\b"
+    r"|\bCached credentials not found\b"
+    r"|\bPublishedFileID\b"
+    r"|\bpublishedfileid\b"
+    r"|\bWorkshop item\b"
+    r"|\bSteamCMD timed out\b"
+    r"|\bSteamCMD execution failed\b"
+    r")"
+)
 
 __all__ = [
     "DEFAULT_BOOTSTRAP_TIMEOUT_SECONDS",
@@ -123,9 +164,13 @@ class SteamCmdPublishReceipt(BaseModel):
 
 
 def validate_runscript_token(value: str, *, field_name: str) -> str:
-    """Validate a single runscript argument token (expanded with injection guards in Task 2)."""
-    if not value.strip():
+    """Validate a SteamCMD runscript argument without ever echoing secret values on error."""
+    if not value or not value.strip():
         raise ValueError(f"{field_name} must not be empty or whitespace-only")
+    for ch in value:
+        code = ord(ch)
+        if ch in {"\r", "\n", "\x00", '"'} or code < 0x20 or code == 0x7F:
+            raise ValueError(f"{field_name} contains disallowed control or quote characters")
     return value
 
 
@@ -200,12 +245,40 @@ def secure_shred_file(path: Path) -> None:
         path.unlink(missing_ok=True)
 
 
+def _extract_connect_cache_secrets(config_vdf_bytes: bytes) -> list[str]:
+    text = config_vdf_bytes.decode("utf-8", errors="ignore")
+    extracted: list[str] = []
+    for block_match in _CONNECT_CACHE_BLOCK_RE.finditer(text):
+        for val_match in _CONNECT_CACHE_QUOTED_VAL_RE.finditer(block_match.group(0)):
+            token = val_match.group(1).strip()
+            if token:
+                extracted.append(token)
+    return extracted
+
+
 def scrub_steamcmd_output(text: str, *, secrets: Iterable[str] = ()) -> str:
-    """Redact literal secrets from SteamCMD stdout/stderr (expanded in Task 2)."""
+    """Scrub literal secrets (longest-first), ConnectCache, login lines, and >=32-char hex."""
     scrubbed = text.replace("\r\n", "\n").replace("\r", "\n")
+
+    unique_secrets: set[str] = set()
     for secret in secrets:
         if secret:
-            scrubbed = scrubbed.replace(secret, REDACTED_TOKEN)
+            unique_secrets.add(secret)
+            stripped = secret.strip()
+            if stripped:
+                unique_secrets.add(stripped)
+
+    for secret in sorted(unique_secrets, key=len, reverse=True):
+        scrubbed = scrubbed.replace(secret, REDACTED_TOKEN)
+
+    scrubbed = _LOGIN_LINE_RE.sub(rf"\1 {REDACTED_TOKEN}", scrubbed)
+    scrubbed = _PLUS_LOGIN_RE.sub(rf"\1 {REDACTED_TOKEN}", scrubbed)
+    scrubbed = _CONNECT_CACHE_BLOCK_RE.sub(
+        f'"ConnectCache" {{ {REDACTED_TOKEN} }}',
+        scrubbed,
+    )
+    scrubbed = _CONNECT_CACHE_INLINE_RE.sub(rf"\1{REDACTED_TOKEN}", scrubbed)
+    scrubbed = _HEX_TOKEN_RE.sub(REDACTED_TOKEN, scrubbed)
     return scrubbed
 
 
@@ -214,9 +287,21 @@ def extract_allowlisted_diagnostics(
     *,
     max_lines: int = MAX_DIAGNOSTIC_LINES,
 ) -> list[str]:
-    """Return safe diagnostic lines capped at ``max_lines`` (strict allowlist in Task 2)."""
-    lines = [line.rstrip() for line in scrubbed_output.splitlines() if line.strip()]
-    return lines[:max_lines]
+    """Keep strictly allowlisted SteamCMD stage/status lines capped at ``max_lines``."""
+    if max_lines <= 0:
+        return []
+    selected: list[str] = []
+    for raw_line in scrubbed_output.splitlines():
+        line = raw_line.rstrip()
+        if not line.strip():
+            continue
+        if "connectcache" in line.lower():
+            continue
+        if _ALLOWLISTED_DIAGNOSTIC_RE.search(line):
+            selected.append(line)
+            if len(selected) >= max_lines:
+                break
+    return selected
 
 
 def classify_auth_failure(scrubbed_output: str) -> str | None:
@@ -277,6 +362,29 @@ def _write_secret_file_0600(path: Path, data: bytes) -> None:
     os.chmod(path, 0o600)
 
 
+def _mkdir_0700(path: Path) -> None:
+    path.mkdir(parents=True, exist_ok=True)
+    with contextlib.suppress(OSError):
+        os.chmod(path, 0o700)
+
+
+def _coerce_subprocess_stream(raw: bytes | str | None) -> str:
+    if raw is None:
+        return ""
+    if isinstance(raw, bytes):
+        return raw.decode("utf-8", errors="replace")
+    return raw
+
+
+def _resolve_temp_base(temp_root: Path | None) -> Path:
+    if temp_root is not None:
+        return temp_root
+    runner_temp = os.environ.get("RUNNER_TEMP", "").strip()
+    if runner_temp:
+        return Path(runner_temp)
+    return Path(tempfile.gettempdir())
+
+
 def run_steamcmd_publish(
     *,
     steamcmd_executable: Path,
@@ -300,10 +408,30 @@ def run_steamcmd_publish(
     """Execute sanitized SteamCMD upload (bootstrap ``+quit`` -> auth -> ``+runscript``)."""
     if isinstance(publishedfileid, bool) or publishedfileid <= 0:
         raise ValueError(f"publishedfileid must be a positive integer, got {publishedfileid!r}")
-    if auth_mode == "config_vdf":
-        raise NotImplementedError("config_vdf auth mode implemented in Task 2")
-    if credentials.password is None or credentials.shared_secret_b64 is None:
-        raise ValueError("password and shared_secret_b64 are required for auth_mode='totp'")
+
+    validate_runscript_token(credentials.username, field_name="username")
+    validate_runscript_token(str(vdf_path.resolve()), field_name="vdf_path")
+
+    config_vdf_bytes: bytes | None = None
+    secrets_to_scrub: list[str] = [credentials.username]
+
+    if auth_mode == "totp":
+        if credentials.password is None:
+            raise ValueError("password is required for auth_mode='totp'")
+        validate_runscript_token(credentials.password, field_name="password")
+        if credentials.shared_secret_b64 is None:
+            raise ValueError("shared_secret_b64 is required for auth_mode='totp'")
+        decode_shared_secret(credentials.shared_secret_b64)
+        secrets_to_scrub.extend([credentials.password, credentials.shared_secret_b64])
+    else:
+        if credentials.config_vdf_b64 is None:
+            raise ValueError("config_vdf_b64 is required for auth_mode='config_vdf'")
+        config_vdf_bytes = decode_config_vdf_b64(credentials.config_vdf_b64)
+        secrets_to_scrub.append(credentials.config_vdf_b64)
+        secrets_to_scrub.extend(_extract_connect_cache_secrets(config_vdf_bytes))
+        if credentials.password is not None:
+            validate_runscript_token(credentials.password, field_name="password")
+            secrets_to_scrub.append(credentials.password)
 
     pre_vdf_id = parse_vdf_publishedfileid(vdf_path.read_text("utf-8"))
     if pre_vdf_id != publishedfileid:
@@ -311,63 +439,164 @@ def run_steamcmd_publish(
             f"Pre-run VDF publishedfileid {pre_vdf_id} does not match expected {publishedfileid}"
         )
 
-    base_temp = temp_root if temp_root is not None else Path(tempfile.gettempdir())
+    base_temp = _resolve_temp_base(temp_root)
     base_temp.mkdir(parents=True, exist_ok=True)
     work_dir = Path(tempfile.mkdtemp(prefix="ets2r-steamcmd-", dir=base_temp))
     with contextlib.suppress(OSError):
         os.chmod(work_dir, 0o700)
 
     shred_targets: list[Path] = []
-    secrets_to_scrub: list[str] = [
-        credentials.username,
-        credentials.password,
-        credentials.shared_secret_b64,
-    ]
     child_env = dict(os.environ)
 
     try:
-        bootstrap_proc = runner(
-            [str(steamcmd_executable), "+quit"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=bootstrap_timeout_seconds,
-            env=child_env,
-            check=False,
-        )
+        if auth_mode == "config_vdf" and config_vdf_bytes is not None:
+            tmp_home = work_dir / "home"
+            _mkdir_0700(tmp_home)
+            xdg_data_home = tmp_home / ".local" / "share"
+            xdg_cfg_dir = xdg_data_home / "Steam" / "config"
+            legacy_cfg_dir = tmp_home / "Steam" / "config"
+            _mkdir_0700(xdg_cfg_dir)
+            _mkdir_0700(legacy_cfg_dir)
 
-        totp_result = mint_steam_totp(
-            credentials.shared_secret_b64,
-            min_remaining_seconds=min_totp_remaining_seconds,
-            clock=clock,
-            sleeper=sleeper,
-        )
-        secrets_to_scrub.append(totp_result.code)
-        if on_dynamic_secret is not None:
-            on_dynamic_secret(totp_result.code)
+            xdg_cfg_path = xdg_cfg_dir / "config.vdf"
+            legacy_cfg_path = legacy_cfg_dir / "config.vdf"
+            _write_secret_file_0600(xdg_cfg_path, config_vdf_bytes)
+            _write_secret_file_0600(legacy_cfg_path, config_vdf_bytes)
+            shred_targets.extend([xdg_cfg_path, legacy_cfg_path])
+
+            child_env["HOME"] = str(tmp_home)
+            child_env["XDG_DATA_HOME"] = str(xdg_data_home)
+
+        try:
+            bootstrap_proc = runner(
+                [str(steamcmd_executable), "+quit"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=bootstrap_timeout_seconds,
+                env=child_env,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            partial_out = scrub_steamcmd_output(
+                f"{_coerce_subprocess_stream(exc.stdout)}\n{_coerce_subprocess_stream(exc.stderr)}",
+                secrets=secrets_to_scrub,
+            )
+            return SteamCmdPublishReceipt(
+                edition=edition,
+                auth_mode=auth_mode,
+                layout=layout,
+                publishedfileid=publishedfileid,
+                ok=False,
+                exit_code=-1,
+                bootstrap_exit_code=-1,
+                success_confirmed=False,
+                publishedfileid_confirmed=False,
+                vdf_publishedfileid_matched=False,
+                auth_failure_reason=None,
+                error_summary="SteamCMD timed out during bootstrap (+quit)",
+                payload_sha256=payload_sha256,
+                package_version=package_version,
+                diagnostics=extract_allowlisted_diagnostics(partial_out),
+            )
+        except OSError as exc:
+            msg = scrub_steamcmd_output(str(exc), secrets=secrets_to_scrub)
+            return SteamCmdPublishReceipt(
+                edition=edition,
+                auth_mode=auth_mode,
+                layout=layout,
+                publishedfileid=publishedfileid,
+                ok=False,
+                exit_code=-1,
+                bootstrap_exit_code=-1,
+                success_confirmed=False,
+                publishedfileid_confirmed=False,
+                vdf_publishedfileid_matched=False,
+                auth_failure_reason=None,
+                error_summary=f"SteamCMD execution failed during bootstrap: {msg}",
+                payload_sha256=payload_sha256,
+                package_version=package_version,
+                diagnostics=[],
+            )
+
+        totp_code: str | None = None
+        if auth_mode == "totp":
+            assert credentials.shared_secret_b64 is not None
+            totp_result = mint_steam_totp(
+                credentials.shared_secret_b64,
+                min_remaining_seconds=min_totp_remaining_seconds,
+                clock=clock,
+                sleeper=sleeper,
+            )
+            totp_code = totp_result.code
+            secrets_to_scrub.append(totp_code)
+            if on_dynamic_secret is not None:
+                on_dynamic_secret(totp_code)
 
         runscript_text = render_steamcmd_runscript(
-            auth_mode="totp",
+            auth_mode=auth_mode,
             username=credentials.username,
             password=credentials.password,
-            totp_code=totp_result.code,
+            totp_code=totp_code,
             vdf_path=vdf_path,
         )
         runscript_path = work_dir / "upload.runscript"
         _write_secret_file_0600(runscript_path, runscript_text.encode("utf-8"))
         shred_targets.append(runscript_path)
 
-        upload_proc = runner(
-            [str(steamcmd_executable), "+runscript", str(runscript_path)],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=upload_timeout_seconds,
-            env=child_env,
-            check=False,
-        )
+        try:
+            upload_proc = runner(
+                [str(steamcmd_executable), "+runscript", str(runscript_path)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=upload_timeout_seconds,
+                env=child_env,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            partial_out = scrub_steamcmd_output(
+                f"{_coerce_subprocess_stream(exc.stdout)}\n{_coerce_subprocess_stream(exc.stderr)}",
+                secrets=secrets_to_scrub,
+            )
+            return SteamCmdPublishReceipt(
+                edition=edition,
+                auth_mode=auth_mode,
+                layout=layout,
+                publishedfileid=publishedfileid,
+                ok=False,
+                exit_code=-1,
+                bootstrap_exit_code=bootstrap_proc.returncode,
+                success_confirmed=False,
+                publishedfileid_confirmed=False,
+                vdf_publishedfileid_matched=False,
+                auth_failure_reason=None,
+                error_summary="SteamCMD timed out during upload (+runscript)",
+                payload_sha256=payload_sha256,
+                package_version=package_version,
+                diagnostics=extract_allowlisted_diagnostics(partial_out),
+            )
+        except OSError as exc:
+            msg = scrub_steamcmd_output(str(exc), secrets=secrets_to_scrub)
+            return SteamCmdPublishReceipt(
+                edition=edition,
+                auth_mode=auth_mode,
+                layout=layout,
+                publishedfileid=publishedfileid,
+                ok=False,
+                exit_code=-1,
+                bootstrap_exit_code=bootstrap_proc.returncode,
+                success_confirmed=False,
+                publishedfileid_confirmed=False,
+                vdf_publishedfileid_matched=False,
+                auth_failure_reason=None,
+                error_summary=f"SteamCMD execution failed during upload: {msg}",
+                payload_sha256=payload_sha256,
+                package_version=package_version,
+                diagnostics=[],
+            )
 
         scrubbed_stdout = scrub_steamcmd_output(upload_proc.stdout or "", secrets=secrets_to_scrub)
         scrubbed_stderr = scrub_steamcmd_output(upload_proc.stderr or "", secrets=secrets_to_scrub)

@@ -2690,3 +2690,145 @@ def test_wr03_cli_publish_steamcmd_run_rejects_json_with_github_actions_in_totp_
     parsed_cfg = json.loads(cap_cfg.out)
     assert parsed_cfg["ok"] is True
     assert parsed_cfg["auth_mode"] == "config_vdf"
+
+
+@pytest.mark.parametrize(
+    "bad_override",
+    [
+        {"bootstrap_exit_code": 1},
+        {"exit_code": 5},
+        {"success_confirmed": False},
+        {"publishedfileid_confirmed": False},
+        {"vdf_publishedfileid_matched": False},
+        {"auth_failure_reason": "invalid_auth_code"},
+    ],
+)
+def test_wr04_receipt_rejects_inconsistent_ok_true_on_model_load_and_finalize_ledger(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    bad_override: dict[str, object],
+) -> None:
+    """WR-04: SteamCmdPublishReceipt rejects ok=True when any proof invariant is violated."""
+    import json
+
+    from ets2_realism.cli import main
+    from ets2_realism.publish import (
+        PublishedLedger,
+        SteamCmdPublishReceipt,
+        write_published_ledger,
+    )
+
+    payload: dict[str, object] = {
+        "schema_version": 1,
+        "edition": "summer",
+        "auth_mode": "totp",
+        "layout": "dir",
+        "publishedfileid": 3123456789,
+        "ok": True,
+        "exit_code": 0,
+        "bootstrap_exit_code": 0,
+        "success_confirmed": True,
+        "publishedfileid_confirmed": True,
+        "vdf_publishedfileid_matched": True,
+        "auth_failure_reason": None,
+        "error_summary": None,
+        "payload_sha256": "a" * 64,
+        "package_version": "1.62-2026.51",
+        "diagnostics": [],
+    }
+    payload.update(bad_override)
+
+    # 1. Direct Pydantic validation fails
+    with pytest.raises(ValidationError, match="ok=True"):
+        SteamCmdPublishReceipt.model_validate(payload)
+
+    # 2. On-disk JSON load_publish_receipt fails
+    forged_receipt_path = tmp_path / "forged_receipt.json"
+    forged_receipt_path.write_text(
+        json.dumps(payload, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    with pytest.raises(ValidationError, match="ok=True"):
+        load_publish_receipt(forged_receipt_path)
+
+    # 3. CLI publish finalize-ledger refuses forged receipt and leaves state/published.json intact
+    state_path = tmp_path / "state" / "published.json"
+    initial_state_bytes = write_published_ledger(PublishedLedger(), state_path)
+    release_summary_path = tmp_path / "release_summary.json"
+    release_summary_path.write_text(
+        json.dumps(
+            {
+                "build_date": "2026-12-20",
+                "force_run": False,
+                "any_changed": True,
+                "snapshots_changed": True,
+                "summer_changed": True,
+                "winter_changed": False,
+                "changed_editions": ["summer"],
+                "editions": {
+                    "summer": {
+                        "edition": "summer",
+                        "changed": True,
+                        "snapshot_changed": True,
+                        "package_version": "1.62-2026.51",
+                        "previous_package_version": None,
+                        "payload_sha256": "a" * 64,
+                        "snapshot_sha256": "b" * 64,
+                        "workshop_dir": "dist/workshop/summer",
+                        "local_zip_path": "dist/local/summer.zip",
+                        "snapshot_path": "dist/snapshots/summer.json",
+                        "changelog_path": "CHANGELOG_SUMMER.md",
+                        "validation_ok": True,
+                        "candidate_state": {
+                            "anchor_date": "2026-07-15",
+                            "baseline_game_version": "1.62.3.3",
+                            "country_count": 36,
+                            "file_count": 579,
+                            "package_version": "1.62-2026.51",
+                            "payload_sha256": "a" * 64,
+                            "snapshot_sha256": "b" * 64,
+                        },
+                    },
+                    "winter": {
+                        "edition": "winter",
+                        "changed": False,
+                        "snapshot_changed": False,
+                        "package_version": "1.62-2026.50",
+                        "previous_package_version": "1.62-2026.50",
+                        "payload_sha256": "c" * 64,
+                        "snapshot_sha256": "d" * 64,
+                        "workshop_dir": "dist/workshop/winter",
+                        "local_zip_path": "dist/local/winter.zip",
+                        "snapshot_path": "dist/snapshots/winter.json",
+                        "changelog_path": None,
+                        "validation_ok": True,
+                        "candidate_state": None,
+                    },
+                },
+            },
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    rc = main(
+        [
+            "publish",
+            "finalize-ledger",
+            "--state",
+            str(state_path),
+            "--release-summary",
+            str(release_summary_path),
+            "--receipt",
+            str(forged_receipt_path),
+            "--write-state",
+        ]
+    )
+    cap = capsys.readouterr()
+    assert rc == 1
+    assert "ok=True" in cap.err
+    assert state_path.read_bytes() == initial_state_bytes

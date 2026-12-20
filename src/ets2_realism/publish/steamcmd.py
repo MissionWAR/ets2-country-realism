@@ -17,7 +17,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Final, Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ets2_realism.publish.totp import (
     DEFAULT_MIN_REMAINING_SECONDS,
@@ -181,6 +181,22 @@ class SteamCmdPublishReceipt(BaseModel):
     payload_sha256: str | None = None
     package_version: str | None = None
     diagnostics: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _validate_ok_invariants(self) -> SteamCmdPublishReceipt:
+        if self.ok and (
+            self.bootstrap_exit_code != 0
+            or self.exit_code != 0
+            or not self.success_confirmed
+            or not self.publishedfileid_confirmed
+            or not self.vdf_publishedfileid_matched
+            or self.auth_failure_reason is not None
+        ):
+            raise ValueError(
+                "SteamCmdPublishReceipt with ok=True requires zero exit codes, "
+                "all proof flags True, and auth_failure_reason=None"
+            )
+        return self
 
 
 def validate_runscript_token(value: str, *, field_name: str) -> str:

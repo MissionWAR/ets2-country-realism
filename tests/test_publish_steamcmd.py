@@ -629,3 +629,155 @@ def test_prepare_steamcmd_upload_isolated_targets_concurrent_safe(
     assert res_winter.staged_file_count == 2
     assert res_winter.universal_zip_sha256 is not None
     assert parse_vdf_publishedfileid(res_winter.vdf_path.read_text("utf-8")) == 3222222222
+
+
+def test_tracer_end_to_end_steamcmd_totp_bootstrap_ordering_shred_and_receipt(
+    session_core_editions: dict[str, BuiltEditionPaths],
+    tmp_path: Path,
+) -> None:
+    """End-to-end PUB-02 tracer: +quit BEFORE TOTP, 0600 shredded +runscript, scrubbed receipt."""
+    import os
+    import stat
+    import subprocess
+    from collections.abc import Mapping, Sequence
+
+    from ets2_realism.publish.steamcmd import (
+        SteamCmdCredentials,
+        run_steamcmd_publish,
+        serialize_receipt_bytes,
+    )
+
+    source_workshop = clone_workshop(
+        session_core_editions["summer"].workshop_dir,
+        tmp_path / "src_tracer_steamcmd",
+    )
+    staging_dir = tmp_path / "stage_tracer_steamcmd"
+    vdf_path = tmp_path / "vdf_tracer" / "workshop.vdf"
+    prepared = prepare_steamcmd_upload(
+        edition="summer",
+        publishedfileid=3123456789,
+        source_workshop_dir=source_workshop,
+        staging_dir=staging_dir,
+        vdf_path=vdf_path,
+        changenote_markdown="# Summer Release\n- Fuel price update\n",
+        layout="dir",
+        baseline_dir=BASELINE_DIR,
+    )
+
+    runner_temp = tmp_path / "runner_temp"
+    runner_temp.mkdir()
+    fake_steamcmd = tmp_path / "steamcmd.sh"
+    fake_steamcmd.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    username = "ets2r_bot_account"
+    password = "Sup3rSecret!Password99"
+    shared_secret_b64 = "MTIzNDU2Nzg5MDEyMzQ1Njc4OTA="
+
+    events: list[str] = []
+    captured_runscript_text: list[str] = []
+    captured_runscript_paths: list[Path] = []
+    captured_upload_args: list[list[str]] = []
+    posix_modes: list[int] = []
+
+    def _on_dynamic_secret(code: str) -> None:
+        events.append(f"dynamic_secret:{code}")
+
+    def _fake_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (capture_output, text, encoding, errors, timeout, env, check)
+        argv = list(args)
+        if argv == [str(fake_steamcmd), "+quit"]:
+            events.append("bootstrap:+quit")
+            return subprocess.CompletedProcess(
+                args=argv,
+                returncode=0,
+                stdout="Redirecting stderr...\nSteam Console Client\n",
+                stderr="",
+            )
+
+        assert len(argv) == 3
+        assert argv[0] == str(fake_steamcmd)
+        assert argv[1] == "+runscript"
+        events.append("upload:+runscript")
+        captured_upload_args.append(argv)
+
+        script_path = Path(argv[2])
+        captured_runscript_paths.append(script_path)
+        assert script_path.is_file()
+        assert script_path.resolve().is_relative_to(runner_temp.resolve())
+        if os.name == "posix":
+            posix_modes.append(stat.S_IMODE(script_path.stat().st_mode))
+        captured_runscript_text.append(script_path.read_text("utf-8"))
+
+        stdout = (
+            f"Logging in user '{username}' to Steam Public...OK\n"
+            f"Debug echo: {password} {shared_secret_b64} PV9M4\n"
+            "Waiting for user info...OK\n"
+            "Preparing update...\n"
+            "Uploading content...\n"
+            "PublishedFileID: 3123456789\n"
+            "Success.\n"
+        )
+        return subprocess.CompletedProcess(args=argv, returncode=0, stdout=stdout, stderr="")
+
+    receipt = run_steamcmd_publish(
+        steamcmd_executable=fake_steamcmd,
+        vdf_path=prepared.vdf_path,
+        edition="summer",
+        publishedfileid=3123456789,
+        auth_mode="totp",
+        credentials=SteamCmdCredentials(
+            username=username,
+            password=password,
+            shared_secret_b64=shared_secret_b64,
+        ),
+        layout="dir",
+        temp_root=runner_temp,
+        min_totp_remaining_seconds=0.0,
+        on_dynamic_secret=_on_dynamic_secret,
+        runner=_fake_runner,
+        clock=lambda: 59.0,
+        sleeper=lambda _: pytest.fail("Should not sleep when min_totp_remaining_seconds=0.0"),
+    )
+
+    assert events == ["bootstrap:+quit", "dynamic_secret:PV9M4", "upload:+runscript"]
+    assert len(captured_upload_args) == 1
+    for token in captured_upload_args[0]:
+        assert password not in token
+        assert shared_secret_b64 not in token
+        assert "PV9M4" not in token
+
+    assert len(captured_runscript_text) == 1
+    runscript_lines = captured_runscript_text[0].splitlines()
+    assert runscript_lines[0] == "@ShutdownOnFailedCommand 1"
+    assert runscript_lines[1] == "@NoPromptForPassword 1"
+    assert runscript_lines[2] == f'login "{username}" "{password}" "PV9M4"'
+    assert runscript_lines[3] == f'workshop_build_item "{prepared.vdf_path.resolve()}"'
+    assert runscript_lines[4] == "quit"
+
+    if os.name == "posix":
+        assert posix_modes == [0o600]
+
+    assert not captured_runscript_paths[0].exists()
+    assert list(runner_temp.iterdir()) == []
+
+    assert receipt.ok is True
+    assert receipt.exit_code == 0
+    assert receipt.bootstrap_exit_code == 0
+    assert receipt.success_confirmed is True
+    assert receipt.publishedfileid_confirmed is True
+    assert receipt.vdf_publishedfileid_matched is True
+    assert receipt.auth_failure_reason is None
+
+    serialized = serialize_receipt_bytes(receipt).decode("utf-8")
+    for leaked in (username, password, shared_secret_b64, "PV9M4"):
+        assert leaked not in serialized

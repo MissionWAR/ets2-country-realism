@@ -6,6 +6,7 @@ import base64
 import binascii
 import contextlib
 import json
+import math
 import os
 import re
 import shutil
@@ -502,6 +503,12 @@ def _resolve_temp_base(temp_root: Path | None) -> Path:
     return Path(tempfile.gettempdir())
 
 
+def _validate_positive_timeout(value: float, *, field_name: str) -> float:
+    if isinstance(value, bool) or not math.isfinite(value) or value <= 0.0:
+        raise ValueError(f"{field_name} must be finite and > 0.0, got {value!r}")
+    return float(value)
+
+
 def run_steamcmd_publish(
     *,
     steamcmd_executable: Path,
@@ -525,6 +532,14 @@ def run_steamcmd_publish(
     """Execute sanitized SteamCMD upload (bootstrap ``+quit`` -> auth -> ``+runscript``)."""
     if isinstance(publishedfileid, bool) or publishedfileid <= 0:
         raise ValueError(f"publishedfileid must be a positive integer, got {publishedfileid!r}")
+    validated_bootstrap_timeout = _validate_positive_timeout(
+        bootstrap_timeout_seconds,
+        field_name="bootstrap_timeout_seconds",
+    )
+    validated_upload_timeout = _validate_positive_timeout(
+        upload_timeout_seconds,
+        field_name="upload_timeout_seconds",
+    )
 
     validate_runscript_token(credentials.username, field_name="username")
     validate_runscript_token(str(vdf_path.resolve()), field_name="vdf_path")
@@ -592,7 +607,7 @@ def run_steamcmd_publish(
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                timeout=bootstrap_timeout_seconds,
+                timeout=validated_bootstrap_timeout,
                 env=child_env,
                 check=False,
             )
@@ -702,7 +717,7 @@ def run_steamcmd_publish(
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                timeout=upload_timeout_seconds,
+                timeout=validated_upload_timeout,
                 env=child_env,
                 check=False,
             )

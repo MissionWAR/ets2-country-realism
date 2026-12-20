@@ -2832,3 +2832,111 @@ def test_wr04_receipt_rejects_inconsistent_ok_true_on_model_load_and_finalize_le
     assert rc == 1
     assert "ok=True" in cap.err
     assert state_path.read_bytes() == initial_state_bytes
+
+
+@pytest.mark.parametrize(
+    "bad_timeout",
+    [0.0, -1.0, -0.001, math.nan, math.inf, -math.inf, True, False],
+)
+def test_wr05_run_steamcmd_publish_rejects_non_finite_non_positive_or_bool_timeouts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    bad_timeout: float,
+) -> None:
+    """WR-05: Reject NaN/Inf/<=0/bool timeouts before creating temp dirs or spawning SteamCMD."""
+    from ets2_realism.cli import main
+
+    vdf_path = _write_minimal_test_vdf(tmp_path, 3123456789)
+    fake_steamcmd = tmp_path / "steamcmd.sh"
+    fake_steamcmd.write_text("#!/bin/sh\n", encoding="utf-8")
+    temp_root = tmp_path / "rt_wr05"
+    temp_root.mkdir()
+
+    runner_called = False
+
+    def _never_called_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        nonlocal runner_called
+        _ = (args, capture_output, text, encoding, errors, timeout, env, check)
+        runner_called = True
+        raise AssertionError("SteamCMD runner must not be invoked with invalid timeouts")
+
+    creds = SteamCmdCredentials(
+        username="timeout_guard_user",
+        password="TimeoutGuardPass!1",
+        shared_secret_b64="MTIzNDU2Nzg5MDEyMzQ1Njc4OTA=",
+    )
+
+    with pytest.raises(ValueError, match="bootstrap_timeout_seconds"):
+        run_steamcmd_publish(
+            steamcmd_executable=fake_steamcmd,
+            vdf_path=vdf_path,
+            edition="summer",
+            publishedfileid=3123456789,
+            auth_mode="totp",
+            credentials=creds,
+            temp_root=temp_root,
+            bootstrap_timeout_seconds=bad_timeout,
+            runner=_never_called_runner,
+        )
+
+    with pytest.raises(ValueError, match="upload_timeout_seconds"):
+        run_steamcmd_publish(
+            steamcmd_executable=fake_steamcmd,
+            vdf_path=vdf_path,
+            edition="summer",
+            publishedfileid=3123456789,
+            auth_mode="totp",
+            credentials=creds,
+            temp_root=temp_root,
+            upload_timeout_seconds=bad_timeout,
+            runner=_never_called_runner,
+        )
+
+    assert runner_called is False
+    assert list(temp_root.iterdir()) == []
+
+    # Also verify CLI rejects --bootstrap-timeout nan and --upload-timeout 0
+    if not isinstance(bad_timeout, bool) and (math.isnan(bad_timeout) or bad_timeout == 0.0):
+        monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+        monkeypatch.setenv("STEAM_USERNAME", "timeout_guard_user")
+        monkeypatch.setenv("STEAM_PASSWORD", "TimeoutGuardPass!1")
+        monkeypatch.setenv("STEAM_SHARED_SECRET", "MTIzNDU2Nzg5MDEyMzQ1Njc4OTA=")
+        monkeypatch.setattr(subprocess, "run", _never_called_runner)
+        receipt_out = tmp_path / "never_written_receipt.json"
+        flag = "--bootstrap-timeout" if math.isnan(bad_timeout) else "--upload-timeout"
+        rc = main(
+            [
+                "publish",
+                "steamcmd-run",
+                "--steamcmd",
+                str(fake_steamcmd),
+                "--vdf",
+                str(vdf_path),
+                "--edition",
+                "summer",
+                "--publishedfileid",
+                "3123456789",
+                "--receipt-out",
+                str(receipt_out),
+                "--temp-root",
+                str(temp_root),
+                flag,
+                str(bad_timeout),
+            ]
+        )
+        cap = capsys.readouterr()
+        assert rc == 1
+        assert "must be finite and > 0.0" in cap.err
+        assert not receipt_out.exists()
+        assert list(temp_root.iterdir()) == []

@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import ast
 import json
 from pathlib import Path
+from typing import cast
+
+import pytest
+from pydantic import ValidationError
 
 from ets2_realism.normalize.lockfile import load_prices_lockfile
 from ets2_realism.normalize.models import CountryFuelLockEntry, PricesLockfile
-from ets2_realism.validate.models import ValidationReport
+from ets2_realism.validate.models import ValidationIssue, ValidationReport
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -621,3 +626,397 @@ def test_gate_allows_benign_tier3_extended_fx_tier2_and_recovered_national_notic
         "supplemental_grade_rejected",
         "feed_outage",
     } <= recorded_codes
+
+
+def test_gate_blocks_on_missing_validation_reports_and_scs_errors_warnings_taint() -> None:
+    from ets2_realism.publish.gate import evaluate_publish_anomaly_gate
+
+    # 0 validation reports supplied -> BLOCK.
+    empty_report = evaluate_publish_anomaly_gate(_sample_fetch_summary_payload(), [])
+    assert empty_report.allow is False
+    assert empty_report.exit_code == 2
+    assert empty_report.validation_reports_checked == 0
+    assert any(f.code == "missing_validation_reports" for f in empty_report.blocking_reasons)
+
+    # SCS error (00003), warnings (WARN 00001 / WARN 00002), and license taint -> BLOCK.
+    for code, severity, path in (
+        ("00003", "error", "workshop.vdf"),
+        ("WARN 00001", "warning", "universal/manifest.sii"),
+        ("WARN 00002", "warning", "universal/def/country/germany.sui"),
+        ("ETS2R-INV-LICENSE-TAINT", "error", "universal/readme.txt"),
+    ):
+        issue = ValidationIssue(
+            code=code,
+            severity=severity,
+            path=path,
+            detail=f"Validator issue {code}",
+        )
+        val_report = ValidationReport(
+            target="dist/workshop/summer",
+            mode="workshop",
+            ok=False,
+            error_count=1 if severity == "error" else 0,
+            warning_count=1 if severity == "warning" else 0,
+            issues=[issue],
+        )
+        gate_report = evaluate_publish_anomaly_gate(
+            _sample_fetch_summary_payload(),
+            [val_report],
+        )
+        assert gate_report.allow is False
+        assert gate_report.exit_code == 2
+        assert any(f.code == code for f in gate_report.blocking_reasons)
+
+    # Inconsistent synthetic reports (ok=False with empty issues; ok=True with non-zero counts).
+    inconsistent_reports = [
+        ValidationReport(
+            target="dist/workshop/summer",
+            mode="workshop",
+            ok=False,
+            error_count=0,
+            warning_count=0,
+            issues=[],
+        ),
+        ValidationReport(
+            target="dist/workshop/summer",
+            mode="workshop",
+            ok=True,
+            error_count=0,
+            warning_count=1,
+            issues=[],
+        ),
+        ValidationReport(
+            target="dist/workshop/winter",
+            mode="workshop",
+            ok=True,
+            error_count=1,
+            warning_count=0,
+            issues=[],
+        ),
+    ]
+    for synthetic in inconsistent_reports:
+        gate_report = evaluate_publish_anomaly_gate(
+            _sample_fetch_summary_payload(),
+            [synthetic],
+        )
+        assert gate_report.allow is False
+        assert gate_report.exit_code == 2
+        assert any(f.code == "validator_failed" for f in gate_report.blocking_reasons)
+
+    # Synthetic ok=True with non-empty issues still blocks.
+    sneaky_issue_report = ValidationReport(
+        target="dist/workshop/summer",
+        mode="workshop",
+        ok=True,
+        error_count=0,
+        warning_count=0,
+        issues=[
+            ValidationIssue(
+                code="00005",
+                severity="error",
+                path="universal/def/country/poland.sui",
+                detail="Syntax error in country unit",
+            )
+        ],
+    )
+    gate_sneaky = evaluate_publish_anomaly_gate(
+        _sample_fetch_summary_payload(),
+        [sneaky_issue_report],
+    )
+    assert gate_sneaky.allow is False
+    assert gate_sneaky.exit_code == 2
+    assert any(f.code == "00005" for f in gate_sneaky.blocking_reasons)
+
+
+def test_gate_blocks_when_optional_release_summary_has_validation_ok_false(
+    tmp_path: Path,
+) -> None:
+    from ets2_realism.publish.gate import evaluate_publish_anomaly_gate_from_paths
+
+    fetch_path = tmp_path / "fetch_summary.json"
+    fetch_path.write_text(
+        json.dumps(_sample_fetch_summary_payload(), indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    validation_path = tmp_path / "validation_summer.json"
+    validation_path.write_text(
+        json.dumps(_sample_validation_report_payload(), indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+
+    clean_release_path = tmp_path / "release_clean.json"
+    clean_release_path.write_text(
+        json.dumps(_sample_release_summary_payload(), indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    clean_gate = evaluate_publish_anomaly_gate_from_paths(
+        fetch_summary_path=fetch_path,
+        validation_report_paths=[validation_path],
+        release_summary_path=clean_release_path,
+    )
+    assert clean_gate.allow is True
+    assert clean_gate.exit_code == 0
+
+    bad_release_path = tmp_path / "release_bad.json"
+    bad_release_path.write_text(
+        json.dumps(
+            _sample_release_summary_payload(winter_validation_ok=False),
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    bad_gate = evaluate_publish_anomaly_gate_from_paths(
+        fetch_summary_path=fetch_path,
+        validation_report_paths=[validation_path],
+        release_summary_path=bad_release_path,
+    )
+    assert bad_gate.allow is False
+    assert bad_gate.exit_code == 2
+    assert any(
+        f.code == "release_validation_failed" and f.scope == "winter"
+        for f in bad_gate.blocking_reasons
+    )
+
+
+def test_gate_fails_closed_on_missing_corrupt_bom_and_bool_for_int_inputs(
+    tmp_path: Path,
+) -> None:
+    from ets2_realism.publish.gate import (
+        evaluate_publish_anomaly_gate,
+        evaluate_publish_anomaly_gate_from_paths,
+        load_release_summary_json,
+        load_validation_report_json,
+    )
+
+    valid_fetch = tmp_path / "fetch_valid.json"
+    valid_fetch.write_text(
+        json.dumps(_sample_fetch_summary_payload()) + "\n",
+        encoding="utf-8",
+    )
+    valid_val = tmp_path / "val_valid.json"
+    valid_val.write_text(
+        json.dumps(_sample_validation_report_payload()) + "\n",
+        encoding="utf-8",
+    )
+
+    # Missing files raise FileNotFoundError.
+    with pytest.raises(FileNotFoundError):
+        evaluate_publish_anomaly_gate_from_paths(
+            fetch_summary_path=tmp_path / "missing_fetch.json",
+            validation_report_paths=[valid_val],
+        )
+    with pytest.raises(FileNotFoundError):
+        load_validation_report_json(tmp_path / "missing_val.json")
+    with pytest.raises(FileNotFoundError):
+        load_release_summary_json(tmp_path / "missing_release.json")
+    with pytest.raises(FileNotFoundError):
+        evaluate_publish_anomaly_gate_from_paths(
+            fetch_summary_path=valid_fetch,
+            validation_report_paths=[valid_val],
+            prices_lock_path=tmp_path / "missing_lock.json",
+        )
+
+    # UTF-8 BOM rejected across all 4 JSON input files.
+    bom_fetch = tmp_path / "fetch_bom.json"
+    bom_fetch.write_bytes(b"\xef\xbb\xbf" + valid_fetch.read_bytes())
+    with pytest.raises(ValueError, match="BOM"):
+        evaluate_publish_anomaly_gate_from_paths(
+            fetch_summary_path=bom_fetch,
+            validation_report_paths=[valid_val],
+        )
+
+    bom_val = tmp_path / "val_bom.json"
+    bom_val.write_bytes(b"\xef\xbb\xbf" + valid_val.read_bytes())
+    with pytest.raises(ValueError, match="BOM"):
+        load_validation_report_json(bom_val)
+
+    bom_release = tmp_path / "release_bom.json"
+    bom_release.write_bytes(
+        b"\xef\xbb\xbf" + (json.dumps(_sample_release_summary_payload()) + "\n").encode("utf-8")
+    )
+    with pytest.raises(ValueError, match="BOM"):
+        load_release_summary_json(bom_release)
+
+    bom_lock = tmp_path / "lock_bom.json"
+    bom_lock.write_bytes(b"\xef\xbb\xbf" + (REPO_ROOT / "state" / "prices.lock.json").read_bytes())
+    with pytest.raises(ValueError, match="BOM"):
+        evaluate_publish_anomaly_gate_from_paths(
+            fetch_summary_path=valid_fetch,
+            validation_report_paths=[valid_val],
+            prices_lock_path=bom_lock,
+        )
+
+    # Corrupt JSON rejected across all inputs.
+    corrupt = tmp_path / "corrupt.json"
+    corrupt.write_text("{corrupt", encoding="utf-8")
+    with pytest.raises(ValueError):
+        evaluate_publish_anomaly_gate_from_paths(
+            fetch_summary_path=corrupt,
+            validation_report_paths=[valid_val],
+        )
+    with pytest.raises((ValueError, ValidationError)):
+        load_validation_report_json(corrupt)
+    with pytest.raises((ValueError, ValidationError)):
+        load_release_summary_json(corrupt)
+
+    # Missing or non-bool fetch_summary["ok"] rejected.
+    missing_ok = _sample_fetch_summary_payload()
+    del missing_ok["ok"]
+    with pytest.raises(ValueError, match="ok"):
+        evaluate_publish_anomaly_gate(missing_ok, [_clean_validation_report()])
+
+    bad_ok = _sample_fetch_summary_payload()
+    bad_ok["ok"] = "true"
+    with pytest.raises(ValueError, match="ok"):
+        evaluate_publish_anomaly_gate(bad_ok, [_clean_validation_report()])
+
+    # bool-for-int, float, str, None, and negative int on eu_tier1_feeds_succeeded rejected.
+    for bad_int in (True, False, 1.5, "8", -1, None):
+        bad_payload = _sample_fetch_summary_payload()
+        bad_payload["eu_tier1_feeds_succeeded"] = bad_int
+        with pytest.raises(ValueError):
+            evaluate_publish_anomaly_gate(bad_payload, [_clean_validation_report()])
+
+    # max_core_fallbacks rejects bool, negative int, and float.
+    with pytest.raises(ValueError, match="max_core_fallbacks"):
+        evaluate_publish_anomaly_gate(
+            _sample_fetch_summary_payload(),
+            [_clean_validation_report()],
+            max_core_fallbacks=True,
+        )
+    with pytest.raises(ValueError, match="max_core_fallbacks"):
+        evaluate_publish_anomaly_gate(
+            _sample_fetch_summary_payload(),
+            [_clean_validation_report()],
+            max_core_fallbacks=-1,
+        )
+    with pytest.raises(ValueError, match="max_core_fallbacks"):
+        evaluate_publish_anomaly_gate(
+            _sample_fetch_summary_payload(),
+            [_clean_validation_report()],
+            max_core_fallbacks=cast(int, 1.5),
+        )
+
+    # Malformed alerts and provider_statuses rejected.
+    for bad_alerts in ("not-a-list", ["bad-entry"], 123):
+        bad_payload = _sample_fetch_summary_payload()
+        bad_payload["alerts"] = bad_alerts
+        with pytest.raises(ValueError):
+            evaluate_publish_anomaly_gate(bad_payload, [_clean_validation_report()])
+
+    for bad_statuses in (
+        "not-a-list",
+        ["bad-entry"],
+        [{"provider": "", "ok": True}],
+        [{"provider": "ec_weekly_oil_bulletin", "ok": "yes"}],
+    ):
+        bad_payload = _sample_fetch_summary_payload()
+        bad_payload["provider_statuses"] = bad_statuses
+        with pytest.raises(ValueError):
+            evaluate_publish_anomaly_gate(bad_payload, [_clean_validation_report()])
+
+
+def test_gate_render_text_and_serialize_json_are_deterministic() -> None:
+    from ets2_realism.publish.gate import (
+        evaluate_publish_anomaly_gate,
+        render_gate_report_text,
+        serialize_gate_report_bytes,
+    )
+
+    committed_lock = load_prices_lockfile(REPO_ROOT / "state" / "prices.lock.json")
+    allow_report = evaluate_publish_anomaly_gate(
+        _sample_fetch_summary_payload(
+            alerts=[
+                {
+                    "severity": "warning",
+                    "code": "stale_tier3_curated",
+                    "scope": "AF",
+                    "detail": "Tier 3 overdue",
+                }
+            ]
+        ),
+        [_clean_validation_report()],
+        prices_lock=committed_lock,
+    )
+    allow_text = render_gate_report_text(allow_report)
+    assert allow_text == render_gate_report_text(allow_report)
+    assert "\r" not in allow_text
+    assert allow_text.endswith("\n")
+    assert "ALLOW" in allow_text
+    assert "exit_code=0" in allow_text
+    assert "0/6" in allow_text
+    assert "stale_tier3_curated" in allow_text
+
+    blocked_report = evaluate_publish_anomaly_gate(
+        _sample_fetch_summary_payload(
+            alerts=[
+                {
+                    "severity": "error",
+                    "code": "price_jump_rejected",
+                    "scope": "DE",
+                    "detail": "Rejected >25% jump for DE",
+                }
+            ]
+        ),
+        [_clean_validation_report()],
+    )
+    blocked_text = render_gate_report_text(blocked_report)
+    assert blocked_text == render_gate_report_text(blocked_report)
+    assert "\r" not in blocked_text
+    assert blocked_text.endswith("\n")
+    assert "BLOCKED" in blocked_text
+    assert "exit_code=2" in blocked_text
+    assert "1/6" in blocked_text
+    assert "price_jump_rejected" in blocked_text
+
+    json_a = serialize_gate_report_bytes(blocked_report)
+    json_b = serialize_gate_report_bytes(blocked_report)
+    assert json_a == json_b
+    assert not json_a.startswith(b"\xef\xbb\xbf")
+    assert b"\r" not in json_a
+    assert json_a.endswith(b"\n")
+
+
+def test_publish_gate_has_no_print_logging_or_fetch_imports_and_sorted_all() -> None:
+    import ets2_realism.publish.gate as gate_mod
+
+    gate_path = REPO_ROOT / "src" / "ets2_realism" / "publish" / "gate.py"
+    source = gate_path.read_text("utf-8")
+    tree = ast.parse(source, filename=str(gate_path))
+
+    forbidden_roots = {"logging", "httpx", "openpyxl"}
+    forbidden_ets2r = {"fetch", "merge", "audit", "cli"}
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Name) and node.func.id == "print":
+                pytest.fail("publish/gate.py must not call print()")
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                root = alias.name.split(".")[0]
+                assert root not in forbidden_roots, f"Forbidden import: {alias.name}"
+                if alias.name.startswith("ets2_realism."):
+                    parts = alias.name.split(".")
+                    if len(parts) >= 2:
+                        assert parts[1] not in forbidden_ets2r, (
+                            f"Forbidden internal import: {alias.name}"
+                        )
+        elif isinstance(node, ast.ImportFrom) and node.module is not None:
+            root = node.module.split(".")[0]
+            assert root not in forbidden_roots, f"Forbidden import: {node.module}"
+            if node.module.startswith("ets2_realism."):
+                parts = node.module.split(".")
+                if len(parts) >= 2:
+                    assert parts[1] not in forbidden_ets2r, (
+                        f"Forbidden internal import: {node.module}"
+                    )
+
+    exported = gate_mod.__all__
+    assert len(exported) == len(set(exported)), "Duplicate entries in publish/gate.py __all__"
+    expected_sorted = sorted(
+        exported,
+        key=lambda name: (0 if name.isupper() else (1 if name[:1].isupper() else 2), name),
+    )
+    assert exported == expected_sorted

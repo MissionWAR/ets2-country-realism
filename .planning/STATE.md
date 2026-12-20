@@ -5,16 +5,16 @@ milestone_name: Automated Workshop Publishing, Coach Realism & Patch Future-Proo
 current_phase: 13
 current_phase_name: Phase B Publishing Primitives & Multi-Day Hidden-Item Verification Spike
 status: executing
-stopped_at: Completed 13-02-PLAN.md
-last_updated: "2026-12-20T11:13:25.325Z"
+stopped_at: Completed 13-03-PLAN.md
+last_updated: "2026-12-20T11:55:46.628Z"
 last_activity: 2026-12-20
 last_activity_desc: Phase 13 execution started
-state_head: 58de0bb542c35a69aa75eefd619cb0678cc2cb9e
+state_head: ce9577900adf44c930c9b1962a9fcb9689a73b5a
 progress:
   total_phases: 4
   completed_phases: 2
   total_plans: 17
-  completed_plans: 13
+  completed_plans: 14
   percent: 50
 ---
 
@@ -30,7 +30,7 @@ See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-12-13), [.planning/ROADMAP
 ## Current Position
 
 Phase: 13 (Phase B Publishing Primitives & Multi-Day Hidden-Item Verification Spike) — EXECUTING
-Plan: 3 of 6
+Plan: 4 of 6
 Status: Ready to execute
 Last activity: 2026-12-20 — Phase 13 execution started
 
@@ -65,6 +65,7 @@ Progress: [█████░░░░░] 50%
 | Phase 11 P05 | 23 min | 3 tasks | 4 files |
 | Phase 13 P01 | 12 min | 3 tasks | 3 files |
 | Phase 13 P02 | 9 min | 3 tasks | 2 files |
+| Phase 13 P03 | 15 min | 3 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -80,6 +81,9 @@ Key v2.0 planning decisions from [SUMMARY.md](research/SUMMARY.md):
 - [Phase 13]: Implemented dedicated KeyValues tokenizer for parse_vdf_publishedfileid() so quoted 'publishedfileid' text inside multiline changenotes cannot spoof parsed Workshop IDs
 - [Phase 13]: Excluded SEEDED_LOCKFILE_SOURCES Core entries (AL/BA/ME/RS/RU/TR/XK) from publish/gate.py runtime fallback counts so committed state/prices.lock.json passes cleanly while enforcing exact >6 runtime Core fallback blocking (D-07)
 - [Phase 13]: Enforced fail-closed UTF-8 no-BOM parsing across all 4 anomaly gate JSON inputs and strict bool/non-negative-int validation for POSIX exit code 1 mapping at CLI boundary (D-08)
+- [Phase 13]: Dual-mode SteamCMD runner preserves post-bootstrap TOTP primary while adding isolated 0700 temp HOME config_vdf fallback (D-02, T-13-13)
+- [Phase 13]: SteamCmdPublishReceipt.ok requires 5-part proof: bootstrap==0, exit==0, Success. without ERROR!/FAILED (, non-command-echo publishedfileid, and post-run VDF parity (D-03, T-13-14)
+- [Phase 13]: Zero blind auth retry loops: classify Invalid Login Auth Code, Access Denied, Rate Limit Exceeded, and Cached credentials not found on single invocation (D-02, T-13-15)
 
 ### Pending Todos
 
@@ -99,7 +103,7 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-20T11:13:25.072Z
-Stopped at: Completed 13-02-PLAN.md
+Last session: 2026-12-20T11:55:46.391Z
+Stopped at: Completed 13-03-PLAN.md
 Resume file: .planning/phases/13-phase-b-publishing-primitives-multi-day-hidden-item-verification-spike/13-CONTEXT.md
 Next action: Plan Phase 13 (`/gsd-plan-phase 13`)

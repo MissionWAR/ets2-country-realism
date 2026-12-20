@@ -6,6 +6,7 @@ import base64
 import binascii
 import hashlib
 import hmac
+import math
 import struct
 import time
 from collections.abc import Callable
@@ -57,6 +58,21 @@ def decode_shared_secret(shared_secret_b64: str) -> bytes:
     return decoded
 
 
+def _validate_timestamp(ts: float) -> float:
+    if isinstance(ts, bool) or not math.isfinite(ts) or ts < 0.0:
+        raise ValueError(f"timestamp must be finite and >= 0.0, got {ts!r}")
+    return float(ts)
+
+
+def _validate_min_remaining_seconds(value: float) -> float:
+    period = float(STEAM_TOTP_PERIOD_SECONDS)
+    if isinstance(value, bool) or not math.isfinite(value) or not (0.0 <= value < period):
+        raise ValueError(
+            f"min_remaining_seconds must be finite and in [0.0, {period}), got {value!r}"
+        )
+    return float(value)
+
+
 def generate_steam_totp_code(
     shared_secret_b64: str,
     *,
@@ -64,7 +80,7 @@ def generate_steam_totp_code(
 ) -> str:
     """Generate a 5-character Steam Guard TOTP code for ``timestamp`` (default: current time)."""
     secret = decode_shared_secret(shared_secret_b64)
-    ts = time.time() if timestamp is None else timestamp
+    ts = _validate_timestamp(time.time() if timestamp is None else timestamp)
     counter = int(ts) // STEAM_TOTP_PERIOD_SECONDS
     msg = struct.pack(">Q", counter)
     digest = hmac.new(secret, msg, hashlib.sha1).digest()
@@ -86,14 +102,24 @@ def mint_steam_totp(
     clock: Callable[[], float] = time.time,
     sleeper: Callable[[float], None] = time.sleep,
 ) -> SteamTotpResult:
-    """Mint a 5-character Steam Guard TOTP code with injectable clock/sleeper."""
-    _ = min_remaining_seconds, sleeper
-    now = clock()
-    remaining = float(STEAM_TOTP_PERIOD_SECONDS) - (now % float(STEAM_TOTP_PERIOD_SECONDS))
+    """Mint a 5-char Steam Guard TOTP code, waiting across ``<min_remaining_seconds`` boundaries."""
+    decode_shared_secret(shared_secret_b64)
+    threshold = _validate_min_remaining_seconds(min_remaining_seconds)
+    period = float(STEAM_TOTP_PERIOD_SECONDS)
+
+    now = _validate_timestamp(clock())
+    remaining = period - (now % period)
+    waited = False
+    if remaining < threshold:
+        sleeper(remaining + BOUNDARY_SAFETY_MARGIN_SECONDS)
+        waited = True
+        now = _validate_timestamp(clock())
+        remaining = period - (now % period)
+
     code = generate_steam_totp_code(shared_secret_b64, timestamp=now)
     return SteamTotpResult(
         code=code,
         timestamp=int(now),
         seconds_remaining=remaining,
-        waited_for_boundary=False,
+        waited_for_boundary=waited,
     )

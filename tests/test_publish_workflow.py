@@ -673,7 +673,7 @@ def test_workshop_spike_workflow_two_job_secret_isolation_and_native_steamcmd() 
         "m00nl1ght",
         "game-ci",
         "docker ",
-        "steamcmd/steamcmd",
+        "docker://",
         "set -x",
         "steam/logs",
         "~/steam",
@@ -681,6 +681,12 @@ def test_workshop_spike_workflow_two_job_secret_isolation_and_native_steamcmd() 
         assert forbidden_global not in lower_text, (
             f"Forbidden token {forbidden_global!r} found in workshop-spike.yml"
         )
+    assert re.search(r"^\s*container\s*:", text, re.MULTILINE) is None, (
+        "workshop-spike.yml must not run inside a Docker container:"
+    )
+    assert re.search(r"(?<![A-Za-z0-9_/$])steamcmd/steamcmd(?::|\s|$)", lower_text) is None, (
+        "workshop-spike.yml must not reference the steamcmd/steamcmd Docker image"
+    )
 
     # T-13-25: Zero ${{ interpolation or embedded Python inside any run: block
     run_blocks = _extract_run_blocks(text)

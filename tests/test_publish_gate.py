@@ -2025,3 +2025,272 @@ def test_publish_ledger_has_acyclic_imports_no_print_logging_and_sorted_all() ->
     exported = ledger_mod.__all__
     assert len(exported) == len(set(exported)), "Duplicate entries in publish/ledger.py __all__"
     assert exported == sorted(exported)
+
+
+# ---------------------------------------------------------------------------
+# Plan 13-05 (Wave 4): publish barrel, receipt step summary & publish CLI
+# ---------------------------------------------------------------------------
+
+
+def _ruf022_sort_key(name: str) -> tuple[int, str]:
+    if name.isupper():
+        return (0, name)
+    if name[:1].isupper():
+        return (1, name)
+    return (2, name)
+
+
+def test_tracer_cli_publish_gate_and_receipt_step_summary_and_barrel_exports(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """End-to-end Wave 4 tracer: publish gate (0/2/1), receipt-summary --append, & barrel."""
+    import ets2_realism.publish as publish_pkg
+    from ets2_realism.cli import main
+    from ets2_realism.publish.steamcmd import SteamCmdPublishReceipt, write_publish_receipt
+
+    # 1. publish gate ALLOW (exit 0) against real committed state/prices.lock.json
+    fetch_ok = tmp_path / "fetch_ok.json"
+    fetch_ok.write_text(json.dumps(_sample_fetch_summary_payload()), encoding="utf-8")
+
+    val_ok = tmp_path / "val_ok.json"
+    val_ok.write_text(json.dumps(_sample_validation_report_payload()), encoding="utf-8")
+
+    gate_out = tmp_path / "gate_report.json"
+    rc_allow = main(
+        [
+            "publish",
+            "gate",
+            "--fetch-summary",
+            str(fetch_ok),
+            "--validation-report",
+            str(val_ok),
+            "--prices-lock",
+            str(REPO_ROOT / "state" / "prices.lock.json"),
+            "--json",
+            "--out",
+            str(gate_out),
+        ]
+    )
+    cap_allow = capsys.readouterr()
+    assert rc_allow == 0
+    assert cap_allow.out == ""
+    assert cap_allow.err == ""
+
+    gate_bytes = gate_out.read_bytes()
+    assert not gate_bytes.startswith(b"\xef\xbb\xbf")
+    assert b"\r" not in gate_bytes
+    assert gate_bytes.endswith(b"\n")
+    gate_payload = json.loads(gate_bytes.decode("utf-8"))
+    assert gate_payload["allow"] is True
+    assert gate_payload["exit_code"] == 0
+
+    # 2. publish gate BLOCKED (exit 2) on WARN 00001 validator warning
+    val_warn = tmp_path / "val_warn.json"
+    val_warn.write_text(
+        json.dumps(
+            _sample_validation_report_payload(
+                ok=False,
+                error_count=0,
+                warning_count=1,
+                issues=[
+                    {
+                        "code": "WARN 00001",
+                        "severity": "warning",
+                        "path": "universal/manifest.sii",
+                        "detail": "Missing optional description_file entry",
+                    }
+                ],
+            )
+        ),
+        encoding="utf-8",
+    )
+    rc_blocked = main(
+        [
+            "publish",
+            "gate",
+            "--fetch-summary",
+            str(fetch_ok),
+            "--validation-report",
+            str(val_warn),
+            "--json",
+        ]
+    )
+    cap_blocked = capsys.readouterr()
+    assert rc_blocked == 2
+    assert cap_blocked.err == ""
+    blocked_payload = json.loads(cap_blocked.out)
+    assert blocked_payload["allow"] is False
+    assert blocked_payload["exit_code"] == 2
+
+    # 3. publish gate ERROR (exit 1) on corrupt JSON
+    corrupt_fetch = tmp_path / "corrupt_fetch.json"
+    corrupt_fetch.write_text("{not valid json", encoding="utf-8")
+    rc_err = main(
+        [
+            "publish",
+            "gate",
+            "--fetch-summary",
+            str(corrupt_fetch),
+            "--validation-report",
+            str(val_ok),
+        ]
+    )
+    cap_err = capsys.readouterr()
+    assert rc_err == 1
+    assert "error:" in cap_err.err
+
+    # 4. publish format-summary --mode receipt-summary --out ... --append (inode + sanitization)
+    malicious_receipt = SteamCmdPublishReceipt(
+        edition="summer",
+        auth_mode="totp",
+        layout="dir",
+        publishedfileid=3123456789,
+        ok=False,
+        exit_code=5,
+        bootstrap_exit_code=0,
+        success_confirmed=False,
+        publishedfileid_confirmed=False,
+        vdf_publishedfileid_matched=True,
+        auth_failure_reason="invalid_auth_code",
+        error_summary=(
+            "Bad <script>alert(1)</script> a|b [link](https://evil.example) `backtick`\r\nnext"
+        ),
+        payload_sha256="a" * 64,
+        package_version="1.62-2026.51",
+        diagnostics=[
+            "ERROR! <img src=x> pipe|cell [click](https://evil.example) `code`\r\nline2",
+        ],
+    )
+    receipt_path = tmp_path / "receipt.json"
+    write_publish_receipt(malicious_receipt, receipt_path)
+
+    summary_file = tmp_path / "step_summary.md"
+    summary_file.write_text("# Existing Header\n\n", encoding="utf-8")
+    before_inode = summary_file.stat().st_ino
+
+    rc_summary = main(
+        [
+            "publish",
+            "format-summary",
+            "--mode",
+            "receipt-summary",
+            "--receipt",
+            str(receipt_path),
+            "--out",
+            str(summary_file),
+            "--append",
+        ]
+    )
+    cap_summary = capsys.readouterr()
+    assert rc_summary == 0
+    assert cap_summary.out == ""
+    assert cap_summary.err == ""
+    assert summary_file.stat().st_ino == before_inode
+
+    summary_bytes = summary_file.read_bytes()
+    assert not summary_bytes.startswith(b"\xef\xbb\xbf")
+    assert b"\r" not in summary_bytes
+    assert summary_bytes.endswith(b"\n")
+    summary_text = summary_bytes.decode("utf-8")
+    assert summary_text.startswith("# Existing Header\n\n")
+    assert "### SteamCMD Workshop Publish Receipt (Summer)" in summary_text
+    assert "<script>" not in summary_text
+    assert "<img" not in summary_text
+    assert "&lt;script&gt;" in summary_text
+    assert r"a\|b" in summary_text
+    assert r"\[link\](" in summary_text
+    assert "'backtick'" in summary_text
+    assert "'code'" in summary_text
+
+    # 5. --append without --out -> exit 1
+    rc_no_out = main(
+        [
+            "publish",
+            "format-summary",
+            "--mode",
+            "receipt-summary",
+            "--receipt",
+            str(receipt_path),
+            "--append",
+        ]
+    )
+    cap_no_out = capsys.readouterr()
+    assert rc_no_out == 1
+    assert "error: --append requires --out" in cap_no_out.err
+
+    # 6. publish barrel exports all Phase 13 public symbols in RUF022 isort-style order
+    required_exports = {
+        "AnomalyGateReport",
+        "LedgerFinalizationResult",
+        "PreparedSteamCmdUpload",
+        "SteamCmdPublishReceipt",
+        "SteamTotpResult",
+        "evaluate_publish_anomaly_gate_from_paths",
+        "finalize_published_ledger",
+        "mint_steam_totp",
+        "prepare_steamcmd_upload",
+        "render_publish_receipt_step_summary_markdown",
+        "run_steamcmd_publish",
+    }
+    assert required_exports <= set(publish_pkg.__all__)
+    assert len(publish_pkg.__all__) == len(set(publish_pkg.__all__))
+    assert publish_pkg.__all__ == sorted(publish_pkg.__all__, key=_ruf022_sort_key)
+
+
+def test_render_publish_receipt_step_summary_pass_fail_and_sanitization() -> None:
+    """Verify PASS/FAILED receipt step-summary Markdown rendering and inline sanitization."""
+    from ets2_realism.publish.steamcmd import SteamCmdPublishReceipt
+    from ets2_realism.publish.workflow_summary import render_publish_receipt_step_summary_markdown
+
+    ok_receipt = SteamCmdPublishReceipt(
+        edition="winter",
+        auth_mode="config_vdf",
+        layout="zip",
+        publishedfileid=3987654321,
+        ok=True,
+        exit_code=0,
+        bootstrap_exit_code=0,
+        success_confirmed=True,
+        publishedfileid_confirmed=True,
+        vdf_publishedfileid_matched=True,
+        package_version="1.62-2026.51",
+        payload_sha256="b" * 64,
+        diagnostics=["Uploading content...", "Committing update...Success."],
+    )
+    rendered_ok = render_publish_receipt_step_summary_markdown(ok_receipt)
+    assert rendered_ok.endswith("\n")
+    assert "\r" not in rendered_ok
+    assert "### SteamCMD Workshop Publish Receipt (Winter)" in rendered_ok
+    assert "PASS" in rendered_ok
+    assert "`3987654321`" in rendered_ok
+    assert "`config_vdf`" in rendered_ok
+    assert "`zip`" in rendered_ok
+    assert "`1.62-2026.51`" in rendered_ok
+    assert f"`{'b' * 64}`" in rendered_ok
+    assert "#### Allowlisted Diagnostics" in rendered_ok
+    assert "Committing update...Success." in rendered_ok
+
+    fail_receipt = SteamCmdPublishReceipt(
+        edition="summer",
+        auth_mode="totp",
+        layout="dir",
+        publishedfileid=3123456789,
+        ok=False,
+        exit_code=5,
+        bootstrap_exit_code=0,
+        success_confirmed=False,
+        publishedfileid_confirmed=False,
+        vdf_publishedfileid_matched=True,
+        auth_failure_reason="access_denied",
+        error_summary="Access Denied <tag> | `secret`\nnext",
+        diagnostics=[],
+    )
+    rendered_fail = render_publish_receipt_step_summary_markdown(fail_receipt)
+    assert rendered_fail.endswith("\n")
+    assert "FAILED" in rendered_fail
+    assert "`access_denied`" in rendered_fail
+    assert "&lt;tag&gt;" in rendered_fail
+    assert r"\|" in rendered_fail
+    assert "'secret'" in rendered_fail
+    assert "#### Allowlisted Diagnostics" not in rendered_fail

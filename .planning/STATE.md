@@ -2,20 +2,20 @@
 gsd_state_version: "1.0"
 milestone: v2.0
 milestone_name: Automated Workshop Publishing, Coach Realism & Patch Future-Proofing
-current_phase: 13
-current_phase_name: Phase B Publishing Primitives & Multi-Day Hidden-Item Verification Spike
-status: verifying
-stopped_at: Completed 13-06-PLAN.md
-last_updated: "2026-12-20T13:21:45.821Z"
+current_phase: 14
+current_phase_name: Live Friday Phase B Auto-Publish Cutover & Fallback Hardening
+status: planning
+stopped_at: Phase 13 complete, ready to plan Phase 14
+last_updated: "2026-12-20T20:36:19.535Z"
 last_activity: 2026-12-20
-last_activity_desc: Phase 13 execution started
-state_head: a309d69daf37aed00beefb3ab45a5e13ef7a9ccb
+last_activity_desc: Phase 13 complete, transitioned to Phase 14
+state_head: f7f6eddd4799fd85d7148a40c243ca103b457c4f
 progress:
   total_phases: 4
-  completed_phases: 2
+  completed_phases: 3
   total_plans: 17
   completed_plans: 17
-  percent: 50
+  percent: 75
 ---
 
 # Project State
@@ -25,21 +25,21 @@ progress:
 See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-12-13), [.planning/ROADMAP.md](ROADMAP.md), [.planning/REQUIREMENTS.md](REQUIREMENTS.md), and [.planning/MILESTONES.md](MILESTONES.md)
 
 **Core value:** One public, open-source (`MIT` / `CC BY 4.0`), reproducible pipeline generating bug-free **Summer** and **Winter** ETS2 `1.62+` country realism mods and Zero-DDS multi-currency gas-station totems — preserving map-mod geometry, zones, and regions cleanly across Vanilla+DLC, ProMods (`EU + ME + MA + TGS`), and arbitrary global map combos via `ets2-realism compose-local`.
-**Current focus:** Phase 13 — Phase B Publishing Primitives & Multi-Day Hidden-Item Verification Spike
+**Current focus:** Phase 14 — Live Friday Phase B Auto-Publish Cutover & Fallback Hardening (plus 1-command local SteamCMD + Windows Task Scheduler flow)
 
 ## Current Position
 
-Phase: 13 (Phase B Publishing Primitives & Multi-Day Hidden-Item Verification Spike) — EXECUTING
-Plan: 6 of 6
-Status: Phase complete — ready for verification
-Last activity: 2026-12-20 — Phase 13 execution started
+Phase: 14 — Live Friday Phase B Auto-Publish Cutover & Fallback Hardening
+Plan: Not started
+Status: Ready to plan
+Last activity: 2026-12-20 — Phase 13 complete, transitioned to Phase 14
 
-Progress: [█████░░░░░] 50%
+Progress: [████████░░] 75%
 
 ## Performance Metrics
 
 ### v2.0 Current Milestone
-- Total plans completed: 11 (`0/15` v2.0 requirements across Phases 11–14)
+- Total plans completed: 17 (`0/15` v2.0 requirements across Phases 11–14)
 
 | Phase | Plans | Total | Avg/Plan |
 |-------|-------|-------|----------|
@@ -49,6 +49,7 @@ Progress: [█████░░░░░] 50%
 | 14. Phase B Cutover | 0/TBD | - | - |
 | 11 | 5 | - | - |
 | 12 | 6 | - | - |
+| 13 | 6 | - | - |
 
 ### Shipped Baselines (Archived)
 - **v1.1:** 27 plans (`20/20` reqs, `~9.4h`, `~21 min`/plan across Phases 6–10)
@@ -98,13 +99,11 @@ Key v2.0 planning decisions from [SUMMARY.md](research/SUMMARY.md):
 
 ### Pending Todos
 
-None yet.
+- [Phase 14] Add 1-command local SteamCMD updater and optional Windows Task Scheduler automation (`.planning/todos/pending/2026-12-20-phase-14-one-click-local-steamcmd-updater-and-task-scheduler.md`)
 
 ### Blockers/Concerns
 
-- **Phase 12 pre-plan:** Lock 4 Coach edge-case policies (`GB` `60`/`70 mph`, `RO` `100`/`110`, `DE` expressway `100`/`80`, `EE` seasonal) and verify primary statute text for `AL`, `ME`, `MK`, `MD`.
-- **Phase 13 pre-plan:** Confirm Steam publisher account & auth mode (`STEAM_SHARED_SECRET` TOTP vs `STEAM_CONFIG_VDF`), pin 40-char `actions/download-artifact@v4` SHA, and empirically prove `universal.zip` vs `universal/` + `421800` re-adoption.
-- **Phase 14 pre-plan:** Confirm `master` branch protection behavior for `finalize-release` ledger commits and live `workshop-summer`/`workshop-winter` GitHub Environments.
+- **Phase 14 pre-plan:** Maintainer elected local-only per Phase 13 `D-12` (no burner Steam account; protecting primary 10-year-old Steam account `76561198446171414`). Scope Phase 14 to keep cloud Phase B opt-in/dormant (ready for contributors with a dedicated bot account) AND deliver the 1-command local PC SteamCMD updater + optional Windows Task Scheduler automation, plus confirm `master` branch protection behavior for `finalize-release` ledger commits.
 
 ## Deferred Items
 
@@ -114,7 +113,7 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-20T13:21:44.889Z
-Stopped at: Completed 13-06-PLAN.md
-Resume file: .planning/phases/13-phase-b-publishing-primitives-multi-day-hidden-item-verification-spike/13-CONTEXT.md
-Next action: Plan Phase 13 (`/gsd-plan-phase 13`)
+Last session: 2026-12-20T20:36:19.535Z
+Stopped at: Phase 13 complete, ready to discuss/plan Phase 14
+Resume file: None
+Next action: Discuss Phase 14 (`/gsd-discuss-phase 14`)

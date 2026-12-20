@@ -1,7 +1,7 @@
 ---
 phase: 13-phase-b-publishing-primitives-multi-day-hidden-item-verification-spike
 verified: 2026-12-20T20:11:00Z
-status: human_needed
+status: passed
 score: 6/7 must-haves verified
 covered_files:
   - .github/workflows/workshop-spike.yml

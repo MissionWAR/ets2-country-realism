@@ -5,16 +5,16 @@ milestone_name: Automated Workshop Publishing, Coach Realism & Patch Future-Proo
 current_phase: 13
 current_phase_name: Phase B Publishing Primitives & Multi-Day Hidden-Item Verification Spike
 status: executing
-stopped_at: Phase 13 context gathered
-last_updated: "2026-12-20T00:47:50.473Z"
+stopped_at: Completed 13-01-PLAN.md
+last_updated: "2026-12-20T11:00:25.970Z"
 last_activity: 2026-12-20
-last_activity_desc: Phase 12 complete, transitioned to Phase 13
-state_head: a94454f43835d5a322069a3361d3f97a7b17b2ac
+last_activity_desc: Phase 13 execution started
+state_head: 9cf457a75d3ebd2379d165f7a9b911d425efb2ba
 progress:
   total_phases: 4
   completed_phases: 2
   total_plans: 17
-  completed_plans: 11
+  completed_plans: 12
   percent: 50
 ---
 
@@ -25,14 +25,14 @@ progress:
 See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-12-13), [.planning/ROADMAP.md](ROADMAP.md), [.planning/REQUIREMENTS.md](REQUIREMENTS.md), and [.planning/MILESTONES.md](MILESTONES.md)
 
 **Core value:** One public, open-source (`MIT` / `CC BY 4.0`), reproducible pipeline generating bug-free **Summer** and **Winter** ETS2 `1.62+` country realism mods and Zero-DDS multi-currency gas-station totems — preserving map-mod geometry, zones, and regions cleanly across Vanilla+DLC, ProMods (`EU + ME + MA + TGS`), and arbitrary global map combos via `ets2-realism compose-local`.
-**Current focus:** Phase ETS2R-12 — Real-World Summer & Winter Coach (`bus`) Speed Limits Audit
+**Current focus:** Phase 13 — Phase B Publishing Primitives & Multi-Day Hidden-Item Verification Spike
 
 ## Current Position
 
-Phase: 13 (Phase B Publishing Primitives & Multi-Day Hidden-Item Verification Spike) — READY TO EXECUTE
-Plan: Not started
+Phase: 13 (Phase B Publishing Primitives & Multi-Day Hidden-Item Verification Spike) — EXECUTING
+Plan: 2 of 6
 Status: Ready to execute
-Last activity: 2026-12-20 — Phase 12 complete, transitioned to Phase 13
+Last activity: 2026-12-20 — Phase 13 execution started
 
 Progress: [█████░░░░░] 50%
 
@@ -63,6 +63,7 @@ Progress: [█████░░░░░] 50%
 | Phase 11 P03 | 9 min | 2 tasks | 2 files |
 | Phase 11 P04 | 6 min | 2 tasks | 3 files |
 | Phase 11 P05 | 23 min | 3 tasks | 4 files |
+| Phase 13 P01 | 12 min | 3 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -74,6 +75,8 @@ Key v2.0 planning decisions from [SUMMARY.md](research/SUMMARY.md):
 - Native Valve `steamcmd_linux.tar.gz` + `lib32gcc-s1` (no third-party SteamCMD Actions or Docker)
 - Dual-mode headless Steam auth (post-bootstrap inline 30s TOTP primary; `config.vdf` secondary) with strict 4-key update VDFs outside `contentfolder`
 - Offline `PATCH` (Phase 11) and `COACH` (Phase 12) precede mandatory multi-day hidden-item spike (Phase 13) before live Friday cutover (Phase 14)
+- [Phase 13]: Preserved unpacked versions.sii + universal/ (layout='dir') as default and added deterministic versions.sii + universal.zip (layout='zip') via write_deterministic_zip() alongside it (D-04)
+- [Phase 13]: Implemented dedicated KeyValues tokenizer for parse_vdf_publishedfileid() so quoted 'publishedfileid' text inside multiline changenotes cannot spoof parsed Workshop IDs
 
 ### Pending Todos
 
@@ -93,7 +96,7 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-20T02:38:00+03:00
-Stopped at: Phase 13 context gathered
+Last session: 2026-12-20T11:00:25.755Z
+Stopped at: Completed 13-01-PLAN.md
 Resume file: .planning/phases/13-phase-b-publishing-primitives-multi-day-hidden-item-verification-spike/13-CONTEXT.md
 Next action: Plan Phase 13 (`/gsd-plan-phase 13`)

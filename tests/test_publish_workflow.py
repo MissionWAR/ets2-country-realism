@@ -6,11 +6,16 @@ import re
 import textwrap
 from pathlib import Path
 
+from ets2_realism.validate.invariants import check_license_taint_bytes
+from ets2_realism.validate.models import ValidationCollector
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 WORKFLOWS_DIR = REPO_ROOT / ".github" / "workflows"
 WORKFLOW_PATH = WORKFLOWS_DIR / "phase-a-release.yml"
 CI_WORKFLOW_PATH = WORKFLOWS_DIR / "ci.yml"
 OSM_AUDIT_WORKFLOW_PATH = WORKFLOWS_DIR / "osm-speed-audit.yml"
+WORKSHOP_SPIKE_WORKFLOW_PATH = WORKFLOWS_DIR / "workshop-spike.yml"
+WORKSHOP_PUBLISHING_DOC_PATH = REPO_ROOT / "docs" / "WORKSHOP_PUBLISHING.md"
 
 _USES_LINE_RE = re.compile(r"^\s*(?:-\s+)?uses:\s*(.+?)\s*$")
 _PINNED_SHA_RE = re.compile(
@@ -108,7 +113,12 @@ def test_all_workflows_pin_actions_to_full_sha_zero_inline_python_and_checkout_h
     workflow_paths = sorted(WORKFLOWS_DIR.glob("*.y*ml"))
     assert workflow_paths, "Expected at least one GitHub Actions workflow under .github/workflows/"
     workflow_names = {p.name for p in workflow_paths}
-    assert workflow_names >= {"ci.yml", "phase-a-release.yml", "osm-speed-audit.yml"}
+    assert workflow_names >= {
+        "ci.yml",
+        "phase-a-release.yml",
+        "osm-speed-audit.yml",
+        "workshop-spike.yml",
+    }
 
     for wf_path in workflow_paths:
         raw = wf_path.read_bytes()
@@ -139,7 +149,7 @@ def test_all_workflows_pin_actions_to_full_sha_zero_inline_python_and_checkout_h
         )
 
     # Read-only checkouts MUST set persist-credentials: false and MUST NOT grant contents: write
-    for ro_path in (CI_WORKFLOW_PATH, OSM_AUDIT_WORKFLOW_PATH):
+    for ro_path in (CI_WORKFLOW_PATH, OSM_AUDIT_WORKFLOW_PATH, WORKSHOP_SPIKE_WORKFLOW_PATH):
         ro_text = ro_path.read_text("utf-8")
         assert "persist-credentials: false" in ro_text, (
             f"{ro_path.name} must set persist-credentials: false on actions/checkout"
@@ -478,6 +488,203 @@ def test_osm_speed_audit_workflow_injection_safety_actions_and_rolling_issue() -
     # Zero GitHub Actions expression interpolation and zero inline Python inside run: blocks
     run_blocks = _extract_run_blocks(text)
     assert len(run_blocks) >= 3
+    for block in run_blocks:
+        assert "${{" not in block, f"Unsafe GitHub Actions expression inside run: block:\n{block}"
+    assert _extract_embedded_python_snippets(run_blocks) == []
+
+
+def _extract_job_block(yaml_text: str, job_name: str) -> str:
+    """Slice a top-level job block (2-space indented under ``jobs:``) out of a workflow YAML."""
+    lines = yaml_text.splitlines()
+    jobs_idx: int | None = None
+    for idx, line in enumerate(lines):
+        if re.match(r"^jobs:\s*(?:#.*)?$", line):
+            jobs_idx = idx
+            break
+    assert jobs_idx is not None, "Workflow YAML is missing top-level 'jobs:' section"
+
+    target_header = f"  {job_name}:"
+    start_idx: int | None = None
+    for idx in range(jobs_idx + 1, len(lines)):
+        line = lines[idx]
+        if line and not line.startswith(" ") and not line.startswith("#"):
+            break
+        if line.startswith(target_header) and (
+            len(line) == len(target_header) or line[len(target_header)].isspace()
+        ):
+            start_idx = idx
+            break
+    assert start_idx is not None, f"Missing job {job_name!r} under top-level 'jobs:' section"
+
+    end_idx = len(lines)
+    sibling_job_re = re.compile(r"^  [A-Za-z0-9_-]+:\s*(?:#.*)?$")
+    for idx in range(start_idx + 1, len(lines)):
+        line = lines[idx]
+        if line and not line.startswith(" ") and not line.startswith("#"):
+            end_idx = idx
+            break
+        if sibling_job_re.match(line):
+            end_idx = idx
+            break
+
+    return "\n".join(lines[start_idx:end_idx])
+
+
+def test_workshop_spike_workflow_exists_dormant_triggers_read_only_and_zero_git_writes() -> None:
+    """Verify workshop-spike.yml hygiene, dormant cron, read-only permissions, and zero writes."""
+    assert WORKSHOP_SPIKE_WORKFLOW_PATH.is_file(), ".github/workflows/workshop-spike.yml must exist"
+    raw = WORKSHOP_SPIKE_WORKFLOW_PATH.read_bytes()
+    assert not raw.startswith(b"\xef\xbb\xbf"), "Workflow must not have a UTF-8 BOM"
+    assert b"\r\n" not in raw, "Workflow must use LF line endings only"
+    assert b"\r" not in raw, "Workflow must not contain bare CR characters"
+    assert raw.endswith(b"\n"), "Workflow must end with a trailing LF newline"
+    text = raw.decode("utf-8")
+
+    # Active workflow_dispatch with edition, layout, and auth_mode choice inputs (D-10)
+    assert "workflow_dispatch:" in text
+    for required_input_fragment in (
+        "edition:",
+        "layout:",
+        "auth_mode:",
+        "- summer",
+        "- winter",
+        "- dir",
+        "- zip",
+        "- totp",
+        "- config_vdf",
+        "default: summer",
+        "default: dir",
+        "default: totp",
+    ):
+        assert required_input_fragment in text, (
+            f"Missing workflow_dispatch fragment in workshop-spike.yml: {required_input_fragment!r}"
+        )
+
+    # Dormant-by-default daily cron: zero active schedule:, commented template preserved (D-10)
+    assert re.search(r"^\s*schedule\s*:", text, re.MULTILINE) is None, (
+        "workshop-spike.yml must NOT activate an uncommented schedule: cron by default"
+    )
+    assert "# schedule:" in text
+    assert '#   - cron: "0 9 * * *"' in text
+
+    # T-13-24: Strictly forbid pull_request and pull_request_target triggers
+    assert re.search(r"^\s*pull_request\s*:", text, re.MULTILINE) is None
+    assert re.search(r"^\s*pull_request_target\s*:", text, re.MULTILINE) is None
+
+    # T-13-28: Least-privilege read-only permissions, concurrency guard, and zero Git writes
+    assert "permissions:" in text
+    assert "contents: read" in text
+    for forbidden_perm in ("contents: write", "pull-requests: write", "issues: write"):
+        assert forbidden_perm not in text, (
+            f"Forbidden permission {forbidden_perm!r} in workshop-spike.yml"
+        )
+    assert "group: workshop-spike" in text
+    assert "cancel-in-progress: false" in text
+    assert text.count("persist-credentials: false") >= 2, (
+        "Both build-and-validate and publish-sandbox checkouts must set persist-credentials: false"
+    )
+    for forbidden_git_cmd in ("git add", "git commit", "git push"):
+        assert forbidden_git_cmd not in text, (
+            f"Forbidden Git write command {forbidden_git_cmd!r} in workshop-spike.yml"
+        )
+
+    # Clean-room zero-taint hygiene
+    collector = ValidationCollector()
+    check_license_taint_bytes(raw, ".github/workflows/workshop-spike.yml", collector)
+    report = collector.build_report(".github/workflows/workshop-spike.yml", "workshop")
+    assert report.ok is True, f"License taint detected in workshop-spike.yml: {report.issues}"
+    assert report.issues == []
+
+
+def test_workshop_spike_workflow_two_job_secret_isolation_and_native_steamcmd() -> None:
+    """Verify strict 2-job secret isolation, native SteamCMD, ordering, and receipt-only upload."""
+    assert WORKSHOP_SPIKE_WORKFLOW_PATH.is_file(), ".github/workflows/workshop-spike.yml must exist"
+    text = WORKSHOP_SPIKE_WORKFLOW_PATH.read_text("utf-8")
+
+    # Strict 2-job ordering: build-and-validate precedes publish-sandbox
+    build_block = _extract_job_block(text, "build-and-validate")
+    publish_block = _extract_job_block(text, "publish-sandbox")
+    assert text.index("  build-and-validate:") < text.index("  publish-sandbox:")
+
+    # T-13-24: Job 1 build-and-validate must have zero Steam secrets, environments, or steamcmd
+    build_lower = build_block.lower()
+    for forbidden_in_build in (
+        "environment:",
+        "workshop-sandbox",
+        "steam_",
+        "secrets.steam",
+        "steamcmd",
+    ):
+        assert forbidden_in_build not in build_lower, (
+            f"Secret-isolation violation in build-and-validate: found {forbidden_in_build!r}"
+        )
+    assert "ets2-realism package build" in build_block
+    assert "ets2-realism validate workshop" in build_block
+    assert "ets2-realism audit taint" in build_block
+    assert "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02" in build_block
+    assert "workshop-spike-payload" in build_block
+
+    # T-13-24 / T-13-26: Job 2 publish-sandbox isolates secrets to workshop-sandbox + native binary
+    assert "needs: build-and-validate" in publish_block
+    assert "environment: workshop-sandbox" in publish_block
+    assert "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093" in publish_block
+    assert "lib32gcc-s1" in publish_block
+    assert "https://client-update.steamstatic.com/installer/steamcmd_linux.tar.gz" in publish_block
+    assert "STEAM_SANDBOX_ITEM_ID: ${{ secrets.STEAM_SANDBOX_ITEM_ID }}" in publish_block
+    assert "STEAM_USERNAME: ${{ secrets.STEAM_USERNAME }}" in publish_block
+    assert "STEAM_PASSWORD: ${{ secrets.STEAM_PASSWORD }}" in publish_block
+    assert "STEAM_SHARED_SECRET: ${{ secrets.STEAM_SHARED_SECRET }}" in publish_block
+    assert "STEAM_CONFIG_VDF: ${{ secrets.STEAM_CONFIG_VDF }}" in publish_block
+
+    # Strict step ordering inside publish-sandbox
+    ordered_markers = (
+        "actions/download-artifact@",
+        "ets2-realism validate workshop",
+        "ets2-realism audit taint",
+        "steamcmd_linux.tar.gz",
+        "ets2-realism publish steamcmd-prep",
+        "ets2-realism publish steamcmd-run",
+        "ets2-realism publish format-summary",
+        "actions/upload-artifact@",
+    )
+    positions: list[int] = []
+    for marker in ordered_markers:
+        assert marker in publish_block, f"Missing marker {marker!r} in publish-sandbox"
+        positions.append(publish_block.index(marker))
+    order_map = dict(zip(ordered_markers, positions, strict=True))
+    assert positions == sorted(positions), f"publish-sandbox step ordering violated: {order_map}"
+    assert "--mode receipt-summary" in publish_block
+    assert "workshop-spike-receipt" in publish_block
+    assert "dist/receipts/workshop-spike-receipt.json" in publish_block
+    assert publish_block.count("if: always()") >= 2
+
+    # T-13-27: Receipt upload step must upload ONLY dist/receipts/workshop-spike-receipt.json
+    receipt_upload_tail = publish_block[publish_block.index("actions/upload-artifact@") :]
+    assert "dist/receipts/workshop-spike-receipt.json" in receipt_upload_tail
+    for forbidden_upload_token in ("$RUNNER_TEMP", "workshop.vdf", "workshop-stage", "Steam"):
+        assert forbidden_upload_token not in receipt_upload_tail, (
+            f"Receipt upload block must not expose {forbidden_upload_token!r}"
+        )
+
+    # T-13-26 / T-13-27: Forbid third-party SteamCMD actions, Docker, shell tracing, raw Steam logs
+    lower_text = text.lower()
+    for forbidden_global in (
+        "buildalon",
+        "m00nl1ght",
+        "game-ci",
+        "docker ",
+        "steamcmd/steamcmd",
+        "set -x",
+        "steam/logs",
+        "~/steam",
+    ):
+        assert forbidden_global not in lower_text, (
+            f"Forbidden token {forbidden_global!r} found in workshop-spike.yml"
+        )
+
+    # T-13-25: Zero ${{ interpolation or embedded Python inside any run: block
+    run_blocks = _extract_run_blocks(text)
+    assert len(run_blocks) >= 6
     for block in run_blocks:
         assert "${{" not in block, f"Unsafe GitHub Actions expression inside run: block:\n{block}"
     assert _extract_embedded_python_snippets(run_blocks) == []

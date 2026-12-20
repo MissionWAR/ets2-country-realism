@@ -4,17 +4,17 @@ milestone: v2.0
 milestone_name: Automated Workshop Publishing, Coach Realism & Patch Future-Proofing
 current_phase: 13
 current_phase_name: Phase B Publishing Primitives & Multi-Day Hidden-Item Verification Spike
-status: executing
-stopped_at: Completed 13-05-PLAN.md
-last_updated: "2026-12-20T12:55:52.327Z"
+status: verifying
+stopped_at: Completed 13-06-PLAN.md
+last_updated: "2026-12-20T13:21:45.821Z"
 last_activity: 2026-12-20
 last_activity_desc: Phase 13 execution started
-state_head: b4e216ba2e1bb3234564d490d504014fa1e9b966
+state_head: a309d69daf37aed00beefb3ab45a5e13ef7a9ccb
 progress:
   total_phases: 4
   completed_phases: 2
   total_plans: 17
-  completed_plans: 16
+  completed_plans: 17
   percent: 50
 ---
 
@@ -31,7 +31,7 @@ See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-12-13), [.planning/ROADMAP
 
 Phase: 13 (Phase B Publishing Primitives & Multi-Day Hidden-Item Verification Spike) — EXECUTING
 Plan: 6 of 6
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-12-20 — Phase 13 execution started
 
 Progress: [█████░░░░░] 50%
@@ -68,6 +68,7 @@ Progress: [█████░░░░░] 50%
 | Phase 13 P03 | 15 min | 3 tasks | 2 files |
 | Phase 13 P04 | 22 min | 3 tasks | 4 files |
 | Phase 13 P05 | 17 min | 3 tasks | 7 files |
+| Phase 13 P06 | 19 min | 3 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -92,6 +93,8 @@ Key v2.0 planning decisions from [SUMMARY.md](research/SUMMARY.md):
 - [Phase 13]: Enforced Ruff RUF022 isort-style __all__ ordering across the 82-export ets2_realism.publish barrel and updated test_workflow_summary.py accordingly
 - [Phase 13]: Passed runner=subprocess.run, clock=time.time, sleeper=time.sleep explicitly from _handle_publish_steamcmd_run() into run_steamcmd_publish() so runtime monkeypatching works cleanly
 - [Phase 13]: Synchronized docs/CLI_REFERENCE.md in Wave 4 for all 4 new publish subcommands, receipt-summary, Exit Code 2, and STEAM_* env vars while deferring the relative WORKSHOP_PUBLISHING.md link to Plan 13-06
+- [Phase 13]: Kept .github/workflows/workshop-spike.yml dormant by default (workflow_dispatch active, daily cron commented out, contents: read, persist-credentials: false, zero Git writes) so zero failed scheduled runs fire while workshop-sandbox is unconfigured (D-10)
+- [Phase 13]: Structured docs/WORKSHOP_PUBLISHING.md local-first (zero-secret Friday 421800 GUI + local SteamCMD before optional workshop-sandbox spike) with live account 76561198446171414 protection and mandatory mod_items_data.sii backup before clearing (D-01, D-11, D-12)
 
 ### Pending Todos
 
@@ -111,7 +114,7 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-20T12:55:51.418Z
-Stopped at: Completed 13-05-PLAN.md
+Last session: 2026-12-20T13:21:44.889Z
+Stopped at: Completed 13-06-PLAN.md
 Resume file: .planning/phases/13-phase-b-publishing-primitives-multi-day-hidden-item-verification-spike/13-CONTEXT.md
 Next action: Plan Phase 13 (`/gsd-plan-phase 13`)

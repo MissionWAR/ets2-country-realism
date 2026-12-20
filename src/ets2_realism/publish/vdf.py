@@ -12,6 +12,7 @@ from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from ets2_realism.package.builder import write_deterministic_zip
 from ets2_realism.registry.models import Season
 from ets2_realism.validate.workshop import validate_workshop_package
 from ets2_realism.vfs.types import normalize_vfs_path
@@ -348,6 +349,44 @@ def _is_dir_junction(path: Path) -> bool:
     return bool(is_junction()) if callable(is_junction) else False
 
 
+def _assert_safe_source_path(path: Path, resolved_root: Path, label: str) -> None:
+    if path.is_symlink() or _is_dir_junction(path):
+        raise ValueError(
+            f"Symlinks or directory junctions are not allowed in Workshop payload ({label}): {path}"
+        )
+    if not path.resolve().is_relative_to(resolved_root):
+        raise ValueError(f"Workshop payload entry escapes source root ({label}): {path}")
+
+
+def _collect_universal_entries(
+    resolved_src: Path,
+    universal_src: Path,
+) -> list[tuple[str, Path]]:
+    _assert_safe_source_path(universal_src, resolved_src, "universal/")
+    if not universal_src.is_dir():
+        raise FileNotFoundError(f"Missing universal/ in source Workshop root: {universal_src}")
+
+    entries: list[tuple[str, Path]] = []
+    for dirpath_str, dirnames, filenames in os.walk(universal_src, followlinks=False):
+        cur_dir = Path(dirpath_str)
+        for dname in list(dirnames):
+            _assert_safe_source_path(cur_dir / dname, resolved_src, "directory")
+        dirnames.sort()
+
+        for fname in sorted(filenames):
+            src_file = cur_dir / fname
+            _assert_safe_source_path(src_file, resolved_src, "file")
+            if not src_file.is_file():
+                continue
+            rel_posix = normalize_vfs_path(src_file.relative_to(universal_src).as_posix())
+            entries.append((rel_posix, src_file))
+
+    entries.sort(key=lambda item: item[0])
+    if not entries:
+        raise ValueError(f"Source Workshop universal/ directory is empty: {universal_src}")
+    return entries
+
+
 def stage_workshop_contentfolder(
     source_workshop_dir: Path,
     staging_dir: Path,
@@ -373,15 +412,15 @@ def stage_workshop_contentfolder(
             f"staging_dir ({resolved_dst}) must not overlap source_workshop_dir ({resolved_src})"
         )
 
-    if layout == "zip":
-        raise NotImplementedError("layout='zip' staging is not implemented yet")
-
     versions_src = source_workshop_dir / "versions.sii"
-    universal_src = source_workshop_dir / "universal"
+    _assert_safe_source_path(versions_src, resolved_src, "versions.sii")
     if not versions_src.is_file():
         raise FileNotFoundError(f"Missing versions.sii in source Workshop root: {versions_src}")
-    if not universal_src.is_dir():
-        raise FileNotFoundError(f"Missing universal/ in source Workshop root: {universal_src}")
+    versions_bytes = versions_src.read_bytes()
+    if not versions_bytes.strip():
+        raise ValueError(f"Source Workshop versions.sii is empty: {versions_src}")
+
+    universal_entries = _collect_universal_entries(resolved_src, source_workshop_dir / "universal")
 
     if staging_dir.is_symlink() or _is_dir_junction(staging_dir):
         raise ValueError(f"staging_dir must not be a symlink or junction: {staging_dir}")
@@ -389,22 +428,23 @@ def stage_workshop_contentfolder(
         shutil.rmtree(staging_dir)
     staging_dir.mkdir(parents=True, exist_ok=True)
 
-    (staging_dir / "versions.sii").write_bytes(versions_src.read_bytes())
-    staged_count = 1
-    for dirpath_str, dirnames, filenames in os.walk(universal_src, followlinks=False):
-        cur_dir = Path(dirpath_str)
-        dirnames.sort()
-        for fname in sorted(filenames):
-            src_file = cur_dir / fname
-            if not src_file.is_file():
-                continue
-            rel_posix = normalize_vfs_path(src_file.relative_to(source_workshop_dir).as_posix())
-            dest_file = staging_dir / rel_posix
-            dest_file.parent.mkdir(parents=True, exist_ok=True)
-            dest_file.write_bytes(src_file.read_bytes())
-            staged_count += 1
+    (staging_dir / "versions.sii").write_bytes(versions_bytes)
 
-    return resolved_dst, staged_count, None
+    if layout == "zip":
+        zip_entries = {
+            rel_posix: src_file.read_bytes() for rel_posix, src_file in universal_entries
+        }
+        zip_sha256 = write_deterministic_zip(staging_dir / "universal.zip", zip_entries)
+        return resolved_dst, 2, zip_sha256
+
+    for rel_posix, src_file in universal_entries:
+        dest_file = staging_dir / "universal" / rel_posix
+        if not dest_file.resolve().is_relative_to(resolved_dst):
+            raise ValueError(f"Staged file escapes staging_dir: {dest_file}")
+        dest_file.parent.mkdir(parents=True, exist_ok=True)
+        dest_file.write_bytes(src_file.read_bytes())
+
+    return resolved_dst, 1 + len(universal_entries), None
 
 
 def prepare_steamcmd_upload(

@@ -34,7 +34,24 @@ DEFAULT_UPLOAD_TIMEOUT_SECONDS: Final[float] = 300.0
 MAX_DIAGNOSTIC_LINES: Final[int] = 40
 REDACTED_TOKEN: Final[str] = "[REDACTED]"
 
-_LINE_SUCCESS_RE: Final[re.Pattern[str]] = re.compile(r"(?m)^\s*Success\.\s*$")
+_SUCCESS_MARKER_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:Committing update\.\.\.\s*Success\.|^\s*Success\.\s*$|\bSuccess\.(?:\s|\(|$))",
+    re.MULTILINE,
+)
+_ERROR_MARKER_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:^|\s|\.{2,})(?:ERROR!|FAILED\s*\()",
+    re.MULTILINE,
+)
+_COMMAND_ECHO_LINE_RE: Final[re.Pattern[str]] = re.compile(
+    r"^\s*(?:Steam>\s*)?(?:workshop_build_item|login|@|\+runscript)\b",
+    re.IGNORECASE,
+)
+_AUTH_FAILURE_PATTERNS: Final[tuple[tuple[re.Pattern[str], str], ...]] = (
+    (re.compile(r"Invalid Login Auth Code", re.IGNORECASE), "invalid_auth_code"),
+    (re.compile(r"Access Denied", re.IGNORECASE), "access_denied"),
+    (re.compile(r"Rate Limit Exceeded", re.IGNORECASE), "rate_limit_exceeded"),
+    (re.compile(r"Cached credentials not found", re.IGNORECASE), "cached_credentials_missing"),
+)
 _LOGIN_LINE_RE: Final[re.Pattern[str]] = re.compile(r"(?im)^(\s*(?:Steam>\s*)?login\b).*$")
 _PLUS_LOGIN_RE: Final[re.Pattern[str]] = re.compile(r"(?i)(\+login\b)[^\n]*")
 _CONNECT_CACHE_BLOCK_RE: Final[re.Pattern[str]] = re.compile(r'(?is)"?ConnectCache"?\s*\{[^}]*\}')
@@ -305,8 +322,10 @@ def extract_allowlisted_diagnostics(
 
 
 def classify_auth_failure(scrubbed_output: str) -> str | None:
-    """Classify known SteamCMD authentication failure signatures (implemented in Task 3)."""
-    _ = scrubbed_output
+    """Classify known SteamCMD authentication failure signatures without blind retries."""
+    for pattern, reason in _AUTH_FAILURE_PATTERNS:
+        if pattern.search(scrubbed_output):
+            return reason
     return None
 
 
@@ -317,13 +336,42 @@ def evaluate_steamcmd_output(
     exit_code: int,
     expected_publishedfileid: int,
 ) -> tuple[bool, bool, str | None, str | None]:
-    """Evaluate scrubbed SteamCMD output for explicit success and ``publishedfileid`` match."""
-    _ = scrubbed_stderr
-    success_confirmed = exit_code == 0 and bool(_LINE_SUCCESS_RE.search(scrubbed_stdout))
+    """Evaluate scrubbed SteamCMD output for explicit success, ID parity, and auth failures."""
+    combined = f"{scrubbed_stdout}\n{scrubbed_stderr}"
+    auth_failure_reason = classify_auth_failure(combined)
+    has_error_marker = bool(_ERROR_MARKER_RE.search(combined))
+    has_success_marker = bool(_SUCCESS_MARKER_RE.search(scrubbed_stdout))
+
+    success_confirmed = (
+        exit_code == 0
+        and has_success_marker
+        and not has_error_marker
+        and auth_failure_reason is None
+    )
+
     id_pattern = re.compile(rf"(?<!\d){expected_publishedfileid}(?!\d)")
-    publishedfileid_confirmed = bool(id_pattern.search(scrubbed_stdout))
-    error_summary = None if (success_confirmed and publishedfileid_confirmed) else "SteamCMD failed"
-    return success_confirmed, publishedfileid_confirmed, None, error_summary
+    publishedfileid_confirmed = any(
+        id_pattern.search(line)
+        for line in scrubbed_stdout.splitlines()
+        if not _COMMAND_ECHO_LINE_RE.match(line)
+    )
+
+    if auth_failure_reason is not None:
+        error_summary: str | None = f"SteamCMD authentication failed ({auth_failure_reason})"
+    elif exit_code != 0:
+        error_summary = f"SteamCMD exited with non-zero code {exit_code}"
+    elif has_error_marker:
+        error_summary = "SteamCMD output contained ERROR! or FAILED marker"
+    elif not has_success_marker:
+        error_summary = "SteamCMD output missing explicit Success. confirmation"
+    elif not publishedfileid_confirmed:
+        error_summary = (
+            f"SteamCMD output did not confirm publishedfileid {expected_publishedfileid}"
+        )
+    else:
+        error_summary = None
+
+    return success_confirmed, publishedfileid_confirmed, auth_failure_reason, error_summary
 
 
 def serialize_receipt_bytes(receipt: SteamCmdPublishReceipt) -> bytes:
@@ -333,16 +381,44 @@ def serialize_receipt_bytes(receipt: SteamCmdPublishReceipt) -> bytes:
     return text.encode("utf-8")
 
 
+def _write_bytes_atomic(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as tmp_file:
+            tmp_path = Path(tmp_file.name)
+            tmp_file.write(data)
+        os.replace(tmp_path, path)
+    except BaseException:
+        if tmp_path is not None:
+            with contextlib.suppress(OSError):
+                tmp_path.unlink()
+        raise
+
+
 def write_publish_receipt(receipt: SteamCmdPublishReceipt, path: Path) -> bytes:
-    """Write ``SteamCmdPublishReceipt`` atomically to ``path`` (implemented in Task 3)."""
-    _ = (receipt, path)
-    raise NotImplementedError("write_publish_receipt implemented in Task 3")
+    """Write ``SteamCmdPublishReceipt`` atomically to ``path`` as canonical UTF-8 LF JSON."""
+    raw = serialize_receipt_bytes(receipt)
+    _write_bytes_atomic(path, raw)
+    return raw
 
 
 def load_publish_receipt(path: Path) -> SteamCmdPublishReceipt:
-    """Load and validate a ``SteamCmdPublishReceipt`` JSON file (implemented in Task 3)."""
-    _ = path
-    raise NotImplementedError("load_publish_receipt implemented in Task 3")
+    """Load and strictly validate a ``SteamCmdPublishReceipt`` UTF-8 no-BOM LF JSON file."""
+    if not path.is_file():
+        raise FileNotFoundError(f"Publish receipt does not exist: {path}")
+    raw = path.read_bytes()
+    if raw.startswith(b"\xef\xbb\xbf"):
+        raise ValueError(f"Publish receipt must not contain a UTF-8 BOM: {path}")
+    if b"\r" in raw:
+        raise ValueError(f"Publish receipt must use LF line endings only: {path}")
+    return SteamCmdPublishReceipt.model_validate_json(raw.decode("utf-8"))
 
 
 def _write_secret_file_0600(path: Path, data: bytes) -> None:
@@ -520,6 +596,32 @@ def run_steamcmd_publish(
                 diagnostics=[],
             )
 
+        if bootstrap_proc.returncode != 0:
+            boot_combined = scrub_steamcmd_output(
+                f"{bootstrap_proc.stdout or ''}\n{bootstrap_proc.stderr or ''}",
+                secrets=secrets_to_scrub,
+            )
+            return SteamCmdPublishReceipt(
+                edition=edition,
+                auth_mode=auth_mode,
+                layout=layout,
+                publishedfileid=publishedfileid,
+                ok=False,
+                exit_code=bootstrap_proc.returncode,
+                bootstrap_exit_code=bootstrap_proc.returncode,
+                success_confirmed=False,
+                publishedfileid_confirmed=False,
+                vdf_publishedfileid_matched=False,
+                auth_failure_reason=classify_auth_failure(boot_combined),
+                error_summary=(
+                    f"SteamCMD bootstrap (+quit) exited with non-zero code "
+                    f"{bootstrap_proc.returncode}"
+                ),
+                payload_sha256=payload_sha256,
+                package_version=package_version,
+                diagnostics=extract_allowlisted_diagnostics(boot_combined),
+            )
+
         totp_code: str | None = None
         if auth_mode == "totp":
             assert credentials.shared_secret_b64 is not None
@@ -611,14 +713,22 @@ def run_steamcmd_publish(
             exit_code=upload_proc.returncode,
             expected_publishedfileid=publishedfileid,
         )
-        post_vdf_id = parse_vdf_publishedfileid(vdf_path.read_text("utf-8"))
-        vdf_matched = post_vdf_id == publishedfileid
+        try:
+            post_vdf_id = parse_vdf_publishedfileid(vdf_path.read_text("utf-8"))
+            vdf_matched = post_vdf_id == publishedfileid
+        except (OSError, ValueError):
+            vdf_matched = False
+
+        if not vdf_matched and error_summary is None:
+            error_summary = f"Post-run VDF publishedfileid did not match expected {publishedfileid}"
+
         ok = (
             bootstrap_proc.returncode == 0
             and upload_proc.returncode == 0
             and success_confirmed
             and publishedfileid_confirmed
             and vdf_matched
+            and auth_failure_reason is None
         )
         diagnostics = extract_allowlisted_diagnostics(f"{scrubbed_stdout}\n{scrubbed_stderr}")
         return SteamCmdPublishReceipt(

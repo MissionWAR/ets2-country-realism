@@ -1756,3 +1756,272 @@ def test_finalize_ledger_rejects_duplicate_and_stale_or_cross_edition_receipts(
     assert accepted.ledger_changed is True
     assert accepted.advanced_editions == ["summer"]
     assert accepted.ledger.editions["summer"] == summer_cand
+
+
+def test_finalize_ledger_promotes_changelogs_strictly_for_advanced_editions_and_rejects_missing_or_symlink(  # noqa: E501
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ets2_realism.publish.ledger import (
+        PublishedEditionState,
+        PublishedLedger,
+        finalize_published_ledger,
+        load_published_ledger,
+        write_published_ledger,
+    )
+    from ets2_realism.publish.steamcmd import SteamCmdPublishReceipt
+    from ets2_realism.registry.models import Season
+
+    summer_v47 = cast(
+        PublishedEditionState,
+        _sample_published_state(package_version="1.62-2026.47", payload_sha256="1" * 64),
+    )
+    winter_v47 = cast(
+        PublishedEditionState,
+        _sample_published_state(package_version="1.62-2026.47", payload_sha256="2" * 64),
+    )
+    summer_v48 = cast(
+        PublishedEditionState,
+        _sample_published_state(package_version="1.62-2026.48", payload_sha256="a" * 64),
+    )
+    winter_v48 = cast(
+        PublishedEditionState,
+        _sample_published_state(package_version="1.62-2026.48", payload_sha256="b" * 64),
+    )
+
+    state_path = tmp_path / "state" / "published.json"
+    existing = PublishedLedger(editions={"summer": summer_v47, "winter": winter_v47})
+    initial_state_bytes = write_published_ledger(existing, state_path)
+
+    candidates: dict[Season, PublishedEditionState | None] = {
+        "summer": summer_v48,
+        "winter": winter_v48,
+    }
+    summer_ok = cast(
+        SteamCmdPublishReceipt,
+        _sample_receipt(
+            edition="summer",
+            ok=True,
+            payload_sha256=summer_v48.payload_sha256,
+            package_version=summer_v48.package_version,
+        ),
+    )
+    winter_fail = cast(
+        SteamCmdPublishReceipt,
+        _sample_receipt(
+            edition="winter",
+            ok=False,
+            payload_sha256=winter_v48.payload_sha256,
+            package_version=winter_v48.package_version,
+        ),
+    )
+
+    # 1. Missing source changelog aborts BEFORE mutating state/published.json or output dir.
+    missing_in = tmp_path / "missing_in"
+    missing_in.mkdir()
+    missing_out = tmp_path / "missing_out"
+    missing_out.mkdir()
+    with pytest.raises(FileNotFoundError, match=r"CHANGELOG_SUMMER\.md"):
+        finalize_published_ledger(
+            existing,
+            candidates,
+            [summer_ok, winter_fail],
+            changed_editions=["summer", "winter"],
+            state_path=state_path,
+            write_state=True,
+            changelogs_in_dir=missing_in,
+            changelogs_out_dir=missing_out,
+        )
+    assert state_path.read_bytes() == initial_state_bytes
+    assert not (missing_out / "CHANGELOG_SUMMER.md").exists()
+
+    # 2. Symlinked source changelog aborts BEFORE mutating state/published.json or output dir.
+    changelogs_in = tmp_path / "changelogs_in"
+    changelogs_out = tmp_path / "changelogs_out"
+    changelogs_in.mkdir()
+    changelogs_out.mkdir()
+    summer_md_bytes = b"# Summer 1.62-2026.48\n\n- Updated fuel prices.\n"
+    winter_md_bytes = b"# Winter 1.62-2026.48\n\n- Updated winter rules.\n"
+    (changelogs_in / "CHANGELOG_SUMMER.md").write_bytes(summer_md_bytes)
+    (changelogs_in / "CHANGELOG_WINTER.md").write_bytes(winter_md_bytes)
+    prior_winter_out = b"# Winter 1.62-2026.47\n\n- Previous release.\n"
+    (changelogs_out / "CHANGELOG_WINTER.md").write_bytes(prior_winter_out)
+
+    src_summer_resolved = (changelogs_in / "CHANGELOG_SUMMER.md").resolve()
+    orig_is_symlink = Path.is_symlink
+
+    def _fake_is_symlink(self: Path) -> bool:
+        if self.resolve() == src_summer_resolved:
+            return True
+        return orig_is_symlink(self)
+
+    with monkeypatch.context() as ctx:
+        ctx.setattr(Path, "is_symlink", _fake_is_symlink)
+        with pytest.raises(ValueError, match="Symlink"):
+            finalize_published_ledger(
+                existing,
+                candidates,
+                [summer_ok, winter_fail],
+                changed_editions=["summer", "winter"],
+                state_path=state_path,
+                write_state=True,
+                changelogs_in_dir=changelogs_in,
+                changelogs_out_dir=changelogs_out,
+            )
+    assert state_path.read_bytes() == initial_state_bytes
+    assert not (changelogs_out / "CHANGELOG_SUMMER.md").exists()
+    assert (changelogs_out / "CHANGELOG_WINTER.md").read_bytes() == prior_winter_out
+
+    # 3. Valid selective promotion writes ONLY CHANGELOG_SUMMER.md and preserves Winter untouched.
+    result = finalize_published_ledger(
+        existing,
+        candidates,
+        [summer_ok, winter_fail],
+        changed_editions=["summer", "winter"],
+        state_path=state_path,
+        write_state=True,
+        changelogs_in_dir=changelogs_in,
+        changelogs_out_dir=changelogs_out,
+    )
+    expected_summer_dst = changelogs_out / "CHANGELOG_SUMMER.md"
+    assert result.promoted_changelogs == [expected_summer_dst]
+    assert expected_summer_dst.read_bytes() == summer_md_bytes
+    assert not expected_summer_dst.read_bytes().startswith(b"\xef\xbb\xbf")
+    assert b"\r" not in expected_summer_dst.read_bytes()
+    assert (changelogs_out / "CHANGELOG_WINTER.md").read_bytes() == prior_winter_out
+    loaded = load_published_ledger(state_path)
+    assert loaded.editions["summer"] == summer_v48
+    assert loaded.editions["winter"] == winter_v47
+
+
+def test_write_published_ledger_and_changelog_promotion_are_atomic_with_zero_tmp_leftovers_on_crash(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ets2_realism.publish.ledger import (
+        PublishedEditionState,
+        PublishedLedger,
+        finalize_published_ledger,
+        write_published_ledger,
+    )
+    from ets2_realism.publish.steamcmd import SteamCmdPublishReceipt
+    from ets2_realism.registry.models import Season
+
+    summer_v47 = cast(
+        PublishedEditionState,
+        _sample_published_state(package_version="1.62-2026.47", payload_sha256="1" * 64),
+    )
+    summer_v48 = cast(
+        PublishedEditionState,
+        _sample_published_state(package_version="1.62-2026.48", payload_sha256="a" * 64),
+    )
+
+    state_dir = tmp_path / "state"
+    state_path = state_dir / "published.json"
+    original_state_bytes = write_published_ledger(
+        PublishedLedger(editions={"summer": summer_v47}),
+        state_path,
+    )
+
+    changelogs_in = tmp_path / "changelogs_in"
+    changelogs_out = tmp_path / "changelogs_out"
+    changelogs_in.mkdir()
+    changelogs_out.mkdir()
+    (changelogs_in / "CHANGELOG_SUMMER.md").write_bytes(b"# Summer 48\n")
+    original_changelog_bytes = b"# Summer 47\n"
+    (changelogs_out / "CHANGELOG_SUMMER.md").write_bytes(original_changelog_bytes)
+
+    summer_ok = cast(
+        SteamCmdPublishReceipt,
+        _sample_receipt(
+            edition="summer",
+            ok=True,
+            payload_sha256=summer_v48.payload_sha256,
+            package_version=summer_v48.package_version,
+        ),
+    )
+    candidates: dict[Season, PublishedEditionState | None] = {"summer": summer_v48}
+
+    from collections.abc import Callable
+
+    exc_factories: tuple[Callable[[], BaseException], ...] = (
+        lambda: OSError("simulated crash"),
+        lambda: KeyboardInterrupt("simulated interrupt"),
+    )
+    for exc_factory in exc_factories:
+        exc_type = type(exc_factory())
+
+        def _fail_replace(
+            _src: object,
+            _dst: object,
+            _factory: Callable[[], BaseException] = exc_factory,
+        ) -> None:
+            raise _factory()
+
+        with monkeypatch.context() as ctx:
+            ctx.setattr("ets2_realism.publish.ledger.os.replace", _fail_replace)
+
+            with pytest.raises(exc_type):
+                write_published_ledger(
+                    PublishedLedger(editions={"summer": summer_v48}),
+                    state_path,
+                )
+            assert state_path.read_bytes() == original_state_bytes
+            assert list(state_dir.glob("*.tmp")) == []
+
+            with pytest.raises(exc_type):
+                finalize_published_ledger(
+                    PublishedLedger(editions={"summer": summer_v47}),
+                    candidates,
+                    [summer_ok],
+                    changed_editions=["summer"],
+                    write_state=False,
+                    changelogs_in_dir=changelogs_in,
+                    changelogs_out_dir=changelogs_out,
+                )
+            assert (changelogs_out / "CHANGELOG_SUMMER.md").read_bytes() == original_changelog_bytes
+            assert list(changelogs_out.glob("*.tmp")) == []
+
+
+def test_publish_ledger_has_acyclic_imports_no_print_logging_and_sorted_all() -> None:
+    import ets2_realism.publish.ledger as ledger_mod
+
+    ledger_path = REPO_ROOT / "src" / "ets2_realism" / "publish" / "ledger.py"
+    source = ledger_path.read_text("utf-8")
+    tree = ast.parse(source, filename=str(ledger_path))
+
+    forbidden_roots = {"logging", "httpx", "openpyxl"}
+    forbidden_ets2r = {"fetch", "merge", "audit", "cli"}
+    forbidden_publish_siblings = {"release", "gate", "workflow_summary"}
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Name) and node.func.id == "print":
+                pytest.fail("publish/ledger.py must not call print()")
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                root = alias.name.split(".")[0]
+                assert root not in forbidden_roots, f"Forbidden import: {alias.name}"
+                parts = alias.name.split(".")
+                if parts[0] == "ets2_realism" and len(parts) >= 2:
+                    assert parts[1] not in forbidden_ets2r, (
+                        f"Forbidden internal import: {alias.name}"
+                    )
+                    if parts[1] == "publish" and len(parts) >= 3:
+                        assert parts[2] not in forbidden_publish_siblings, (
+                            f"Forbidden cyclic publish import: {alias.name}"
+                        )
+        elif isinstance(node, ast.ImportFrom) and node.module is not None:
+            root = node.module.split(".")[0]
+            assert root not in forbidden_roots, f"Forbidden import: {node.module}"
+            parts = node.module.split(".")
+            if parts[0] == "ets2_realism" and len(parts) >= 2:
+                assert parts[1] not in forbidden_ets2r, f"Forbidden internal import: {node.module}"
+                if parts[1] == "publish" and len(parts) >= 3:
+                    assert parts[2] not in forbidden_publish_siblings, (
+                        f"Forbidden cyclic publish import: {node.module}"
+                    )
+
+    exported = ledger_mod.__all__
+    assert len(exported) == len(set(exported)), "Duplicate entries in publish/ledger.py __all__"
+    assert exported == sorted(exported)

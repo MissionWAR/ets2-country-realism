@@ -1243,3 +1243,67 @@ def test_cli_previous_snapshots_dir_uses_bounded_hygiene_loader_and_dynamic_anch
         (out_dir / "snapshots" / "realism-snapshot-summer.json").read_text("utf-8")
     )
     assert summer_snap.anchor_date == "2027-07-15"
+
+
+def test_phase_a_release_populates_candidate_state_for_both_write_state_modes(
+    tmp_path: Path,
+) -> None:
+    from ets2_realism.publish.release import EditionReleaseResult
+
+    state_path = tmp_path / "state" / "published.json"
+    out_dir = tmp_path / "dist"
+    changelogs_dir = tmp_path / "changelogs"
+    initial_state_bytes = write_published_ledger(PublishedLedger(), state_path)
+
+    # 1. write_state=False populates candidate_state and round-trips through release_summary.json
+    # without mutating state/published.json.
+    dry_summary = run_phase_a_release(
+        state_path=state_path,
+        out_dir=out_dir,
+        changelogs_dir=changelogs_dir,
+        laws_dir=LAWS_DIR,
+        mappings_path=MAPPINGS_PATH,
+        baseline_dir=BASELINE_DIR,
+        icons_dir=ICONS_DIR,
+        build_date=date(2026, 11, 20),
+        write_state=False,
+    )
+    assert state_path.read_bytes() == initial_state_bytes
+    roundtripped = PhaseAReleaseSummary.model_validate_json(
+        (out_dir / "release_summary.json").read_text("utf-8")
+    )
+    assert roundtripped == dry_summary
+    for edition in ("summer", "winter"):
+        ed_res = roundtripped.editions[edition]
+        assert ed_res.candidate_state is not None
+        assert ed_res.candidate_state.package_version == ed_res.package_version
+        assert ed_res.candidate_state.payload_sha256 == ed_res.payload_sha256
+        assert ed_res.candidate_state.snapshot_sha256 == ed_res.snapshot_sha256
+        assert ed_res.candidate_state.country_count == 36
+        assert ed_res.candidate_state.file_count > 0
+
+    # 2. write_state=True writes state/published.json identically to candidate_state.
+    written_summary = run_phase_a_release(
+        state_path=state_path,
+        out_dir=out_dir,
+        changelogs_dir=changelogs_dir,
+        laws_dir=LAWS_DIR,
+        mappings_path=MAPPINGS_PATH,
+        baseline_dir=BASELINE_DIR,
+        icons_dir=ICONS_DIR,
+        build_date=date(2026, 11, 20),
+        write_state=True,
+    )
+    loaded_ledger = load_published_ledger(state_path)
+    assert loaded_ledger.editions["summer"] == written_summary.editions["summer"].candidate_state
+    assert loaded_ledger.editions["winter"] == written_summary.editions["winter"].candidate_state
+
+    # 3. Backward compatibility: legacy EditionReleaseResult payload omitting candidate_state
+    # validates cleanly with candidate_state=None.
+    legacy_payload = cast(
+        dict[str, object],
+        written_summary.editions["summer"].model_dump(mode="python"),
+    )
+    del legacy_payload["candidate_state"]
+    legacy_result = EditionReleaseResult.model_validate(legacy_payload)
+    assert legacy_result.candidate_state is None

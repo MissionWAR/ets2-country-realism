@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
+import tempfile
 from collections.abc import Collection, Mapping, Sequence
 from datetime import date
 from pathlib import Path
@@ -196,11 +198,31 @@ def load_published_ledger(path: Path) -> PublishedLedger:
     return PublishedLedger.model_validate_json(raw.decode("utf-8"))
 
 
-def write_published_ledger(ledger: PublishedLedger, path: Path) -> bytes:
-    """Write ``PublishedLedger`` deterministically to ``path`` and return serialized bytes."""
-    raw = serialize_ledger_bytes(ledger)
+def _write_bytes_atomic(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(raw)
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as tmp_file:
+            tmp_path = Path(tmp_file.name)
+            tmp_file.write(data)
+        os.replace(tmp_path, path)
+    except BaseException:
+        if tmp_path is not None:
+            with contextlib.suppress(OSError):
+                tmp_path.unlink()
+        raise
+
+
+def write_published_ledger(ledger: PublishedLedger, path: Path) -> bytes:
+    """Write ``PublishedLedger`` deterministically and atomically to ``path``."""
+    raw = serialize_ledger_bytes(ledger)
+    _write_bytes_atomic(path, raw)
     return raw
 
 
@@ -319,12 +341,33 @@ def finalize_published_ledger(
             ):
                 retained_editions.append(edition)
 
+    changelogs_to_promote: list[tuple[Path, bytes]] = []
+    if changelogs_in_dir is not None and changelogs_out_dir is not None and advanced_editions:
+        resolved_in_dir = changelogs_in_dir.resolve()
+        for edition in advanced_editions:
+            filename = f"CHANGELOG_{edition.upper()}.md"
+            src_path = changelogs_in_dir / filename
+            if src_path.is_symlink() or _is_dir_junction(src_path):
+                raise ValueError(f"Symlinked source changelog is not allowed: {src_path}")
+            if not src_path.is_file():
+                raise FileNotFoundError(
+                    f"Source changelog does not exist for edition {edition!r}: {src_path}"
+                )
+            if not src_path.resolve().is_relative_to(resolved_in_dir):
+                raise ValueError(f"Source changelog escapes input directory: {src_path}")
+            changelogs_to_promote.append((changelogs_out_dir / filename, src_path.read_bytes()))
+
     new_ledger = PublishedLedger(editions=new_editions)
     ledger_changed = new_ledger != existing_ledger
     wrote_ledger = False
     if write_state and ledger_changed and state_path is not None:
         write_published_ledger(new_ledger, state_path)
         wrote_ledger = True
+
+    promoted_changelogs: list[Path] = []
+    for dst_path, raw_bytes in changelogs_to_promote:
+        _write_bytes_atomic(dst_path, raw_bytes)
+        promoted_changelogs.append(dst_path)
 
     return LedgerFinalizationResult(
         ledger=new_ledger,
@@ -334,5 +377,5 @@ def finalize_published_ledger(
         snapshot_only_advanced_editions=snapshot_only_advanced_editions,
         retained_editions=retained_editions,
         failed_editions=failed_editions,
-        promoted_changelogs=[],
+        promoted_changelogs=promoted_changelogs,
     )

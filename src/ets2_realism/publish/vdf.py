@@ -13,6 +13,7 @@ from typing import Final, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ets2_realism.package.builder import write_deterministic_zip
+from ets2_realism.paths import DEFAULT_BASELINE_REL, resolve_bundled_path
 from ets2_realism.registry.models import Season
 from ets2_realism.validate.workshop import validate_workshop_package
 from ets2_realism.vfs.types import normalize_vfs_path
@@ -470,9 +471,10 @@ def prepare_steamcmd_upload(
         layout=layout,
     )
 
+    resolved_baseline_dir = resolve_bundled_path(DEFAULT_BASELINE_REL, explicit=baseline_dir)
     report = validate_workshop_package(
         resolved_contentfolder,
-        baseline_dir=baseline_dir,
+        baseline_dir=resolved_baseline_dir,
         profile="core",
     )
     if not report.ok or report.error_count > 0 or report.warning_count > 0 or report.issues:

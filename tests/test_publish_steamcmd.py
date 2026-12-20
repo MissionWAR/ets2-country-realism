@@ -2416,3 +2416,85 @@ def test_cli_publish_steamcmd_run_local_json_and_config_vdf_and_failure_receipt_
     assert "deadbeef" not in fail_receipt.read_text("utf-8")
     assert "deadbeef" not in cap_fail.out
     assert "deadbeef" not in cap_fail.err
+
+
+# ---------------------------------------------------------------------------
+# Phase 13 Code Review Fixes (WR-01 .. WR-06)
+# ---------------------------------------------------------------------------
+
+
+def test_wr01_steamcmd_prep_resolves_bundled_162_baseline_when_baseline_dir_omitted(
+    session_core_editions: dict[str, BuiltEditionPaths],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """WR-01: Omitting baseline_dir still enforces bundled 1.62 core realism invariants."""
+    from ets2_realism.cli import main
+    from ets2_realism.validate.workshop import validate_workshop_package
+
+    mutated_src = clone_workshop(
+        session_core_editions["summer"].workshop_dir,
+        tmp_path / "mutated_baseline_violation",
+    )
+    germany_sui = mutated_src / "universal" / "def" / "country" / "germany.sui"
+    original_text = germany_sui.read_text("utf-8")
+    mutated_text, count = re.subn(
+        r"(^\s*country_id:\s*)\d+",
+        r"\g<1>999",
+        original_text,
+        count=1,
+        flags=re.MULTILINE,
+    )
+    assert count == 1
+    germany_sui.write_text(mutated_text, encoding="utf-8", newline="\n")
+
+    # Confirm the mutation is syntactically valid and only caught when 1.62 baseline is loaded.
+    no_baseline_report = validate_workshop_package(
+        mutated_src,
+        baseline_dir=None,
+        profile="core",
+    )
+    assert no_baseline_report.ok is True
+
+    # 1. Domain API prepare_steamcmd_upload(..., baseline_dir=None) rejects in both dir & zip.
+    for layout in ("dir", "zip"):
+        vdf_out = tmp_path / f"vdf_wr01_{layout}" / "workshop.vdf"
+        with pytest.raises(ValueError, match="ETS2R-INV-IDENTITY"):
+            prepare_steamcmd_upload(
+                edition="summer",
+                publishedfileid=3123456789,
+                source_workshop_dir=mutated_src,
+                staging_dir=tmp_path / f"stage_wr01_{layout}",
+                vdf_path=vdf_out,
+                changenote_markdown="# Update\n- Fuel price update\n",
+                layout=layout,
+                baseline_dir=None,
+            )
+        assert not vdf_out.exists()
+
+    # 2. CLI publish steamcmd-prep omitting --baseline-dir rejects with exit code 1.
+    cli_vdf_out = tmp_path / "vdf_wr01_cli" / "workshop.vdf"
+    rc = main(
+        [
+            "publish",
+            "steamcmd-prep",
+            "--edition",
+            "summer",
+            "--publishedfileid",
+            "3123456789",
+            "--source-dir",
+            str(mutated_src),
+            "--staging-dir",
+            str(tmp_path / "stage_wr01_cli"),
+            "--vdf-out",
+            str(cli_vdf_out),
+            "--changelog",
+            str(REPO_ROOT / "CHANGELOG_SUMMER.md"),
+            "--layout",
+            "zip",
+        ]
+    )
+    cap = capsys.readouterr()
+    assert rc == 1
+    assert "ETS2R-INV-IDENTITY" in cap.err
+    assert not cli_vdf_out.exists()

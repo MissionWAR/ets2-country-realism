@@ -512,7 +512,7 @@ ets2-realism validate local dist/local/zz_ETS2_Realism_ComboPatch_Summer.scs --p
 
 ## `publish`
 
-Run diff-gated Phase A seasonal Core release orchestration, snapshot publishing, changelog generation, sanitized GitHub Actions workflow summary rendering, Core-vs-Extended anomaly gating, strict 4-key SteamCMD staging/execution, and selective per-edition ledger finalization.
+Run diff-gated Phase A seasonal Core release orchestration, snapshot publishing, changelog generation, sanitized GitHub Actions workflow summary rendering, Core-vs-Extended anomaly gating, strict 4-key SteamCMD staging/execution, and selective per-edition ledger finalization. For step-by-step local Friday upload procedures and optional `workshop-sandbox` hidden-item spike setup, see [WORKSHOP_PUBLISHING.md](WORKSHOP_PUBLISHING.md).
 
 ### `publish release`
 

@@ -26,14 +26,18 @@ from ets2_realism.publish.steamcmd import (
     MAX_DIAGNOSTIC_LINES,
     REDACTED_TOKEN,
     SteamCmdCredentials,
+    classify_auth_failure,
     decode_config_vdf_b64,
+    evaluate_steamcmd_output,
     extract_allowlisted_diagnostics,
+    load_publish_receipt,
     render_steamcmd_runscript,
     run_steamcmd_publish,
     scrub_steamcmd_output,
     secure_shred_file,
     serialize_receipt_bytes,
     validate_runscript_token,
+    write_publish_receipt,
 )
 from ets2_realism.publish.totp import (
     BOUNDARY_SAFETY_MARGIN_SECONDS,
@@ -1334,3 +1338,489 @@ def test_steamcmd_scrubs_adjacent_secrets_connectcache_login_and_hex_tokens_and_
     many_lines = "\n".join(f"Uploading content chunk {i}" for i in range(MAX_DIAGNOSTIC_LINES + 25))
     capped = extract_allowlisted_diagnostics(many_lines)
     assert len(capped) == MAX_DIAGNOSTIC_LINES
+
+
+def test_steamcmd_accepts_single_line_committing_update_success_and_rejects_empty_or_error_output(
+    tmp_path: Path,
+) -> None:
+    """Accept single-line Committing update...Success.; reject empty or ERROR!/FAILED ( output."""
+    vdf_path = _write_minimal_test_vdf(tmp_path, 3123456789)
+    fake_steamcmd = tmp_path / "steamcmd.sh"
+    fake_steamcmd.write_text("#!/bin/sh\n", encoding="utf-8")
+    creds = SteamCmdCredentials(
+        username="proof_user",
+        password="ProofPassword!1",
+        shared_secret_b64="MTIzNDU2Nzg5MDEyMzQ1Njc4OTA=",
+    )
+
+    def _make_runner(stdout: str, stderr: str = "", returncode: int = 0):
+        def _runner(
+            args: Sequence[str],
+            *,
+            capture_output: bool = True,
+            text: bool = True,
+            encoding: str | None = "utf-8",
+            errors: str | None = "replace",
+            timeout: float | None = None,
+            env: Mapping[str, str] | None = None,
+            check: bool = False,
+        ) -> subprocess.CompletedProcess[str]:
+            _ = (capture_output, text, encoding, errors, timeout, env, check)
+            argv = list(args)
+            if argv == [str(fake_steamcmd), "+quit"]:
+                return subprocess.CompletedProcess(args=argv, returncode=0, stdout="", stderr="")
+            return subprocess.CompletedProcess(
+                args=argv, returncode=returncode, stdout=stdout, stderr=stderr
+            )
+
+        return _runner
+
+    # Single-line Committing update...Success. + non-command-echo publishedfileid -> ok=True
+    receipt_ok = run_steamcmd_publish(
+        steamcmd_executable=fake_steamcmd,
+        vdf_path=vdf_path,
+        edition="summer",
+        publishedfileid=3123456789,
+        auth_mode="totp",
+        credentials=creds,
+        temp_root=tmp_path / "rt_ok",
+        min_totp_remaining_seconds=0.0,
+        runner=_make_runner(
+            "Preparing update...\n"
+            "Uploading content...\n"
+            "Updating Workshop item 3123456789...\n"
+            "Committing update...Success.\n"
+        ),
+        clock=lambda: 59.0,
+        sleeper=lambda _: None,
+    )
+    assert receipt_ok.ok is True
+    assert receipt_ok.success_confirmed is True
+    assert receipt_ok.publishedfileid_confirmed is True
+    assert receipt_ok.vdf_publishedfileid_matched is True
+    assert receipt_ok.error_summary is None
+
+    # Empty stdout/stderr with exit_code == 0 -> ok=False
+    receipt_empty = run_steamcmd_publish(
+        steamcmd_executable=fake_steamcmd,
+        vdf_path=vdf_path,
+        edition="summer",
+        publishedfileid=3123456789,
+        auth_mode="totp",
+        credentials=creds,
+        temp_root=tmp_path / "rt_empty",
+        min_totp_remaining_seconds=0.0,
+        runner=_make_runner("", ""),
+        clock=lambda: 59.0,
+        sleeper=lambda _: None,
+    )
+    assert receipt_empty.ok is False
+    assert receipt_empty.exit_code == 0
+    assert receipt_empty.success_confirmed is False
+    assert receipt_empty.publishedfileid_confirmed is False
+
+    # exit_code == 0 with Success. alongside ERROR! or FAILED ( -> ok=False
+    for bad_stdout in (
+        "PublishedFileID: 3123456789\nSuccess.\nERROR! Failed to update workshop item\n",
+        "PublishedFileID: 3123456789\nCommitting update...Success.\nFAILED (Limit Exceeded)\n",
+    ):
+        receipt_err = run_steamcmd_publish(
+            steamcmd_executable=fake_steamcmd,
+            vdf_path=vdf_path,
+            edition="summer",
+            publishedfileid=3123456789,
+            auth_mode="totp",
+            credentials=creds,
+            temp_root=tmp_path / "rt_err",
+            min_totp_remaining_seconds=0.0,
+            runner=_make_runner(bad_stdout),
+            clock=lambda: 59.0,
+            sleeper=lambda _: None,
+        )
+        assert receipt_err.ok is False
+        assert receipt_err.success_confirmed is False
+
+
+def test_steamcmd_rejects_command_echo_only_publishedfileid_and_post_run_vdf_mismatch(
+    tmp_path: Path,
+) -> None:
+    """Reject command-echo-only publishedfileid matches and post-run VDF ID drift."""
+    content_dir = tmp_path / "content_echo"
+    content_dir.mkdir()
+    vdf_path = tmp_path / "vdf_echo" / "3123456789.vdf"
+    spec = WorkshopUpdateVdfSpec(
+        appid=ETS2_APP_ID,
+        publishedfileid=3123456789,
+        contentfolder=content_dir,
+        changenote="Weekly automated update",
+    )
+    vdf_module.write_update_vdf(spec, vdf_path)
+    fake_steamcmd = tmp_path / "steamcmd.sh"
+    fake_steamcmd.write_text("#!/bin/sh\n", encoding="utf-8")
+    creds = SteamCmdCredentials(
+        username="echo_user",
+        password="EchoPassword!1",
+        shared_secret_b64="MTIzNDU2Nzg5MDEyMzQ1Njc4OTA=",
+    )
+
+    # Case 1: publishedfileid appears ONLY on echoed workshop_build_item command line
+    echo_only_stdout = (
+        f'Steam> workshop_build_item "{vdf_path.resolve()}"\n'
+        "Preparing update...\n"
+        "Committing update...Success.\n"
+    )
+    success_c, id_c, auth_err, err_sum = evaluate_steamcmd_output(
+        echo_only_stdout,
+        "",
+        exit_code=0,
+        expected_publishedfileid=3123456789,
+    )
+    assert success_c is True
+    assert id_c is False
+    assert auth_err is None
+    assert err_sum is not None
+
+    def _echo_only_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (capture_output, text, encoding, errors, timeout, env, check)
+        argv = list(args)
+        if argv == [str(fake_steamcmd), "+quit"]:
+            return subprocess.CompletedProcess(args=argv, returncode=0, stdout="", stderr="")
+        return subprocess.CompletedProcess(
+            args=argv, returncode=0, stdout=echo_only_stdout, stderr=""
+        )
+
+    receipt_echo = run_steamcmd_publish(
+        steamcmd_executable=fake_steamcmd,
+        vdf_path=vdf_path,
+        edition="summer",
+        publishedfileid=3123456789,
+        auth_mode="totp",
+        credentials=creds,
+        temp_root=tmp_path / "rt_echo",
+        min_totp_remaining_seconds=0.0,
+        runner=_echo_only_runner,
+        clock=lambda: 59.0,
+        sleeper=lambda _: None,
+    )
+    assert receipt_echo.ok is False
+    assert receipt_echo.publishedfileid_confirmed is False
+
+    # Case 2: Simulated SteamCMD rewrites VDF publishedfileid to a mismatched ID
+    def _vdf_mutating_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (capture_output, text, encoding, errors, timeout, env, check)
+        argv = list(args)
+        if argv == [str(fake_steamcmd), "+quit"]:
+            return subprocess.CompletedProcess(args=argv, returncode=0, stdout="", stderr="")
+        mutated = vdf_path.read_text("utf-8").replace("3123456789", "9999999999")
+        vdf_path.write_text(mutated, encoding="utf-8")
+        return subprocess.CompletedProcess(
+            args=argv,
+            returncode=0,
+            stdout="PublishedFileID: 3123456789\nCommitting update...Success.\n",
+            stderr="",
+        )
+
+    receipt_mismatch = run_steamcmd_publish(
+        steamcmd_executable=fake_steamcmd,
+        vdf_path=vdf_path,
+        edition="summer",
+        publishedfileid=3123456789,
+        auth_mode="totp",
+        credentials=creds,
+        temp_root=tmp_path / "rt_mismatch",
+        min_totp_remaining_seconds=0.0,
+        runner=_vdf_mutating_runner,
+        clock=lambda: 59.0,
+        sleeper=lambda _: None,
+    )
+    assert receipt_mismatch.ok is False
+    assert receipt_mismatch.vdf_publishedfileid_matched is False
+    assert receipt_mismatch.error_summary is not None
+
+
+def test_steamcmd_bootstrap_failure_aborts_before_totp_or_upload(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Non-zero bootstrap +quit aborts immediately without minting TOTP or running upload."""
+    vdf_path = _write_minimal_test_vdf(tmp_path, 3123456789)
+    fake_steamcmd = tmp_path / "steamcmd.sh"
+    fake_steamcmd.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    calls: list[list[str]] = []
+    dynamic_secrets: list[str] = []
+
+    def _forbid_totp(*args: object, **kwargs: object) -> object:
+        _ = (args, kwargs)
+        raise AssertionError("mint_steam_totp must not run when bootstrap fails")
+
+    monkeypatch.setattr(steamcmd_module, "mint_steam_totp", _forbid_totp)
+
+    def _failing_bootstrap_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (capture_output, text, encoding, errors, timeout, env, check)
+        argv = list(args)
+        calls.append(argv)
+        return subprocess.CompletedProcess(
+            args=argv,
+            returncode=7,
+            stdout="Steam Console Client\nERROR! Failed to self-update\n",
+            stderr="",
+        )
+
+    receipt = run_steamcmd_publish(
+        steamcmd_executable=fake_steamcmd,
+        vdf_path=vdf_path,
+        edition="summer",
+        publishedfileid=3123456789,
+        auth_mode="totp",
+        credentials=SteamCmdCredentials(
+            username="boot_user",
+            password="BootPassword!1",
+            shared_secret_b64="MTIzNDU2Nzg5MDEyMzQ1Njc4OTA=",
+        ),
+        temp_root=tmp_path / "rt_boot_fail",
+        on_dynamic_secret=dynamic_secrets.append,
+        runner=_failing_bootstrap_runner,
+    )
+
+    assert len(calls) == 1
+    assert calls[0] == [str(fake_steamcmd), "+quit"]
+    assert dynamic_secrets == []
+    assert receipt.ok is False
+    assert receipt.bootstrap_exit_code == 7
+    assert receipt.exit_code == 7
+    assert receipt.success_confirmed is False
+    assert receipt.error_summary is not None
+
+
+@pytest.mark.parametrize(
+    ("steam_message", "expected_reason"),
+    [
+        (
+            "Logging in user 'bot' to Steam Public...FAILED (Invalid Login Auth Code)",
+            "invalid_auth_code",
+        ),
+        ("Logging in user 'bot' to Steam Public...FAILED (Access Denied)", "access_denied"),
+        (
+            "Logging in user 'bot' to Steam Public...FAILED (Rate Limit Exceeded)",
+            "rate_limit_exceeded",
+        ),
+        ("Cached credentials not found for user 'bot'", "cached_credentials_missing"),
+    ],
+)
+def test_steamcmd_auth_failures_never_retry_and_classify_reason(
+    tmp_path: Path,
+    steam_message: str,
+    expected_reason: str,
+) -> None:
+    """Auth failures run strictly once (zero retry loops) and classify canonical reason."""
+    assert classify_auth_failure(steam_message) == expected_reason
+
+    vdf_path = _write_minimal_test_vdf(tmp_path, 3123456789)
+    fake_steamcmd = tmp_path / "steamcmd.sh"
+    fake_steamcmd.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    invocations: list[list[str]] = []
+
+    def _auth_fail_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (capture_output, text, encoding, errors, timeout, env, check)
+        argv = list(args)
+        invocations.append(argv)
+        if argv == [str(fake_steamcmd), "+quit"]:
+            return subprocess.CompletedProcess(args=argv, returncode=0, stdout="", stderr="")
+        return subprocess.CompletedProcess(
+            args=argv, returncode=5, stdout=f"{steam_message}\n", stderr=""
+        )
+
+    receipt = run_steamcmd_publish(
+        steamcmd_executable=fake_steamcmd,
+        vdf_path=vdf_path,
+        edition="winter",
+        publishedfileid=3123456789,
+        auth_mode="totp",
+        credentials=SteamCmdCredentials(
+            username="bot",
+            password="AuthPassword!1",
+            shared_secret_b64="MTIzNDU2Nzg5MDEyMzQ1Njc4OTA=",
+        ),
+        temp_root=tmp_path / f"rt_{expected_reason}",
+        min_totp_remaining_seconds=0.0,
+        runner=_auth_fail_runner,
+        clock=lambda: 59.0,
+        sleeper=lambda _: None,
+    )
+
+    assert len(invocations) == 2
+    assert invocations[0] == [str(fake_steamcmd), "+quit"]
+    assert invocations[1][1] == "+runscript"
+    assert receipt.ok is False
+    assert receipt.auth_failure_reason == expected_reason
+    assert receipt.success_confirmed is False
+
+
+def test_steamcmd_totp_boundary_wait_occurs_after_bootstrap_and_receipt_json_roundtrips(
+    tmp_path: Path,
+) -> None:
+    """Wait across <5s TOTP boundary AFTER +quit bootstrap and round-trip receipt JSON."""
+    vdf_path = _write_minimal_test_vdf(tmp_path, 3123456789)
+    fake_steamcmd = tmp_path / "steamcmd.sh"
+    fake_steamcmd.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    events: list[str] = []
+    ticks = iter([27.0, 30.25])
+
+    def _sleeper(seconds: float) -> None:
+        events.append(f"sleep:{seconds:.2f}")
+
+    def _runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (capture_output, text, encoding, errors, timeout, env, check)
+        argv = list(args)
+        if argv == [str(fake_steamcmd), "+quit"]:
+            events.append("bootstrap:+quit")
+            return subprocess.CompletedProcess(args=argv, returncode=0, stdout="", stderr="")
+        events.append("upload:+runscript")
+        return subprocess.CompletedProcess(
+            args=argv,
+            returncode=0,
+            stdout="PublishedFileID: 3123456789\nCommitting update...Success.\n",
+            stderr="",
+        )
+
+    sha = "a" * 64
+    receipt = run_steamcmd_publish(
+        steamcmd_executable=fake_steamcmd,
+        vdf_path=vdf_path,
+        edition="summer",
+        publishedfileid=3123456789,
+        auth_mode="totp",
+        credentials=SteamCmdCredentials(
+            username="wait_user",
+            password="WaitPassword!1",
+            shared_secret_b64="MTIzNDU2Nzg5MDEyMzQ1Njc4OTA=",
+        ),
+        layout="zip",
+        temp_root=tmp_path / "rt_wait",
+        payload_sha256=sha,
+        package_version="1.62-2026.51",
+        on_dynamic_secret=lambda code: events.append(f"dynamic_secret:{code}"),
+        runner=_runner,
+        clock=lambda: next(ticks),
+        sleeper=_sleeper,
+    )
+
+    assert events == ["bootstrap:+quit", "sleep:3.25", "dynamic_secret:PV9M4", "upload:+runscript"]
+    assert receipt.ok is True
+    assert receipt.payload_sha256 == sha
+    assert receipt.package_version == "1.62-2026.51"
+
+    receipt_path = tmp_path / "receipts" / "summer_receipt.json"
+    written = write_publish_receipt(receipt, receipt_path)
+    assert not written.startswith(b"\xef\xbb\xbf")
+    assert b"\r" not in written
+    assert written.endswith(b"\n")
+    assert receipt_path.read_bytes() == written
+
+    loaded = load_publish_receipt(receipt_path)
+    assert loaded == receipt
+
+    # Reject UTF-8 BOM and CRLF in load_publish_receipt
+    bom_path = tmp_path / "receipts" / "bom.json"
+    bom_path.write_bytes(b"\xef\xbb\xbf" + written)
+    with pytest.raises(ValueError, match="BOM"):
+        load_publish_receipt(bom_path)
+
+    crlf_path = tmp_path / "receipts" / "crlf.json"
+    crlf_path.write_bytes(written.replace(b"\n", b"\r\n"))
+    with pytest.raises(ValueError, match="LF"):
+        load_publish_receipt(crlf_path)
+
+
+def test_publish_steamcmd_has_no_print_logging_or_cyclic_imports() -> None:
+    """Enforce zero print()/logging, AST DAG isolation, no cyclic imports, and sorted __all__."""
+    assert steamcmd_module.__all__ == sorted(steamcmd_module.__all__)
+
+    rel_path = Path("src/ets2_realism/publish/steamcmd.py")
+    source = (REPO_ROOT / rel_path).read_text("utf-8")
+    tree = ast.parse(source, filename=str(rel_path))
+
+    forbidden_roots = {"logging", "httpx", "openpyxl"}
+    forbidden_subpackages = {"fetch", "merge", "audit", "cli"}
+    forbidden_publish_siblings = {
+        "ets2_realism.publish.ledger",
+        "ets2_realism.publish.release",
+        "ets2_realism.publish.gate",
+        "ets2_realism.publish.workflow_summary",
+    }
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                root = alias.name.split(".", 1)[0]
+                assert root not in forbidden_roots, f"Forbidden import {alias.name}"
+                assert alias.name not in forbidden_publish_siblings, f"Cyclic import {alias.name}"
+                if alias.name.startswith("ets2_realism."):
+                    subpkg = alias.name.split(".")[1]
+                    assert subpkg not in forbidden_subpackages, f"DAG breach: {alias.name}"
+        elif isinstance(node, ast.ImportFrom) and node.module is not None:
+            root = node.module.split(".", 1)[0]
+            assert root not in forbidden_roots, f"Forbidden import from {node.module}"
+            assert node.module not in forbidden_publish_siblings, f"Cyclic import {node.module}"
+            if node.module.startswith("ets2_realism."):
+                subpkg = node.module.split(".")[1]
+                assert subpkg not in forbidden_subpackages, f"DAG breach: {node.module}"
+        elif (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "print"
+        ):
+            pytest.fail(f"Domain module {rel_path} must not call print()")

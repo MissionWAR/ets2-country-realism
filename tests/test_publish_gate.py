@@ -12,7 +12,11 @@ from pydantic import ValidationError
 
 from ets2_realism.normalize.lockfile import load_prices_lockfile
 from ets2_realism.normalize.models import CountryFuelLockEntry, PricesLockfile
-from ets2_realism.validate.models import ValidationIssue, ValidationReport
+from ets2_realism.validate.models import (
+    ValidationIssue,
+    ValidationReport,
+    ValidationSeverity,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -639,12 +643,13 @@ def test_gate_blocks_on_missing_validation_reports_and_scs_errors_warnings_taint
     assert any(f.code == "missing_validation_reports" for f in empty_report.blocking_reasons)
 
     # SCS error (00003), warnings (WARN 00001 / WARN 00002), and license taint -> BLOCK.
-    for code, severity, path in (
+    validator_cases: tuple[tuple[str, ValidationSeverity, str], ...] = (
         ("00003", "error", "workshop.vdf"),
         ("WARN 00001", "warning", "universal/manifest.sii"),
         ("WARN 00002", "warning", "universal/def/country/germany.sui"),
         ("ETS2R-INV-LICENSE-TAINT", "error", "universal/readme.txt"),
-    ):
+    )
+    for code, severity, path in validator_cases:
         issue = ValidationIssue(
             code=code,
             severity=severity,

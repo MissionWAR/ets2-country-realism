@@ -2498,3 +2498,89 @@ def test_wr01_steamcmd_prep_resolves_bundled_162_baseline_when_baseline_dir_omit
     assert rc == 1
     assert "ETS2R-INV-IDENTITY" in cap.err
     assert not cli_vdf_out.exists()
+
+
+def test_wr02_scrub_steamcmd_output_redacts_case_insensitive_usernames_and_user_status_lines(
+    tmp_path: Path,
+) -> None:
+    """WR-02: Mixed-case STEAM_USERNAME lowercased by SteamCMD never leaks into receipts/summary."""
+    from ets2_realism.publish.workflow_summary import render_publish_receipt_step_summary_markdown
+
+    # 1. Direct regex scrubbing of quoted user-status lines even without explicit username secret
+    direct_status = (
+        "Logging in user 'ets2pubbot' to Steam Public...OK\n"
+        'Cached credentials not found for user "OtherBotAccount"\n'
+    )
+    direct_scrubbed = scrub_steamcmd_output(direct_status)
+    assert "ets2pubbot" not in direct_scrubbed.lower()
+    assert "otherbotaccount" not in direct_scrubbed.lower()
+    assert f"Logging in user '{REDACTED_TOKEN}' to Steam Public...OK" in direct_scrubbed
+    assert f'Cached credentials not found for user "{REDACTED_TOKEN}"' in direct_scrubbed
+
+    # 2. Case-insensitive secret scrubbing + longest-first exact secret precedence
+    mixed_scrubbed = scrub_steamcmd_output(
+        "Password Ets2PubBot_Pass99 for ets2pubbot and ETS2PUBBOT",
+        secrets=["Ets2PubBot", "Ets2PubBot_Pass99"],
+        case_insensitive_secrets=["Ets2PubBot"],
+    )
+    assert "ets2pubbot" not in mixed_scrubbed.lower()
+    assert "Pass99" not in mixed_scrubbed
+    assert mixed_scrubbed == f"Password {REDACTED_TOKEN} for {REDACTED_TOKEN} and {REDACTED_TOKEN}"
+
+    # 3. Full run_steamcmd_publish with mixed-case username lowercased in SteamCMD output
+    vdf_path = _write_minimal_test_vdf(tmp_path, 3123456789)
+    fake_steamcmd = tmp_path / "steamcmd.sh"
+    fake_steamcmd.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    def _mixed_case_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (capture_output, text, encoding, errors, timeout, env, check)
+        argv = list(args)
+        if argv == [str(fake_steamcmd), "+quit"]:
+            return subprocess.CompletedProcess(args=argv, returncode=0, stdout="", stderr="")
+        return subprocess.CompletedProcess(
+            args=argv,
+            returncode=0,
+            stdout=(
+                "Logging in user 'ets2pubbot' to Steam Public...OK\n"
+                "Uploading content for ETS2PUBBOT...\n"
+                "PublishedFileID: 3123456789\n"
+                "Committing update...Success.\n"
+            ),
+            stderr="",
+        )
+
+    receipt = run_steamcmd_publish(
+        steamcmd_executable=fake_steamcmd,
+        vdf_path=vdf_path,
+        edition="summer",
+        publishedfileid=3123456789,
+        auth_mode="totp",
+        credentials=SteamCmdCredentials(
+            username="Ets2PubBot",
+            password="Ets2PubBot_Secret!99",
+            shared_secret_b64="MTIzNDU2Nzg5MDEyMzQ1Njc4OTA=",
+        ),
+        temp_root=tmp_path / "rt_wr02",
+        min_totp_remaining_seconds=0.0,
+        runner=_mixed_case_runner,
+        clock=lambda: 59.0,
+        sleeper=lambda _: None,
+    )
+
+    assert receipt.ok is True
+    assert any(f"Logging in user '{REDACTED_TOKEN}'" in line for line in receipt.diagnostics)
+    serialized = serialize_receipt_bytes(receipt).decode("utf-8")
+    summary_md = render_publish_receipt_step_summary_markdown(receipt)
+    for rendered in ("\n".join(receipt.diagnostics), serialized, summary_md):
+        assert "ets2pubbot" not in rendered.lower()
+        assert "secret!99" not in rendered.lower()

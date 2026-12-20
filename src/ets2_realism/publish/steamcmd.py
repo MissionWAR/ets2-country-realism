@@ -52,6 +52,9 @@ _AUTH_FAILURE_PATTERNS: Final[tuple[tuple[re.Pattern[str], str], ...]] = (
     (re.compile(r"Rate Limit Exceeded", re.IGNORECASE), "rate_limit_exceeded"),
     (re.compile(r"Cached credentials not found", re.IGNORECASE), "cached_credentials_missing"),
 )
+_USER_STATUS_NAME_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?i)(\b(?:Logging in|for)\s+user\s+['\"])[^'\"\n]+(['\"])"
+)
 _LOGIN_LINE_RE: Final[re.Pattern[str]] = re.compile(r"(?im)^(\s*(?:Steam>\s*)?login\b).*$")
 _PLUS_LOGIN_RE: Final[re.Pattern[str]] = re.compile(r"(?i)(\+login\b)[^\n]*")
 _CONNECT_CACHE_BLOCK_RE: Final[re.Pattern[str]] = re.compile(r'(?is)"?ConnectCache"?\s*\{[^}]*\}')
@@ -273,8 +276,13 @@ def _extract_connect_cache_secrets(config_vdf_bytes: bytes) -> list[str]:
     return extracted
 
 
-def scrub_steamcmd_output(text: str, *, secrets: Iterable[str] = ()) -> str:
-    """Scrub literal secrets (longest-first), ConnectCache, login lines, and >=32-char hex."""
+def scrub_steamcmd_output(
+    text: str,
+    *,
+    secrets: Iterable[str] = (),
+    case_insensitive_secrets: Iterable[str] = (),
+) -> str:
+    """Scrub literal secrets, case-insensitive usernames, ConnectCache, login, and >=32 hex."""
     scrubbed = text.replace("\r\n", "\n").replace("\r", "\n")
 
     unique_secrets: set[str] = set()
@@ -288,6 +296,23 @@ def scrub_steamcmd_output(text: str, *, secrets: Iterable[str] = ()) -> str:
     for secret in sorted(unique_secrets, key=len, reverse=True):
         scrubbed = scrubbed.replace(secret, REDACTED_TOKEN)
 
+    unique_ci_secrets: set[str] = set()
+    for secret in case_insensitive_secrets:
+        if secret:
+            unique_ci_secrets.add(secret)
+            stripped = secret.strip()
+            if stripped:
+                unique_ci_secrets.add(stripped)
+
+    for secret in sorted(unique_ci_secrets, key=len, reverse=True):
+        scrubbed = re.sub(
+            re.escape(secret),
+            lambda _match: REDACTED_TOKEN,
+            scrubbed,
+            flags=re.IGNORECASE,
+        )
+
+    scrubbed = _USER_STATUS_NAME_RE.sub(rf"\1{REDACTED_TOKEN}\2", scrubbed)
     scrubbed = _LOGIN_LINE_RE.sub(rf"\1 {REDACTED_TOKEN}", scrubbed)
     scrubbed = _PLUS_LOGIN_RE.sub(rf"\1 {REDACTED_TOKEN}", scrubbed)
     scrubbed = _CONNECT_CACHE_BLOCK_RE.sub(
@@ -490,6 +515,7 @@ def run_steamcmd_publish(
 
     config_vdf_bytes: bytes | None = None
     secrets_to_scrub: list[str] = [credentials.username]
+    case_insensitive_secrets_to_scrub: tuple[str, ...] = (credentials.username,)
 
     if auth_mode == "totp":
         if credentials.password is None:
@@ -558,6 +584,7 @@ def run_steamcmd_publish(
             partial_out = scrub_steamcmd_output(
                 f"{_coerce_subprocess_stream(exc.stdout)}\n{_coerce_subprocess_stream(exc.stderr)}",
                 secrets=secrets_to_scrub,
+                case_insensitive_secrets=case_insensitive_secrets_to_scrub,
             )
             return SteamCmdPublishReceipt(
                 edition=edition,
@@ -577,7 +604,11 @@ def run_steamcmd_publish(
                 diagnostics=extract_allowlisted_diagnostics(partial_out),
             )
         except OSError as exc:
-            msg = scrub_steamcmd_output(str(exc), secrets=secrets_to_scrub)
+            msg = scrub_steamcmd_output(
+                str(exc),
+                secrets=secrets_to_scrub,
+                case_insensitive_secrets=case_insensitive_secrets_to_scrub,
+            )
             return SteamCmdPublishReceipt(
                 edition=edition,
                 auth_mode=auth_mode,
@@ -600,6 +631,7 @@ def run_steamcmd_publish(
             boot_combined = scrub_steamcmd_output(
                 f"{bootstrap_proc.stdout or ''}\n{bootstrap_proc.stderr or ''}",
                 secrets=secrets_to_scrub,
+                case_insensitive_secrets=case_insensitive_secrets_to_scrub,
             )
             return SteamCmdPublishReceipt(
                 edition=edition,
@@ -662,6 +694,7 @@ def run_steamcmd_publish(
             partial_out = scrub_steamcmd_output(
                 f"{_coerce_subprocess_stream(exc.stdout)}\n{_coerce_subprocess_stream(exc.stderr)}",
                 secrets=secrets_to_scrub,
+                case_insensitive_secrets=case_insensitive_secrets_to_scrub,
             )
             return SteamCmdPublishReceipt(
                 edition=edition,
@@ -681,7 +714,11 @@ def run_steamcmd_publish(
                 diagnostics=extract_allowlisted_diagnostics(partial_out),
             )
         except OSError as exc:
-            msg = scrub_steamcmd_output(str(exc), secrets=secrets_to_scrub)
+            msg = scrub_steamcmd_output(
+                str(exc),
+                secrets=secrets_to_scrub,
+                case_insensitive_secrets=case_insensitive_secrets_to_scrub,
+            )
             return SteamCmdPublishReceipt(
                 edition=edition,
                 auth_mode=auth_mode,
@@ -700,8 +737,16 @@ def run_steamcmd_publish(
                 diagnostics=[],
             )
 
-        scrubbed_stdout = scrub_steamcmd_output(upload_proc.stdout or "", secrets=secrets_to_scrub)
-        scrubbed_stderr = scrub_steamcmd_output(upload_proc.stderr or "", secrets=secrets_to_scrub)
+        scrubbed_stdout = scrub_steamcmd_output(
+            upload_proc.stdout or "",
+            secrets=secrets_to_scrub,
+            case_insensitive_secrets=case_insensitive_secrets_to_scrub,
+        )
+        scrubbed_stderr = scrub_steamcmd_output(
+            upload_proc.stderr or "",
+            secrets=secrets_to_scrub,
+            case_insensitive_secrets=case_insensitive_secrets_to_scrub,
+        )
         (
             success_confirmed,
             publishedfileid_confirmed,

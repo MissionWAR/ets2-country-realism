@@ -1,4 +1,4 @@
-"""CLI commands for Phase A diff-gated release orchestration."""
+"""CLI commands for Phase A release orchestration and Phase B Workshop publishing primitives."""
 
 from __future__ import annotations
 
@@ -31,12 +31,16 @@ from ets2_realism.publish import (
     DEFAULT_UPLOAD_TIMEOUT_SECONDS,
     GATE_EXIT_ERROR,
     PhaseAReleaseSummary,
+    PublishedEditionState,
     StagingLayout,
     SteamAuthMode,
     SteamCmdCredentials,
     evaluate_publish_anomaly_gate_from_paths,
+    finalize_published_ledger,
     load_fetch_summary_json,
     load_publish_receipt,
+    load_published_ledger,
+    load_release_summary_json,
     prepare_steamcmd_upload,
     render_fetch_step_summary_markdown,
     render_gate_report_text,
@@ -45,6 +49,7 @@ from ets2_realism.publish import (
     render_release_pr_body_markdown,
     run_phase_a_release,
     run_steamcmd_publish,
+    serialize_finalization_result_bytes,
     serialize_gate_report_bytes,
     serialize_receipt_bytes,
     write_publish_receipt,
@@ -355,11 +360,69 @@ def _handle_publish_steamcmd_run(args: argparse.Namespace) -> int:
     return 0 if receipt.ok else 1
 
 
+def _handle_publish_finalize_ledger(args: argparse.Namespace) -> int:
+    state_path = cast(Path, args.state)
+    release_summary_path = cast(Path, args.release_summary)
+    receipt_paths = cast(list[Path] | None, args.receipt) or []
+    write_state = cast(bool, args.write_state)
+    changelogs_in_dir = cast(Path | None, args.changelogs_in_dir)
+    changelogs_out_dir = cast(Path | None, args.changelogs_out_dir)
+    out_path = cast(Path | None, args.out)
+    as_json = cast(bool, args.json)
+
+    try:
+        existing_ledger = load_published_ledger(state_path)
+        summary = load_release_summary_json(release_summary_path)
+        loaded_receipts = [load_publish_receipt(path) for path in receipt_paths]
+
+        candidate_states: dict[Season, PublishedEditionState | None] = {
+            edition: res.candidate_state for edition, res in summary.editions.items()
+        }
+        snapshot_changed_editions: list[Season] = [
+            edition for edition, res in summary.editions.items() if res.snapshot_changed
+        ]
+
+        result = finalize_published_ledger(
+            existing_ledger,
+            candidate_states,
+            loaded_receipts,
+            changed_editions=summary.changed_editions,
+            snapshot_changed_editions=snapshot_changed_editions,
+            state_path=state_path,
+            write_state=write_state,
+            changelogs_in_dir=changelogs_in_dir,
+            changelogs_out_dir=changelogs_out_dir,
+        )
+
+        if as_json:
+            rendered = serialize_finalization_result_bytes(result).decode("utf-8")
+        else:
+            advanced = ", ".join(result.advanced_editions) or "none"
+            snap_only = ", ".join(result.snapshot_only_advanced_editions) or "none"
+            retained = ", ".join(result.retained_editions) or "none"
+            failed = ", ".join(result.failed_editions) or "none"
+            rendered = (
+                f"Ledger finalization complete: "
+                f"ledger_changed={str(result.ledger_changed).lower()}, "
+                f"wrote_ledger={str(result.wrote_ledger).lower()}, "
+                f"advanced=[{advanced}], "
+                f"snapshot_only=[{snap_only}], "
+                f"retained=[{retained}], "
+                f"failed=[{failed}]\n"
+            )
+        _emit_text_output(rendered, out_path=out_path, append=False)
+    except (OSError, ValueError, ValidationError) as exc:
+        print(f"error: publish finalize-ledger failed: {exc}", file=sys.stderr)
+        return 1
+
+    return 0
+
+
 def register_publish_parser(subparsers: _SubparsersRegistrar) -> None:
     """Register the ``publish`` subcommand group."""
     publish_parser = subparsers.add_parser(
         "publish",
-        help="Run Phase A diff-gated release orchestration and changelog generation.",
+        help="Run Phase A diff-gated release orchestration and Phase B Workshop publishing tools.",
     )
     publish_parser.set_defaults(handler=_make_help_handler(publish_parser))
     publish_subparsers = publish_parser.add_subparsers(
@@ -672,6 +735,67 @@ def register_publish_parser(subparsers: _SubparsersRegistrar) -> None:
     )
     add_json_arg(publish_steamcmd_run, "Print sanitized SteamCmdPublishReceipt as JSON to stdout.")
     publish_steamcmd_run.set_defaults(handler=_handle_publish_steamcmd_run)
+
+    publish_finalize_ledger = publish_subparsers.add_parser(
+        "finalize-ledger",
+        help=(
+            "Selectively advance state/published.json and promote changelogs strictly for "
+            "editions with confirmed ok=True SteamCMD receipts."
+        ),
+    )
+    publish_finalize_ledger.add_argument(
+        "--state",
+        type=Path,
+        default=Path("state/published.json"),
+        help="Path to v1 published release ledger (default: state/published.json).",
+    )
+    publish_finalize_ledger.add_argument(
+        "--release-summary",
+        type=Path,
+        default=Path("dist/release_summary.json"),
+        help="Path to PhaseAReleaseSummary JSON (default: dist/release_summary.json).",
+    )
+    publish_finalize_ledger.add_argument(
+        "--receipt",
+        type=Path,
+        action="append",
+        default=None,
+        help="Repeatable path to per-edition SteamCmdPublishReceipt JSON file.",
+    )
+    publish_finalize_ledger.add_argument(
+        "--write-state",
+        action="store_true",
+        help="Atomically write updated --state ledger file when ledger_changed is True.",
+    )
+    publish_finalize_ledger.add_argument(
+        "--changelogs-in-dir",
+        type=Path,
+        default=None,
+        help=(
+            "Optional input directory of candidate CHANGELOG_{SUMMER,WINTER}.md files "
+            "(requires --changelogs-out-dir)."
+        ),
+    )
+    publish_finalize_ledger.add_argument(
+        "--changelogs-out-dir",
+        type=Path,
+        default=None,
+        help=(
+            "Optional destination directory for promoted CHANGELOG_{EDITION}.md files "
+            "(requires --changelogs-in-dir)."
+        ),
+    )
+    publish_finalize_ledger.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="Optional atomic output file path for finalization summary/JSON (default: stdout).",
+    )
+    add_json_arg(
+        publish_finalize_ledger,
+        "Emit LedgerFinalizationResult as deterministic sorted JSON.",
+    )
+    publish_finalize_ledger.set_defaults(handler=_handle_publish_finalize_ledger)
 
 
 __all__ = ["register_publish_parser"]

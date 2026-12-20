@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import subprocess
 import sys
+import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
@@ -16,24 +20,34 @@ from ets2_realism.cli._common import (
     _parse_iso_date_arg,
     _SubparsersRegistrar,
     add_author_arg,
+    add_baseline_dir_arg,
     add_json_arg,
     add_prices_lock_arg,
     add_registry_path_args,
 )
 from ets2_realism.publish import (
+    DEFAULT_BOOTSTRAP_TIMEOUT_SECONDS,
     DEFAULT_MAX_CORE_FALLBACKS,
+    DEFAULT_UPLOAD_TIMEOUT_SECONDS,
     GATE_EXIT_ERROR,
     PhaseAReleaseSummary,
+    StagingLayout,
+    SteamAuthMode,
+    SteamCmdCredentials,
     evaluate_publish_anomaly_gate_from_paths,
     load_fetch_summary_json,
     load_publish_receipt,
+    prepare_steamcmd_upload,
     render_fetch_step_summary_markdown,
     render_gate_report_text,
     render_publish_receipt_step_summary_markdown,
     render_release_github_outputs,
     render_release_pr_body_markdown,
     run_phase_a_release,
+    run_steamcmd_publish,
     serialize_gate_report_bytes,
+    serialize_receipt_bytes,
+    write_publish_receipt,
 )
 from ets2_realism.registry import (
     RealismSnapshot,
@@ -193,6 +207,152 @@ def _handle_publish_gate(args: argparse.Namespace) -> int:
         return GATE_EXIT_ERROR
 
     return report.exit_code
+
+
+def _read_steamcmd_credentials_from_env(auth_mode: SteamAuthMode) -> SteamCmdCredentials:
+    """Read SteamCMD credentials strictly from environment variables (zero CLI argv flags)."""
+    username = os.environ.get("STEAM_USERNAME", "").strip()
+    if not username:
+        raise ValueError("Missing required environment variable: STEAM_USERNAME")
+
+    if auth_mode == "totp":
+        password = os.environ.get("STEAM_PASSWORD", "")
+        if not password.strip():
+            raise ValueError("Missing required environment variable: STEAM_PASSWORD")
+        shared_secret_b64 = os.environ.get("STEAM_SHARED_SECRET", "").strip()
+        if not shared_secret_b64:
+            raise ValueError("Missing required environment variable: STEAM_SHARED_SECRET")
+        return SteamCmdCredentials(
+            username=username,
+            password=password,
+            shared_secret_b64=shared_secret_b64,
+        )
+
+    config_vdf_b64 = os.environ.get("STEAM_CONFIG_VDF", "").strip()
+    if not config_vdf_b64:
+        raise ValueError("Missing required environment variable: STEAM_CONFIG_VDF")
+    return SteamCmdCredentials(
+        username=username,
+        config_vdf_b64=config_vdf_b64,
+    )
+
+
+def _handle_publish_steamcmd_prep(args: argparse.Namespace) -> int:
+    edition = cast(Season, args.edition)
+    publishedfileid = cast(int, args.publishedfileid)
+    source_dir = cast(Path, args.source_dir)
+    staging_dir = cast(Path, args.staging_dir)
+    vdf_out = cast(Path, args.vdf_out)
+    changelog_path = cast(Path, args.changelog)
+    layout = cast(StagingLayout, args.layout)
+    baseline_dir = cast(Path | None, args.baseline_dir)
+    out_path = cast(Path | None, args.out)
+    as_json = cast(bool, args.json)
+
+    try:
+        raw_changelog = changelog_path.read_bytes()
+        if raw_changelog.startswith(b"\xef\xbb\xbf"):
+            raise ValueError(f"Changelog must be UTF-8 without BOM: {changelog_path}")
+        changenote_markdown = raw_changelog.decode("utf-8")
+
+        prepared = prepare_steamcmd_upload(
+            edition=edition,
+            publishedfileid=publishedfileid,
+            source_workshop_dir=source_dir,
+            staging_dir=staging_dir,
+            vdf_path=vdf_out,
+            changenote_markdown=changenote_markdown,
+            layout=layout,
+            baseline_dir=baseline_dir,
+        )
+        if as_json:
+            payload: object = prepared.model_dump(mode="json")
+            rendered = json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+        else:
+            rendered = (
+                f"Prepared SteamCMD upload ({prepared.edition}): "
+                f"publishedfileid={prepared.publishedfileid}, "
+                f"layout={prepared.layout}, "
+                f"staged_files={prepared.staged_file_count}, "
+                f"changenote_bytes={prepared.changenote_bytes}, "
+                f"vdf={prepared.vdf_path}\n"
+            )
+        _emit_text_output(rendered, out_path=out_path, append=False)
+    except (OSError, ValueError, ValidationError) as exc:
+        print(f"error: publish steamcmd-prep failed: {exc}", file=sys.stderr)
+        return 1
+
+    return 0
+
+
+def _handle_publish_steamcmd_run(args: argparse.Namespace) -> int:
+    steamcmd_executable = cast(Path, args.steamcmd)
+    vdf_path = cast(Path, args.vdf)
+    edition = cast(Season, args.edition)
+    publishedfileid = cast(int, args.publishedfileid)
+    auth_mode = cast(SteamAuthMode, args.auth_mode)
+    layout = cast(StagingLayout, args.layout)
+    receipt_out = cast(Path, args.receipt_out)
+    temp_root = cast(Path | None, args.temp_root)
+    payload_sha256 = cast(str | None, args.payload_sha256)
+    package_version = cast(str | None, args.package_version)
+    bootstrap_timeout = cast(float, args.bootstrap_timeout)
+    upload_timeout = cast(float, args.upload_timeout)
+    as_json = cast(bool, args.json)
+
+    try:
+        credentials = _read_steamcmd_credentials_from_env(auth_mode)
+
+        on_dynamic_secret: Callable[[str], None] | None = None
+        if os.environ.get("GITHUB_ACTIONS", "").strip().lower() == "true":
+
+            def _mask_github_secret(code: str) -> None:
+                sys.stdout.write(f"::add-mask::{code}\n")
+                sys.stdout.flush()
+
+            on_dynamic_secret = _mask_github_secret
+
+        receipt = run_steamcmd_publish(
+            steamcmd_executable=steamcmd_executable,
+            vdf_path=vdf_path,
+            edition=edition,
+            publishedfileid=publishedfileid,
+            auth_mode=auth_mode,
+            credentials=credentials,
+            layout=layout,
+            temp_root=temp_root,
+            payload_sha256=payload_sha256,
+            package_version=package_version,
+            bootstrap_timeout_seconds=bootstrap_timeout,
+            upload_timeout_seconds=upload_timeout,
+            on_dynamic_secret=on_dynamic_secret,
+            runner=subprocess.run,
+            clock=time.time,
+            sleeper=time.sleep,
+        )
+        write_publish_receipt(receipt, receipt_out)
+
+        if as_json:
+            sys.stdout.write(serialize_receipt_bytes(receipt).decode("utf-8"))
+        else:
+            status = "PASS" if receipt.ok else "FAILED"
+            reason_suffix = (
+                f", auth_failure_reason={receipt.auth_failure_reason}"
+                if receipt.auth_failure_reason is not None
+                else ""
+            )
+            print(
+                f"SteamCMD publish {status}: edition={receipt.edition}, "
+                f"publishedfileid={receipt.publishedfileid}, "
+                f"auth_mode={receipt.auth_mode}, "
+                f"exit_code={receipt.exit_code}{reason_suffix}, "
+                f"receipt={receipt_out}"
+            )
+    except (OSError, ValueError, ValidationError) as exc:
+        print(f"error: publish steamcmd-run failed: {exc}", file=sys.stderr)
+        return 1
+
+    return 0 if receipt.ok else 1
 
 
 def register_publish_parser(subparsers: _SubparsersRegistrar) -> None:
@@ -366,6 +526,152 @@ def register_publish_parser(subparsers: _SubparsersRegistrar) -> None:
     )
     add_json_arg(publish_gate, "Emit AnomalyGateReport as deterministic sorted JSON.")
     publish_gate.set_defaults(handler=_handle_publish_gate)
+
+    publish_steamcmd_prep = publish_subparsers.add_parser(
+        "steamcmd-prep",
+        help="Stage, Offline-SCS-Validate, and write a strict 4-key SteamCMD update VDF.",
+    )
+    publish_steamcmd_prep.add_argument(
+        "--edition",
+        choices=("summer", "winter"),
+        required=True,
+        help="Seasonal Core edition to stage (summer or winter).",
+    )
+    publish_steamcmd_prep.add_argument(
+        "--publishedfileid",
+        type=int,
+        required=True,
+        help="Target Steam Workshop PublishedFileID (positive integer; 0 is rejected).",
+    )
+    publish_steamcmd_prep.add_argument(
+        "--source-dir",
+        type=Path,
+        required=True,
+        help="Source Workshop directory containing versions.sii and universal/.",
+    )
+    publish_steamcmd_prep.add_argument(
+        "--staging-dir",
+        type=Path,
+        required=True,
+        help="Clean target staging directory to become VDF contentfolder.",
+    )
+    publish_steamcmd_prep.add_argument(
+        "--vdf-out",
+        type=Path,
+        required=True,
+        help="Output path for strict 4-key workshop.vdf (must lie strictly outside --staging-dir).",
+    )
+    publish_steamcmd_prep.add_argument(
+        "--changelog",
+        type=Path,
+        required=True,
+        help="UTF-8 no-BOM Markdown changelog file converted to <= 8,000-byte plain text.",
+    )
+    publish_steamcmd_prep.add_argument(
+        "--layout",
+        choices=("dir", "zip"),
+        default="dir",
+        help="Staged Workshop payload layout: dir (default) or zip (versions.sii + universal.zip).",
+    )
+    add_baseline_dir_arg(publish_steamcmd_prep)
+    publish_steamcmd_prep.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="Optional atomic output file path for prep summary/JSON (stdout when omitted).",
+    )
+    add_json_arg(publish_steamcmd_prep, "Emit PreparedSteamCmdUpload as deterministic sorted JSON.")
+    publish_steamcmd_prep.set_defaults(handler=_handle_publish_steamcmd_prep)
+
+    publish_steamcmd_run = publish_subparsers.add_parser(
+        "steamcmd-run",
+        help=(
+            "Run sanitized SteamCMD Workshop upload using env-only credentials "
+            "and write SteamCmdPublishReceipt JSON."
+        ),
+    )
+    publish_steamcmd_run.add_argument(
+        "--steamcmd",
+        type=Path,
+        required=True,
+        help="Path to native steamcmd executable (e.g., steamcmd.sh or steamcmd.exe).",
+    )
+    publish_steamcmd_run.add_argument(
+        "--vdf",
+        type=Path,
+        required=True,
+        help="Path to strict 4-key workshop.vdf produced by publish steamcmd-prep.",
+    )
+    publish_steamcmd_run.add_argument(
+        "--edition",
+        choices=("summer", "winter"),
+        required=True,
+        help="Seasonal Core edition being uploaded (summer or winter).",
+    )
+    publish_steamcmd_run.add_argument(
+        "--publishedfileid",
+        type=int,
+        required=True,
+        help="Expected target Steam Workshop PublishedFileID (positive integer).",
+    )
+    publish_steamcmd_run.add_argument(
+        "--auth-mode",
+        choices=("totp", "config_vdf"),
+        default="totp",
+        help=(
+            "Headless auth mode: totp (default, STEAM_PASSWORD+STEAM_SHARED_SECRET) or config_vdf."
+        ),
+    )
+    publish_steamcmd_run.add_argument(
+        "--layout",
+        choices=("dir", "zip"),
+        default="dir",
+        help="Staged Workshop payload layout recorded on the receipt: dir (default) or zip.",
+    )
+    publish_steamcmd_run.add_argument(
+        "--receipt-out",
+        type=Path,
+        required=True,
+        help="Output path for sanitized SteamCmdPublishReceipt JSON (written on pass and fail).",
+    )
+    publish_steamcmd_run.add_argument(
+        "--temp-root",
+        type=Path,
+        default=None,
+        help="Optional root directory for ephemeral 0600 runscript/config files.",
+    )
+    publish_steamcmd_run.add_argument(
+        "--payload-sha256",
+        type=str,
+        default=None,
+        help="Optional 64-hex canonical payload SHA-256 recorded on the receipt.",
+    )
+    publish_steamcmd_run.add_argument(
+        "--package-version",
+        type=str,
+        default=None,
+        help="Optional package_version recorded on the receipt.",
+    )
+    publish_steamcmd_run.add_argument(
+        "--bootstrap-timeout",
+        type=float,
+        default=DEFAULT_BOOTSTRAP_TIMEOUT_SECONDS,
+        help=(
+            "Timeout in seconds for steamcmd +quit self-update bootstrap "
+            f"(default: {DEFAULT_BOOTSTRAP_TIMEOUT_SECONDS})."
+        ),
+    )
+    publish_steamcmd_run.add_argument(
+        "--upload-timeout",
+        type=float,
+        default=DEFAULT_UPLOAD_TIMEOUT_SECONDS,
+        help=(
+            "Timeout in seconds for steamcmd +runscript upload "
+            f"(default: {DEFAULT_UPLOAD_TIMEOUT_SECONDS})."
+        ),
+    )
+    add_json_arg(publish_steamcmd_run, "Print sanitized SteamCmdPublishReceipt as JSON to stdout.")
+    publish_steamcmd_run.set_defaults(handler=_handle_publish_steamcmd_run)
 
 
 __all__ = ["register_publish_parser"]

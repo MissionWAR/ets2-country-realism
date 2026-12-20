@@ -2183,8 +2183,12 @@ def test_cli_publish_steamcmd_run_totp_masks_dynamic_code_in_github_actions_and_
     monkeypatch.setenv("STEAM_PASSWORD", secret_pass)
     monkeypatch.setenv("STEAM_SHARED_SECRET", secret_b64)
     monkeypatch.delenv("STEAM_CONFIG_VDF", raising=False)
+
+    def _noop_sleep(_seconds: float) -> None:
+        return None
+
     monkeypatch.setattr(time, "time", lambda: 59.0)
-    monkeypatch.setattr(time, "sleep", lambda _s: None)
+    monkeypatch.setattr(time, "sleep", _noop_sleep)
 
     def _fake_run(
         args: Sequence[str],

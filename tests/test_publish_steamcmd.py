@@ -2940,3 +2940,133 @@ def test_wr05_run_steamcmd_publish_rejects_non_finite_non_positive_or_bool_timeo
         assert "must be finite and > 0.0" in cap.err
         assert not receipt_out.exists()
         assert list(temp_root.iterdir()) == []
+
+
+def test_wr06_secret_files_registered_for_shredding_before_write_on_chmod_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """WR-06: config.vdf copies and upload.runscript are zero-shredded if write/chmod fails."""
+    vdf_path = _write_minimal_test_vdf(tmp_path, 3123456789)
+    fake_steamcmd = tmp_path / "steamcmd.sh"
+    fake_steamcmd.write_text("#!/bin/sh\n", encoding="utf-8")
+    temp_root = tmp_path / "rt_wr06"
+    temp_root.mkdir()
+
+    shred_observations: list[tuple[str, bytes]] = []
+    real_unlink = Path.unlink
+
+    def _spying_unlink(self: Path, missing_ok: bool = False) -> None:
+        if self.name in {"upload.runscript", "config.vdf"} and self.is_file():
+            shred_observations.append((self.name, self.read_bytes()))
+        real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", _spying_unlink)
+    real_chmod = os.chmod
+
+    # Case 1: Second config.vdf chmod(0o600) fails after bytes hit disk -> both copies zero-shredded
+    cfg_chmod_count = 0
+
+    def _fail_second_cfg_chmod(path: os.PathLike[str] | str, mode: int) -> None:
+        nonlocal cfg_chmod_count
+        p = Path(path)
+        if p.name == "config.vdf" and mode == 0o600:
+            cfg_chmod_count += 1
+            if cfg_chmod_count == 2:
+                raise OSError("simulated chmod failure on second config.vdf")
+        real_chmod(path, mode)
+
+    config_vdf_b64 = base64.b64encode(
+        b'"InstallConfigStore"\n{\n\t"ConnectCache"\t"SecretTokenValue123"\n}\n'
+    ).decode("ascii")
+
+    def _forbid_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (args, capture_output, text, encoding, errors, timeout, env, check)
+        raise AssertionError("runner should not run after config failure")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(os, "chmod", _fail_second_cfg_chmod)
+        with pytest.raises(OSError, match=r"simulated chmod failure on second config\.vdf"):
+            run_steamcmd_publish(
+                steamcmd_executable=fake_steamcmd,
+                vdf_path=vdf_path,
+                edition="summer",
+                publishedfileid=3123456789,
+                auth_mode="config_vdf",
+                credentials=SteamCmdCredentials(
+                    username="shred_cfg_user",
+                    config_vdf_b64=config_vdf_b64,
+                ),
+                temp_root=temp_root,
+                runner=_forbid_runner,
+            )
+
+    shredded_cfgs = [
+        data for name, data in shred_observations if name == "config.vdf" and len(data) > 0
+    ]
+    assert len(shredded_cfgs) == 2
+    assert all(set(data) == {0} for data in shredded_cfgs)
+    assert list(temp_root.iterdir()) == []
+
+    # Case 2: upload.runscript chmod(0o600) fails after bytes hit disk -> runscript zero-shredded
+    shred_observations.clear()
+
+    def _fail_runscript_chmod(path: os.PathLike[str] | str, mode: int) -> None:
+        p = Path(path)
+        if p.name == "upload.runscript" and mode == 0o600:
+            raise OSError("simulated chmod failure on upload.runscript")
+        real_chmod(path, mode)
+
+    def _bootstrap_ok_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (capture_output, text, encoding, errors, timeout, env, check)
+        argv = list(args)
+        assert argv == [str(fake_steamcmd), "+quit"]
+        return subprocess.CompletedProcess(args=argv, returncode=0, stdout="", stderr="")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(os, "chmod", _fail_runscript_chmod)
+        with pytest.raises(OSError, match=r"simulated chmod failure on upload\.runscript"):
+            run_steamcmd_publish(
+                steamcmd_executable=fake_steamcmd,
+                vdf_path=vdf_path,
+                edition="winter",
+                publishedfileid=3123456789,
+                auth_mode="totp",
+                credentials=SteamCmdCredentials(
+                    username="shred_totp_user",
+                    password="ShredPassword!99",
+                    shared_secret_b64="MTIzNDU2Nzg5MDEyMzQ1Njc4OTA=",
+                ),
+                temp_root=temp_root,
+                min_totp_remaining_seconds=0.0,
+                runner=_bootstrap_ok_runner,
+                clock=lambda: 59.0,
+                sleeper=lambda _: None,
+            )
+
+    shredded_scripts = [
+        data for name, data in shred_observations if name == "upload.runscript" and len(data) > 0
+    ]
+    assert len(shredded_scripts) == 1
+    assert set(shredded_scripts[0]) == {0}
+    assert list(temp_root.iterdir()) == []

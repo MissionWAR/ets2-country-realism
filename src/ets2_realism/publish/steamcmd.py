@@ -593,9 +593,9 @@ def run_steamcmd_publish(
 
             xdg_cfg_path = xdg_cfg_dir / "config.vdf"
             legacy_cfg_path = legacy_cfg_dir / "config.vdf"
+            shred_targets.extend([xdg_cfg_path, legacy_cfg_path])
             _write_secret_file_0600(xdg_cfg_path, config_vdf_bytes)
             _write_secret_file_0600(legacy_cfg_path, config_vdf_bytes)
-            shred_targets.extend([xdg_cfg_path, legacy_cfg_path])
 
             child_env["HOME"] = str(tmp_home)
             child_env["XDG_DATA_HOME"] = str(xdg_data_home)
@@ -707,8 +707,8 @@ def run_steamcmd_publish(
             vdf_path=vdf_path,
         )
         runscript_path = work_dir / "upload.runscript"
-        _write_secret_file_0600(runscript_path, runscript_text.encode("utf-8"))
         shred_targets.append(runscript_path)
+        _write_secret_file_0600(runscript_path, runscript_text.encode("utf-8"))
 
         try:
             upload_proc = runner(

@@ -5,16 +5,16 @@ milestone_name: Automated Workshop Publishing, Coach Realism & Patch Future-Proo
 current_phase: 13
 current_phase_name: Phase B Publishing Primitives & Multi-Day Hidden-Item Verification Spike
 status: executing
-stopped_at: Completed 13-04-PLAN.md
-last_updated: "2026-12-20T12:33:57.814Z"
+stopped_at: Completed 13-05-PLAN.md
+last_updated: "2026-12-20T12:55:52.327Z"
 last_activity: 2026-12-20
 last_activity_desc: Phase 13 execution started
-state_head: fda6c6deec9fbfcb05d85b53c2df21050ceda84d
+state_head: b4e216ba2e1bb3234564d490d504014fa1e9b966
 progress:
   total_phases: 4
   completed_phases: 2
   total_plans: 17
-  completed_plans: 15
+  completed_plans: 16
   percent: 50
 ---
 
@@ -30,7 +30,7 @@ See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-12-13), [.planning/ROADMAP
 ## Current Position
 
 Phase: 13 (Phase B Publishing Primitives & Multi-Day Hidden-Item Verification Spike) — EXECUTING
-Plan: 5 of 6
+Plan: 6 of 6
 Status: Ready to execute
 Last activity: 2026-12-20 — Phase 13 execution started
 
@@ -67,6 +67,7 @@ Progress: [█████░░░░░] 50%
 | Phase 13 P02 | 9 min | 3 tasks | 2 files |
 | Phase 13 P03 | 15 min | 3 tasks | 2 files |
 | Phase 13 P04 | 22 min | 3 tasks | 4 files |
+| Phase 13 P05 | 17 min | 3 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -88,6 +89,9 @@ Key v2.0 planning decisions from [SUMMARY.md](research/SUMMARY.md):
 - [Phase 13]: Kept EditionReleaseResult.candidate_state optional (default None) while populating both editions in run_phase_a_release() regardless of write_state for 100% Phase A compatibility (D-09)
 - [Phase 13]: Accepted Mapping[Season, PublishedEditionState | None] in finalize_published_ledger() so publish/ledger.py stays strictly below publish/release.py in the acyclic import DAG (D-09)
 - [Phase 13]: Pre-validated promoted CHANGELOG_{EDITION}.md sources (rejecting missing/symlinks) before writing state/published.json via crash-safe tempfile + os.replace() (T-13-19)
+- [Phase 13]: Enforced Ruff RUF022 isort-style __all__ ordering across the 82-export ets2_realism.publish barrel and updated test_workflow_summary.py accordingly
+- [Phase 13]: Passed runner=subprocess.run, clock=time.time, sleeper=time.sleep explicitly from _handle_publish_steamcmd_run() into run_steamcmd_publish() so runtime monkeypatching works cleanly
+- [Phase 13]: Synchronized docs/CLI_REFERENCE.md in Wave 4 for all 4 new publish subcommands, receipt-summary, Exit Code 2, and STEAM_* env vars while deferring the relative WORKSHOP_PUBLISHING.md link to Plan 13-06
 
 ### Pending Todos
 
@@ -107,7 +111,7 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-20T12:33:57.180Z
-Stopped at: Completed 13-04-PLAN.md
+Last session: 2026-12-20T12:55:51.418Z
+Stopped at: Completed 13-05-PLAN.md
 Resume file: .planning/phases/13-phase-b-publishing-primitives-multi-day-hidden-item-verification-spike/13-CONTEXT.md
 Next action: Plan Phase 13 (`/gsd-plan-phase 13`)

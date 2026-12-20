@@ -1033,6 +1033,7 @@ def test_tracer_release_candidate_state_flows_into_selective_summer_only_ledger_
     from datetime import date
 
     from ets2_realism.publish.ledger import (
+        PublishedEditionState,
         PublishedLedger,
         finalize_published_ledger,
         load_published_ledger,
@@ -1040,6 +1041,7 @@ def test_tracer_release_candidate_state_flows_into_selective_summer_only_ledger_
     )
     from ets2_realism.publish.release import PhaseAReleaseSummary, run_phase_a_release
     from ets2_realism.publish.steamcmd import SteamCmdPublishReceipt
+    from ets2_realism.registry.models import Season
     from tests._fixtures import BASELINE_DIR, ICONS_DIR, LAWS_DIR, MAPPINGS_PATH
 
     state_path = tmp_path / "state" / "published.json"
@@ -1096,10 +1098,10 @@ def test_tracer_release_candidate_state_flows_into_selective_summer_only_ledger_
     )
 
     existing_ledger = load_published_ledger(state_path)
-    candidate_states = {
+    candidate_states: dict[Season, PublishedEditionState | None] = {
         edition: result.candidate_state for edition, result in roundtripped.editions.items()
     }
-    snapshot_changed = [
+    snapshot_changed: list[Season] = [
         edition for edition, result in roundtripped.editions.items() if result.snapshot_changed
     ]
     finalized = finalize_published_ledger(

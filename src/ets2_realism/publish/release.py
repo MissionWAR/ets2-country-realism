@@ -73,6 +73,7 @@ class EditionReleaseResult(BaseModel):
     snapshot_path: Path
     changelog_path: Path | None
     validation_ok: bool
+    candidate_state: PublishedEditionState | None = None
 
 
 class PhaseAReleaseSummary(BaseModel):
@@ -302,9 +303,10 @@ def run_phase_a_release(
             changelog_path.parent.mkdir(parents=True, exist_ok=True)
             changelog_path.write_bytes(changelog_bytes)
 
+        candidate_state: PublishedEditionState | None = None
         if staged.changed:
             changed_editions.append(edition)
-            new_ledger_editions[edition] = PublishedEditionState(
+            candidate_state = PublishedEditionState(
                 anchor_date=staged.snapshot.anchor_date,
                 baseline_game_version=staged.snapshot.baseline_game_version,
                 country_count=len(bl_countries.countries),
@@ -313,15 +315,17 @@ def run_phase_a_release(
                 payload_sha256=staged.canonical_sha256,
                 snapshot_sha256=staged.snapshot_sha256,
             )
+            new_ledger_editions[edition] = candidate_state
         elif staged.previous_state is not None:
             if staged.snapshot_changed:
                 # Non-Core ProMods snapshot data changed without changing 36-country Core payload:
                 # advance snapshot_sha256 without bumping Core package_version (MD-06).
-                new_ledger_editions[edition] = staged.previous_state.model_copy(
+                candidate_state = staged.previous_state.model_copy(
                     update={"snapshot_sha256": staged.snapshot_sha256}
                 )
             else:
-                new_ledger_editions[edition] = staged.previous_state
+                candidate_state = staged.previous_state
+            new_ledger_editions[edition] = candidate_state
 
         edition_results[edition] = EditionReleaseResult(
             edition=edition,
@@ -338,6 +342,7 @@ def run_phase_a_release(
             snapshot_path=snapshot_path,
             changelog_path=changelog_path,
             validation_ok=True,
+            candidate_state=candidate_state,
         )
 
     snapshot_paths = [

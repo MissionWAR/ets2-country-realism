@@ -5,15 +5,16 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Final, Literal
+from typing import Final, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from ets2_realism.normalize.currencies import (
     CORE_REFERENCE_FX_RATES,
+    EXTENDED_GLOBAL_CURRENCIES,
     VANILLA_36_ISO2S,
 )
-from ets2_realism.normalize.fuel import SEEDED_LOCKFILE_SOURCES
+from ets2_realism.normalize.fuel import SEEDED_LOCKFILE_SOURCES, normalize_iso2_alias
 from ets2_realism.normalize.lockfile import load_prices_lockfile
 from ets2_realism.normalize.models import PricesLockfile
 from ets2_realism.publish.release import PhaseAReleaseSummary
@@ -38,6 +39,9 @@ RUNTIME_FALLBACK_ALERT_CODES: Final[frozenset[str]] = frozenset(
         "price_jump_rejected",
         "price_bounds_rejected",
     }
+)
+_CORE_PRICE_BREAKER_CODES: Final[frozenset[str]] = frozenset(
+    {"price_jump_rejected", "price_bounds_rejected"}
 )
 
 
@@ -69,6 +73,50 @@ class AnomalyGateReport(BaseModel):
     informational_warnings: list[GateFinding] = Field(default_factory=list)
 
 
+def _resolve_iso2_scope(scope: str) -> str | None:
+    cleaned = scope.strip()
+    if len(cleaned) == 2 and cleaned.isascii() and cleaned.isalpha():
+        return normalize_iso2_alias(cleaned)
+    return None
+
+
+def _alert_text(alert: Mapping[str, object], key: str, default: str) -> str:
+    value = alert.get(key)
+    if value is None:
+        return default
+    text = str(value).strip()
+    return text if text else default
+
+
+def _extract_alerts_loose(fetch_data: Mapping[str, object]) -> list[Mapping[str, object]]:
+    raw_alerts = fetch_data.get("alerts", [])
+    if not isinstance(raw_alerts, list):
+        return []
+    result: list[Mapping[str, object]] = []
+    for item in cast(list[object], raw_alerts):
+        if isinstance(item, Mapping):
+            result.append(cast(Mapping[str, object], item))
+    return result
+
+
+def _extract_provider_statuses_loose(
+    fetch_data: Mapping[str, object],
+) -> list[tuple[str, bool]]:
+    raw_statuses = fetch_data.get("provider_statuses", [])
+    if not isinstance(raw_statuses, list):
+        return []
+    result: list[tuple[str, bool]] = []
+    for item in cast(list[object], raw_statuses):
+        if not isinstance(item, Mapping):
+            continue
+        mapping = cast(Mapping[str, object], item)
+        provider = mapping.get("provider")
+        ok = mapping.get("ok")
+        if isinstance(provider, str) and provider.strip() and isinstance(ok, bool):
+            result.append((provider.strip(), ok))
+    return result
+
+
 def load_validation_report_json(path: Path) -> ValidationReport:
     """Load and validate an Offline SCS Validator JSON report."""
     if not path.is_file():
@@ -94,11 +142,68 @@ def evaluate_publish_anomaly_gate(
     """Evaluate Core-vs-Extended anomaly gate rules across fetch and validation artifacts."""
     del release_summary
 
+    blocking_reasons: list[GateFinding] = []
+    informational_warnings: list[GateFinding] = []
+
+    if fetch_data.get("ok") is False:
+        blocking_reasons.append(
+            GateFinding(
+                code="fetch_run_failed",
+                severity="blocking",
+                scope="pipeline",
+                detail="Fetch summary reported ok=False; automated publishing paused.",
+            )
+        )
+
     raw_eu_ok = fetch_data.get(
         "eu_tier1_feeds_succeeded",
         fetch_data.get("tier1_feeds_succeeded", 0),
     )
-    eu_tier1_feeds_succeeded = raw_eu_ok if isinstance(raw_eu_ok, int) else 0
+    eu_tier1_feeds_succeeded = (
+        raw_eu_ok if isinstance(raw_eu_ok, int) and not isinstance(raw_eu_ok, bool) else 0
+    )
+    if eu_tier1_feeds_succeeded == 0:
+        blocking_reasons.append(
+            GateFinding(
+                code="eu_core_tier1_total_outage",
+                severity="blocking",
+                scope="pipeline",
+                detail="All EU Core Tier 1 fuel feeds failed (eu_tier1_feeds_succeeded=0).",
+            )
+        )
+
+    provider_statuses = _extract_provider_statuses_loose(fetch_data)
+    ec_wob_primary_failed = any(
+        provider == EC_WOB_PRIMARY_PROVIDER and not ok for provider, ok in provider_statuses
+    )
+    if ec_wob_primary_failed:
+        ec_wob_fallback_ok = any(
+            provider in EC_WOB_FALLBACK_PROVIDERS and ok for provider, ok in provider_statuses
+        )
+        if ec_wob_fallback_ok:
+            informational_warnings.append(
+                GateFinding(
+                    code="ec_wob_fallback_recovered",
+                    severity="info",
+                    scope=EC_WOB_PRIMARY_PROVIDER,
+                    detail=(
+                        "EC Weekly Oil Bulletin primary feed failed, but fallback provider "
+                        "recovered."
+                    ),
+                )
+            )
+        else:
+            blocking_reasons.append(
+                GateFinding(
+                    code="ec_wob_unrecovered_outage",
+                    severity="blocking",
+                    scope=EC_WOB_PRIMARY_PROVIDER,
+                    detail=(
+                        "EC Weekly Oil Bulletin primary feed failed and no fallback provider "
+                        "recovered."
+                    ),
+                )
+            )
 
     core_runtime_fallbacks: set[str] = set()
     core_seeded_fallbacks: set[str] = set()
@@ -113,8 +218,105 @@ def evaluate_publish_anomaly_gate(
             else:
                 core_runtime_fallbacks.add(iso2)
 
-    blocking_reasons: list[GateFinding] = []
-    informational_warnings: list[GateFinding] = []
+    for alert in _extract_alerts_loose(fetch_data):
+        severity = _alert_text(alert, "severity", "warning").lower()
+        code = _alert_text(alert, "code", "alert")
+        raw_scope = _alert_text(alert, "scope", "global")
+        detail = _alert_text(alert, "detail", f"Alert {code} on {raw_scope}")
+        resolved_iso2 = _resolve_iso2_scope(raw_scope)
+        upper_scope = raw_scope.upper()
+
+        if (
+            code in RUNTIME_FALLBACK_ALERT_CODES
+            and resolved_iso2 is not None
+            and resolved_iso2 in VANILLA_36_ISO2S
+        ):
+            core_runtime_fallbacks.add(resolved_iso2)
+
+        if (
+            code in _CORE_PRICE_BREAKER_CODES
+            and resolved_iso2 is not None
+            and resolved_iso2 in VANILLA_36_ISO2S
+        ):
+            blocking_reasons.append(
+                GateFinding(
+                    code=code,
+                    severity="blocking",
+                    scope=resolved_iso2,
+                    detail=detail,
+                )
+            )
+        elif severity == "error":
+            if code == "total_tier1_outage" or raw_scope.lower() == "pipeline":
+                blocking_reasons.append(
+                    GateFinding(
+                        code=code,
+                        severity="blocking",
+                        scope=raw_scope,
+                        detail=detail,
+                    )
+                )
+            elif resolved_iso2 is not None and resolved_iso2 in VANILLA_36_ISO2S:
+                blocking_reasons.append(
+                    GateFinding(
+                        code=code,
+                        severity="blocking",
+                        scope=resolved_iso2,
+                        detail=detail,
+                    )
+                )
+            elif upper_scope in CORE_CURRENCY_CODES:
+                blocking_reasons.append(
+                    GateFinding(
+                        code=code,
+                        severity="blocking",
+                        scope=upper_scope,
+                        detail=detail,
+                    )
+                )
+            elif upper_scope in EXTENDED_GLOBAL_CURRENCIES:
+                informational_warnings.append(
+                    GateFinding(
+                        code=code,
+                        severity="info",
+                        scope=upper_scope,
+                        detail=detail,
+                    )
+                )
+            else:
+                informational_warnings.append(
+                    GateFinding(
+                        code=code,
+                        severity="info",
+                        scope=resolved_iso2 if resolved_iso2 is not None else raw_scope,
+                        detail=detail,
+                    )
+                )
+        else:
+            informational_warnings.append(
+                GateFinding(
+                    code=code,
+                    severity="info",
+                    scope=resolved_iso2 if resolved_iso2 is not None else raw_scope,
+                    detail=detail,
+                )
+            )
+
+    core_runtime_fallback_count = len(core_runtime_fallbacks)
+    sorted_runtime_fallbacks = sorted(core_runtime_fallbacks)
+    if core_runtime_fallback_count > max_core_fallbacks:
+        blocking_reasons.append(
+            GateFinding(
+                code="core_fallback_threshold_exceeded",
+                severity="blocking",
+                scope="core_36",
+                detail=(
+                    f"Core-36 runtime fallbacks ({core_runtime_fallback_count}) exceeded "
+                    f"maximum allowed ({max_core_fallbacks}): "
+                    f"{', '.join(sorted_runtime_fallbacks)}."
+                ),
+            )
+        )
 
     allow = len(blocking_reasons) == 0
     exit_code: Literal[0, 2] = GATE_EXIT_ALLOW if allow else GATE_EXIT_BLOCKED
@@ -123,8 +325,8 @@ def evaluate_publish_anomaly_gate(
         allow=allow,
         exit_code=exit_code,
         max_core_fallbacks=max_core_fallbacks,
-        core_runtime_fallback_count=len(core_runtime_fallbacks),
-        core_runtime_fallback_iso2s=sorted(core_runtime_fallbacks),
+        core_runtime_fallback_count=core_runtime_fallback_count,
+        core_runtime_fallback_iso2s=sorted_runtime_fallbacks,
         core_seeded_fallback_iso2s=sorted(core_seeded_fallbacks),
         eu_tier1_feeds_succeeded=eu_tier1_feeds_succeeded,
         validation_reports_checked=len(validation_reports),

@@ -694,3 +694,78 @@ def test_workshop_spike_workflow_two_job_secret_isolation_and_native_steamcmd() 
     for block in run_blocks:
         assert "${{" not in block, f"Unsafe GitHub Actions expression inside run: block:\n{block}"
     assert _extract_embedded_python_snippets(run_blocks) == []
+
+
+def test_workshop_publishing_runbook_exists_hygiene_sections_and_zero_taint() -> None:
+    """Verify docs/WORKSHOP_PUBLISHING.md hygiene, safety guidance, CLI cross-link, and taint."""
+    assert WORKSHOP_PUBLISHING_DOC_PATH.is_file(), "docs/WORKSHOP_PUBLISHING.md must exist"
+    raw = WORKSHOP_PUBLISHING_DOC_PATH.read_bytes()
+    assert not raw.startswith(b"\xef\xbb\xbf"), "WORKSHOP_PUBLISHING.md must not have a UTF-8 BOM"
+    assert b"\r\n" not in raw, "WORKSHOP_PUBLISHING.md must use LF line endings only"
+    assert b"\r" not in raw, "WORKSHOP_PUBLISHING.md must not contain bare CR characters"
+    assert raw.endswith(b"\n"), "WORKSHOP_PUBLISHING.md must end with a trailing LF newline"
+    text = raw.decode("utf-8")
+
+    # Zero stale tokens or workstation-specific paths
+    stale_patterns = (
+        ("legacy version 0.1.0", re.compile(r"\b0\.1\.0\b")),
+        ("monolithic cli.py reference", re.compile(r"(?<![A-Za-z0-9_])cli\.py\b")),
+        ("ETS2Data workstation folder", re.compile(r"\bETS2Data\b", re.IGNORECASE)),
+        ("Windows D:\\ workstation path", re.compile(r"(?<![A-Za-z0-9])D:\\", re.IGNORECASE)),
+        ("retired Tier 2 portal ru_rosstat", re.compile(r"\bru_rosstat\b")),
+        ("retired Tier 2 portal il_moe", re.compile(r"\bil_moe\b")),
+        ("retired Tier 2 portal ae_moei", re.compile(r"\bae_moei\b")),
+        ("retired Tier 2 portal za_dmre_cef", re.compile(r"\bza_dmre_cef\b")),
+        ("retired Tier 2 portal ng_nbs", re.compile(r"\bng_nbs\b")),
+    )
+    for label, pattern in stale_patterns:
+        assert pattern.search(text) is None, f"Stale token ({label}) in docs/WORKSHOP_PUBLISHING.md"
+
+    # Required local-first + optional spike sections, commands, and safety warnings (D-01/D-11/D-12)
+    required_tokens = (
+        "phase-a-release-bundle",
+        "421800",
+        "publish gate",
+        "steamcmd-prep",
+        "steamcmd-run",
+        "finalize-ledger",
+        "workshop-sandbox",
+        "STEAM_SANDBOX_ITEM_ID",
+        "STEAM_SHARED_SECRET",
+        "STEAM_CONFIG_VDF",
+        "visibility: 2",
+        "76561198446171414",
+        "game.log.txt",
+        "mod_items_data.sii",
+        "Phase 14",
+    )
+    for token in required_tokens:
+        assert token in text, f"Missing required runbook token {token!r} in WORKSHOP_PUBLISHING.md"
+
+    # Local-first Friday upload guidance MUST precede optional cloud workshop-sandbox spike (D-01)
+    assert text.index("Easy Local Friday Upload") < text.index("Optional Cloud Hidden-Item Spike")
+
+    # T-13-28: Mandatory backup instruction before clearing mod_items_data.sii
+    mod_items_pos = text.index("mod_items_data.sii")
+    mod_items_window = text[max(0, mod_items_pos - 240) : mod_items_pos + 400].lower()
+    assert ("back up" in mod_items_window) or ("backup" in mod_items_window), (
+        "WORKSHOP_PUBLISHING.md must explicitly instruct backing up "
+        "mod_items_data.sii before clearing"
+    )
+
+    # docs/CLI_REFERENCE.md must link cleanly to WORKSHOP_PUBLISHING.md
+    cli_ref_text = (REPO_ROOT / "docs" / "CLI_REFERENCE.md").read_text("utf-8")
+    assert "[WORKSHOP_PUBLISHING.md](WORKSHOP_PUBLISHING.md)" in cli_ref_text, (
+        "docs/CLI_REFERENCE.md must include a relative cross-reference to WORKSHOP_PUBLISHING.md"
+    )
+
+    # Clean-room zero-taint verification on BOTH workshop-spike.yml and docs/WORKSHOP_PUBLISHING.md
+    for label, path in (
+        (".github/workflows/workshop-spike.yml", WORKSHOP_SPIKE_WORKFLOW_PATH),
+        ("docs/WORKSHOP_PUBLISHING.md", WORKSHOP_PUBLISHING_DOC_PATH),
+    ):
+        collector = ValidationCollector()
+        check_license_taint_bytes(path.read_bytes(), label, collector)
+        report = collector.build_report(label, "workshop")
+        assert report.ok is True, f"License taint detected in {label}: {report.issues}"
+        assert report.issues == []

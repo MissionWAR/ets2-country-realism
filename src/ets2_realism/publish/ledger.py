@@ -224,14 +224,55 @@ def finalize_published_ledger(
     changelogs_out_dir: Path | None = None,
 ) -> LedgerFinalizationResult:
     """Selectively advance ``state/published.json`` for editions with confirmed receipts."""
-    _ = (snapshot_changed_editions, changelogs_in_dir, changelogs_out_dir)
+    if write_state and state_path is None:
+        raise ValueError("state_path is required when write_state=True")
+    if (changelogs_in_dir is None) != (changelogs_out_dir is None):
+        raise ValueError(
+            "changelogs_in_dir and changelogs_out_dir must both be provided or both be None"
+        )
+
     changed_set = set(changed_editions)
-    receipt_by_edition: dict[Season, SteamCmdPublishReceipt] = {
-        receipt.edition: receipt for receipt in receipts
-    }
+    snapshot_changed_set = set(snapshot_changed_editions)
+
+    receipt_by_edition: dict[Season, SteamCmdPublishReceipt] = {}
+    for receipt in receipts:
+        if receipt.edition in receipt_by_edition:
+            raise ValueError(f"Duplicate publish receipt for edition {receipt.edition!r}")
+        receipt_by_edition[receipt.edition] = receipt
+
+    for edition in _CANONICAL_EDITION_ORDER:
+        receipt = receipt_by_edition.get(edition)
+        candidate = candidate_states.get(edition)
+        requires_candidate = (
+            (receipt is not None and receipt.ok)
+            or edition in changed_set
+            or edition in snapshot_changed_set
+        )
+        if requires_candidate and candidate is None:
+            raise ValueError(f"Missing candidate_state for edition {edition!r}")
+        if receipt is not None and receipt.ok:
+            assert candidate is not None
+            if (
+                receipt.payload_sha256 is not None
+                and receipt.payload_sha256 != candidate.payload_sha256
+            ):
+                raise ValueError(
+                    f"Receipt payload_sha256 mismatch for edition {edition!r}: "
+                    f"receipt={receipt.payload_sha256!r} != candidate={candidate.payload_sha256!r}"
+                )
+            if (
+                receipt.package_version is not None
+                and receipt.package_version != candidate.package_version
+            ):
+                raise ValueError(
+                    f"Receipt package_version mismatch for edition {edition!r}: "
+                    f"receipt={receipt.package_version!r} != "
+                    f"candidate={candidate.package_version!r}"
+                )
 
     new_editions: dict[Season, PublishedEditionState] = {}
     advanced_editions: list[Season] = []
+    snapshot_only_advanced_editions: list[Season] = []
     retained_editions: list[Season] = []
     failed_editions: list[Season] = []
 
@@ -239,22 +280,43 @@ def finalize_published_ledger(
         existing_state = existing_ledger.editions.get(edition)
         candidate = candidate_states.get(edition)
         receipt = receipt_by_edition.get(edition)
-        if receipt is not None and receipt.ok and candidate is not None:
+
+        if receipt is not None and receipt.ok:
+            assert candidate is not None
             if existing_state is not None and existing_state == candidate:
                 new_editions[edition] = existing_state
                 retained_editions.append(edition)
             else:
                 new_editions[edition] = candidate
                 advanced_editions.append(edition)
-        elif receipt is not None and not receipt.ok:
+        elif receipt is not None:
             failed_editions.append(edition)
             retained_editions.append(edition)
             if existing_state is not None:
                 new_editions[edition] = existing_state
+        elif (
+            edition not in changed_set
+            and edition in snapshot_changed_set
+            and existing_state is not None
+        ):
+            assert candidate is not None
+            if existing_state.snapshot_sha256 != candidate.snapshot_sha256:
+                new_editions[edition] = existing_state.model_copy(
+                    update={"snapshot_sha256": candidate.snapshot_sha256}
+                )
+                snapshot_only_advanced_editions.append(edition)
+            else:
+                new_editions[edition] = existing_state
+                retained_editions.append(edition)
         else:
             if existing_state is not None:
                 new_editions[edition] = existing_state
-            if existing_state is not None or edition in changed_set or candidate is not None:
+            if (
+                existing_state is not None
+                or edition in changed_set
+                or edition in snapshot_changed_set
+                or candidate is not None
+            ):
                 retained_editions.append(edition)
 
     new_ledger = PublishedLedger(editions=new_editions)
@@ -269,7 +331,7 @@ def finalize_published_ledger(
         ledger_changed=ledger_changed,
         wrote_ledger=wrote_ledger,
         advanced_editions=advanced_editions,
-        snapshot_only_advanced_editions=[],
+        snapshot_only_advanced_editions=snapshot_only_advanced_editions,
         retained_editions=retained_editions,
         failed_editions=failed_editions,
         promoted_changelogs=[],

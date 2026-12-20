@@ -174,11 +174,16 @@ def _sample_release_summary_model(
 def test_publish_barrel_exports_workflow_summary_renderers() -> None:
     expected = {
         "render_fetch_step_summary_markdown",
+        "render_publish_receipt_step_summary_markdown",
         "render_release_github_outputs",
         "render_release_pr_body_markdown",
     }
     assert expected <= set(publish_pkg.__all__)
-    assert publish_pkg.__all__ == sorted(publish_pkg.__all__)
+    assert len(publish_pkg.__all__) == len(set(publish_pkg.__all__))
+    assert publish_pkg.__all__ == sorted(
+        publish_pkg.__all__,
+        key=lambda name: (0 if name.isupper() else (1 if name[:1].isupper() else 2), name),
+    )
 
 
 def test_render_fetch_step_summary_legacy_fallback_keys_and_empty_alerts() -> None:

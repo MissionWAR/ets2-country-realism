@@ -2166,7 +2166,7 @@ def test_tracer_cli_publish_gate_and_receipt_step_summary_and_barrel_exports(
     write_publish_receipt(malicious_receipt, receipt_path)
 
     summary_file = tmp_path / "step_summary.md"
-    summary_file.write_text("# Existing Header\n\n", encoding="utf-8")
+    summary_file.write_bytes(b"# Existing Header\n\n")
     before_inode = summary_file.stat().st_ino
 
     rc_summary = main(

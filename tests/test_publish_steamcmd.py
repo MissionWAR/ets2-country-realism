@@ -3,19 +3,38 @@
 from __future__ import annotations
 
 import ast
+import base64
 import concurrent.futures
 import hashlib
 import math
+import os
 import re
+import stat
+import subprocess
 import zipfile
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
 from ets2_realism.package import BuiltEditionPaths
+from ets2_realism.publish import steamcmd as steamcmd_module
 from ets2_realism.publish import totp as totp_module
 from ets2_realism.publish import vdf as vdf_module
+from ets2_realism.publish.steamcmd import (
+    MAX_DIAGNOSTIC_LINES,
+    REDACTED_TOKEN,
+    SteamCmdCredentials,
+    decode_config_vdf_b64,
+    extract_allowlisted_diagnostics,
+    render_steamcmd_runscript,
+    run_steamcmd_publish,
+    scrub_steamcmd_output,
+    secure_shred_file,
+    serialize_receipt_bytes,
+    validate_runscript_token,
+)
 from ets2_realism.publish.totp import (
     BOUNDARY_SAFETY_MARGIN_SECONDS,
     STEAM_TOTP_ALPHABET,
@@ -636,17 +655,6 @@ def test_tracer_end_to_end_steamcmd_totp_bootstrap_ordering_shred_and_receipt(
     tmp_path: Path,
 ) -> None:
     """End-to-end PUB-02 tracer: +quit BEFORE TOTP, 0600 shredded +runscript, scrubbed receipt."""
-    import os
-    import stat
-    import subprocess
-    from collections.abc import Mapping, Sequence
-
-    from ets2_realism.publish.steamcmd import (
-        SteamCmdCredentials,
-        run_steamcmd_publish,
-        serialize_receipt_bytes,
-    )
-
     source_workshop = clone_workshop(
         session_core_editions["summer"].workshop_dir,
         tmp_path / "src_tracer_steamcmd",
@@ -781,3 +789,544 @@ def test_tracer_end_to_end_steamcmd_totp_bootstrap_ordering_shred_and_receipt(
     serialized = serialize_receipt_bytes(receipt).decode("utf-8")
     for leaked in (username, password, shared_secret_b64, "PV9M4"):
         assert leaked not in serialized
+
+
+def _write_minimal_test_vdf(tmp_path: Path, publishedfileid: int = 3123456789) -> Path:
+    content_dir = tmp_path / "content_dir"
+    content_dir.mkdir(parents=True, exist_ok=True)
+    vdf_path = tmp_path / "vdf_outer" / "workshop.vdf"
+    spec = WorkshopUpdateVdfSpec(
+        appid=ETS2_APP_ID,
+        publishedfileid=publishedfileid,
+        contentfolder=content_dir,
+        changenote="Weekly automated update",
+    )
+    return vdf_module.write_update_vdf(spec, vdf_path)
+
+
+def test_steamcmd_config_vdf_uses_isolated_temp_home_and_never_mutates_real_home(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """config_vdf writes 0600 copies in isolated 0700 temp HOME and never touches real HOME."""
+    vdf_path = _write_minimal_test_vdf(tmp_path, 3123456789)
+    fake_steamcmd = tmp_path / "steamcmd.sh"
+    fake_steamcmd.write_text("#!/bin/sh\n", encoding="utf-8")
+    runner_temp = tmp_path / "runner_temp"
+    runner_temp.mkdir()
+
+    # Canary file inside monkeypatched real HOME must remain byte-identical
+    real_home = tmp_path / "real_home"
+    canary_vdf = real_home / ".local" / "share" / "Steam" / "config" / "config.vdf"
+    canary_vdf.parent.mkdir(parents=True)
+    canary_bytes = b'"InstallConfigStore"\n{\n\t"Canary"\t"DO_NOT_TOUCH"\n}\n'
+    canary_vdf.write_bytes(canary_bytes)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: real_home))
+    monkeypatch.setenv("HOME", str(real_home))
+
+    connect_token = "a1b2c3d4e5f60718293a4b5c6d7e8f90deadbeef1234"
+    config_vdf_plain = (
+        '"InstallConfigStore"\n'
+        "{\n"
+        '\t"Software"\n'
+        "\t{\n"
+        '\t\t"Valve"\n'
+        "\t\t{\n"
+        '\t\t\t"Steam"\n'
+        "\t\t\t{\n"
+        '\t\t\t\t"ConnectCache"\n'
+        "\t\t\t\t{\n"
+        f'\t\t\t\t\t"76561198446171414"\t\t"{connect_token}"\n'
+        "\t\t\t\t}\n"
+        "\t\t\t}\n"
+        "\t\t}\n"
+        "\t}\n"
+        "}\n"
+    ).encode()
+    config_vdf_b64 = base64.b64encode(config_vdf_plain).decode("ascii")
+
+    seen_envs: list[dict[str, str]] = []
+    seen_runscripts: list[str] = []
+    seen_config_copies: list[Path] = []
+    totp_called: list[str] = []
+
+    def _forbid_totp(*args: object, **kwargs: object) -> object:
+        _ = (args, kwargs)
+        totp_called.append("called")
+        raise AssertionError("mint_steam_totp must not be called in config_vdf mode")
+
+    monkeypatch.setattr(steamcmd_module, "mint_steam_totp", _forbid_totp)
+
+    def _fake_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (capture_output, text, encoding, errors, timeout, check)
+        assert env is not None
+        env_dict = dict(env)
+        seen_envs.append(env_dict)
+        tmp_home = Path(env_dict["HOME"])
+        assert tmp_home.resolve() != real_home.resolve()
+        assert tmp_home.resolve().is_relative_to(runner_temp.resolve())
+        assert (
+            Path(env_dict["XDG_DATA_HOME"]).resolve() == (tmp_home / ".local" / "share").resolve()
+        )
+
+        xdg_cfg = tmp_home / ".local" / "share" / "Steam" / "config" / "config.vdf"
+        legacy_cfg = tmp_home / "Steam" / "config" / "config.vdf"
+        assert xdg_cfg.read_bytes() == config_vdf_plain
+        assert legacy_cfg.read_bytes() == config_vdf_plain
+        if os.name == "posix":
+            assert stat.S_IMODE(xdg_cfg.stat().st_mode) == 0o600
+            assert stat.S_IMODE(legacy_cfg.stat().st_mode) == 0o600
+            assert stat.S_IMODE(tmp_home.stat().st_mode) == 0o700
+        seen_config_copies.extend([xdg_cfg, legacy_cfg])
+
+        argv = list(args)
+        if argv == [str(fake_steamcmd), "+quit"]:
+            return subprocess.CompletedProcess(args=argv, returncode=0, stdout="", stderr="")
+        script_path = Path(argv[2])
+        seen_runscripts.append(script_path.read_text("utf-8"))
+        stdout = (
+            "Logging in user 'cached_user' to Steam Public...OK\n"
+            f'"ConnectCache" "{connect_token}"\n'
+            "Preparing update...\n"
+            "PublishedFileID: 3123456789\n"
+            "Success.\n"
+        )
+        return subprocess.CompletedProcess(args=argv, returncode=0, stdout=stdout, stderr="")
+
+    receipt = run_steamcmd_publish(
+        steamcmd_executable=fake_steamcmd,
+        vdf_path=vdf_path,
+        edition="summer",
+        publishedfileid=3123456789,
+        auth_mode="config_vdf",
+        credentials=SteamCmdCredentials(
+            username="cached_user",
+            config_vdf_b64=config_vdf_b64,
+        ),
+        layout="dir",
+        temp_root=runner_temp,
+        on_dynamic_secret=lambda code: totp_called.append(code),
+        runner=_fake_runner,
+    )
+
+    assert receipt.ok is True
+    assert receipt.auth_mode == "config_vdf"
+    assert totp_called == []
+    assert canary_vdf.read_bytes() == canary_bytes
+    assert len(seen_runscripts) == 1
+    assert 'login "cached_user"\n' in seen_runscripts[0]
+    assert all(not p.exists() for p in seen_config_copies)
+    assert list(runner_temp.iterdir()) == []
+
+    serialized = serialize_receipt_bytes(receipt).decode("utf-8")
+    assert connect_token not in serialized
+    assert "cached_user" not in serialized
+
+    # Also verify optional password is supported cleanly in config_vdf runscript rendering
+    script_with_pw = render_steamcmd_runscript(
+        auth_mode="config_vdf",
+        username="cached_user",
+        password="OptionalPassword123",
+        vdf_path=vdf_path,
+    )
+    assert 'login "cached_user" "OptionalPassword123"\n' in script_with_pw
+
+
+def test_steamcmd_shreds_zero_bytes_before_unlink_on_timeout_and_oserror(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Zero-byte overwrite precedes unlink() even on TimeoutExpired and OSError."""
+    vdf_path = _write_minimal_test_vdf(tmp_path, 3123456789)
+    fake_steamcmd = tmp_path / "steamcmd.sh"
+    fake_steamcmd.write_text("#!/bin/sh\n", encoding="utf-8")
+    runner_temp = tmp_path / "runner_temp_err"
+    runner_temp.mkdir()
+
+    secret_pw = "TimeoutSecretPw!88"
+    secret_b64 = "MTIzNDU2Nzg5MDEyMzQ1Njc4OTA="
+    config_vdf_b64 = base64.b64encode(b'"InstallConfigStore"\n{\n\t"Token"\t"abc"\n}\n').decode(
+        "ascii"
+    )
+
+    # Spy on Path.unlink to verify file contents are strictly zero bytes right before unlink
+    shred_observations: list[tuple[str, bytes]] = []
+    real_unlink = Path.unlink
+
+    def _spying_unlink(self: Path, missing_ok: bool = False) -> None:
+        if self.name in {"upload.runscript", "config.vdf"} and self.is_file():
+            shred_observations.append((self.name, self.read_bytes()))
+        real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", _spying_unlink)
+
+    # Case 1: TimeoutExpired during TOTP upload with secret-bearing bytes output
+    def _timeout_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (capture_output, text, encoding, errors, timeout, env, check)
+        argv = list(args)
+        if argv == [str(fake_steamcmd), "+quit"]:
+            return subprocess.CompletedProcess(args=argv, returncode=0, stdout="", stderr="")
+        raise subprocess.TimeoutExpired(
+            cmd=argv,
+            timeout=10.0,
+            output=f"Uploading content... {secret_pw} PV9M4".encode(),
+            stderr=f"ERROR! hung for {secret_b64}".encode(),
+        )
+
+    receipt_timeout = run_steamcmd_publish(
+        steamcmd_executable=fake_steamcmd,
+        vdf_path=vdf_path,
+        edition="summer",
+        publishedfileid=3123456789,
+        auth_mode="totp",
+        credentials=SteamCmdCredentials(
+            username="timeout_user",
+            password=secret_pw,
+            shared_secret_b64=secret_b64,
+        ),
+        temp_root=runner_temp,
+        min_totp_remaining_seconds=0.0,
+        runner=_timeout_runner,
+        clock=lambda: 59.0,
+        sleeper=lambda _: None,
+    )
+
+    assert receipt_timeout.ok is False
+    assert receipt_timeout.exit_code == -1
+    assert receipt_timeout.bootstrap_exit_code == 0
+    assert receipt_timeout.error_summary is not None
+    assert "timed out" in receipt_timeout.error_summary.lower()
+    assert list(runner_temp.iterdir()) == []
+    assert any(
+        name == "upload.runscript" and len(data) > 0 and set(data) == {0}
+        for name, data in shred_observations
+    )
+    serialized_timeout = serialize_receipt_bytes(receipt_timeout).decode("utf-8")
+    for leaked in ("timeout_user", secret_pw, secret_b64, "PV9M4"):
+        assert leaked not in serialized_timeout
+
+    # Case 2: OSError during config_vdf upload shreds both config.vdf copies + upload.runscript
+    shred_observations.clear()
+
+    def _oserror_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (capture_output, text, encoding, errors, timeout, env, check)
+        argv = list(args)
+        if argv == [str(fake_steamcmd), "+quit"]:
+            return subprocess.CompletedProcess(args=argv, returncode=0, stdout="", stderr="")
+        raise OSError("steamcmd binary failed to spawn")
+
+    receipt_oserror = run_steamcmd_publish(
+        steamcmd_executable=fake_steamcmd,
+        vdf_path=vdf_path,
+        edition="winter",
+        publishedfileid=3123456789,
+        auth_mode="config_vdf",
+        credentials=SteamCmdCredentials(
+            username="oserror_user",
+            config_vdf_b64=config_vdf_b64,
+        ),
+        temp_root=runner_temp,
+        runner=_oserror_runner,
+    )
+
+    assert receipt_oserror.ok is False
+    assert receipt_oserror.exit_code == -1
+    assert receipt_oserror.bootstrap_exit_code == 0
+    assert receipt_oserror.error_summary is not None
+    assert list(runner_temp.iterdir()) == []
+    shredded_names = [
+        name for name, data in shred_observations if len(data) > 0 and set(data) == {0}
+    ]
+    assert shredded_names.count("config.vdf") == 2
+    assert shredded_names.count("upload.runscript") == 1
+
+    # Direct secure_shred_file on non-existent file is a clean no-op
+    secure_shred_file(tmp_path / "does_not_exist.tmp")
+
+
+def test_steamcmd_invokes_0600_chmod_and_uses_runner_temp_env(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Invoke os.chmod(..., 0o600) on all OSes and default temp_root to $RUNNER_TEMP."""
+    vdf_path = _write_minimal_test_vdf(tmp_path, 3123456789)
+    fake_steamcmd = tmp_path / "steamcmd.sh"
+    fake_steamcmd.write_text("#!/bin/sh\n", encoding="utf-8")
+    env_runner_temp = tmp_path / "gh_runner_temp"
+    env_runner_temp.mkdir()
+    monkeypatch.setenv("RUNNER_TEMP", str(env_runner_temp))
+
+    chmod_calls: list[tuple[str, int]] = []
+    real_chmod = os.chmod
+
+    def _spy_chmod(path: os.PathLike[str] | str, mode: int) -> None:
+        chmod_calls.append((Path(path).name, mode))
+        real_chmod(path, mode)
+
+    monkeypatch.setattr(os, "chmod", _spy_chmod)
+
+    seen_script_parents: list[Path] = []
+
+    def _fake_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (capture_output, text, encoding, errors, timeout, env, check)
+        argv = list(args)
+        if argv == [str(fake_steamcmd), "+quit"]:
+            return subprocess.CompletedProcess(args=argv, returncode=0, stdout="", stderr="")
+        script_path = Path(argv[2])
+        seen_script_parents.append(script_path.resolve())
+        if os.name == "posix":
+            assert stat.S_IMODE(script_path.stat().st_mode) == 0o600
+        return subprocess.CompletedProcess(
+            args=argv,
+            returncode=0,
+            stdout="PublishedFileID: 3123456789\nSuccess.\n",
+            stderr="",
+        )
+
+    receipt = run_steamcmd_publish(
+        steamcmd_executable=fake_steamcmd,
+        vdf_path=vdf_path,
+        edition="summer",
+        publishedfileid=3123456789,
+        auth_mode="totp",
+        credentials=SteamCmdCredentials(
+            username="runner_user",
+            password="RunnerPassword!1",
+            shared_secret_b64="MTIzNDU2Nzg5MDEyMzQ1Njc4OTA=",
+        ),
+        temp_root=None,
+        min_totp_remaining_seconds=0.0,
+        runner=_fake_runner,
+        clock=lambda: 59.0,
+        sleeper=lambda _: None,
+    )
+
+    assert receipt.ok is True
+    assert len(seen_script_parents) == 1
+    assert seen_script_parents[0].is_relative_to(env_runner_temp.resolve())
+    assert ("upload.runscript", 0o600) in chmod_calls
+    assert list(env_runner_temp.iterdir()) == []
+
+
+def test_steamcmd_rejects_runscript_injection_and_empty_or_invalid_credentials(
+    tmp_path: Path,
+) -> None:
+    """Reject control/quote injection and empty/invalid credentials before spawning SteamCMD."""
+    vdf_path = _write_minimal_test_vdf(tmp_path, 3123456789)
+    fake_steamcmd = tmp_path / "steamcmd.sh"
+    fake_steamcmd.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    runner_invoked = False
+
+    def _never_called_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        nonlocal runner_invoked
+        _ = (args, capture_output, text, encoding, errors, timeout, env, check)
+        runner_invoked = True
+        raise AssertionError("SteamCMD runner must not be invoked on invalid input")
+
+    # Secret-redacting __repr__ / __str__
+    creds = SteamCmdCredentials(
+        username="my_real_user",
+        password="MySecretPassword123",
+        shared_secret_b64="MTIzNDU2Nzg5MDEyMzQ1Njc4OTA=",
+        config_vdf_b64="Y29uZmln",
+    )
+    for rendered in (repr(creds), str(creds)):
+        assert REDACTED_TOKEN in rendered
+        for secret_val in (
+            "my_real_user",
+            "MySecretPassword123",
+            "MTIzNDU2Nzg5MDEyMzQ1Njc4OTA=",
+            "Y29uZmln",
+        ):
+            assert secret_val not in rendered
+
+    # Control chars and quotes rejected without echoing secret material
+    for bad_char in ("\n", "\r", "\x00", '"'):
+        secret_payload = f"TOP_SECRET{bad_char}INJECTED"
+        with pytest.raises(ValueError) as exc_info:
+            validate_runscript_token(secret_payload, field_name="password")
+        assert "TOP_SECRET" not in str(exc_info.value)
+        assert "INJECTED" not in str(exc_info.value)
+
+        with pytest.raises(ValueError) as run_exc:
+            run_steamcmd_publish(
+                steamcmd_executable=fake_steamcmd,
+                vdf_path=vdf_path,
+                edition="summer",
+                publishedfileid=3123456789,
+                auth_mode="totp",
+                credentials=SteamCmdCredentials(
+                    username="valid_user",
+                    password=secret_payload,
+                    shared_secret_b64="MTIzNDU2Nzg5MDEyMzQ1Njc4OTA=",
+                ),
+                runner=_never_called_runner,
+            )
+        assert "TOP_SECRET" not in str(run_exc.value)
+
+    # Empty/whitespace/invalid base64 STEAM_CONFIG_VDF rejected without echoing secret
+    for bad_vdf_b64 in ("", "   \n", "NOT_VALID_BASE64_SECRET!!!"):
+        with pytest.raises(ValueError) as vdf_exc:
+            decode_config_vdf_b64(bad_vdf_b64)
+        assert "NOT_VALID_BASE64_SECRET" not in str(vdf_exc.value)
+        assert vdf_exc.value.__cause__ is None
+
+        with pytest.raises(ValueError):
+            run_steamcmd_publish(
+                steamcmd_executable=fake_steamcmd,
+                vdf_path=vdf_path,
+                edition="summer",
+                publishedfileid=3123456789,
+                auth_mode="config_vdf",
+                credentials=SteamCmdCredentials(
+                    username="valid_user",
+                    config_vdf_b64=bad_vdf_b64,
+                ),
+                runner=_never_called_runner,
+            )
+
+    # Missing/empty username, password, shared_secret_b64, and non-positive publishedfileid
+    bad_totp_creds = [
+        SteamCmdCredentials(
+            username="   ", password="pw", shared_secret_b64="MTIzNDU2Nzg5MDEyMzQ1Njc4OTA="
+        ),
+        SteamCmdCredentials(
+            username="user", password="", shared_secret_b64="MTIzNDU2Nzg5MDEyMzQ1Njc4OTA="
+        ),
+        SteamCmdCredentials(username="user", password="pw", shared_secret_b64="   "),
+        SteamCmdCredentials(username="user", password="pw", shared_secret_b64="INVALID!!!"),
+    ]
+    for bad_creds in bad_totp_creds:
+        with pytest.raises(ValueError):
+            run_steamcmd_publish(
+                steamcmd_executable=fake_steamcmd,
+                vdf_path=vdf_path,
+                edition="summer",
+                publishedfileid=3123456789,
+                auth_mode="totp",
+                credentials=bad_creds,
+                runner=_never_called_runner,
+            )
+
+    for bad_id in (0, -42):
+        with pytest.raises(ValueError):
+            run_steamcmd_publish(
+                steamcmd_executable=fake_steamcmd,
+                vdf_path=vdf_path,
+                edition="summer",
+                publishedfileid=bad_id,
+                auth_mode="totp",
+                credentials=SteamCmdCredentials(
+                    username="user",
+                    password="pw",
+                    shared_secret_b64="MTIzNDU2Nzg5MDEyMzQ1Njc4OTA=",
+                ),
+                runner=_never_called_runner,
+            )
+
+    assert runner_invoked is False
+
+
+def test_steamcmd_scrubs_adjacent_secrets_connectcache_login_and_hex_tokens_and_allowlists_diagnostics() -> (  # noqa: E501
+    None
+):
+    """Scrub adjacent/overlapping secrets, ConnectCache, login lines, >=32 hex, and allowlist."""
+    short_secret = "AlphaSecret"
+    long_secret = "AlphaSecret_ExtendedSuffix99"
+    totp_code = "PV9M4"
+    hex_token_32 = "0123456789abcdef0123456789abcdef"
+    hex_token_40 = "ABCDEF0123456789abcdef0123456789deadbeef"
+    connect_tok = "eyJhbGciOiJSUzI1NiJ9.SuperSensitiveTokenValue"
+
+    raw_output = (
+        f"Steam> login myuser {long_secret} {totp_code}\n"
+        f"Preparing update...{long_secret}{short_secret}{totp_code}Success.\n"
+        f'"ConnectCache"\n{{\n\t"76561198446171414"\t\t"{connect_tok}"\n}}\n'
+        f"Session={hex_token_32} Digest:{hex_token_40} PublishedFileID: 3123456789\n"
+        "Uploading content...\n"
+        "Unrelated internal debug trace should be dropped by allowlist\n"
+        "Committing update...Success.\n"
+    )
+
+    scrubbed = scrub_steamcmd_output(
+        raw_output,
+        secrets=[short_secret, long_secret, "myuser", totp_code],
+    )
+
+    for forbidden in (
+        short_secret,
+        long_secret,
+        "ExtendedSuffix99",
+        "myuser",
+        totp_code,
+        hex_token_32,
+        hex_token_40,
+        connect_tok,
+    ):
+        assert forbidden not in scrubbed
+    # 10-digit publishedfileid and stage text survive scrubbing intact
+    assert "3123456789" in scrubbed
+    assert "Committing update...Success." in scrubbed
+
+    diagnostics = extract_allowlisted_diagnostics(scrubbed)
+    assert any("Uploading content" in line for line in diagnostics)
+    assert any("Committing update...Success." in line for line in diagnostics)
+    assert any("3123456789" in line for line in diagnostics)
+    assert not any("Unrelated internal debug trace" in line for line in diagnostics)
+    assert not any("ConnectCache" in line for line in diagnostics)
+
+    # Cap at MAX_DIAGNOSTIC_LINES
+    many_lines = "\n".join(f"Uploading content chunk {i}" for i in range(MAX_DIAGNOSTIC_LINES + 25))
+    capped = extract_allowlisted_diagnostics(many_lines)
+    assert len(capped) == MAX_DIAGNOSTIC_LINES

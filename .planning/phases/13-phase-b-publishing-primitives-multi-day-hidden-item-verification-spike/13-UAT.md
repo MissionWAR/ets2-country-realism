@@ -20,12 +20,12 @@ notes: "Maintainer explicitly elected local-only per D-12 (no burner Steam accou
 ### 2. ETS2 1.62+ runtime loading check of the subscribed hidden (`visibility: 2`) test Workshop item (required prior to Phase 14 cutover if cloud publishing is pursued)
 expected: Subscribing to the hidden test item in Steam, enabling it in ETS2 1.62+ Mod Manager, and loading into the truck cabin produces 0 `[unit]` errors and 0 `[mods]` errors in `game.log.txt`.
 result: skipped
-reason: "Maintainer elected local-only per D-12 (no burner Steam account; optional cloud workshop-sandbox spike not pursued)"
+reason: "Deferred follow-up: Maintainer elected local-only per D-12 (no burner Steam account; optional cloud workshop-sandbox spike deferred unless a dedicated bot account is added later)"
 
 ### 3. SCS Workshop Uploader (`421800`) GUI re-adoption check after backing up `<Documents>\SCS Workshop Uploader\mod_items_data.sii` (required prior to Phase 14 cutover if cloud publishing is pursued)
 expected: After backing up `mod_items_data.sii` to `mod_items_data.sii.bak` (protecting live Workshop mappings on account `76561198446171414`), temporarily clearing `mod_items_data.sii`, and launching SCS Workshop Uploader (`421800`), the GUI cleanly re-adopts the hidden test item without creating a duplicate item, and restoring `mod_items_data.sii.bak` restores all existing live item mappings.
 result: skipped
-reason: "Maintainer elected local-only per D-12 (no burner Steam account; optional cloud workshop-sandbox spike not pursued)"
+reason: "Deferred follow-up: Maintainer elected local-only per D-12 (no burner Steam account; optional cloud workshop-sandbox spike deferred unless a dedicated bot account is added later)"
 
 ### 4. Zero-dependency Python 3.12 stdlib 5-char Steam Guard HMAC-SHA1 TOTP generator with <5s 30s boundary guard, injectable clock/sleeper, and secret-safe ValueError handling
 expected: Zero-dependency Python 3.12 stdlib 5-char Steam Guard HMAC-SHA1 TOTP generator with <5s 30s boundary guard, injectable clock/sleeper, and secret-safe ValueError handling
@@ -145,3 +145,12 @@ skipped: 2
 blocked: 0
 
 ## Gaps
+
+## Deferred Follow-Ups
+
+- test: 2
+  idea: "Run ETS2 1.62+ game.log.txt loading check on a hidden cloud-spike Workshop item if/when a dedicated burner Steam publisher account is provisioned for cloud CI (deferred per D-12 local-only decision)"
+  deferred_at: 2026-12-20
+- test: 3
+  idea: "Run SCS Workshop Uploader (421800) GUI re-adoption check after backing up mod_items_data.sii if/when a dedicated burner Steam publisher account is provisioned for cloud CI (deferred per D-12 local-only decision)"
+  deferred_at: 2026-12-20

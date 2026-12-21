@@ -1446,3 +1446,115 @@ def test_cli_publish_local_sync_wiring_env_fallbacks_and_exit_codes(
     cap2 = capsys.readouterr()
     assert rc2 == 2
     assert "Local Workshop sync: BLOCKED" in cap2.out
+
+
+def test_windows_local_sync_launchers_hygiene_zero_taint_security_and_gitignore() -> None:
+    """Verify scripts/local_workshop_sync.{ps1,cmd} and .gitignore hygiene and security (D-08)."""
+    import re
+
+    from ets2_realism.validate.invariants import check_license_taint_bytes
+    from ets2_realism.validate.models import ValidationCollector
+
+    ps1_path = REPO_ROOT / "scripts" / "local_workshop_sync.ps1"
+    cmd_path = REPO_ROOT / "scripts" / "local_workshop_sync.cmd"
+    gitignore_path = REPO_ROOT / ".gitignore"
+
+    assert ps1_path.is_file(), "scripts/local_workshop_sync.ps1 must exist"
+    assert cmd_path.is_file(), "scripts/local_workshop_sync.cmd must exist"
+    assert gitignore_path.is_file(), ".gitignore must exist"
+
+    for script_path in (ps1_path, cmd_path):
+        raw = script_path.read_bytes()
+        assert not raw.startswith(b"\xef\xbb\xbf"), f"{script_path.name} must not have UTF-8 BOM"
+        assert b"\r" not in raw, f"{script_path.name} must use LF line endings only"
+        assert raw.endswith(b"\n"), f"{script_path.name} must end with trailing LF"
+
+        collector = ValidationCollector()
+        check_license_taint_bytes(raw, rel_path=script_path.name, collector=collector)
+        assert collector.items == [], (
+            f"License taint detected in {script_path.name}: {collector.items}"
+        )
+
+        text = raw.decode("utf-8")
+        assert re.search(r"(?<![A-Za-z0-9])D:\\", text, re.IGNORECASE) is None, (
+            f"{script_path.name} must not contain hardcoded D:\\ workstation paths"
+        )
+        assert re.search(r"\bETS2Data\b", text, re.IGNORECASE) is None, (
+            f"{script_path.name} must not contain hardcoded ETS2Data workstation paths"
+        )
+
+    ps1_text = ps1_path.read_text("utf-8")
+    assert "ConvertFrom-Json" in ps1_text
+    assert "local_workshop_sync.local.json" in ps1_text
+    assert "Invoke-Expression" not in ps1_text
+    assert re.search(r"(?im)^\s*iex\b", ps1_text) is None
+    assert re.search(r"(?im)^\s*\.\s+(?:\$ConfigPath|.*local_workshop_sync)", ps1_text) is None
+
+    for param_name in (
+        "$ConfigPath",
+        "$BundleDir",
+        "$SteamCmd",
+        "$SteamUsername",
+        "$SummerItemId",
+        "$WinterItemId",
+        "$TargetEdition",
+        "$Layout",
+        "$AllowCoreAnomalies",
+        "$Force",
+        "$DryRun",
+        "$GitCommit",
+        "$GitPush",
+        "$NoPause",
+    ):
+        assert param_name in ps1_text, f"Missing parameter {param_name} in local_workshop_sync.ps1"
+
+    for secret_key in ("steam_password", "shared_secret", "config_vdf"):
+        assert secret_key in ps1_text, (
+            f"local_workshop_sync.ps1 must explicitly reject secret key {secret_key!r} in JSON"
+        )
+
+    assert "ets2-realism" in ps1_text
+    assert "local-sync" in ps1_text
+    assert "UserInteractive" in ps1_text
+    assert "LASTEXITCODE" in ps1_text
+
+    cmd_text = cmd_path.read_text("utf-8")
+    assert "where pwsh.exe" in cmd_text
+    assert "pwsh.exe" in cmd_text
+    assert "powershell.exe" in cmd_text
+    assert '-NoProfile -ExecutionPolicy Bypass -File "%~dp0local_workshop_sync.ps1" %*' in cmd_text
+    assert "ERRORLEVEL" in cmd_text
+
+    gitignore_lines = [line.strip() for line in gitignore_path.read_text("utf-8").splitlines()]
+    assert "scripts/local_workshop_sync.local.json" in gitignore_lines
+
+
+def test_windows_local_sync_ps1_ast_parses_cleanly() -> None:
+    """Parse scripts/local_workshop_sync.ps1 with PowerShell's AST parser (zero errors)."""
+    import shutil
+
+    ps1_path = REPO_ROOT / "scripts" / "local_workshop_sync.ps1"
+    assert ps1_path.is_file(), "scripts/local_workshop_sync.ps1 must exist"
+    pwsh_bin = shutil.which("pwsh") or shutil.which("powershell")
+    if pwsh_bin is None:
+        pytest.skip("pwsh/powershell not installed on host")
+
+    parse_cmd = (
+        "$errors = $null; "
+        "$null = [System.Management.Automation.Language.Parser]::ParseFile("
+        f"(Resolve-Path '{ps1_path.as_posix()}').Path, [ref]$null, [ref]$errors); "
+        "if ($errors.Count -gt 0) { "
+        "$errors | ForEach-Object { Write-Error $_.Message }; exit 1 "
+        "}; Write-Output 'PS1_AST_OK'"
+    )
+    proc = subprocess.run(
+        [pwsh_bin, "-NoProfile", "-Command", parse_cmd],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=30,
+        check=False,
+    )
+    assert proc.returncode == 0, f"PowerShell AST parse failed: {proc.stderr}"
+    assert "PS1_AST_OK" in proc.stdout

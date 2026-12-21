@@ -572,12 +572,11 @@ exit /b %EXIT_CODE%
 | A2 | Windows `cmd.exe` executes the short 9-line UTF-8 no-BOM LF `scripts/local_workshop_sync.cmd` cleanly on Windows 10/11 | Code Examples (`D-08`) | Low — `cmd.exe` handles simple LF `.cmd` scripts without `goto :label` jumps reliably; verify once during Plan execution with `cmd /c` |
 | A3 | GitHub repository Settings → Actions → General allows workflows to create and approve pull requests (already true since `phase-a-release.yml` currently opens `release/phase-a-weekly` PRs) | Architecture Patterns (`D-09`) | Low — unchanged from shipped v1.0/v1.1 `phase-a-release.yml` |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **Behavior of `dry_run: true` when `vars.ENABLE_CLOUD_PHASE_B` is unset (`!= 'true'`)**
+1. **Behavior of `dry_run: true` when `vars.ENABLE_CLOUD_PHASE_B` is unset (`!= 'true'`) — RESOLVED**
    - What we know: `D-01` states cloud publish jobs execute only when `vars.ENABLE_CLOUD_PHASE_B == 'true'`, and `D-15` states `dry_run: true` runs `build-and-validate`, `publish gate`, and `steamcmd-prep` preview (only when `STEAM_ITEM_ID` is available, skipping cleanly otherwise) while never mutating Workshop, `snapshots-latest`, Release PR, or alert issue.
-   - What's unclear: On a manual `workflow_dispatch` with `dry_run: true` when `vars.ENABLE_CLOUD_PHASE_B` is unset (the maintainer's local-only default), should `publish-workshop-{summer,winter}` be skipped (zero environment activation) or entered?
-   - Recommendation: Gate `publish-workshop-summer` and `publish-workshop-winter` on `vars.ENABLE_CLOUD_PHASE_B == 'true'` consistently on **both** `schedule` and `workflow_dispatch` (including `dry_run: true`). Reason: if `workshop-summer`/`workshop-winter` environments are unconfigured or have required reviewers, entering them when `ENABLE_CLOUD_PHASE_B` is disabled would either create empty environment deployments or hang on approval; when a contributor enables `ENABLE_CLOUD_PHASE_B='true'`, `dry_run: true` enters both jobs and exercises `steamcmd-prep` preview safely without invoking SteamCMD.
+   - **RESOLVED:** Gate `publish-workshop-summer` and `publish-workshop-winter` consistently on `vars.ENABLE_CLOUD_PHASE_B == 'true'` for **both** `schedule` and `workflow_dispatch` (including `dry_run: true`) per `14-04-PLAN.md`. When `ENABLE_CLOUD_PHASE_B` is unset or not `'true'`, unconfigured GitHub Environments (`workshop-summer`/`workshop-winter`) are never entered; when a contributor enables `ENABLE_CLOUD_PHASE_B='true'`, `dry_run: true` enters both jobs and exercises `steamcmd-prep` preview safely (skipping cleanly if `STEAM_ITEM_ID` is empty) without invoking SteamCMD.
 
 ## Environment Availability
 

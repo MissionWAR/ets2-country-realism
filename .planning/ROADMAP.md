@@ -135,7 +135,19 @@ Full phase details archived in [milestones/v1.1-ROADMAP.md](milestones/v1.1-ROAD
   3. Production workflow supports safe `workflow_dispatch` controls (`dry_run`, `target_edition`, `force_publish_override`), and the temporary spike cron is retired once live Workshop cutover is verified.
   4. Job-scoped contract tests in `tests/test_publish_workflow.py` enforce 40-char immutable SHA Action pins, zero inline YAML Python heredocs, zero `${{ }}` shell interpolation in `run:` steps, strict `schedule`/`workflow_dispatch` triggers, and zero Steam secret exposure in `build-and-validate` or `finalize-release`.
 
-**Plans**: TBD
+**Plans**: 5 plans
+**Wave 1**
+- [ ] 14-01-PLAN.md — Separate overridable Core fetch/price anomalies from hard Validator/taint blockers (`publish/gate.py`) and add `cached_login` auth mode with native cache preservation (`publish/steamcmd.py`)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 14-02-PLAN.md — Add Phase A handoff mode to `finalize_published_ledger()` (`publish/ledger.py`) and cycle-free sanitized `alert-issue` / Phase B `pr-body` renderers (`publish/workflow_summary.py`)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 14-03-PLAN.md — Build AST-DAG-clean `publish/local_sync.py`, wire `publish/__init__.py` barrel + `cli/publish_cmd.py` (`local-sync` & Phase 14 flags), and add clean-room Windows launchers (`scripts/local_workshop_sync.{ps1,cmd}`, `.gitignore`)
+- [ ] 14-04-PLAN.md — Refactor `.github/workflows/phase-a-release.yml` into secret-isolated 4-job opt-in Phase A→B pipeline with fallback PR + deduplicated `workshop-publish-alert` issue and upgrade `tests/test_publish_workflow.py`
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [ ] 14-05-PLAN.md — Synchronize `docs/CLI_REFERENCE.md`, `docs/WORKSHOP_PUBLISHING.md`, and `docs/ARCHITECTURE.md`, align cross-cutting contract tests, and pass the full Phase 14 offline verification gate
 
 ## Progress
 

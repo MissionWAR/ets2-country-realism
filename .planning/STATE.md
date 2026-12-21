@@ -5,16 +5,16 @@ milestone_name: Automated Workshop Publishing, Coach Realism & Patch Future-Proo
 current_phase: 14
 current_phase_name: Live Friday Phase B Auto-Publish Cutover & Fallback Hardening
 status: executing
-stopped_at: Completed 14-02-PLAN.md
-last_updated: "2026-12-21T17:32:11.600Z"
+stopped_at: Completed 14-03-PLAN.md
+last_updated: "2026-12-21T18:29:46.731Z"
 last_activity: 2026-12-21
 last_activity_desc: Phase ETS2R-14 execution started
-state_head: 24a31d7365de9db565c15541e738524119fb2b9b
+state_head: e5a9915a0acca403afe4c0782847e54cf1846076
 progress:
   total_phases: 4
   completed_phases: 3
   total_plans: 22
-  completed_plans: 19
+  completed_plans: 20
   percent: 75
 ---
 
@@ -30,7 +30,7 @@ See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-12-13), [.planning/ROADMAP
 ## Current Position
 
 Phase: ETS2R-14 (Live Friday Phase B Auto-Publish Cutover & Fallback Hardening) — EXECUTING
-Plan: 3 of 5
+Plan: 4 of 5
 Status: Executing Phase ETS2R-14
 Last activity: 2026-12-21 — Phase ETS2R-14 execution started
 
@@ -72,6 +72,7 @@ Progress: [████████░░] 75%
 | Phase 13 P06 | 19 min | 3 tasks | 4 files |
 | Phase 14 P01 | 12min | 2 tasks | 4 files |
 | Phase 14 P02 | 12min | 2 tasks | 4 files |
+| Phase 14 P03 | 47min | 3 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -102,6 +103,9 @@ Key v2.0 planning decisions from [SUMMARY.md](research/SUMMARY.md):
 - [Phase 14]: Added cached_login SteamAuthMode with SubprocessRunnerWithCwd conditional cwd propagation and steamcmd.exe +login refresh guidance without username leakage (D-05)
 - [Phase 14]: Added promote_candidates_without_receipts=False to finalize_published_ledger() (rejecting non-empty receipts with ValueError) for D-10 Phase A handoff
 - [Phase 14]: Guarded AnomalyGateReport and LedgerFinalizationResult under TYPE_CHECKING in publish/workflow_summary.py to prevent circular imports with publish/gate.py, and restricted alert/PR receipts to allowlisted metadata
+- [Phase 14]: Implemented AST-DAG-clean publish/local_sync.py with dual-layout bundle resolution, fresh local SCS validation, idempotent SHA-256 skip, cached_login working_dir=steamcmd.parent, selective local ledger update, and opt-in allowlisted git commit/push (never --force)
+- [Phase 14]: Wired publish/__init__.py in strict RUF022 3-group order and exposed Phase 14 CLI flags across local-sync, gate, steamcmd-run, finalize-ledger, and format-summary
+- [Phase 14]: Authored UTF-8 no-BOM LF Windows launchers scripts/local_workshop_sync.{ps1,cmd} reading gitignored JSON via ConvertFrom-Json with forbidden secret-key rejection and -NoPause
 
 ### Pending Todos
 
@@ -119,7 +123,7 @@ Key v2.0 planning decisions from [SUMMARY.md](research/SUMMARY.md):
 
 ## Session Continuity
 
-Last session: 2026-12-21T17:32:10.747Z
-Stopped at: Completed 14-02-PLAN.md
+Last session: 2026-12-21T18:29:45.867Z
+Stopped at: Completed 14-03-PLAN.md
 Resume file: None
 Next action: Discuss Phase 14 (`/gsd-discuss-phase 14`)

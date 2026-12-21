@@ -22,3 +22,6 @@ vendor/
 Thumbs.db
 *.tmp
 *.bak
+
+# Local maintainer Workshop sync config (never commit local item IDs or usernames)
+scripts/local_workshop_sync.local.json

@@ -1,15 +1,16 @@
 <!-- generated-by: gsd-doc-writer -->
 # ETS2 Country Realism — Steam Workshop Publishing Runbook
 
-This runbook documents how to publish **ETS2 Country Realism** Core editions (**Summer** and **Winter**) to Steam Workshop (`AppID 227300`), starting with the recommended zero-secret local Friday workflow and followed by the optional isolated `workshop-sandbox` cloud verification spike.
+This runbook documents how to publish **ETS2 Country Realism** Core editions (**Summer** and **Winter**) to Steam Workshop (`AppID 227300`), starting with the recommended zero-cloud-secret local Friday workflows (1-command `ets2-realism publish local-sync`, Windows double-click / Task Scheduler launchers, or `SCS Workshop Uploader` `421800` GUI), followed by the opt-in Cloud Phase B production cutover (`vars.ENABLE_CLOUD_PHASE_B`) and the retained dormant `workshop-sandbox` hidden-item spike.
 
 | Publishing Mode | Cloud Secrets Required? | Tooling | Best For |
 | --- | --- | --- | --- |
-| **A. Local `SCS Workshop Uploader` (`421800`) GUI** *(Recommended Default)* | **None** | Steam `SCS Workshop Uploader` (`421800`) + weekly `phase-a-release-bundle` | Effortless, zero-risk Friday uploads on your own PC — zero rotating runner IPs, zero second `$5+` Steam account |
-| **B. Local SteamCMD CLI (`ets2-realism publish`)** | **None** | Local `steamcmd` + `ets2-realism publish` (`gate`, `steamcmd-prep`, `steamcmd-run`, `finalize-ledger`) | Scripted local updates using strict 4-key VDFs and selective per-edition ledger recovery without cloud secrets |
-| **C. Optional Cloud `workshop-sandbox` Spike** | Optional (`workshop-sandbox` environment only) | `.github/workflows/workshop-spike.yml` + Valve native `steamcmd_linux.tar.gz` | Maintainer-gated multi-day (`>= 2-3` days) empirical verification against a separate `visibility: 2` hidden test item prior to Phase 14 |
+| **A. 1-Command Local SteamCMD Sync (`publish local-sync` + `cached_login`)** *(Recommended Automated Local Default)* | **None** | `ets2-realism publish local-sync` + `scripts/local_workshop_sync.{ps1,cmd}` + optional Windows Task Scheduler | Effortless, passwordless Friday uploads on your own PC using native SteamCMD cached login — zero cloud secrets, zero rotating runner IPs, zero second `$5+` Steam account |
+| **B. Local `SCS Workshop Uploader` (`421800`) GUI or Manual SteamCMD Primitives** | **None** | Steam `SCS Workshop Uploader` (`421800`) or `publish` (`gate`, `steamcmd-prep`, `steamcmd-run`, `finalize-ledger`) | Interactive GUI uploads or step-by-step scripted local uploads |
+| **C. Opt-In Cloud Phase B Production Cutover (`phase-a-release.yml`)** | Opt-in (`workshop-summer` & `workshop-winter` environments) | `.github/workflows/phase-a-release.yml` (`vars.ENABLE_CLOUD_PHASE_B = 'true'`) | Dedicated publisher-account automated Friday `06:00 UTC` publishing with isolated per-edition jobs, persistent `release/phase-a-weekly` PR, and deduplicated `workshop-publish-alert` issue |
+| **D. Dormant Cloud `workshop-sandbox` Hidden-Item Spike** | Optional (`workshop-sandbox` environment only) | `.github/workflows/workshop-spike.yml` + Valve native `steamcmd_linux.tar.gz` | Maintainer-gated sandbox testing against a separate `visibility: 2` hidden test item before enabling live Cloud Phase B |
 
-> **Important:** **NEVER** test against, overwrite, or delete existing live Steam Workshop items on the maintainer's main Steam account (`76561198446171414`). All Phase 13 cloud spike runs MUST target a separate hidden (`visibility: 2`) test Workshop item ID stored only in `workshop-sandbox`, and `.github/workflows/phase-a-release.yml` remains completely untouched throughout Phase 13.
+> **Important:** **NEVER** store credentials, passwords, `STEAM_SHARED_SECRET`, or `STEAM_CONFIG_VDF` tokens for the maintainer's primary Steam account (`76561198446171414`) in GitHub Actions secrets, and **NEVER** test against, overwrite, or delete live Steam Workshop items during sandbox verification. Cloud Phase B in `.github/workflows/phase-a-release.yml` stays **opt-in / dormant by default** (`vars.ENABLE_CLOUD_PHASE_B` unset) so primary account `76561198446171414` stays 100% untouched in the cloud.
 
 *(The CLI examples below invoke standalone `ets2-realism`; from a source checkout, prefix commands with `uv run --offline ets2-realism ...`.)*
 
@@ -17,20 +18,140 @@ This runbook documents how to publish **ETS2 Country Realism** Core editions (**
 
 ## 1. Easy Local Friday Upload (Zero Cloud Secrets)
 
-Phase A runs automatically every Friday at `06:00 UTC` via `.github/workflows/phase-a-release.yml`, compiling, validating, and bundling both Core editions with zero Steam credentials in GitHub Actions.
+Phase A runs automatically every Friday at `06:00 UTC` via `.github/workflows/phase-a-release.yml`, compiling, offline-validating, anomaly-gating, and bundling both Core editions into the **`phase-a-release-bundle`** artifact with zero Steam credentials in GitHub Actions.
 
-### Step 1: Download the Weekly `phase-a-release-bundle` Artifact
+### Option 1A: 1-Command Local SteamCMD Sync (`publish local-sync` + `cached_login`)
+
+`ets2-realism publish local-sync` downloads the latest green `phase-a-release-bundle` via authenticated `gh` CLI (or reads an already-downloaded `--bundle-dir`), re-runs fresh local Offline SCS Workshop validation and `publish gate`, skips already-synced editions idempotently against local `state/published.json` (unless `--force` is passed), uploads changed editions sequentially (`summer` then `winter`) using passwordless native `cached_login`, and selectively promotes `state/published.json`, `state/prices.lock.json`, and `CHANGELOG_{EDITION}.md` for confirmed `ok == true` editions only.
+
+#### 1. One-Time Native SteamCMD Login Setup (Zero Stored Passwords)
+
+Run SteamCMD interactively **once** on your Windows PC under your normal desktop user account so SteamCMD writes its native cached login token into its own `config/` folder:
+
+```powershell
+# Authenticate gh CLI once (needed only when omitting --bundle-dir)
+gh auth login
+
+# Authenticate SteamCMD interactively once (enter password + Steam Guard prompt interactively)
+Set-Location "C:\steamcmd"
+.\steamcmd.exe +login <your_steam_username> +quit
+```
+
+If SteamCMD's cached session expires later, `publish local-sync` fails fast with a clear diagnostic instructing you to repeat that single interactive `steamcmd.exe +login <user>` refresh — no passwords, TOTP shared secrets, or `config.vdf` blobs are ever stored in scripts, JSON configs, or GitHub secrets.
+
+#### 2. Optional Gitignored Local Config (`scripts/local_workshop_sync.local.json`)
+
+Create **`scripts/local_workshop_sync.local.json`** (protected by `.gitignore`; parsed strictly via `ConvertFrom-Json` with explicit rejection of any password, TOTP, or `config_vdf` keys):
+
+```json
+{
+  "steamcmd": "C:\\steamcmd\\steamcmd.exe",
+  "steam_username": "<your_steam_username>",
+  "summer_item_id": "3123456789",
+  "winter_item_id": "3123456790",
+  "target_edition": "all",
+  "layout": "dir"
+}
+```
+
+Precedence inside `scripts/local_workshop_sync.ps1` is strictly **CLI parameters > environment variables (`ETS2R_STEAMCMD`, `STEAM_USERNAME`, `STEAM_SUMMER_ITEM_ID`, `STEAM_WINTER_ITEM_ID`) > `scripts/local_workshop_sync.local.json`**.
+
+#### 3. Run Locally via Double-Click Launcher, PowerShell, or CLI
+
+- **Double-click:** Run **`scripts/local_workshop_sync.cmd`** (thin wrapper that delegates to `scripts/local_workshop_sync.ps1` via `pwsh.exe` or `powershell.exe` 5.1 and pauses at the end when interactive).
+- **Dry-run preview first (zero uploads, zero local ledger writes):**
+
+```powershell
+pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\local_workshop_sync.ps1 -DryRun
+```
+
+- **Live local sync (default updates local `state/published.json`, `state/prices.lock.json`, and promoted `CHANGELOG_{EDITION}.md` without mutating Git history):**
+
+```powershell
+pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\local_workshop_sync.ps1
+```
+
+- **Opt-in local Git commit & plain push** (stages strictly `state/published.json`, `state/prices.lock.json`, `CHANGELOG_SUMMER.md`, `CHANGELOG_WINTER.md`; never force-pushes):
+
+```powershell
+pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\local_workshop_sync.ps1 -GitCommit -GitPush
+```
+
+- **Direct CLI invocation against an already-downloaded bundle directory:**
+
+```bash
+ets2-realism publish local-sync \
+  --bundle-dir release-bundle \
+  --steamcmd "C:\steamcmd\steamcmd.exe" \
+  --steam-username "<your_steam_username>" \
+  --summer-item-id 3123456789 \
+  --winter-item-id 3123456790 \
+  --layout dir \
+  --json
+```
+
+#### 4. Optional Windows Task Scheduler Automation (Unattended Friday Sync)
+
+Because `publish local-sync` compares canonical SHA-256 hashes against local `state/published.json`, scheduled re-runs are **idempotent** and skip already-uploaded editions automatically.
+
+> **Security & Reliability Rules for Windows Task Scheduler:**
+> 1. **Run strictly under your own interactive Windows user account — NEVER `NT AUTHORITY\SYSTEM`.** SteamCMD's cached session and `gh` CLI credentials live under your personal user profile; running as `SYSTEM` both fails cached login and violates least privilege.
+> 2. **Set "Start in" (`-WorkingDirectory`) to your SteamCMD directory** (for example `C:\steamcmd`) so SteamCMD resolves its relative `config\` cache cleanly. (`scripts/local_workshop_sync.ps1` automatically `Push-Location`s into the repository root when invoking `uv`, while `publish local-sync` passes `cwd=<steamcmd-dir>` to `steamcmd.exe`.)
+> 3. **Always pass `-NoPause`** so the scheduled task exits cleanly without waiting on `Read-Host`.
+
+Copy-paste PowerShell registration snippet (adjust the repository path, SteamCMD directory, and local Friday trigger time corresponding to ~`07:00 UTC`, 1 hour after the `06:00 UTC` CI build):
+
+```powershell
+$repoRoot    = "C:\path\to\ets2-country-realism"
+$steamCmdDir = "C:\steamcmd"
+$pwshExe     = (Get-Command pwsh.exe -ErrorAction SilentlyContinue)?.Source
+if (-not $pwshExe) { $pwshExe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" }
+
+$action = New-ScheduledTaskAction `
+  -Execute $pwshExe `
+  -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$repoRoot\scripts\local_workshop_sync.ps1`" -NoPause" `
+  -WorkingDirectory $steamCmdDir
+
+# Weekly Friday schedule (adjust 07:00 to your local equivalent of 07:00 UTC)
+$trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Friday -At 7:00am
+
+# Run explicitly under your own user account (NEVER NT AUTHORITY\SYSTEM)
+$principal = New-ScheduledTaskPrincipal `
+  -UserId "$env:USERDOMAIN\$env:USERNAME" `
+  -LogonType Interactive `
+  -RunLevel Limited
+
+$settings = New-ScheduledTaskSettingsSet `
+  -StartWhenAvailable `
+  -AllowStartIfOnBatteries `
+  -DontStopIfGoingOnBatteries
+
+Register-ScheduledTask `
+  -TaskName "ETS2CountryRealism-LocalWorkshopSync" `
+  -Action $action `
+  -Trigger $trigger `
+  -Principal $principal `
+  -Settings $settings `
+  -Description "Zero-cloud-secret weekly ETS2 Country Realism Steam Workshop sync via cached_login"
+```
+
+---
+
+### Option 1B: Manual Bundle Download, Anomaly Gate, `SCS Workshop Uploader` (`421800`) GUI, or Step-by-Step SteamCMD CLI
+
+#### Step 1: Download the Weekly `phase-a-release-bundle` Artifact
 
 Open the completed Friday **Phase A Weekly Release** run in GitHub Actions (or use `gh run download`) and download the **`phase-a-release-bundle`** artifact into a local working directory (for example `release-bundle/`). It contains:
 
 - `dist/workshop/summer/` (`versions.sii` + `universal/`)
 - `dist/workshop/winter/` (`versions.sii` + `universal/`)
-- `dist/fetch_summary.json` and `dist/release_summary.json`
-- `CHANGELOG_SUMMER.md` and `CHANGELOG_WINTER.md`
+- `dist/fetch_summary.json`, `dist/release_summary.json`, `dist/gate_report.json`, and `dist/prices.lock.json`
+- `dist/validation-summer.json` and `dist/validation-winter.json`
+- `dist/changelogs/CHANGELOG_SUMMER.md` and `dist/changelogs/CHANGELOG_WINTER.md`
 
-### Step 2: Optionally Run the Core-vs-Extended Anomaly Gate (`publish gate`)
+#### Step 2: Optionally Run the Core-vs-Extended Anomaly Gate (`publish gate`)
 
-Before uploading, you can run the offline Core-vs-Extended anomaly gate against `dist/fetch_summary.json`, Offline SCS Validator JSON reports, and `state/prices.lock.json`:
+Before uploading, you can run the offline Core-vs-Extended anomaly gate against `dist/fetch_summary.json`, Offline SCS Validator JSON reports, and `dist/prices.lock.json`:
 
 ```bash
 ets2-realism validate workshop dist/workshop/summer --json > dist/validation-summer.json
@@ -40,27 +161,25 @@ ets2-realism publish gate \
   --fetch-summary dist/fetch_summary.json \
   --validation-report dist/validation-summer.json \
   --validation-report dist/validation-winter.json \
-  --prices-lock state/prices.lock.json \
+  --prices-lock dist/prices.lock.json \
   --json
 ```
 
 `ets2-realism publish gate` uses deterministic POSIX exit codes:
 
 - **`0` (Allow):** Core 36 feeds, FX, circuit breakers, and Offline SCS Validator reports are all clean (benign non-Core Tier 3 staleness and extended-FX warnings are logged without blocking).
-- **`2` (Blocked / Paused):** A Core 36 feed outage, Core `±25%` fuel-price jump trip, Core FX error alert, `> 6` of `36` live Core fallbacks, or any Offline SCS Validator error/warning (`00001`–`00010`, `WARN 00001`/`00002`, `ETS2R-INV-LICENSE-TAINT`) triggered — pause and inspect before uploading.
+- **`2` (Blocked / Paused):** A Core 36 feed outage, Core `±25%` fuel-price jump trip, Core FX error alert, `> 6` of `36` live Core fallbacks, or any Offline SCS Validator error/warning (`00001`–`00010`, `WARN 00001`/`00002`, `ETS2R-INV-LICENSE-TAINT`) triggered — pause and inspect before uploading. Passing `--allow-core-anomalies` overrides Core fetch/price anomaly blocks **only** and never bypasses Offline SCS Validator or taint blockers.
 - **`1` (Runtime / Parse / I/O Error):** Missing, BOM-prefixed, unreadable, or schema-invalid input JSON.
 
-### Step 3A: Upload via `SCS Workshop Uploader` (`421800`) GUI (Zero Secrets, Recommended)
+#### Step 3A: Upload via `SCS Workshop Uploader` (`421800`) GUI (Zero Secrets)
 
 1. Launch **SCS Workshop Uploader** (Steam Tool AppID `421800`) logged into your Steam client.
 2. Select your existing **Summer** (or **Winter**) Steam Workshop item.
 3. Point **Mod Data** at the unpacked `dist/workshop/summer/` (or `dist/workshop/winter/`) folder containing `versions.sii` and `universal/`.
-4. Paste the latest release summary from `CHANGELOG_SUMMER.md` (or `CHANGELOG_WINTER.md`) into the Change Note box.
+4. Paste the latest release summary from `dist/changelogs/CHANGELOG_SUMMER.md` (or `dist/changelogs/CHANGELOG_WINTER.md`) into the Change Note box.
 5. Click **Upload** and confirm the uploader finishes cleanly with zero warnings or errors.
 
-### Step 3B: Upload via Local SteamCMD CLI (`steamcmd-prep` + `steamcmd-run` + `finalize-ledger`)
-
-If you prefer a reproducible local CLI upload without storing any secrets in GitHub:
+#### Step 3B: Upload via Step-by-Step Local SteamCMD Primitives (`steamcmd-prep` + `steamcmd-run` + `finalize-ledger`)
 
 1. **Stage payload & generate a strict 4-key update VDF (`publish steamcmd-prep`):**
    - Defaults to `--layout dir` (`versions.sii` + `universal/`); pass `--layout zip` to pack `versions.sii` + deterministic `universal.zip`.
@@ -74,28 +193,27 @@ ets2-realism publish steamcmd-prep \
   --source-dir dist/workshop/summer \
   --staging-dir /tmp/workshop-stage/summer \
   --vdf-out /tmp/workshop-vdf/summer.vdf \
-  --changelog CHANGELOG_SUMMER.md \
+  --changelog dist/changelogs/CHANGELOG_SUMMER.md \
   --layout dir \
   --json
 ```
 
 2. **Execute sanitized upload (`publish steamcmd-run`):**
-   - Credentials are read **strictly from environment variables** (`STEAM_USERNAME` plus `STEAM_PASSWORD` + `STEAM_SHARED_SECRET` for `--auth-mode totp`, or `STEAM_CONFIG_VDF` for `--auth-mode config_vdf`) — never passed on CLI argv.
+   - Credentials are read **strictly from environment variables** (`STEAM_USERNAME` alone for `--auth-mode cached_login`; `STEAM_USERNAME` + `STEAM_PASSWORD` + `STEAM_SHARED_SECRET` for `--auth-mode totp`; or `STEAM_USERNAME` + `STEAM_CONFIG_VDF` for `--auth-mode config_vdf`) — never passed on CLI argv.
    - Runs `steamcmd +quit` self-update internally before minting any 30-second TOTP code, executes via a `0600` shredded `+runscript`, scrubs credentials/tokens from output, and writes a sanitized `SteamCmdPublishReceipt` JSON on both pass and fail.
 
 ```powershell
-# PowerShell example (local workstation, zero cloud secrets)
+# PowerShell example (local workstation, passwordless cached_login)
 $env:STEAM_USERNAME = "<steam_account>"
-$env:STEAM_PASSWORD = "<steam_password>"
-$env:STEAM_SHARED_SECRET = "<base64_shared_secret>"
 
 ets2-realism publish steamcmd-run `
   --steamcmd "<PATH_TO_STEAMCMD>\steamcmd.exe" `
   --vdf "$env:TEMP\workshop-vdf\summer.vdf" `
   --edition summer `
   --publishedfileid "<YOUR_ITEM_ID>" `
-  --auth-mode totp `
+  --auth-mode cached_login `
   --layout dir `
+  --release-summary dist\release_summary.json `
   --receipt-out dist\receipts\summer-receipt.json
 ```
 
@@ -116,9 +234,39 @@ ets2-realism publish finalize-ledger \
 
 ---
 
-## 2. Optional Cloud Hidden-Item Spike Setup (`workshop-sandbox`)
+## 2. Opt-In Cloud Phase B Production Cutover (`phase-a-release.yml`)
 
-`.github/workflows/workshop-spike.yml` is **dormant by default**: only manual `workflow_dispatch` is active while its daily `schedule` cron stays commented out, so zero failed scheduled runs or alert emails occur while `workshop-sandbox` is unconfigured.
+Phase 14 upgrades `.github/workflows/phase-a-release.yml` into a secret-isolated 4-job Friday `06:00 UTC` release pipeline (`build-and-validate` -> `publish-workshop-summer` -> `publish-workshop-winter` -> `finalize-release`) that remains **strictly opt-in by default**:
+
+- **Default (Opt-In Off — `vars.ENABLE_CLOUD_PHASE_B` unset or `!= 'true'`):** `publish-workshop-summer` and `publish-workshop-winter` never activate, zero Steam environments or secrets are touched, primary account `76561198446171414` remains completely isolated from the cloud, and `finalize-release` publishes rolling `snapshots-latest`, promotes Phase A candidate state (`--phase-a-handoff`) when `publish gate` passes, and upserts the persistent **`release/phase-a-weekly`** PR (plus a deduplicated **`workshop-publish-alert`** issue if the gate blocked).
+- **Opt-In Enabled (`vars.ENABLE_CLOUD_PHASE_B == 'true'`):** Intended strictly for maintainers/contributors operating a **dedicated** unrestricted `$5+` Steam publisher account (never primary account `76561198446171414`):
+  1. **Job 1 (`build-and-validate`):** Read-only (`contents: read`, `persist-credentials: false`, zero Steam secrets), runs offline quality gates, `fetch`, read-only `publish release` (no `--write-state`), `validate workshop`, `validate local`, `audit taint`, `registry snapshot-verify`, and `publish gate`, uploading `phase-a-release-bundle` strictly under `dist/`.
+  2. **Jobs 2 & 3 (`publish-workshop-summer` -> `publish-workshop-winter`):** Sequentially chained via `!cancelled()` so concurrent Steam sessions never overlap while a Summer failure never skips Winter; isolated inside GitHub Environments **`workshop-summer`** and **`workshop-winter`** with `persist-credentials: false` and step-scoped secrets (`STEAM_ITEM_ID`, `STEAM_USERNAME`, `STEAM_PASSWORD`, `STEAM_SHARED_SECRET`, `STEAM_CONFIG_VDF`), uploading only sanitized `workshop-receipt-{summer,winter}` artifacts.
+  3. **Job 4 (`finalize-release`):** Secret-free (`contents: write`, `pull-requests: write`, `issues: write`), gathers `0`, `1`, or `2` receipts (`pattern: workshop-receipt-*`, `merge-multiple: true`), updates `snapshots-latest` when the gate passes, runs `publish finalize-ledger --write-state` strictly when `GATE_ALLOWED == 'true'` (advancing **only** confirmed `ok == true` editions in Cloud Phase B so failed editions stay at their prior ledger state for idempotent retry), upserts the persistent `release/phase-a-weekly` PR via native `gh pr --body-file`, and upserts/auto-closes a single deduplicated **`workshop-publish-alert`** issue via native `gh issue`.
+
+### Repository Variables & GitHub Environments (Only If Enabling Cloud Phase B)
+
+| Scope | Name | Values / Notes |
+| --- | --- | --- |
+| Repository Variable | `vars.ENABLE_CLOUD_PHASE_B` | Set to `'true'` to enable Cloud Phase B publishing jobs; leave unset (default) to stay local-only. |
+| Repository Variable | `vars.STEAM_AUTH_MODE` | `'totp'` *(default)* or `'config_vdf'`. |
+| Repository Variable | `vars.WORKSHOP_LAYOUT` | `'dir'` *(default, matches `421800`)* or `'zip'`. |
+| Environment `workshop-summer` | `STEAM_ITEM_ID` + publisher credentials | Positive numeric Summer `PublishedFileID` + dedicated publisher account `STEAM_USERNAME` and (`STEAM_PASSWORD` + `STEAM_SHARED_SECRET`) or `STEAM_CONFIG_VDF`. |
+| Environment `workshop-winter` | `STEAM_ITEM_ID` + publisher credentials | Positive numeric Winter `PublishedFileID` + dedicated publisher account credentials. |
+
+### Safe Manual `workflow_dispatch` Controls (`phase-a-release.yml`)
+
+| Input | Type / Choices | Default | Behavior |
+| --- | --- | --- | --- |
+| `dry_run` | boolean | `true` | Scheduled Friday runs normalize `dry_run` to `false`. When `true` on manual dispatch, runs `build-and-validate`, `publish gate`, and `steamcmd-prep` preview (when `ENABLE_CLOUD_PHASE_B == 'true'` and `STEAM_ITEM_ID` is set) without invoking SteamCMD upload, mutating live Workshop items, updating `snapshots-latest`, editing `release/phase-a-weekly`, or touching `workshop-publish-alert`. |
+| `target_edition` | `all` \| `summer` \| `winter` | `all` | Selects which edition(s) execute in Cloud Phase B (`all` runs `summer` then `winter`). |
+| `force_publish_override` | boolean | `false` | Bypasses hash no-op skipping and Core fetch/price anomaly gate blocks (`publish gate --allow-core-anomalies`) **ONLY**. **Never** bypasses Offline SCS Workshop Validator errors/warnings (`00001`–`00010`, `WARN 00001`/`00002`) or `ETS2R-INV-LICENSE-TAINT`. |
+
+---
+
+## 3. Optional Cloud Hidden-Item Spike Setup (`workshop-sandbox`)
+
+`.github/workflows/workshop-spike.yml` is retained **intact and dormant** (daily cron stays commented out, `workflow_dispatch` only, read-only permissions, zero Git writes) as a safe pre-cutover sandbox for contributors or future dedicated publisher-account verification.
 
 It enforces a strict 2-job secret boundary:
 - **Job 1 (`build-and-validate`):** Zero Steam secrets, zero `environment:`, read-only `persist-credentials: false`, compiles and validates the selected Core edition (`validate workshop` + `audit taint`), and uploads `workshop-spike-payload`.
@@ -135,10 +283,10 @@ In repository **Settings -> Environments**, create **`workshop-sandbox`** and co
 | Secret | Required For | Notes |
 | --- | --- | --- |
 | `STEAM_SANDBOX_ITEM_ID` | All runs | Positive numeric `PublishedFileID` of the separate hidden (`visibility: 2`) test item. Workflow fails fast if empty. |
-| `STEAM_USERNAME` | All runs | Steam account name for the hidden test item publisher. |
+| `STEAM_USERNAME` | All runs | Steam account name for the hidden test item publisher (never primary account `76561198446171414`). |
 | `STEAM_PASSWORD` | `totp` *(primary)* | Password for a dedicated unrestricted `$5+` Steam publisher account. |
 | `STEAM_SHARED_SECRET` | `totp` *(primary)* | Base64 Steam Guard TOTP shared secret; 5-char code is minted post-bootstrap inside `steamcmd-run` and masked via `::add-mask::`. |
-| `STEAM_CONFIG_VDF` | `config_vdf` *(fallback)* | Base64-encoded cached `config.vdf` (`ConnectCache`), decoded into an isolated `0700` temp `HOME` (`0600` file permissions) and zero-overwritten/deleted in `finally:`. Useful for testing without disabling the official Steam Mobile App. |
+| `STEAM_CONFIG_VDF` | `config_vdf` *(fallback)* | Base64-encoded cached `config.vdf` (`ConnectCache`), decoded into an isolated `0700` temp `HOME` (`0600` file permissions) and zero-overwritten/deleted in `finally:`. |
 
 ### Step 3: Trigger Manual Dispatch & Optional Multi-Day Cron
 
@@ -151,9 +299,9 @@ In repository **Settings -> Environments**, create **`workshop-sandbox`** and co
 
 ---
 
-## 3. ETS2 `1.62+` Runtime & `SCS Workshop Uploader` (`421800`) Re-Adoption Checklist
+## 4. ETS2 `1.62+` Runtime & `SCS Workshop Uploader` (`421800`) Re-Adoption Checklist
 
-After at least one successful hidden-item upload (`ok: true`), perform these workstation verification checks before considering Phase 14 live cutover:
+After at least one successful hidden-item upload (`ok: true`), perform these workstation verification checks before flipping `vars.ENABLE_CLOUD_PHASE_B = 'true'`:
 
 1. **Confirm Workshop Metadata Preservation:**
    - Open the hidden (`visibility: 2`) test item page on Steam Community.
@@ -178,11 +326,11 @@ After at least one successful hidden-item upload (`ok: true`), perform these wor
 
 ---
 
-## 4. Phase 14 Live Cutover Gate Criteria
+## 5. Cloud Phase B Activation Gate Criteria
 
-Per Phase 13 planning decisions (`D-12`), executing the cloud `workshop-sandbox` spike is **maintainer-gated and optional**. Staying on the zero-secret local Friday workflow in Section 1 is a first-class, fully supported operating mode with zero risk to live Workshop items.
+Per Phase 13/14 design decisions, staying on the zero-cloud-secret local Friday workflow in Section 1 (`ets2-realism publish local-sync` + optional Windows Task Scheduler or `SCS Workshop Uploader` `421800`) is the primary, zero-risk operating mode with `vars.ENABLE_CLOUD_PHASE_B` left unset.
 
-Before Phase 14 (`PUB-06` / `PUB-07`) modifies `.github/workflows/phase-a-release.yml` for automated live Friday publishing, **all 4 empirical spike gate criteria** must either be marked **PASS** or explicitly bypassed via a maintainer decision to remain local-only:
+Before flipping `vars.ENABLE_CLOUD_PHASE_B = 'true'` for a dedicated cloud publisher account, verify all 4 empirical spike criteria pass against `workshop-sandbox`:
 
 1. **Multi-Day Auth Durability:** `>= 2-3` consecutive days of green `workshop-spike.yml` runs on `ubuntu-latest` with zero auth token rot, zero secret leakage in logs/artifacts, and verified `workshop-spike-receipt.json` (`ok: true`, `success_confirmed: true`, `publishedfileid_confirmed: true`).
 2. **Metadata Preservation:** Confirmed live Steam Community title, description, preview image, and `visibility: 2` remained unchanged across strict 4-key update VDF uploads.

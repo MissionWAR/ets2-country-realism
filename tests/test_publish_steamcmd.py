@@ -3070,3 +3070,350 @@ def test_wr06_secret_files_registered_for_shredding_before_write_on_chmod_failur
     assert len(shredded_scripts) == 1
     assert set(shredded_scripts[0]) == {0}
     assert list(temp_root.iterdir()) == []
+
+
+def test_steamcmd_cached_login_runscript_renders_and_rejects_secrets(tmp_path: Path) -> None:
+    """D-05: cached_login renders passwordless login runscript and rejects password/totp_code."""
+    vdf_path = _write_minimal_test_vdf(tmp_path, 3123456789)
+
+    script = render_steamcmd_runscript(
+        auth_mode="cached_login",
+        username="local_user",
+        vdf_path=vdf_path,
+    )
+    assert "\r" not in script
+    assert script.endswith("\n")
+    assert script.splitlines() == [
+        "@ShutdownOnFailedCommand 1",
+        "@NoPromptForPassword 1",
+        'login "local_user"',
+        f'workshop_build_item "{vdf_path.resolve()}"',
+        "quit",
+    ]
+
+    secret_pw = "DoNotEchoPassword!42"
+    with pytest.raises(ValueError, match="password") as pw_exc:
+        render_steamcmd_runscript(
+            auth_mode="cached_login",
+            username="local_user",
+            vdf_path=vdf_path,
+            password=secret_pw,
+        )
+    assert secret_pw not in str(pw_exc.value)
+
+    secret_totp = "PV9M4"
+    with pytest.raises(ValueError, match="totp_code") as totp_exc:
+        render_steamcmd_runscript(
+            auth_mode="cached_login",
+            username="local_user",
+            vdf_path=vdf_path,
+            totp_code=secret_totp,
+        )
+    assert secret_totp not in str(totp_exc.value)
+
+
+def test_steamcmd_cached_login_preserves_native_home_passes_working_dir_shreds_and_succeeds(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """D-05: cached_login preserves HOME/XDG_DATA_HOME, passes cwd, shreds script, returns proof."""
+    vdf_path = _write_minimal_test_vdf(tmp_path, 3123456789)
+    steamcmd_dir = tmp_path / "steamcmd_bin"
+    steamcmd_dir.mkdir()
+    fake_steamcmd = steamcmd_dir / "steamcmd.exe"
+    fake_steamcmd.write_text("stub\n", encoding="utf-8")
+    temp_root = tmp_path / "rt_cached_ok"
+    temp_root.mkdir()
+
+    sentinel_home = str(tmp_path / "native_home")
+    sentinel_xdg = str(tmp_path / "native_xdg")
+    monkeypatch.setenv("HOME", sentinel_home)
+    monkeypatch.setenv("XDG_DATA_HOME", sentinel_xdg)
+
+    shred_observations: list[bytes] = []
+    real_unlink = Path.unlink
+
+    def _spying_unlink(self: Path, missing_ok: bool = False) -> None:
+        if self.name == "upload.runscript" and self.is_file():
+            shred_observations.append(self.read_bytes())
+        real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", _spying_unlink)
+
+    recorded_calls: list[tuple[list[str], str | Path | None, str | None, str | None]] = []
+    captured_script_text: list[str] = []
+
+    def _cwd_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        cwd: str | Path | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (capture_output, text, encoding, errors, timeout, check)
+        argv = list(args)
+        assert env is not None
+        recorded_calls.append((argv, cwd, env.get("HOME"), env.get("XDG_DATA_HOME")))
+        if argv == [str(fake_steamcmd), "+quit"]:
+            return subprocess.CompletedProcess(args=argv, returncode=0, stdout="", stderr="")
+        assert argv[1] == "+runscript"
+        script_path = Path(argv[2])
+        captured_script_text.append(script_path.read_text("utf-8"))
+        return subprocess.CompletedProcess(
+            args=argv,
+            returncode=0,
+            stdout=(
+                "Logging in user 'local_user' to Steam Public...Logged in OK\n"
+                "PublishedFileID: 3123456789\n"
+                "Committing update...Success.\n"
+            ),
+            stderr="",
+        )
+
+    sha = "b" * 64
+    receipt = run_steamcmd_publish(
+        steamcmd_executable=fake_steamcmd,
+        vdf_path=vdf_path,
+        edition="summer",
+        publishedfileid=3123456789,
+        auth_mode="cached_login",
+        credentials=SteamCmdCredentials(username="local_user"),
+        layout="dir",
+        temp_root=temp_root,
+        working_dir=steamcmd_dir,
+        payload_sha256=sha,
+        package_version="1.62-2026.51",
+        runner=_cwd_runner,
+    )
+
+    assert len(recorded_calls) == 2
+    assert recorded_calls[0][0] == [str(fake_steamcmd), "+quit"]
+    assert recorded_calls[1][0][1] == "+runscript"
+    for _argv, call_cwd, call_home, call_xdg in recorded_calls:
+        assert call_cwd == str(steamcmd_dir)
+        assert call_home == sentinel_home
+        assert call_xdg == sentinel_xdg
+
+    assert len(captured_script_text) == 1
+    assert 'login "local_user"' in captured_script_text[0]
+
+    assert receipt.ok is True
+    assert receipt.auth_mode == "cached_login"
+    assert receipt.layout == "dir"
+    assert receipt.bootstrap_exit_code == 0
+    assert receipt.exit_code == 0
+    assert receipt.success_confirmed is True
+    assert receipt.publishedfileid_confirmed is True
+    assert receipt.vdf_publishedfileid_matched is True
+    assert receipt.auth_failure_reason is None
+    assert receipt.error_summary is None
+    assert receipt.payload_sha256 == sha
+    assert receipt.package_version == "1.62-2026.51"
+    assert "local_user" not in "\n".join(receipt.diagnostics).lower()
+
+    assert len(shred_observations) == 1
+    assert len(shred_observations[0]) > 0
+    assert set(shred_observations[0]) == {0}
+    assert list(temp_root.iterdir()) == []
+
+
+def test_steamcmd_cached_login_rejects_secret_fields_without_echoing_secrets(
+    tmp_path: Path,
+) -> None:
+    """D-05: cached_login rejects password, shared_secret_b64, and config_vdf_b64 without echo."""
+    vdf_path = _write_minimal_test_vdf(tmp_path, 3123456789)
+    fake_steamcmd = tmp_path / "steamcmd.exe"
+    fake_steamcmd.write_text("stub\n", encoding="utf-8")
+    temp_root = tmp_path / "rt_cached_reject"
+    temp_root.mkdir()
+    runner_called = False
+
+    def _never_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        nonlocal runner_called
+        runner_called = True
+        _ = (args, capture_output, text, encoding, errors, timeout, env, check)
+        raise AssertionError("runner must not be invoked when cached_login rejects secrets")
+
+    bad_cases: list[tuple[SteamCmdCredentials, str, str]] = [
+        (
+            SteamCmdCredentials(username="local_user", password="ForbiddenPassword!99"),
+            "password",
+            "ForbiddenPassword!99",
+        ),
+        (
+            SteamCmdCredentials(
+                username="local_user",
+                shared_secret_b64="MTIzNDU2Nzg5MDEyMzQ1Njc4OTA=",
+            ),
+            "shared_secret_b64",
+            "MTIzNDU2Nzg5MDEyMzQ1Njc4OTA=",
+        ),
+        (
+            SteamCmdCredentials(
+                username="local_user",
+                config_vdf_b64=base64.b64encode(b"SecretConfigVdfBlob").decode("ascii"),
+            ),
+            "config_vdf_b64",
+            base64.b64encode(b"SecretConfigVdfBlob").decode("ascii"),
+        ),
+    ]
+
+    for creds, expected_field, secret_value in bad_cases:
+        with pytest.raises(ValueError, match=expected_field) as exc_info:
+            run_steamcmd_publish(
+                steamcmd_executable=fake_steamcmd,
+                vdf_path=vdf_path,
+                edition="winter",
+                publishedfileid=3123456789,
+                auth_mode="cached_login",
+                credentials=creds,
+                temp_root=temp_root,
+                runner=_never_runner,
+            )
+        assert secret_value not in str(exc_info.value)
+
+    assert runner_called is False
+    assert list(temp_root.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("steam_output", "expected_reason"),
+    [
+        (
+            "Cached credentials not found for user 'MyRealLocalAccount'",
+            "cached_credentials_missing",
+        ),
+        (
+            "No cached credentials available for user 'MyRealLocalAccount'",
+            "cached_credentials_missing",
+        ),
+        (
+            "Logging in user 'MyRealLocalAccount' to Steam Public..."
+            "FAILED login with result code 5",
+            "cached_credentials_missing",
+        ),
+        (
+            "Login Failure for user 'MyRealLocalAccount'",
+            "cached_credentials_missing",
+        ),
+        (
+            "Two-factor code mismatch for user 'MyRealLocalAccount'",
+            "invalid_auth_code",
+        ),
+    ],
+)
+def test_steamcmd_cached_login_expired_cache_emits_refresh_hint_without_leaking_username(
+    tmp_path: Path,
+    steam_output: str,
+    expected_reason: str,
+) -> None:
+    """D-05: expired cached_login emits steamcmd.exe +login refresh hint without real username."""
+    assert classify_auth_failure(steam_output) == expected_reason
+
+    vdf_path = _write_minimal_test_vdf(tmp_path, 3123456789)
+    steamcmd_dir = tmp_path / "steamcmd_bin"
+    steamcmd_dir.mkdir(exist_ok=True)
+    fake_steamcmd = steamcmd_dir / "steamcmd.exe"
+    fake_steamcmd.write_text("stub\n", encoding="utf-8")
+
+    def _expired_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        cwd: str | Path | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (capture_output, text, encoding, errors, timeout, env, cwd, check)
+        argv = list(args)
+        if argv == [str(fake_steamcmd), "+quit"]:
+            return subprocess.CompletedProcess(args=argv, returncode=0, stdout="", stderr="")
+        return subprocess.CompletedProcess(
+            args=argv,
+            returncode=5,
+            stdout=f"{steam_output}\n",
+            stderr="",
+        )
+
+    receipt = run_steamcmd_publish(
+        steamcmd_executable=fake_steamcmd,
+        vdf_path=vdf_path,
+        edition="summer",
+        publishedfileid=3123456789,
+        auth_mode="cached_login",
+        credentials=SteamCmdCredentials(username="MyRealLocalAccount"),
+        temp_root=tmp_path / f"rt_expired_{expected_reason}",
+        working_dir=steamcmd_dir,
+        runner=_expired_runner,
+    )
+
+    assert receipt.ok is False
+    assert receipt.auth_mode == "cached_login"
+    assert receipt.auth_failure_reason == expected_reason
+    assert receipt.error_summary is not None
+    assert "steamcmd.exe +login <user>" in receipt.error_summary
+    assert "myreallocalaccount" not in receipt.error_summary.lower()
+    assert receipt.diagnostics, "Expected allowlisted diagnostic line for expired cached_login"
+    assert "myreallocalaccount" not in "\n".join(receipt.diagnostics).lower()
+
+
+def test_steamcmd_working_dir_none_omits_cwd_kwarg_for_legacy_runners(tmp_path: Path) -> None:
+    """D-05: working_dir=None invokes SubprocessRunner without cwd so Phase 13 fakes stay green."""
+    vdf_path = _write_minimal_test_vdf(tmp_path, 3123456789)
+    fake_steamcmd = tmp_path / "steamcmd.exe"
+    fake_steamcmd.write_text("stub\n", encoding="utf-8")
+
+    def _legacy_runner_without_cwd(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (capture_output, text, encoding, errors, timeout, env, check)
+        argv = list(args)
+        if argv == [str(fake_steamcmd), "+quit"]:
+            return subprocess.CompletedProcess(args=argv, returncode=0, stdout="", stderr="")
+        return subprocess.CompletedProcess(
+            args=argv,
+            returncode=0,
+            stdout="PublishedFileID: 3123456789\nCommitting update...Success.\n",
+            stderr="",
+        )
+
+    receipt = run_steamcmd_publish(
+        steamcmd_executable=fake_steamcmd,
+        vdf_path=vdf_path,
+        edition="winter",
+        publishedfileid=3123456789,
+        auth_mode="cached_login",
+        credentials=SteamCmdCredentials(username="legacy_runner_user"),
+        temp_root=tmp_path / "rt_legacy_runner",
+        runner=_legacy_runner_without_cwd,
+    )
+
+    assert receipt.ok is True
+    assert receipt.auth_mode == "cached_login"

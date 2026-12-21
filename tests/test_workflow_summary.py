@@ -180,10 +180,13 @@ def _sample_release_summary_model(
 
 def test_publish_barrel_exports_workflow_summary_renderers() -> None:
     expected = {
+        "DEFAULT_ALERT_ISSUE_MAX_CHARS",
         "render_fetch_step_summary_markdown",
+        "render_publish_alert_issue_markdown",
         "render_publish_receipt_step_summary_markdown",
         "render_release_github_outputs",
         "render_release_pr_body_markdown",
+        "run_local_workshop_sync",
     }
     assert expected <= set(publish_pkg.__all__)
     assert len(publish_pkg.__all__) == len(set(publish_pkg.__all__))

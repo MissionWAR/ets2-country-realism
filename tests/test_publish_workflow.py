@@ -881,7 +881,7 @@ def test_workshop_publishing_runbook_exists_hygiene_sections_and_zero_taint() ->
     for label, pattern in stale_patterns:
         assert pattern.search(text) is None, f"Stale token ({label}) in docs/WORKSHOP_PUBLISHING.md"
 
-    # Required local-first + optional spike sections, commands, and safety warnings (D-01/D-11/D-12)
+    # Required local-first + Phase 14 local-sync/Task Scheduler + opt-in Cloud Phase B + spike
     required_tokens = (
         "phase-a-release-bundle",
         "421800",
@@ -889,6 +889,22 @@ def test_workshop_publishing_runbook_exists_hygiene_sections_and_zero_taint() ->
         "steamcmd-prep",
         "steamcmd-run",
         "finalize-ledger",
+        "local-sync",
+        "cached_login",
+        "local_workshop_sync.ps1",
+        "local_workshop_sync.cmd",
+        "local_workshop_sync.local.json",
+        "Task Scheduler",
+        "Start in",
+        "SYSTEM",
+        "-NoPause",
+        "ENABLE_CLOUD_PHASE_B",
+        "workshop-summer",
+        "workshop-winter",
+        "workshop-publish-alert",
+        "force_publish_override",
+        "dry_run",
+        "target_edition",
         "workshop-sandbox",
         "STEAM_SANDBOX_ITEM_ID",
         "STEAM_SHARED_SECRET",

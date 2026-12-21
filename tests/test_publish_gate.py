@@ -2969,7 +2969,7 @@ def test_cli_publish_finalize_ledger_zero_receipts_noop_and_error_exits(
 def test_cli_publish_help_lists_all_six_subcommands_and_domain_modules_have_no_print_or_logging(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Verify publish help exposes all 6 subcommands and domain modules avoid print/logging."""
+    """Verify publish help exposes all 7 subcommands and publish/ modules avoid print/logging."""
     from ets2_realism.cli import main
 
     rc_help = main(["publish", "--help"])
@@ -2982,10 +2982,15 @@ def test_cli_publish_help_lists_all_six_subcommands_and_domain_modules_have_no_p
         "steamcmd-prep",
         "steamcmd-run",
         "finalize-ledger",
+        "local-sync",
     ):
         assert subcmd in help_out, f"Missing subcommand {subcmd!r} in `publish --help`"
 
     for rel_path in (
+        Path("src/ets2_realism/publish/local_sync.py"),
+        Path("src/ets2_realism/publish/gate.py"),
+        Path("src/ets2_realism/publish/steamcmd.py"),
+        Path("src/ets2_realism/publish/ledger.py"),
         Path("src/ets2_realism/publish/workflow_summary.py"),
         Path("src/ets2_realism/publish/__init__.py"),
     ):

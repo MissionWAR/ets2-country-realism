@@ -5,16 +5,16 @@ milestone_name: Automated Workshop Publishing, Coach Realism & Patch Future-Proo
 current_phase: 14
 current_phase_name: Live Friday Phase B Auto-Publish Cutover & Fallback Hardening
 status: executing
-stopped_at: Completed 14-04-PLAN.md
-last_updated: "2026-12-21T18:38:21.612Z"
+stopped_at: Completed 14-05-PLAN.md
+last_updated: "2026-12-21T19:11:02.728Z"
 last_activity: 2026-12-21
 last_activity_desc: Phase ETS2R-14 execution started
-state_head: 501f0a3edbfbbfedfb643c7125209dd8ca54657b
+state_head: a3588b09d18619b2623dc5c8c1a85924557f53c8
 progress:
   total_phases: 4
   completed_phases: 3
   total_plans: 22
-  completed_plans: 21
+  completed_plans: 22
   percent: 75
 ---
 
@@ -74,6 +74,7 @@ Progress: [████████░░] 75%
 | Phase 14 P02 | 12min | 2 tasks | 4 files |
 | Phase 14 P03 | 47min | 3 tasks | 7 files |
 | Phase ETS2R-14 P04 | 6min | 2 tasks | 2 files |
+| Phase 14 P05 | 27min | 3 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -108,6 +109,7 @@ Key v2.0 planning decisions from [SUMMARY.md](research/SUMMARY.md):
 - [Phase 14]: Wired publish/__init__.py in strict RUF022 3-group order and exposed Phase 14 CLI flags across local-sync, gate, steamcmd-run, finalize-ledger, and format-summary
 - [Phase 14]: Authored UTF-8 no-BOM LF Windows launchers scripts/local_workshop_sync.{ps1,cmd} reading gitignored JSON via ConvertFrom-Json with forbidden secret-key rejection and -NoPause
 - [Phase ETS2R-14]: Gated publish-workshop-summer and publish-workshop-winter consistently on vars.ENABLE_CLOUD_PHASE_B == 'true' across schedule and workflow_dispatch (including dry_run: true), uploaded dist/-only phase-a-release-bundle unconditionally, and guarded publish finalize-ledger --write-state on GATE_ALLOWED == 'true' first
+- [Phase 14]: Synchronized CLI_REFERENCE.md (all 7 publish subcommands / 19 local-sync flags), local-first WORKSHOP_PUBLISHING.md (cached_login + Task Scheduler + opt-in Cloud Phase B), and ARCHITECTURE.md with 100% offline gate pass (1015 passed, 91.44% coverage)
 
 ### Pending Todos
 
@@ -125,7 +127,7 @@ Key v2.0 planning decisions from [SUMMARY.md](research/SUMMARY.md):
 
 ## Session Continuity
 
-Last session: 2026-12-21T18:38:20.746Z
-Stopped at: Completed 14-04-PLAN.md
+Last session: 2026-12-21T19:11:01.845Z
+Stopped at: Completed 14-05-PLAN.md
 Resume file: None
 Next action: Discuss Phase 14 (`/gsd-discuss-phase 14`)

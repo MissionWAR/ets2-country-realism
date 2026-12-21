@@ -29,8 +29,8 @@ Requirements for milestone v2.0. Each maps to exactly one roadmap phase (continu
 - [x] **PUB-03**: Core-vs-Extended anomaly gate (`publish/gate.py`) evaluates `fetch_summary.json` and Offline SCS Validator results to block automated publishing on Core 36 feed outages, Core `±25%` price-spike trips, or any validator error/warning (`00001`–`00010`, `WARN 00001`/`00002`), while allowing benign non-Core Tier 3 staleness or extended-FX notices through without false pauses
 - [x] **PUB-04**: Selective per-edition ledger finalizer (`publish/ledger.py`, `cli/publish_cmd.py`) decouples artifact compilation from `state/published.json` recording so each edition's SHA-256 and changelog only advance after confirmed SteamCMD upload success, enabling idempotent partial-publish recovery if one edition fails
 - [x] **PUB-05**: Isolated hidden-item verification workflow (`.github/workflows/workshop-spike.yml` using GitHub Environment `workshop-sandbox`, native `steamcmd_linux.tar.gz`, 40-char SHA-pinned Actions, zero inline Python heredocs) passes a multi-day (`>= 2–3` consecutive days) empirical spike against a hidden (`visibility: 2`) test Workshop item proving durable headless auth (zero token rot), Workshop metadata preservation, clean ETS2 `1.62+` `game.log.txt` loading (`0` `[unit]`/`[mods]` errors), and `SCS Workshop Uploader` (`421800`) GUI re-adoption after clearing `mod_items_data.sii`
-- [ ] **PUB-06**: Production Friday `06:00 UTC` workflow (`.github/workflows/phase-a-release.yml`) runs a 4-job Phase A→B pipeline (`build-and-validate` [zero Steam secrets] → sequentially chained isolated `publish-workshop-summer` [`environment: workshop-summer`] → `publish-workshop-winter` [`environment: workshop-winter`] → `finalize-release` [zero Steam secrets]) with per-edition Offline SCS Validator re-verification, selective ledger commits, and automatic fallback to persistent Release PR + deduplicated `workshop-publish-alert` issue on any gate, auth, or upload failure
-- [ ] **PUB-07**: Production workflow supports safe `workflow_dispatch` controls (`dry_run`, `target_edition`, `force_publish_override`) and passes job-scoped contract tests in `tests/test_publish_workflow.py` enforcing 40-char SHA Action pins, zero inline YAML Python heredocs, zero `${{ }}` shell interpolation, strict `schedule`/`workflow_dispatch` triggers, and zero Steam secrets in build/finalize jobs
+- [x] **PUB-06**: Production Friday `06:00 UTC` workflow (`.github/workflows/phase-a-release.yml`) runs a 4-job Phase A→B pipeline (`build-and-validate` [zero Steam secrets] → sequentially chained isolated `publish-workshop-summer` [`environment: workshop-summer`] → `publish-workshop-winter` [`environment: workshop-winter`] → `finalize-release` [zero Steam secrets]) with per-edition Offline SCS Validator re-verification, selective ledger commits, and automatic fallback to persistent Release PR + deduplicated `workshop-publish-alert` issue on any gate, auth, or upload failure
+- [x] **PUB-07**: Production workflow supports safe `workflow_dispatch` controls (`dry_run`, `target_edition`, `force_publish_override`) and passes job-scoped contract tests in `tests/test_publish_workflow.py` enforcing 40-char SHA Action pins, zero inline YAML Python heredocs, zero `${{ }}` shell interpolation, strict `schedule`/`workflow_dispatch` triggers, and zero Steam secrets in build/finalize jobs
 
 ## Future Requirements (v2.x / v3.0+)
 
@@ -75,8 +75,8 @@ Which phases cover which requirements. Populated during roadmap creation.
 | PUB-03 | Phase 13 | Complete |
 | PUB-04 | Phase 13 | Complete |
 | PUB-05 | Phase 13 | Complete |
-| PUB-06 | Phase 14 | Pending |
-| PUB-07 | Phase 14 | Pending |
+| PUB-06 | Phase 14 | Complete |
+| PUB-07 | Phase 14 | Complete |
 
 **Coverage:**
 - v2.0 requirements: 15 total

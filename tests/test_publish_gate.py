@@ -982,6 +982,363 @@ def test_gate_render_text_and_serialize_json_are_deterministic() -> None:
     assert not json_a.startswith(b"\xef\xbb\xbf")
     assert b"\r" not in json_a
     assert json_a.endswith(b"\n")
+    assert "Overridden Core anomaly reasons" not in allow_text
+    assert "Overridden Core anomaly reasons" not in blocked_text
+
+
+def test_tracer_gate_allow_core_anomalies_overrides_core_fetch_and_price_anomalies(
+    tmp_path: Path,
+) -> None:
+    from ets2_realism.publish.gate import (
+        AnomalyGateReport,
+        evaluate_publish_anomaly_gate_from_paths,
+        render_gate_report_text,
+        serialize_gate_report_bytes,
+    )
+
+    seven_core_fallbacks: list[dict[str, object]] = [
+        {
+            "severity": "warning",
+            "code": "price_lockfile_retained",
+            "scope": iso2,
+            "detail": f"Retained lockfile price for {iso2}",
+        }
+        for iso2 in ("DE", "FR", "IT", "ES", "PL", "NL", "BE")
+    ]
+    core_anomalies_fetch = _sample_fetch_summary_payload(
+        ok=False,
+        eu_tier1_feeds_succeeded=0,
+        eu_tier1_feeds_failed=8,
+        alerts=[
+            *seven_core_fallbacks,
+            {
+                "severity": "warning",
+                "code": "price_jump_rejected",
+                "scope": "DE",
+                "detail": "Rejected >25% WoW jump for DE",
+            },
+            {
+                "severity": "error",
+                "code": "fx_missing_rate",
+                "scope": "PLN",
+                "detail": "Core FX rate missing for PLN",
+            },
+        ],
+        provider_statuses=[
+            {"provider": "ec_weekly_oil_bulletin", "ok": False, "detail": "HTTP 503"},
+            {"provider": "fionnhughes_ec_wob", "ok": False, "detail": "HTTP 502"},
+        ],
+    )
+    fetch_path = tmp_path / "fetch_summary.json"
+    fetch_path.write_text(
+        json.dumps(core_anomalies_fetch, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    validation_path = tmp_path / "validation_summer.json"
+    validation_path.write_text(
+        json.dumps(_sample_validation_report_payload(), indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    release_path = tmp_path / "release_summary.json"
+    release_path.write_text(
+        json.dumps(_sample_release_summary_payload(), indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+
+    default_report = evaluate_publish_anomaly_gate_from_paths(
+        fetch_summary_path=fetch_path,
+        validation_report_paths=[validation_path],
+        release_summary_path=release_path,
+    )
+    assert default_report.allow is False
+    assert default_report.exit_code == 2
+    assert default_report.allow_core_anomalies is False
+    assert default_report.overridden_anomaly_reasons == []
+    default_codes = {finding.code for finding in default_report.blocking_reasons}
+    assert {
+        "fetch_run_failed",
+        "eu_core_tier1_total_outage",
+        "ec_wob_unrecovered_outage",
+        "price_jump_rejected",
+        "fx_missing_rate",
+        "core_fallback_threshold_exceeded",
+    } <= default_codes
+
+    overridden_report = evaluate_publish_anomaly_gate_from_paths(
+        fetch_summary_path=fetch_path,
+        validation_report_paths=[validation_path],
+        release_summary_path=release_path,
+        allow_core_anomalies=True,
+    )
+    assert overridden_report.allow is True
+    assert overridden_report.exit_code == 0
+    assert overridden_report.allow_core_anomalies is True
+    assert overridden_report.blocking_reasons == []
+    assert overridden_report.overridden_anomaly_reasons == default_report.blocking_reasons
+
+    rendered = render_gate_report_text(overridden_report)
+    assert "ALLOW" in rendered
+    assert "exit_code=0" in rendered
+    assert (
+        f"Overridden Core anomaly reasons ({len(overridden_report.overridden_anomaly_reasons)}):"
+        in rendered
+    )
+    assert "[OVERRIDDEN] price_jump_rejected (DE):" in rendered
+    assert "[OVERRIDDEN] core_fallback_threshold_exceeded (core_36):" in rendered
+
+    roundtripped = AnomalyGateReport.model_validate_json(
+        serialize_gate_report_bytes(overridden_report).decode("utf-8")
+    )
+    assert roundtripped == overridden_report
+
+
+@pytest.mark.parametrize(
+    ("case_name", "validation_reports", "release_validation_ok", "expected_code"),
+    [
+        (
+            "scs_error_00001",
+            [
+                ValidationReport(
+                    target="dist/workshop/summer",
+                    mode="workshop",
+                    ok=False,
+                    error_count=1,
+                    warning_count=0,
+                    issues=[
+                        ValidationIssue(
+                            code="00001",
+                            severity="error",
+                            path="universal/manifest.sii",
+                            detail="Missing or invalid manifest.sii",
+                        )
+                    ],
+                )
+            ],
+            True,
+            "00001",
+        ),
+        (
+            "scs_error_00003",
+            [
+                ValidationReport(
+                    target="dist/workshop/summer",
+                    mode="workshop",
+                    ok=False,
+                    error_count=1,
+                    warning_count=0,
+                    issues=[
+                        ValidationIssue(
+                            code="00003",
+                            severity="error",
+                            path="workshop.vdf",
+                            detail="Disallowed file inside workshop package",
+                        )
+                    ],
+                )
+            ],
+            True,
+            "00003",
+        ),
+        (
+            "scs_error_00010",
+            [
+                ValidationReport(
+                    target="dist/workshop/summer",
+                    mode="workshop",
+                    ok=False,
+                    error_count=1,
+                    warning_count=0,
+                    issues=[
+                        ValidationIssue(
+                            code="00010",
+                            severity="error",
+                            path="universal/mod_icon.jpg",
+                            detail="Invalid preview icon dimensions",
+                        )
+                    ],
+                )
+            ],
+            True,
+            "00010",
+        ),
+        (
+            "scs_warn_00001",
+            [
+                ValidationReport(
+                    target="dist/workshop/summer",
+                    mode="workshop",
+                    ok=False,
+                    error_count=0,
+                    warning_count=1,
+                    issues=[
+                        ValidationIssue(
+                            code="WARN 00001",
+                            severity="warning",
+                            path="universal/manifest.sii",
+                            detail="Workshop warning 00001",
+                        )
+                    ],
+                )
+            ],
+            True,
+            "WARN 00001",
+        ),
+        (
+            "scs_warn_00002",
+            [
+                ValidationReport(
+                    target="dist/workshop/summer",
+                    mode="workshop",
+                    ok=False,
+                    error_count=0,
+                    warning_count=1,
+                    issues=[
+                        ValidationIssue(
+                            code="WARN 00002",
+                            severity="warning",
+                            path="universal/def/country/germany.sui",
+                            detail="Workshop warning 00002",
+                        )
+                    ],
+                )
+            ],
+            True,
+            "WARN 00002",
+        ),
+        (
+            "license_taint",
+            [
+                ValidationReport(
+                    target="dist/workshop/summer",
+                    mode="workshop",
+                    ok=False,
+                    error_count=1,
+                    warning_count=0,
+                    issues=[
+                        ValidationIssue(
+                            code="ETS2R-INV-LICENSE-TAINT",
+                            severity="error",
+                            path="universal/readme.txt",
+                            detail="Forbidden license taint marker detected",
+                        )
+                    ],
+                )
+            ],
+            True,
+            "ETS2R-INV-LICENSE-TAINT",
+        ),
+        ("missing_validation_reports", [], True, "missing_validation_reports"),
+        (
+            "validator_failed_empty_issues",
+            [
+                ValidationReport(
+                    target="dist/workshop/summer",
+                    mode="workshop",
+                    ok=False,
+                    error_count=0,
+                    warning_count=0,
+                    issues=[],
+                )
+            ],
+            True,
+            "validator_failed",
+        ),
+        (
+            "release_summary_validation_failed",
+            [_clean_validation_report()],
+            False,
+            "release_validation_failed",
+        ),
+    ],
+)
+def test_gate_allow_core_anomalies_never_bypasses_validator_or_taint_blockers(
+    case_name: str,
+    validation_reports: list[ValidationReport],
+    release_validation_ok: bool,
+    expected_code: str,
+) -> None:
+    from ets2_realism.publish.gate import evaluate_publish_anomaly_gate
+    from ets2_realism.publish.release import PhaseAReleaseSummary
+
+    release_summary = PhaseAReleaseSummary.model_validate_json(
+        json.dumps(_sample_release_summary_payload(summer_validation_ok=release_validation_ok))
+    )
+    fetch_with_core_anomalies = _sample_fetch_summary_payload(
+        ok=False,
+        alerts=[
+            {
+                "severity": "warning",
+                "code": "price_jump_rejected",
+                "scope": "DE",
+                "detail": "Rejected >25% WoW jump for DE",
+            }
+        ],
+    )
+
+    report = evaluate_publish_anomaly_gate(
+        fetch_with_core_anomalies,
+        validation_reports,
+        release_summary=release_summary,
+        allow_core_anomalies=True,
+    )
+
+    assert report.allow is False, f"{case_name} must remain blocked under allow_core_anomalies=True"
+    assert report.exit_code == 2
+    assert report.allow_core_anomalies is True
+    blocking_codes = [finding.code for finding in report.blocking_reasons]
+    overridden_codes = [finding.code for finding in report.overridden_anomaly_reasons]
+    assert expected_code in blocking_codes
+    assert expected_code not in overridden_codes
+    assert "fetch_run_failed" in overridden_codes
+    assert "price_jump_rejected" in overridden_codes
+    assert "fetch_run_failed" not in blocking_codes
+    assert "price_jump_rejected" not in blocking_codes
+
+
+def test_gate_allow_core_anomalies_rejects_non_bool_and_preserves_default_ordering() -> None:
+    from ets2_realism.publish.gate import evaluate_publish_anomaly_gate
+
+    for bad_flag in (1, 0, "true", None):
+        with pytest.raises(ValueError, match="allow_core_anomalies"):
+            evaluate_publish_anomaly_gate(
+                _sample_fetch_summary_payload(),
+                [_clean_validation_report()],
+                allow_core_anomalies=cast(bool, bad_flag),
+            )
+
+    val_issue = ValidationReport(
+        target="dist/workshop/summer",
+        mode="workshop",
+        ok=False,
+        error_count=1,
+        warning_count=0,
+        issues=[
+            ValidationIssue(
+                code="00001",
+                severity="error",
+                path="universal/manifest.sii",
+                detail="Invalid manifest",
+            )
+        ],
+    )
+    combined_default = evaluate_publish_anomaly_gate(
+        _sample_fetch_summary_payload(
+            alerts=[
+                {
+                    "severity": "warning",
+                    "code": "price_jump_rejected",
+                    "scope": "DE",
+                    "detail": "Rejected >25% WoW jump for DE",
+                }
+            ]
+        ),
+        [val_issue],
+    )
+    assert combined_default.allow is False
+    assert combined_default.exit_code == 2
+    assert combined_default.allow_core_anomalies is False
+    assert combined_default.overridden_anomaly_reasons == []
+    assert [f.code for f in combined_default.blocking_reasons] == ["price_jump_rejected", "00001"]
 
 
 def test_publish_gate_has_no_print_logging_or_fetch_imports_and_sorted_all() -> None:

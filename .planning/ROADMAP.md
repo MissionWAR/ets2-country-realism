@@ -135,12 +135,12 @@ Full phase details archived in [milestones/v1.1-ROADMAP.md](milestones/v1.1-ROAD
   3. Production workflow supports safe `workflow_dispatch` controls (`dry_run`, `target_edition`, `force_publish_override`), and the temporary spike cron is retired once live Workshop cutover is verified.
   4. Job-scoped contract tests in `tests/test_publish_workflow.py` enforce 40-char immutable SHA Action pins, zero inline YAML Python heredocs, zero `${{ }}` shell interpolation in `run:` steps, strict `schedule`/`workflow_dispatch` triggers, and zero Steam secret exposure in `build-and-validate` or `finalize-release`.
 
-**Plans**: 1/5 plans executed
+**Plans**: 2/5 plans executed
 **Wave 1**
 - [x] 14-01-PLAN.md — Separate overridable Core fetch/price anomalies from hard Validator/taint blockers (`publish/gate.py`) and add `cached_login` auth mode with native cache preservation (`publish/steamcmd.py`)
 
 **Wave 2** *(blocked on Wave 1 completion)*
-- [ ] 14-02-PLAN.md — Add Phase A handoff mode to `finalize_published_ledger()` (`publish/ledger.py`) and cycle-free sanitized `alert-issue` / Phase B `pr-body` renderers (`publish/workflow_summary.py`)
+- [x] 14-02-PLAN.md — Add Phase A handoff mode to `finalize_published_ledger()` (`publish/ledger.py`) and cycle-free sanitized `alert-issue` / Phase B `pr-body` renderers (`publish/workflow_summary.py`)
 
 **Wave 3** *(blocked on Wave 2 completion)*
 - [ ] 14-03-PLAN.md — Build AST-DAG-clean `publish/local_sync.py`, wire `publish/__init__.py` barrel + `cli/publish_cmd.py` (`local-sync` & Phase 14 flags), and add clean-room Windows launchers (`scripts/local_workshop_sync.{ps1,cmd}`, `.gitignore`)
@@ -166,4 +166,4 @@ Full phase details archived in [milestones/v1.1-ROADMAP.md](milestones/v1.1-ROAD
 | 11. ETS2 Game-Patch Drift Detector & Baseline Refresh CLI | v2.0 | 5/5 | Complete    | 2026-12-13 |
 | 12. Real-World Summer & Winter Coach (`bus`) Speed Limits Audit | v2.0 | 6/6 | Complete    | 2026-12-20 |
 | 13. Phase B Publishing Primitives & Multi-Day Hidden-Item Verification Spike | v2.0 | 6/6 | Complete    | 2026-12-20 |
-| 14. Live Friday Phase B Auto-Publish Cutover & Fallback Hardening | v2.0 | 1/5 | In Progress | - |
+| 14. Live Friday Phase B Auto-Publish Cutover & Fallback Hardening | v2.0 | 2/5 | In Progress | - |

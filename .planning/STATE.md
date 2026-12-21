@@ -5,16 +5,16 @@ milestone_name: Automated Workshop Publishing, Coach Realism & Patch Future-Proo
 current_phase: 14
 current_phase_name: Live Friday Phase B Auto-Publish Cutover & Fallback Hardening
 status: executing
-stopped_at: Completed 14-01-PLAN.md
-last_updated: "2026-12-21T17:04:57.804Z"
+stopped_at: Completed 14-02-PLAN.md
+last_updated: "2026-12-21T17:32:11.600Z"
 last_activity: 2026-12-21
 last_activity_desc: Phase ETS2R-14 execution started
-state_head: 9dcc2638b68d6369f3074fd0c85858aaa922e446
+state_head: 24a31d7365de9db565c15541e738524119fb2b9b
 progress:
   total_phases: 4
   completed_phases: 3
   total_plans: 22
-  completed_plans: 18
+  completed_plans: 19
   percent: 75
 ---
 
@@ -30,7 +30,7 @@ See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-12-13), [.planning/ROADMAP
 ## Current Position
 
 Phase: ETS2R-14 (Live Friday Phase B Auto-Publish Cutover & Fallback Hardening) — EXECUTING
-Plan: 2 of 5
+Plan: 3 of 5
 Status: Executing Phase ETS2R-14
 Last activity: 2026-12-21 — Phase ETS2R-14 execution started
 
@@ -71,6 +71,7 @@ Progress: [████████░░] 75%
 | Phase 13 P05 | 17 min | 3 tasks | 7 files |
 | Phase 13 P06 | 19 min | 3 tasks | 4 files |
 | Phase 14 P01 | 12min | 2 tasks | 4 files |
+| Phase 14 P02 | 12min | 2 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -99,6 +100,8 @@ Key v2.0 planning decisions from [SUMMARY.md](research/SUMMARY.md):
 - [Phase 13]: Structured docs/WORKSHOP_PUBLISHING.md local-first (zero-secret Friday 421800 GUI + local SteamCMD before optional workshop-sandbox spike) with live account 76561198446171414 protection and mandatory mod_items_data.sii backup before clearing (D-01, D-11, D-12)
 - [Phase 14]: Partitioned evaluate_publish_anomaly_gate() into overridable anomaly_findings and unconditionally blocking validator_findings (allow_core_anomalies, D-13)
 - [Phase 14]: Added cached_login SteamAuthMode with SubprocessRunnerWithCwd conditional cwd propagation and steamcmd.exe +login refresh guidance without username leakage (D-05)
+- [Phase 14]: Added promote_candidates_without_receipts=False to finalize_published_ledger() (rejecting non-empty receipts with ValueError) for D-10 Phase A handoff
+- [Phase 14]: Guarded AnomalyGateReport and LedgerFinalizationResult under TYPE_CHECKING in publish/workflow_summary.py to prevent circular imports with publish/gate.py, and restricted alert/PR receipts to allowlisted metadata
 
 ### Pending Todos
 
@@ -116,7 +119,7 @@ Key v2.0 planning decisions from [SUMMARY.md](research/SUMMARY.md):
 
 ## Session Continuity
 
-Last session: 2026-12-21T17:04:56.930Z
-Stopped at: Completed 14-01-PLAN.md
+Last session: 2026-12-21T17:32:10.747Z
+Stopped at: Completed 14-02-PLAN.md
 Resume file: None
 Next action: Discuss Phase 14 (`/gsd-discuss-phase 14`)

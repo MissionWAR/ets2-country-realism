@@ -5,16 +5,16 @@ milestone_name: Automated Workshop Publishing, Coach Realism & Patch Future-Proo
 current_phase: 14
 current_phase_name: Live Friday Phase B Auto-Publish Cutover & Fallback Hardening
 status: executing
-stopped_at: Phase 14 context gathered
-last_updated: "2026-12-21T12:38:01.186Z"
-last_activity: 2026-12-20
-last_activity_desc: Phase 13 complete, transitioned to Phase 14
-state_head: 5720fae5e875fa14538e6f05c9858044ca876b4c
+stopped_at: Completed 14-01-PLAN.md
+last_updated: "2026-12-21T17:04:57.804Z"
+last_activity: 2026-12-21
+last_activity_desc: Phase ETS2R-14 execution started
+state_head: 9dcc2638b68d6369f3074fd0c85858aaa922e446
 progress:
   total_phases: 4
   completed_phases: 3
   total_plans: 22
-  completed_plans: 17
+  completed_plans: 18
   percent: 75
 ---
 
@@ -25,14 +25,14 @@ progress:
 See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-12-13), [.planning/ROADMAP.md](ROADMAP.md), [.planning/REQUIREMENTS.md](REQUIREMENTS.md), and [.planning/MILESTONES.md](MILESTONES.md)
 
 **Core value:** One public, open-source (`MIT` / `CC BY 4.0`), reproducible pipeline generating bug-free **Summer** and **Winter** ETS2 `1.62+` country realism mods and Zero-DDS multi-currency gas-station totems — preserving map-mod geometry, zones, and regions cleanly across Vanilla+DLC, ProMods (`EU + ME + MA + TGS`), and arbitrary global map combos via `ets2-realism compose-local`.
-**Current focus:** Phase 14 — Live Friday Phase B Auto-Publish Cutover & Fallback Hardening (plus 1-command local SteamCMD + Windows Task Scheduler flow)
+**Current focus:** Phase ETS2R-14 — Live Friday Phase B Auto-Publish Cutover & Fallback Hardening
 
 ## Current Position
 
-Phase: 14 (Live Friday Phase B Auto-Publish Cutover & Fallback Hardening) — READY TO EXECUTE
-Plan: Not started
-Status: Ready to execute
-Last activity: 2026-12-20 — Phase 13 complete, transitioned to Phase 14
+Phase: ETS2R-14 (Live Friday Phase B Auto-Publish Cutover & Fallback Hardening) — EXECUTING
+Plan: 2 of 5
+Status: Executing Phase ETS2R-14
+Last activity: 2026-12-21 — Phase ETS2R-14 execution started
 
 Progress: [████████░░] 75%
 
@@ -70,6 +70,7 @@ Progress: [████████░░] 75%
 | Phase 13 P04 | 22 min | 3 tasks | 4 files |
 | Phase 13 P05 | 17 min | 3 tasks | 7 files |
 | Phase 13 P06 | 19 min | 3 tasks | 4 files |
+| Phase 14 P01 | 12min | 2 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -96,6 +97,8 @@ Key v2.0 planning decisions from [SUMMARY.md](research/SUMMARY.md):
 - [Phase 13]: Synchronized docs/CLI_REFERENCE.md in Wave 4 for all 4 new publish subcommands, receipt-summary, Exit Code 2, and STEAM_* env vars while deferring the relative WORKSHOP_PUBLISHING.md link to Plan 13-06
 - [Phase 13]: Kept .github/workflows/workshop-spike.yml dormant by default (workflow_dispatch active, daily cron commented out, contents: read, persist-credentials: false, zero Git writes) so zero failed scheduled runs fire while workshop-sandbox is unconfigured (D-10)
 - [Phase 13]: Structured docs/WORKSHOP_PUBLISHING.md local-first (zero-secret Friday 421800 GUI + local SteamCMD before optional workshop-sandbox spike) with live account 76561198446171414 protection and mandatory mod_items_data.sii backup before clearing (D-01, D-11, D-12)
+- [Phase 14]: Partitioned evaluate_publish_anomaly_gate() into overridable anomaly_findings and unconditionally blocking validator_findings (allow_core_anomalies, D-13)
+- [Phase 14]: Added cached_login SteamAuthMode with SubprocessRunnerWithCwd conditional cwd propagation and steamcmd.exe +login refresh guidance without username leakage (D-05)
 
 ### Pending Todos
 
@@ -113,7 +116,7 @@ Key v2.0 planning decisions from [SUMMARY.md](research/SUMMARY.md):
 
 ## Session Continuity
 
-Last session: 2026-12-20T21:37:32.310Z
-Stopped at: Phase 14 context gathered
+Last session: 2026-12-21T17:04:56.930Z
+Stopped at: Completed 14-01-PLAN.md
 Resume file: None
 Next action: Discuss Phase 14 (`/gsd-discuss-phase 14`)

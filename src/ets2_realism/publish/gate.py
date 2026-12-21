@@ -69,7 +69,9 @@ class AnomalyGateReport(BaseModel):
     core_seeded_fallback_iso2s: list[str] = Field(default_factory=list)
     eu_tier1_feeds_succeeded: int = Field(ge=0)
     validation_reports_checked: int = Field(ge=0)
+    allow_core_anomalies: bool = False
     blocking_reasons: list[GateFinding] = Field(default_factory=list)
+    overridden_anomaly_reasons: list[GateFinding] = Field(default_factory=list)
     informational_warnings: list[GateFinding] = Field(default_factory=list)
 
 
@@ -80,6 +82,12 @@ def _read_utf8_no_bom(path: Path, *, label: str) -> str:
     if raw.startswith(b"\xef\xbb\xbf"):
         raise ValueError(f"{label} must not contain a UTF-8 BOM: {path}")
     return raw.decode("utf-8")
+
+
+def _validate_bool(value: object, *, label: str) -> bool:
+    if not isinstance(value, bool):
+        raise ValueError(f"Expected boolean for {label!r}, got {type(value).__name__}")
+    return value
 
 
 def _validate_non_negative_int(value: object, *, label: str) -> int:
@@ -188,11 +196,16 @@ def evaluate_publish_anomaly_gate(
     prices_lock: PricesLockfile | None = None,
     release_summary: PhaseAReleaseSummary | None = None,
     max_core_fallbacks: int = DEFAULT_MAX_CORE_FALLBACKS,
+    allow_core_anomalies: bool = False,
 ) -> AnomalyGateReport:
     """Evaluate Core-vs-Extended anomaly gate rules across fetch and validation artifacts."""
     validated_max_core_fallbacks = _validate_non_negative_int(
         max_core_fallbacks,
         label="max_core_fallbacks",
+    )
+    validated_allow_core_anomalies = _validate_bool(
+        allow_core_anomalies,
+        label="allow_core_anomalies",
     )
     fetch_ok = _read_required_bool(fetch_data, "ok")
     eu_tier1_feeds_succeeded = _read_non_negative_int(
@@ -204,11 +217,12 @@ def evaluate_publish_anomaly_gate(
     alerts = _read_alerts(fetch_data)
     provider_statuses = _read_provider_statuses(fetch_data)
 
-    blocking_reasons: list[GateFinding] = []
+    anomaly_findings: list[GateFinding] = []
+    validator_findings: list[GateFinding] = []
     informational_warnings: list[GateFinding] = []
 
     if not fetch_ok:
-        blocking_reasons.append(
+        anomaly_findings.append(
             GateFinding(
                 code="fetch_run_failed",
                 severity="blocking",
@@ -218,7 +232,7 @@ def evaluate_publish_anomaly_gate(
         )
 
     if eu_tier1_feeds_succeeded == 0:
-        blocking_reasons.append(
+        anomaly_findings.append(
             GateFinding(
                 code="eu_core_tier1_total_outage",
                 severity="blocking",
@@ -247,7 +261,7 @@ def evaluate_publish_anomaly_gate(
                 )
             )
         else:
-            blocking_reasons.append(
+            anomaly_findings.append(
                 GateFinding(
                     code="ec_wob_unrecovered_outage",
                     severity="blocking",
@@ -292,7 +306,7 @@ def evaluate_publish_anomaly_gate(
             and resolved_iso2 is not None
             and resolved_iso2 in VANILLA_36_ISO2S
         ):
-            blocking_reasons.append(
+            anomaly_findings.append(
                 GateFinding(
                     code=code,
                     severity="blocking",
@@ -302,7 +316,7 @@ def evaluate_publish_anomaly_gate(
             )
         elif severity == "error":
             if code == "total_tier1_outage" or raw_scope.lower() == "pipeline":
-                blocking_reasons.append(
+                anomaly_findings.append(
                     GateFinding(
                         code=code,
                         severity="blocking",
@@ -311,7 +325,7 @@ def evaluate_publish_anomaly_gate(
                     )
                 )
             elif resolved_iso2 is not None and resolved_iso2 in VANILLA_36_ISO2S:
-                blocking_reasons.append(
+                anomaly_findings.append(
                     GateFinding(
                         code=code,
                         severity="blocking",
@@ -320,7 +334,7 @@ def evaluate_publish_anomaly_gate(
                     )
                 )
             elif upper_scope in CORE_CURRENCY_CODES:
-                blocking_reasons.append(
+                anomaly_findings.append(
                     GateFinding(
                         code=code,
                         severity="blocking",
@@ -359,7 +373,7 @@ def evaluate_publish_anomaly_gate(
     core_runtime_fallback_count = len(core_runtime_fallbacks)
     sorted_runtime_fallbacks = sorted(core_runtime_fallbacks)
     if core_runtime_fallback_count > validated_max_core_fallbacks:
-        blocking_reasons.append(
+        anomaly_findings.append(
             GateFinding(
                 code="core_fallback_threshold_exceeded",
                 severity="blocking",
@@ -373,7 +387,7 @@ def evaluate_publish_anomaly_gate(
         )
 
     if not validation_reports:
-        blocking_reasons.append(
+        validator_findings.append(
             GateFinding(
                 code="missing_validation_reports",
                 severity="blocking",
@@ -394,7 +408,7 @@ def evaluate_publish_anomaly_gate(
             if report.issues:
                 for issue in report.issues:
                     issue_scope = issue.path if issue.path else report.target
-                    blocking_reasons.append(
+                    validator_findings.append(
                         GateFinding(
                             code=issue.code,
                             severity="blocking",
@@ -406,7 +420,7 @@ def evaluate_publish_anomaly_gate(
                         )
                     )
             else:
-                blocking_reasons.append(
+                validator_findings.append(
                     GateFinding(
                         code="validator_failed",
                         severity="blocking",
@@ -423,7 +437,7 @@ def evaluate_publish_anomaly_gate(
         for edition in sorted(release_summary.editions):
             edition_res = release_summary.editions[edition]
             if not edition_res.validation_ok:
-                blocking_reasons.append(
+                validator_findings.append(
                     GateFinding(
                         code="release_validation_failed",
                         severity="blocking",
@@ -434,6 +448,13 @@ def evaluate_publish_anomaly_gate(
                         ),
                     )
                 )
+
+    if validated_allow_core_anomalies:
+        overridden_anomaly_reasons = list(anomaly_findings)
+        blocking_reasons = list(validator_findings)
+    else:
+        overridden_anomaly_reasons = []
+        blocking_reasons = [*anomaly_findings, *validator_findings]
 
     allow = len(blocking_reasons) == 0
     exit_code: Literal[0, 2] = GATE_EXIT_ALLOW if allow else GATE_EXIT_BLOCKED
@@ -447,7 +468,9 @@ def evaluate_publish_anomaly_gate(
         core_seeded_fallback_iso2s=sorted(core_seeded_fallbacks),
         eu_tier1_feeds_succeeded=eu_tier1_feeds_succeeded,
         validation_reports_checked=len(validation_reports),
+        allow_core_anomalies=validated_allow_core_anomalies,
         blocking_reasons=blocking_reasons,
+        overridden_anomaly_reasons=overridden_anomaly_reasons,
         informational_warnings=informational_warnings,
     )
 
@@ -459,6 +482,7 @@ def evaluate_publish_anomaly_gate_from_paths(
     prices_lock_path: Path | None = None,
     release_summary_path: Path | None = None,
     max_core_fallbacks: int = DEFAULT_MAX_CORE_FALLBACKS,
+    allow_core_anomalies: bool = False,
 ) -> AnomalyGateReport:
     """Load gate inputs from filesystem paths and evaluate the publish anomaly gate."""
     _read_utf8_no_bom(fetch_summary_path, label="Fetch summary")
@@ -476,6 +500,7 @@ def evaluate_publish_anomaly_gate_from_paths(
         prices_lock=prices_lock,
         release_summary=release_summary,
         max_core_fallbacks=max_core_fallbacks,
+        allow_core_anomalies=allow_core_anomalies,
     )
 
 
@@ -505,6 +530,14 @@ def render_gate_report_text(report: AnomalyGateReport) -> str:
             lines.append(f"  - [BLOCKING] {finding.code} ({finding.scope}): {finding.detail}")
     else:
         lines.append("  - none")
+
+    if report.allow_core_anomalies or report.overridden_anomaly_reasons:
+        lines.append(f"Overridden Core anomaly reasons ({len(report.overridden_anomaly_reasons)}):")
+        if report.overridden_anomaly_reasons:
+            for finding in report.overridden_anomaly_reasons:
+                lines.append(f"  - [OVERRIDDEN] {finding.code} ({finding.scope}): {finding.detail}")
+        else:
+            lines.append("  - none")
 
     lines.append(f"Informational warnings ({len(report.informational_warnings)}):")
     if report.informational_warnings:

@@ -841,7 +841,7 @@ def test_cli_publish_gate_allow_core_anomalies_vs_validator_blocker(
         json.dumps(
             {
                 "target": "summer",
-                "profile": "core",
+                "mode": "workshop",
                 "ok": True,
                 "error_count": 0,
                 "warning_count": 0,
@@ -855,7 +855,7 @@ def test_cli_publish_gate_allow_core_anomalies_vs_validator_blocker(
         json.dumps(
             {
                 "target": "summer",
-                "profile": "core",
+                "mode": "workshop",
                 "ok": False,
                 "error_count": 1,
                 "warning_count": 0,

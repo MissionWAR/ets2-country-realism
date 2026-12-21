@@ -26,10 +26,14 @@ from ets2_realism.cli._common import (
     add_registry_path_args,
 )
 from ets2_realism.publish import (
+    DEFAULT_ALERT_ISSUE_MAX_CHARS,
     DEFAULT_BOOTSTRAP_TIMEOUT_SECONDS,
     DEFAULT_MAX_CORE_FALLBACKS,
     DEFAULT_UPLOAD_TIMEOUT_SECONDS,
     GATE_EXIT_ERROR,
+    AnomalyGateReport,
+    LedgerFinalizationResult,
+    LocalSyncTarget,
     PhaseAReleaseSummary,
     PublishedEditionState,
     StagingLayout,
@@ -44,13 +48,17 @@ from ets2_realism.publish import (
     prepare_steamcmd_upload,
     render_fetch_step_summary_markdown,
     render_gate_report_text,
+    render_local_sync_summary_text,
+    render_publish_alert_issue_markdown,
     render_publish_receipt_step_summary_markdown,
     render_release_github_outputs,
     render_release_pr_body_markdown,
+    run_local_workshop_sync,
     run_phase_a_release,
     run_steamcmd_publish,
     serialize_finalization_result_bytes,
     serialize_gate_report_bytes,
+    serialize_local_sync_summary_bytes,
     serialize_receipt_bytes,
     write_publish_receipt,
 )
@@ -144,11 +152,39 @@ def _handle_publish_release(args: argparse.Namespace) -> int:
     return 0
 
 
+def _read_utf8_no_bom(path: Path, *, label: str) -> str:
+    if not path.is_file():
+        raise FileNotFoundError(f"{label} does not exist: {path}")
+    raw = path.read_bytes()
+    if raw.startswith(b"\xef\xbb\xbf"):
+        raise ValueError(f"{label} must not contain a UTF-8 BOM: {path}")
+    return raw.decode("utf-8")
+
+
+def _parse_optional_positive_int_env(var_name: str) -> int | None:
+    raw = os.environ.get(var_name, "").strip()
+    if not raw:
+        return None
+    if not raw.isascii() or not raw.isdigit():
+        raise ValueError(f"Environment variable {var_name} must be a positive integer")
+    parsed = int(raw)
+    if parsed <= 0:
+        raise ValueError(f"Environment variable {var_name} must be > 0")
+    return parsed
+
+
 def _handle_publish_format_summary(args: argparse.Namespace) -> int:
     mode = cast(str, args.mode)
     fetch_summary_path = cast(Path, args.fetch_summary)
     release_summary_path = cast(Path, args.release_summary)
-    receipt_path = cast(Path, args.receipt)
+    receipt_paths = cast(list[Path] | None, args.receipt)
+    gate_report_path = cast(Path | None, args.gate_report)
+    finalization_report_path = cast(Path | None, args.finalization_report)
+    cloud_phase_b = cast(bool, args.cloud_phase_b)
+    summer_job_result = cast(str | None, args.summer_job_result)
+    winter_job_result = cast(str | None, args.winter_job_result)
+    run_url = cast(str | None, args.run_url)
+    max_chars = cast(int, args.max_chars)
     out_path = cast(Path | None, args.out)
     append = cast(bool, args.append)
 
@@ -157,23 +193,75 @@ def _handle_publish_format_summary(args: argparse.Namespace) -> int:
         return 1
 
     try:
+        gate_report = (
+            AnomalyGateReport.model_validate_json(
+                _read_utf8_no_bom(gate_report_path, label="Gate report")
+            )
+            if gate_report_path is not None
+            else None
+        )
+        finalization_result = (
+            LedgerFinalizationResult.model_validate_json(
+                _read_utf8_no_bom(finalization_report_path, label="Finalization report")
+            )
+            if finalization_report_path is not None
+            else None
+        )
+
         if mode == "step-summary":
             fetch_data = load_fetch_summary_json(fetch_summary_path)
             rendered = render_fetch_step_summary_markdown(fetch_data)
         elif mode == "pr-body":
             if not fetch_summary_path.exists() and not fetch_summary_path.is_symlink():
-                rendered = render_release_pr_body_markdown(None)
+                fetch_data_opt = None
             else:
-                fetch_data = load_fetch_summary_json(fetch_summary_path)
-                rendered = render_release_pr_body_markdown(fetch_data)
+                fetch_data_opt = load_fetch_summary_json(fetch_summary_path)
+            loaded_receipts = [load_publish_receipt(path) for path in (receipt_paths or [])]
+            has_phase_b_flags = (
+                gate_report is not None
+                or finalization_result is not None
+                or bool(loaded_receipts)
+                or cloud_phase_b
+                or run_url is not None
+            )
+            if has_phase_b_flags:
+                rendered = render_release_pr_body_markdown(
+                    fetch_data_opt,
+                    gate_report=gate_report,
+                    finalization_result=finalization_result,
+                    receipts=loaded_receipts,
+                    cloud_phase_b_enabled=cloud_phase_b,
+                    run_url=run_url,
+                )
+            else:
+                rendered = render_release_pr_body_markdown(fetch_data_opt)
         elif mode == "github-output":
             summary = PhaseAReleaseSummary.model_validate_json(
                 release_summary_path.read_text("utf-8")
             )
             rendered = render_release_github_outputs(summary)
         elif mode == "receipt-summary":
-            receipt = load_publish_receipt(receipt_path)
+            effective_paths = (
+                receipt_paths
+                if receipt_paths is not None
+                else [Path("dist/receipts/workshop-spike-receipt.json")]
+            )
+            if len(effective_paths) != 1:
+                raise ValueError("--mode receipt-summary accepts at most one --receipt path")
+            receipt = load_publish_receipt(effective_paths[0])
             rendered = render_publish_receipt_step_summary_markdown(receipt)
+        elif mode == "alert-issue":
+            loaded_receipts = [load_publish_receipt(path) for path in (receipt_paths or [])]
+            rendered = render_publish_alert_issue_markdown(
+                gate_report=gate_report,
+                receipts=loaded_receipts,
+                finalization_result=finalization_result,
+                summer_job_result=summer_job_result,
+                winter_job_result=winter_job_result,
+                run_url=run_url,
+                cloud_phase_b_enabled=cloud_phase_b,
+                max_chars=max_chars,
+            )
         else:
             raise ValueError(f"Unsupported publish format-summary mode: {mode!r}")
 
@@ -191,6 +279,7 @@ def _handle_publish_gate(args: argparse.Namespace) -> int:
     prices_lock_path = cast(Path | None, args.prices_lock)
     release_summary_path = cast(Path | None, args.release_summary)
     max_core_fallbacks = cast(int, args.max_core_fallbacks)
+    allow_core_anomalies = cast(bool, args.allow_core_anomalies)
     out_path = cast(Path | None, args.out)
     as_json = cast(bool, args.json)
 
@@ -201,6 +290,7 @@ def _handle_publish_gate(args: argparse.Namespace) -> int:
             prices_lock_path=prices_lock_path,
             release_summary_path=release_summary_path,
             max_core_fallbacks=max_core_fallbacks,
+            allow_core_anomalies=allow_core_anomalies,
         )
         if as_json:
             rendered = serialize_gate_report_bytes(report).decode("utf-8")
@@ -232,6 +322,9 @@ def _read_steamcmd_credentials_from_env(auth_mode: SteamAuthMode) -> SteamCmdCre
             password=password,
             shared_secret_b64=shared_secret_b64,
         )
+
+    if auth_mode == "cached_login":
+        return SteamCmdCredentials(username=username)
 
     config_vdf_b64 = os.environ.get("STEAM_CONFIG_VDF", "").strip()
     if not config_vdf_b64:
@@ -299,6 +392,7 @@ def _handle_publish_steamcmd_run(args: argparse.Namespace) -> int:
     layout = cast(StagingLayout, args.layout)
     receipt_out = cast(Path, args.receipt_out)
     temp_root = cast(Path | None, args.temp_root)
+    release_summary_path = cast(Path | None, args.release_summary)
     payload_sha256 = cast(str | None, args.payload_sha256)
     package_version = cast(str | None, args.package_version)
     bootstrap_timeout = cast(float, args.bootstrap_timeout)
@@ -313,6 +407,14 @@ def _handle_publish_steamcmd_run(args: argparse.Namespace) -> int:
                 "(read machine-readable JSON from --receipt-out so stdout preserves ::add-mask::)"
             )
 
+        if release_summary_path is not None:
+            release_summary = load_release_summary_json(release_summary_path)
+            edition_res = release_summary.editions[edition]
+            if payload_sha256 is None:
+                payload_sha256 = edition_res.payload_sha256
+            if package_version is None:
+                package_version = edition_res.package_version
+
         credentials = _read_steamcmd_credentials_from_env(auth_mode)
 
         on_dynamic_secret: Callable[[str], None] | None = None
@@ -324,6 +426,7 @@ def _handle_publish_steamcmd_run(args: argparse.Namespace) -> int:
 
             on_dynamic_secret = _mask_github_secret
 
+        working_dir = steamcmd_executable.parent if auth_mode == "cached_login" else None
         receipt = run_steamcmd_publish(
             steamcmd_executable=steamcmd_executable,
             vdf_path=vdf_path,
@@ -333,6 +436,7 @@ def _handle_publish_steamcmd_run(args: argparse.Namespace) -> int:
             credentials=credentials,
             layout=layout,
             temp_root=temp_root,
+            working_dir=working_dir,
             payload_sha256=payload_sha256,
             package_version=package_version,
             bootstrap_timeout_seconds=bootstrap_timeout,
@@ -372,6 +476,7 @@ def _handle_publish_finalize_ledger(args: argparse.Namespace) -> int:
     release_summary_path = cast(Path, args.release_summary)
     receipt_paths = cast(list[Path] | None, args.receipt) or []
     write_state = cast(bool, args.write_state)
+    phase_a_handoff = cast(bool, args.phase_a_handoff)
     changelogs_in_dir = cast(Path | None, args.changelogs_in_dir)
     changelogs_out_dir = cast(Path | None, args.changelogs_out_dir)
     out_path = cast(Path | None, args.out)
@@ -399,6 +504,7 @@ def _handle_publish_finalize_ledger(args: argparse.Namespace) -> int:
             write_state=write_state,
             changelogs_in_dir=changelogs_in_dir,
             changelogs_out_dir=changelogs_out_dir,
+            promote_candidates_without_receipts=phase_a_handoff,
         )
 
         if as_json:
@@ -423,6 +529,76 @@ def _handle_publish_finalize_ledger(args: argparse.Namespace) -> int:
         return 1
 
     return 0
+
+
+def _handle_publish_local_sync(args: argparse.Namespace) -> int:
+    bundle_dir = cast(Path | None, args.bundle_dir)
+    steamcmd_executable = cast(Path | None, args.steamcmd)
+    raw_username = cast(str | None, args.steam_username)
+    summer_item_id = cast(int | None, args.summer_item_id)
+    winter_item_id = cast(int | None, args.winter_item_id)
+    target_edition = cast(LocalSyncTarget, args.target_edition)
+    layout = cast(StagingLayout, args.layout)
+    state_path = cast(Path, args.state)
+    prices_lock_out_path = cast(Path, args.prices_lock)
+    changelogs_out_dir = cast(Path, args.changelogs_out_dir)
+    receipts_dir = cast(Path | None, args.receipts_dir)
+    baseline_dir = cast(Path | None, args.baseline_dir)
+    allow_core_anomalies = cast(bool, args.allow_core_anomalies)
+    force = cast(bool, args.force)
+    dry_run = cast(bool, args.dry_run)
+    git_commit = cast(bool, args.git_commit)
+    git_push = cast(bool, args.git_push)
+    out_path = cast(Path | None, args.out)
+    as_json = cast(bool, args.json)
+
+    try:
+        resolved_username = (
+            raw_username.strip()
+            if raw_username is not None and raw_username.strip()
+            else os.environ.get("STEAM_USERNAME", "").strip() or None
+        )
+        resolved_summer_id = (
+            summer_item_id
+            if summer_item_id is not None
+            else _parse_optional_positive_int_env("STEAM_SUMMER_ITEM_ID")
+        )
+        resolved_winter_id = (
+            winter_item_id
+            if winter_item_id is not None
+            else _parse_optional_positive_int_env("STEAM_WINTER_ITEM_ID")
+        )
+
+        summary = run_local_workshop_sync(
+            steamcmd_executable=steamcmd_executable,
+            steam_username=resolved_username,
+            summer_item_id=resolved_summer_id,
+            winter_item_id=resolved_winter_id,
+            bundle_dir=bundle_dir,
+            target_edition=target_edition,
+            layout=layout,
+            state_path=state_path,
+            prices_lock_out_path=prices_lock_out_path,
+            changelogs_out_dir=changelogs_out_dir,
+            receipts_dir=receipts_dir,
+            baseline_dir=baseline_dir,
+            allow_core_anomalies=allow_core_anomalies,
+            force=force,
+            dry_run=dry_run,
+            git_commit=git_commit,
+            git_push=git_push,
+            runner=subprocess.run,
+        )
+        if as_json:
+            rendered = serialize_local_sync_summary_bytes(summary).decode("utf-8")
+        else:
+            rendered = render_local_sync_summary_text(summary)
+        _emit_text_output(rendered, out_path=out_path, append=False)
+    except (OSError, ValueError, ValidationError) as exc:
+        print(f"error: publish local-sync failed: {exc}", file=sys.stderr)
+        return 1
+
+    return summary.exit_code
 
 
 def register_publish_parser(subparsers: _SubparsersRegistrar) -> None:
@@ -507,13 +683,16 @@ def register_publish_parser(subparsers: _SubparsersRegistrar) -> None:
 
     publish_format_summary = publish_subparsers.add_parser(
         "format-summary",
-        help="Format sanitized GitHub Actions step summary, PR body, or GITHUB_OUTPUT lines.",
+        help=(
+            "Format sanitized GitHub Actions step summary, PR body, alert issue, "
+            "or GITHUB_OUTPUT lines."
+        ),
     )
     publish_format_summary.add_argument(
         "--mode",
-        choices=("step-summary", "pr-body", "github-output", "receipt-summary"),
+        choices=("step-summary", "pr-body", "github-output", "receipt-summary", "alert-issue"),
         required=True,
-        help="Output mode: step-summary, pr-body, github-output, or receipt-summary.",
+        help="Output mode: step-summary, pr-body, github-output, receipt-summary, or alert-issue.",
     )
     publish_format_summary.add_argument(
         "--fetch-summary",
@@ -530,10 +709,56 @@ def register_publish_parser(subparsers: _SubparsersRegistrar) -> None:
     publish_format_summary.add_argument(
         "--receipt",
         type=Path,
-        default=Path("dist/receipts/workshop-spike-receipt.json"),
+        action="append",
+        default=None,
         help=(
-            "Path to SteamCmdPublishReceipt JSON for --mode receipt-summary "
-            "(default: dist/receipts/workshop-spike-receipt.json)."
+            "Repeatable path to SteamCmdPublishReceipt JSON for receipt-summary, pr-body, "
+            "or alert-issue (receipt-summary defaults to "
+            "dist/receipts/workshop-spike-receipt.json)."
+        ),
+    )
+    publish_format_summary.add_argument(
+        "--gate-report",
+        type=Path,
+        default=None,
+        help="Optional path to AnomalyGateReport JSON for pr-body or alert-issue modes.",
+    )
+    publish_format_summary.add_argument(
+        "--finalization-report",
+        type=Path,
+        default=None,
+        help="Optional path to LedgerFinalizationResult JSON for pr-body or alert-issue modes.",
+    )
+    publish_format_summary.add_argument(
+        "--cloud-phase-b",
+        action="store_true",
+        help="Indicate Cloud Phase B publishing was enabled for pr-body or alert-issue modes.",
+    )
+    publish_format_summary.add_argument(
+        "--summer-job-result",
+        type=str,
+        default=None,
+        help="Optional publish-workshop-summer job status string for alert-issue mode.",
+    )
+    publish_format_summary.add_argument(
+        "--winter-job-result",
+        type=str,
+        default=None,
+        help="Optional publish-workshop-winter job status string for alert-issue mode.",
+    )
+    publish_format_summary.add_argument(
+        "--run-url",
+        type=str,
+        default=None,
+        help="Optional GitHub Actions workflow run URL for pr-body or alert-issue modes.",
+    )
+    publish_format_summary.add_argument(
+        "--max-chars",
+        type=int,
+        default=DEFAULT_ALERT_ISSUE_MAX_CHARS,
+        help=(
+            "Maximum character length for --mode alert-issue output "
+            f"(default: {DEFAULT_ALERT_ISSUE_MAX_CHARS})."
         ),
     )
     publish_format_summary.add_argument(
@@ -586,6 +811,14 @@ def register_publish_parser(subparsers: _SubparsersRegistrar) -> None:
         help=(
             "Maximum allowed live Core-36 runtime fallbacks before blocking "
             f"(default: {DEFAULT_MAX_CORE_FALLBACKS})."
+        ),
+    )
+    publish_gate.add_argument(
+        "--allow-core-anomalies",
+        action="store_true",
+        help=(
+            "Override Core fetch/price anomaly gate blocks ONLY (never bypasses Offline SCS "
+            "Workshop Validator errors/warnings or license taint)."
         ),
     )
     publish_gate.add_argument(
@@ -686,10 +919,11 @@ def register_publish_parser(subparsers: _SubparsersRegistrar) -> None:
     )
     publish_steamcmd_run.add_argument(
         "--auth-mode",
-        choices=("totp", "config_vdf"),
+        choices=("totp", "config_vdf", "cached_login"),
         default="totp",
         help=(
-            "Headless auth mode: totp (default, STEAM_PASSWORD+STEAM_SHARED_SECRET) or config_vdf."
+            "Auth mode: totp (default, STEAM_PASSWORD+STEAM_SHARED_SECRET), "
+            "config_vdf, or cached_login (local native SteamCMD cache, STEAM_USERNAME only)."
         ),
     )
     publish_steamcmd_run.add_argument(
@@ -709,6 +943,15 @@ def register_publish_parser(subparsers: _SubparsersRegistrar) -> None:
         type=Path,
         default=None,
         help="Optional root directory for ephemeral 0600 runscript/config files.",
+    )
+    publish_steamcmd_run.add_argument(
+        "--release-summary",
+        type=Path,
+        default=None,
+        help=(
+            "Optional PhaseAReleaseSummary JSON to auto-populate --payload-sha256 and "
+            "--package-version when omitted."
+        ),
     )
     publish_steamcmd_run.add_argument(
         "--payload-sha256",
@@ -775,6 +1018,14 @@ def register_publish_parser(subparsers: _SubparsersRegistrar) -> None:
         help="Atomically write updated --state ledger file when ledger_changed is True.",
     )
     publish_finalize_ledger.add_argument(
+        "--phase-a-handoff",
+        action="store_true",
+        help=(
+            "Promote candidate Phase A changed editions without SteamCMD receipts "
+            "(cannot be combined with --receipt)."
+        ),
+    )
+    publish_finalize_ledger.add_argument(
         "--changelogs-in-dir",
         type=Path,
         default=None,
@@ -803,6 +1054,126 @@ def register_publish_parser(subparsers: _SubparsersRegistrar) -> None:
         "Emit LedgerFinalizationResult as deterministic sorted JSON.",
     )
     publish_finalize_ledger.set_defaults(handler=_handle_publish_finalize_ledger)
+
+    publish_local_sync = publish_subparsers.add_parser(
+        "local-sync",
+        help=(
+            "Download or read a Phase A release bundle, validate/gate locally, upload via "
+            "native SteamCMD cached_login, and selectively update the local release ledger."
+        ),
+    )
+    publish_local_sync.add_argument(
+        "--bundle-dir",
+        type=Path,
+        default=None,
+        help=(
+            "Optional local directory containing an extracted phase-a-release-bundle "
+            "(downloads latest green workflow artifact via gh CLI when omitted)."
+        ),
+    )
+    publish_local_sync.add_argument(
+        "--steamcmd",
+        type=Path,
+        default=None,
+        help="Path to native local steamcmd executable (e.g., C:\\steamcmd\\steamcmd.exe).",
+    )
+    publish_local_sync.add_argument(
+        "--steam-username",
+        type=str,
+        default=None,
+        help="Steam account username for cached_login (falls back to STEAM_USERNAME env var).",
+    )
+    publish_local_sync.add_argument(
+        "--summer-item-id",
+        type=int,
+        default=None,
+        help="Summer Workshop PublishedFileID (falls back to STEAM_SUMMER_ITEM_ID env var).",
+    )
+    publish_local_sync.add_argument(
+        "--winter-item-id",
+        type=int,
+        default=None,
+        help="Winter Workshop PublishedFileID (falls back to STEAM_WINTER_ITEM_ID env var).",
+    )
+    publish_local_sync.add_argument(
+        "--target-edition",
+        choices=("all", "summer", "winter"),
+        default="all",
+        help="Seasonal edition(s) to sync: all (default), summer, or winter.",
+    )
+    publish_local_sync.add_argument(
+        "--layout",
+        choices=("dir", "zip"),
+        default="dir",
+        help="Staged Workshop payload layout: dir (default) or zip.",
+    )
+    publish_local_sync.add_argument(
+        "--state",
+        type=Path,
+        default=Path("state/published.json"),
+        help="Local v1 published release ledger path (default: state/published.json).",
+    )
+    publish_local_sync.add_argument(
+        "--prices-lock",
+        type=Path,
+        default=Path("state/prices.lock.json"),
+        help=(
+            "Local destination path for bundle prices.lock.json (default: state/prices.lock.json)."
+        ),
+    )
+    publish_local_sync.add_argument(
+        "--changelogs-out-dir",
+        type=Path,
+        default=Path("."),
+        help="Destination directory for promoted CHANGELOG_{SUMMER,WINTER}.md (default: .).",
+    )
+    publish_local_sync.add_argument(
+        "--receipts-dir",
+        type=Path,
+        default=None,
+        help="Optional directory to write sanitized {summer,winter}-receipt.json files.",
+    )
+    add_baseline_dir_arg(publish_local_sync)
+    publish_local_sync.add_argument(
+        "--allow-core-anomalies",
+        action="store_true",
+        help=(
+            "Override Core fetch/price anomaly gate blocks ONLY (never bypasses Offline SCS "
+            "Workshop Validator errors/warnings or license taint)."
+        ),
+    )
+    publish_local_sync.add_argument(
+        "--force",
+        action="store_true",
+        help=(
+            "Upload targeted editions even when local state/published.json SHA-256 already matches."
+        ),
+    )
+    publish_local_sync.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Run fresh validation, gate, and staging preview without uploading or writing state.",
+    )
+    publish_local_sync.add_argument(
+        "--git-commit",
+        action="store_true",
+        help="Opt-in: stage allowlisted release files and create a local git commit.",
+    )
+    publish_local_sync.add_argument(
+        "--git-push",
+        action="store_true",
+        help=(
+            "Opt-in: run plain git push after --git-commit (never --force; requires --git-commit)."
+        ),
+    )
+    publish_local_sync.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="Optional atomic output file path for sync summary/JSON (default: stdout).",
+    )
+    add_json_arg(publish_local_sync, "Emit LocalSyncSummary as deterministic sorted JSON.")
+    publish_local_sync.set_defaults(handler=_handle_publish_local_sync)
 
 
 __all__ = ["register_publish_parser"]

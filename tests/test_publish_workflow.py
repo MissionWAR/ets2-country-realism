@@ -108,6 +108,43 @@ def test_extract_embedded_python_snippets_catches_heredoc_and_inline_python() ->
     assert _extract_embedded_python_snippets(clean_blocks) == []
 
 
+def _extract_job_block(yaml_text: str, job_name: str) -> str:
+    """Slice a top-level job block (2-space indented under ``jobs:``) out of a workflow YAML."""
+    lines = yaml_text.splitlines()
+    jobs_idx: int | None = None
+    for idx, line in enumerate(lines):
+        if re.match(r"^jobs:\s*(?:#.*)?$", line):
+            jobs_idx = idx
+            break
+    assert jobs_idx is not None, "Workflow YAML is missing top-level 'jobs:' section"
+
+    target_header = f"  {job_name}:"
+    start_idx: int | None = None
+    for idx in range(jobs_idx + 1, len(lines)):
+        line = lines[idx]
+        if line and not line.startswith(" ") and not line.startswith("#"):
+            break
+        if line.startswith(target_header) and (
+            len(line) == len(target_header) or line[len(target_header)].isspace()
+        ):
+            start_idx = idx
+            break
+    assert start_idx is not None, f"Missing job {job_name!r} under top-level 'jobs:' section"
+
+    end_idx = len(lines)
+    sibling_job_re = re.compile(r"^  [A-Za-z0-9_-]+:\s*(?:#.*)?$")
+    for idx in range(start_idx + 1, len(lines)):
+        line = lines[idx]
+        if line and not line.startswith(" ") and not line.startswith("#"):
+            end_idx = idx
+            break
+        if sibling_job_re.match(line):
+            end_idx = idx
+            break
+
+    return "\n".join(lines[start_idx:end_idx])
+
+
 def test_all_workflows_pin_actions_to_full_sha_zero_inline_python_and_checkout_hygiene() -> None:
     """Enforce universal 40-char SHA pinning, zero inline Python, and checkout hygiene (D-09)."""
     workflow_paths = sorted(WORKFLOWS_DIR.glob("*.y*ml"))
@@ -125,6 +162,7 @@ def test_all_workflows_pin_actions_to_full_sha_zero_inline_python_and_checkout_h
         assert not raw.startswith(b"\xef\xbb\xbf"), f"{wf_path.name} must not have a UTF-8 BOM"
         assert b"\r\n" not in raw, f"{wf_path.name} must use LF line endings only"
         assert b"\r" not in raw, f"{wf_path.name} must not contain bare CR characters"
+        assert raw.endswith(b"\n"), f"{wf_path.name} must end with a trailing LF newline"
         text = raw.decode("utf-8")
 
         uses_refs: list[str] = []
@@ -148,7 +186,7 @@ def test_all_workflows_pin_actions_to_full_sha_zero_inline_python_and_checkout_h
             f"{wf_path.name} must contain zero inline Python; found: {snippets!r}"
         )
 
-    # Read-only checkouts MUST set persist-credentials: false and MUST NOT grant contents: write
+    # Read-only workflows MUST set persist-credentials: false and MUST NOT grant contents: write
     for ro_path in (CI_WORKFLOW_PATH, OSM_AUDIT_WORKFLOW_PATH, WORKSHOP_SPIKE_WORKFLOW_PATH):
         ro_text = ro_path.read_text("utf-8")
         assert "persist-credentials: false" in ro_text, (
@@ -156,249 +194,408 @@ def test_all_workflows_pin_actions_to_full_sha_zero_inline_python_and_checkout_h
         )
         assert "contents: write" not in ro_text, f"{ro_path.name} must not grant contents: write"
 
-    # phase-a-release.yml pushes release/phase-a-weekly via git push --force (D-08)
+    # phase-a-release.yml enforces job-scoped checkout hygiene:
+    # read-only build and Workshop publish jobs disable persisted credentials, while
+    # finalize-release retains checkout credentials to push release/phase-a-weekly (T-14-13).
     release_text = WORKFLOW_PATH.read_text("utf-8")
-    assert "persist-credentials: false" not in release_text
+    for ro_job in ("build-and-validate", "publish-workshop-summer", "publish-workshop-winter"):
+        job_block = _extract_job_block(release_text, ro_job)
+        assert "persist-credentials: false" in job_block, (
+            f"Read-only job {ro_job!r} in phase-a-release.yml must set persist-credentials: false"
+        )
+    finalize_block = _extract_job_block(release_text, "finalize-release")
+    assert "persist-credentials: false" not in finalize_block, (
+        "finalize-release must retain checkout credentials to push release/phase-a-weekly"
+    )
 
 
-def test_phase_a_workflow_exists_and_uses_utf8_lf_hygiene() -> None:
+def test_phase_a_workflow_exists_uses_utf8_lf_trailing_lf_and_zero_taint() -> None:
+    """Verify phase-a-release.yml encoding hygiene and clean-room zero-taint status (PUB-07)."""
     assert WORKFLOW_PATH.is_file(), ".github/workflows/phase-a-release.yml must exist"
     raw = WORKFLOW_PATH.read_bytes()
     assert not raw.startswith(b"\xef\xbb\xbf"), "Workflow must not have a UTF-8 BOM"
     assert b"\r\n" not in raw, "Workflow must use LF line endings only"
     assert b"\r" not in raw, "Workflow must not contain bare CR characters"
+    assert raw.endswith(b"\n"), "Workflow must end with a trailing LF newline"
     raw.decode("utf-8")
 
+    collector = ValidationCollector()
+    check_license_taint_bytes(raw, ".github/workflows/phase-a-release.yml", collector)
+    report = collector.build_report(".github/workflows/phase-a-release.yml", "workshop")
+    assert report.ok is True, f"License taint detected in phase-a-release.yml: {report.issues}"
+    assert report.issues == []
 
-def test_phase_a_workflow_triggers_permissions_and_ci_isolation() -> None:
+
+def test_phase_a_workflow_triggers_top_level_permissions_concurrency_and_ci_isolation() -> None:
+    """Verify Friday schedule, safe dispatch inputs, top-level read-only perms, and 4-job order."""
     text = WORKFLOW_PATH.read_text("utf-8")
+    top_level = text[: text.index("\njobs:")]
 
-    # Required schedule & manual dispatch triggers
-    assert 'cron: "0 6 * * 5"' in text
-    assert "workflow_dispatch:" in text
-    assert "force_run:" in text
-    assert "type: boolean" in text
-    assert "default: false" in text
+    # Required schedule & manual workflow_dispatch inputs (D-14, PUB-07)
+    assert 'cron: "0 6 * * 5"' in top_level
+    assert "workflow_dispatch:" in top_level
+    for required_input_fragment in (
+        "dry_run:",
+        "default: true",
+        "target_edition:",
+        "type: choice",
+        "- all",
+        "- summer",
+        "- winter",
+        "default: all",
+        "force_publish_override:",
+        "type: boolean",
+        "default: false",
+    ):
+        assert required_input_fragment in top_level, (
+            f"Missing trigger/input fragment in phase-a-release.yml: {required_input_fragment!r}"
+        )
 
-    # T-02-13: Forbid PR triggers on write-scoped release workflow
+    # T-14-11: Strictly forbid pull_request and pull_request_target triggers
     assert re.search(r"^\s*pull_request\s*:", text, re.MULTILINE) is None
     assert re.search(r"^\s*pull_request_target\s*:", text, re.MULTILINE) is None
 
-    # Least-privilege write permissions strictly scoped to release workflow
-    assert "permissions:" in text
-    assert "contents: write" in text
-    assert "pull-requests: write" in text
+    # T-14-13: Top-level permissions MUST be strictly read-only; writes belong on finalize-release
+    assert "permissions:" in top_level
+    assert "contents: read" in top_level
+    for forbidden_top_perm in ("contents: write", "pull-requests: write", "issues: write"):
+        assert forbidden_top_perm not in top_level, (
+            f"Top-level phase-a-release.yml must not grant {forbidden_top_perm!r}"
+        )
 
-    # ci.yml remains strictly read-only
+    # Concurrency guard prevents overlapping weekly releases (PUB-06)
+    assert "group: phase-a-release" in top_level
+    assert "cancel-in-progress: false" in top_level
+
+    # Exact 4-job topology ordering (D-01..D-04, D-10)
+    job_markers = (
+        "  build-and-validate:",
+        "  publish-workshop-summer:",
+        "  publish-workshop-winter:",
+        "  finalize-release:",
+    )
+    job_positions = [text.index(marker) for marker in job_markers]
+    assert job_positions == sorted(job_positions), "4-job declaration ordering violated"
+
+    # Weekly release pytest remains fast and un-instrumented
+    assert "--cov" not in text
+
+    # ci.yml and osm-speed-audit.yml remain strictly isolated from live API secrets & writes
     ci_text = CI_WORKFLOW_PATH.read_text("utf-8")
     assert "contents: read" in ci_text
     assert "contents: write" not in ci_text
     assert "pull-requests: write" not in ci_text
+    assert "ets2-realism fetch" not in ci_text
+    assert "uv run pytest" in ci_text
+    for other_path in (CI_WORKFLOW_PATH, OSM_AUDIT_WORKFLOW_PATH):
+        other_text = other_path.read_text("utf-8")
+        for secret_name in (
+            "TANKERKOENIG_API_KEY",
+            "EIA_API_KEY",
+            "OPINET_API_KEY",
+            "CNE_API_TOKEN",
+        ):
+            assert secret_name not in other_text
 
 
-def test_phase_a_workflow_pinned_actions_commands_and_persistent_pr() -> None:
+def test_phase_a_workflow_job1_build_and_validate_isolation_inputs_and_gate() -> None:
+    """Verify Job 1 build-and-validate stays secret-free, read-only, normalized, and gated."""
     text = WORKFLOW_PATH.read_text("utf-8")
+    build_block = _extract_job_block(text, "build-and-validate")
 
-    required_fragments = (
-        "runs-on: ubuntu-latest",
-        "timeout-minutes: 20",
-        "group: phase-a-release",
-        "cancel-in-progress: false",
-        "actions/checkout@",
-        "astral-sh/setup-uv@",
-        "actions/upload-artifact@",
-        "uv sync --locked",
-        "uv run --offline pytest -q --tb=short",
-        "ets2-realism publish release",
-        "ets2-realism publish format-summary",
-        "ets2-realism validate workshop",
-        "ets2-realism validate local",
-        "release/phase-a-weekly",
-        "github-actions[bot]",
-        "gh pr list",
-        "gh pr edit",
-        "gh pr create",
-        "GH_TOKEN: ${{ github.token }}",
-        'if [ -f "$f" ]; then git add "$f"; fi',
-        "(github.event_name == 'schedule' || github.ref == 'refs/heads/master')",
-        "git push --force origin HEAD:release/phase-a-weekly",
-    )
-    for fragment in required_fragments:
-        assert fragment in text, f"Missing required workflow fragment: {fragment!r}"
-
-    # Weekly release pytest remains fast and un-instrumented (D-05)
-    assert "--cov" not in text
-
-    # Checkout credentials stay enabled for bot branch push (D-08)
-    assert "persist-credentials: false" not in text
-
-    # No third-party PR actions (T-02-SC)
-    assert "peter-evans/create-pull-request" not in text
-    assert "create-pull-request@" not in text
-
-    # Dedicated bot branch push must not rely on bare --force-with-lease under shallow checkout
-    assert "--force-with-lease" not in text
-
-
-def test_phase_a_workflow_zero_steam_secrets() -> None:
-    text = WORKFLOW_PATH.read_text("utf-8")
-    forbidden_tokens = (
-        "STEAM_USERNAME",
-        "STEAM_PASSWORD",
-        "STEAM_SHARED_SECRET",
+    # T-14-12 / T-14-13: Strictly zero Steam secrets, environments, steamcmd, or write permissions
+    build_lower = build_block.lower()
+    for forbidden_in_build in (
+        "environment:",
+        "workshop-summer",
+        "workshop-winter",
+        "steam_",
+        "secrets.steam",
         "steamcmd",
-        "secrets.STEAM",
-    )
-    lower_text = text.lower()
-    for token in forbidden_tokens:
-        assert token not in text, f"Forbidden Steam credential reference found: {token!r}"
-        assert token.lower() not in lower_text, (
-            f"Forbidden Steam credential reference found (case-insensitive): {token!r}"
+        "contents: write",
+        "pull-requests: write",
+        "issues: write",
+        "--write-state",
+    ):
+        assert forbidden_in_build not in build_lower, (
+            f"Isolation violation in build-and-validate: found {forbidden_in_build!r}"
         )
 
-
-def test_phase_a_workflow_injection_safety_and_job_level_force_run() -> None:
-    text = WORKFLOW_PATH.read_text("utf-8")
-
-    # Job-level FORCE_RUN env must live under jobs.release-phase-a before steps:
-    job_pos = text.index("release-phase-a:")
-    steps_pos = text.index("steps:", job_pos)
-    job_header = text[job_pos:steps_pos]
-    assert "env:" in job_header
-    assert "FORCE_RUN: ${{ inputs.force_run }}" in job_header
-
-    # Artifact upload step must observe both env.FORCE_RUN and steps.release.outputs.force_run
-    assert "env.FORCE_RUN == 'true'" in text
-    assert "steps.release.outputs.force_run == 'true'" in text
-    assert "steps.release.outputs.any_changed == 'true'" in text
-
-    # T-02-12: Zero GitHub Actions expression interpolation inside run: shell bodies
-    run_blocks = _extract_run_blocks(text)
-    assert len(run_blocks) >= 4
-    for block in run_blocks:
-        assert "${{ github.event.inputs." not in block
-        assert "${{ inputs." not in block
-        assert "${{" not in block, f"Unsafe GitHub Actions expression inside run: block:\n{block}"
-
-
-def test_phase_a_workflow_d03_d05_d08_fetch_step_and_prices_lock_pr_staging() -> None:
-    text = WORKFLOW_PATH.read_text("utf-8")
-
-    # Online fetch step runs BEFORE offline publish release (D-05)
-    fetch_cmd = (
-        "ets2-realism fetch --lock-path state/prices.lock.json --json > dist/fetch_summary.json"
-    )
-    release_cmd = "ets2-realism publish release"
-    assert fetch_cmd in text
-    assert release_cmd in text
-    assert text.index(fetch_cmd) < text.index(release_cmd)
-
-    # Optional Tankerkönig secret passed strictly via step-level env: (D-03 / T-03-16)
-    assert "TANKERKOENIG_API_KEY: ${{ secrets.TANKERKOENIG_API_KEY }}" in text
-    assert "--prices-lock state/prices.lock.json" in text
-    assert "dist/fetch_summary.json" in text
-
-    # Persistent Release PR stages state/prices.lock.json alongside published ledger & changelogs
-    assert (
-        "for f in state/published.json state/prices.lock.json "
-        "CHANGELOG_SUMMER.md CHANGELOG_WINTER.md; do" in text
-    )
-
-    # Guarded step summary and PR body delegate to `ets2-realism publish format-summary` (D-02)
-    assert "GITHUB_STEP_SUMMARY" in text
-    assert '[ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ -f dist/fetch_summary.json ]' in text
-    assert (
-        "uv run --offline ets2-realism publish format-summary --mode step-summary "
-        '--fetch-summary dist/fetch_summary.json --out "$GITHUB_STEP_SUMMARY" --append' in text
-    )
-    assert (
-        "PR_BODY=$(uv run --offline ets2-realism publish format-summary --mode pr-body "
-        "--fetch-summary dist/fetch_summary.json)" in text
-    )
-
-    # ci.yml remains read-only and never runs ets2-realism fetch or reads live API secrets
-    ci_text = CI_WORKFLOW_PATH.read_text("utf-8")
-    assert "ets2-realism fetch" not in ci_text
-    assert "TANKERKOENIG_API_KEY" not in ci_text
-    assert "uv run pytest" in ci_text
-
-
-def test_phase_a_workflow_verifies_and_publishes_rolling_snapshots_latest_release() -> None:
-    text = WORKFLOW_PATH.read_text("utf-8")
-
-    # Verify best-effort prior snapshot download wired into --previous-snapshots-dir
-    assert "gh release download snapshots-latest" in text
-    assert "--previous-snapshots-dir /tmp/prev-snapshots" in text
-
-    # Verify v1 snapshots against SHA256SUMS.txt before upload/publish
-    verify_summer = (
-        "uv run --offline ets2-realism registry snapshot-verify "
+    required_build_fragments = (
+        "runs-on: ubuntu-latest",
+        "timeout-minutes: 20",
+        "persist-credentials: false",
+        "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+        "astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86",
+        "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+        "uv sync --locked",
+        "EVENT_NAME: ${{ github.event_name }}",
+        "INPUT_DRY_RUN: ${{ inputs.dry_run }}",
+        "INPUT_TARGET_EDITION: ${{ inputs.target_edition }}",
+        "INPUT_FORCE_PUBLISH_OVERRIDE: ${{ inputs.force_publish_override }}",
+        "VAR_ENABLE_CLOUD_PHASE_B: ${{ vars.ENABLE_CLOUD_PHASE_B }}",
+        'case "$TARGET_EDITION" in',
+        "effective_dry_run:",
+        "target_edition:",
+        "force_publish_override:",
+        "cloud_phase_b_enabled:",
+        "gate_allowed:",
+        "uv run --offline ruff check",
+        "uv run --offline ruff format --check",
+        "uv run --offline basedpyright",
+        "uv run --offline pytest -q --tb=short",
+        "TANKERKOENIG_API_KEY: ${{ secrets.TANKERKOENIG_API_KEY }}",
+        "EIA_API_KEY: ${{ secrets.EIA_API_KEY }}",
+        "OPINET_API_KEY: ${{ secrets.OPINET_API_KEY }}",
+        "CNE_API_TOKEN: ${{ secrets.CNE_API_TOKEN }}",
+        "cp state/prices.lock.json dist/prices.lock.json",
+        "ets2-realism fetch --lock-path dist/prices.lock.json --json > dist/fetch_summary.json",
+        "ets2-realism publish format-summary --mode step-summary "
+        '--fetch-summary dist/fetch_summary.json --out "$GITHUB_STEP_SUMMARY" --append',
+        "gh release download snapshots-latest",
+        "--previous-snapshots-dir /tmp/prev-snapshots",
+        "--prices-lock dist/prices.lock.json",
+        "--changelogs-dir dist/changelogs",
+        "ets2-realism publish release",
+        "ets2-realism publish format-summary --mode github-output "
+        '--release-summary dist/release_summary.json --out "$GITHUB_OUTPUT" --append',
+        "ets2-realism validate workshop dist/workshop/summer --json > dist/validation-summer.json",
+        "ets2-realism validate workshop dist/workshop/winter --json > dist/validation-winter.json",
+        "ets2-realism validate local dist/local/ETS2_Country_Realism_Core_Summer.zip",
+        "ets2-realism validate local dist/local/ETS2_Country_Realism_Core_Winter.zip",
+        "ets2-realism audit taint",
+        "ets2-realism registry snapshot-verify "
         "dist/snapshots/realism-snapshot-summer.json "
-        "--checksums dist/snapshots/SHA256SUMS.txt --expected-edition summer"
-    )
-    verify_winter = (
-        "uv run --offline ets2-realism registry snapshot-verify "
+        "--checksums dist/snapshots/SHA256SUMS.txt --expected-edition summer",
+        "ets2-realism registry snapshot-verify "
         "dist/snapshots/realism-snapshot-winter.json "
-        "--checksums dist/snapshots/SHA256SUMS.txt --expected-edition winter"
+        "--checksums dist/snapshots/SHA256SUMS.txt --expected-edition winter",
+        "ets2-realism publish gate",
+        "--allow-core-anomalies",
+        "--out dist/gate_report.json",
+        "name: phase-a-release-bundle",
+        "dist/changelogs",
+        "dist/prices.lock.json",
+        "dist/validation-summer.json",
+        "dist/validation-winter.json",
+        "dist/gate_report.json",
     )
-    assert verify_summer in text
-    assert verify_winter in text
+    for fragment in required_build_fragments:
+        assert fragment in build_block, f"Missing build-and-validate fragment: {fragment!r}"
 
-    # Rolling public snapshots-latest GitHub Release publishing step (D-03, T-04-02, MD-06, LO-02)
-    required_release_fragments = (
+    # Online fetch MUST precede publish release, which MUST precede publish gate & bundle upload
+    assert build_block.index("ets2-realism fetch") < build_block.index(
+        "ets2-realism publish release"
+    )
+    assert build_block.index("ets2-realism publish release") < build_block.index(
+        "ets2-realism publish gate"
+    )
+    assert build_block.index("ets2-realism publish gate") < build_block.index(
+        "name: phase-a-release-bundle"
+    )
+
+    # All uploaded paths in phase-a-release-bundle stay under dist/ (consistent prefix)
+    upload_tail = build_block[build_block.index("name: phase-a-release-bundle") :]
+    assert "CHANGELOG_SUMMER.md" not in upload_tail
+    assert "CHANGELOG_WINTER.md" not in upload_tail
+
+
+def test_phase_a_workflow_jobs2_and_3_workshop_publish_isolation_and_chaining() -> None:
+    """Verify isolated Summer->Winter SteamCMD jobs, opt-in gate, step-scoped secrets, & safety."""
+    text = WORKFLOW_PATH.read_text("utf-8")
+    summer_block = _extract_job_block(text, "publish-workshop-summer")
+    winter_block = _extract_job_block(text, "publish-workshop-winter")
+
+    # D-03: Sequential chaining with independent Winter continuation via !cancelled()
+    assert "needs: [build-and-validate]" in summer_block
+    assert "environment: workshop-summer" in summer_block
+    assert "needs: [build-and-validate, publish-workshop-summer]" in winter_block
+    assert "environment: workshop-winter" in winter_block
+    assert "!cancelled()" in winter_block
+    assert "needs.build-and-validate.result == 'success'" in winter_block
+
+    for edition, block in (("summer", summer_block), ("winter", winter_block)):
+        # D-01 / D-14 / D-15: Consistent opt-in Cloud Phase B + gate + edition targeting
+        assert "vars.ENABLE_CLOUD_PHASE_B == 'true'" in block
+        assert "needs.build-and-validate.outputs.gate_allowed == 'true'" in block
+        assert f"needs.build-and-validate.outputs.target_edition == '{edition}'" in block
+        assert f"needs.build-and-validate.outputs.{edition}_changed == 'true'" in block
+        assert "needs.build-and-validate.outputs.force_publish_override == 'true'" in block
+
+        # T-14-13: Read-only checkout and zero write permissions in SteamCMD jobs
+        assert "persist-credentials: false" in block
+        for forbidden_perm in ("contents: write", "pull-requests: write", "issues: write"):
+            assert forbidden_perm not in block, (
+                f"SteamCMD job publish-workshop-{edition} must not grant {forbidden_perm!r}"
+            )
+
+        # T-14-12: Secrets MUST be step-scoped (never exposed at job-level env:)
+        job_header = block[: block.index("    steps:")]
+        assert "STEAM_" not in job_header, (
+            f"publish-workshop-{edition} must not declare STEAM_* secrets at job level"
+        )
+        assert "secrets.STEAM" not in job_header
+
+        for required_secret_mapping in (
+            "STEAM_ITEM_ID: ${{ secrets.STEAM_ITEM_ID }}",
+            "STEAM_USERNAME: ${{ secrets.STEAM_USERNAME }}",
+            "STEAM_PASSWORD: ${{ secrets.STEAM_PASSWORD }}",
+            "STEAM_SHARED_SECRET: ${{ secrets.STEAM_SHARED_SECRET }}",
+            "STEAM_CONFIG_VDF: ${{ secrets.STEAM_CONFIG_VDF }}",
+            "WORKSHOP_LAYOUT: ${{ vars.WORKSHOP_LAYOUT || 'dir' }}",
+            "STEAM_AUTH_MODE: ${{ vars.STEAM_AUTH_MODE || 'totp' }}",
+        ):
+            assert required_secret_mapping in block, (
+                f"Missing env mapping {required_secret_mapping!r} in publish-workshop-{edition}"
+            )
+
+        # D-15: Native SteamCMD install and upload strictly gated on effective_dry_run != 'true'
+        assert block.count("if: needs.build-and-validate.outputs.effective_dry_run != 'true'") >= 2
+        assert "lib32gcc-s1" in block
+        assert "https://client-update.steamstatic.com/installer/steamcmd_linux.tar.gz" in block
+        assert "--release-summary dist/release_summary.json" in block
+        assert f"--receipt-out dist/receipts/{edition}-receipt.json" in block
+        assert f"dist/workshop/{edition}" in block
+
+        # Strict step ordering inside each publish job
+        ordered_markers = (
+            "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093",
+            f"ets2-realism validate workshop dist/workshop/{edition}",
+            f"ets2-realism audit taint --package dist/workshop/{edition}",
+            "ets2-realism publish steamcmd-prep",
+            "steamcmd_linux.tar.gz",
+            "ets2-realism publish steamcmd-run",
+            "ets2-realism publish format-summary",
+            "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+        )
+        positions = [block.index(marker) for marker in ordered_markers]
+        assert positions == sorted(positions), (
+            f"Step ordering violated in publish-workshop-{edition}"
+        )
+
+        # T-14-12: Receipt upload must upload ONLY dist/receipts/{edition}-receipt.json
+        assert block.count("if: always()") >= 2
+        assert "--mode receipt-summary" in block
+        receipt_upload_tail = block[block.index("actions/upload-artifact@") :]
+        assert f"name: workshop-receipt-{edition}" in receipt_upload_tail
+        assert f"dist/receipts/{edition}-receipt.json" in receipt_upload_tail
+        for forbidden_upload_token in ("$RUNNER_TEMP", "workshop.vdf", "workshop-stage", "Steam"):
+            assert forbidden_upload_token not in receipt_upload_tail, (
+                f"Receipt upload in publish-workshop-{edition} must not expose "
+                f"{forbidden_upload_token!r}"
+            )
+
+    # T-14-14: Global prohibition of third-party SteamCMD/PR/issue Actions, Docker, & log leaks
+    lower_text = text.lower()
+    for forbidden_global in (
+        "peter-evans/create-pull-request",
+        "create-pull-request@",
+        "actions/github-script",
+        "jasonetco/create-an-issue",
+        "buildalon",
+        "m00nl1ght",
+        "game-ci",
+        "docker ",
+        "docker://",
+        "set -x",
+        "steam/logs",
+        "~/steam",
+        "--force-with-lease",
+    ):
+        assert forbidden_global not in lower_text, (
+            f"Forbidden token {forbidden_global!r} found in phase-a-release.yml"
+        )
+    assert re.search(r"^\s*container\s*:", text, re.MULTILINE) is None
+    assert re.search(r"(?<![A-Za-z0-9_/$])steamcmd/steamcmd(?::|\s|$)", lower_text) is None
+
+
+def test_phase_a_workflow_job4_finalize_release_reconciliation_pr_and_alert_issue() -> None:
+    """Verify Job 4 finalize-release isolation, gate-guarded ledger, PR, and alert lifecycle."""
+    text = WORKFLOW_PATH.read_text("utf-8")
+    finalize_block = _extract_job_block(text, "finalize-release")
+
+    # T-14-12: Zero Steam secrets, environments, or steamcmd inside finalize-release
+    finalize_lower = finalize_block.lower()
+    for forbidden_in_finalize in (
+        "environment:",
+        "steam_",
+        "secrets.steam",
+        "steamcmd",
+    ):
+        assert forbidden_in_finalize not in finalize_lower, (
+            f"Secret-isolation violation in finalize-release: found {forbidden_in_finalize!r}"
+        )
+
+    # Needs, !cancelled(), dry-run skip, and job-scoped write permissions (D-09..D-15, T-14-13)
+    required_finalize_fragments = (
+        "needs: [build-and-validate, publish-workshop-summer, publish-workshop-winter]",
+        "!cancelled()",
+        "needs.build-and-validate.result == 'success'",
+        "needs.build-and-validate.outputs.effective_dry_run != 'true'",
+        "contents: write",
+        "pull-requests: write",
+        "issues: write",
+        "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+        "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093",
+        "name: phase-a-release-bundle",
+        "pattern: workshop-receipt-*",
+        "merge-multiple: true",
+        "path: dist/receipts",
         'TAG="snapshots-latest"',
-        "dist/snapshots/realism-snapshot-summer.json",
-        "dist/snapshots/realism-snapshot-winter.json",
-        "dist/snapshots/SHA256SUMS.txt",
         'gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" --silent',
         'elif grep -q "HTTP 404" "$API_ERR"; then',
         'gh release upload "$TAG" "${ASSETS[@]}" --clobber',
         'gh release create "$TAG" "${ASSETS[@]}"',
-        "GH_TOKEN: ${{ github.token }}",
-        "uv run --offline ets2-realism publish format-summary --mode github-output "
-        '--release-summary dist/release_summary.json --out "$GITHUB_OUTPUT" --append',
-        "(steps.release.outputs.any_changed == 'true' "
-        "|| steps.release.outputs.snapshots_changed == 'true' "
-        "|| env.FORCE_RUN == 'true' "
-        "|| steps.release.outputs.force_run == 'true') && "
-        "(github.event_name == 'schedule' || github.ref == 'refs/heads/master')",
-        "(steps.release.outputs.any_changed == 'true' "
-        "|| steps.release.outputs.snapshots_changed == 'true') && "
-        "(github.event_name == 'schedule' || github.ref == 'refs/heads/master')",
+        "cp dist/prices.lock.json state/prices.lock.json",
+        'if [ "${GATE_ALLOWED:-false}" != "true" ]; then',
+        "ets2-realism publish finalize-ledger",
+        "--write-state",
+        "--phase-a-handoff",
+        "--changelogs-in-dir dist/changelogs",
+        "--changelogs-out-dir .",
+        "--out dist/finalization_report.json",
+        "github-actions[bot]",
+        "for f in state/published.json state/prices.lock.json "
+        "CHANGELOG_SUMMER.md CHANGELOG_WINTER.md; do",
+        "git push --force origin HEAD:release/phase-a-weekly",
+        "--mode pr-body",
+        "--out dist/pr_body.md",
+        "--gate-report dist/gate_report.json",
+        "--finalization-report dist/finalization_report.json",
+        "--cloud-phase-b",
+        "gh pr list",
+        "gh pr edit",
+        "gh pr create",
+        "--body-file dist/pr_body.md",
+        "--mode alert-issue",
+        "--max-chars 58000",
+        "--summer-job-result",
+        "--winter-job-result",
+        "gh label create workshop-publish-alert",
+        "gh issue list",
+        "gh issue edit",
+        "gh issue create",
+        'gh issue close "$EXISTING_ISSUE"',
+        "needs.build-and-validate.outputs.target_edition == 'all'",
     )
-    for fragment in required_release_fragments:
-        assert fragment in text, f"Missing rolling snapshots-latest fragment: {fragment!r}"
+    for fragment in required_finalize_fragments:
+        assert fragment in finalize_block, f"Missing finalize-release fragment: {fragment!r}"
 
-    # LO-02: must NOT mask 401/403/5xx API errors via bare `if gh release view`
-    assert 'if gh release view "$TAG"' not in text
+    # Must NOT mask 401/403/5xx API errors via bare `if gh release view`
+    assert 'if gh release view "$TAG"' not in finalize_block
 
-    # Verify snapshot-verify runs BEFORE snapshots-latest GitHub Release upload
-    assert text.index(verify_summer) < text.index('TAG="snapshots-latest"')
-    assert text.index(verify_winter) < text.index('TAG="snapshots-latest"')
+    # D-11: Gate guard MUST precede `publish finalize-ledger` so gate-blocked runs NEVER
+    # advance state/published.json (including snapshot_sha256) regardless of cloud_phase_b_enabled
+    gate_guard_pos = finalize_block.index('if [ "${GATE_ALLOWED:-false}" != "true" ]; then')
+    finalize_cmd_pos = finalize_block.index("ets2-realism publish finalize-ledger")
+    assert gate_guard_pos < finalize_cmd_pos
 
-
-def test_phase_a_workflow_wires_optional_global_tier1_secrets_and_format_summary_cli() -> None:
-    text = WORKFLOW_PATH.read_text("utf-8")
-
-    # Optional non-EU Tier 1 secrets passed strictly via step-level env: (D-01, T-10-16)
-    assert "EIA_API_KEY: ${{ secrets.EIA_API_KEY }}" in text
-    assert "OPINET_API_KEY: ${{ secrets.OPINET_API_KEY }}" in text
-    assert "CNE_API_TOKEN: ${{ secrets.CNE_API_TOKEN }}" in text
-
-    # All 3 summary/output modes delegate to `publish format-summary` with zero inline Python
-    assert text.count("ets2-realism publish format-summary") == 3
+    # T-14-11: Zero ${{ }} interpolation or inline Python inside any run: block of phase-a-release
     run_blocks = _extract_run_blocks(text)
+    assert len(run_blocks) >= 16
     for block in run_blocks:
-        assert "${{" not in block
+        assert "${{" not in block, f"Unsafe GitHub Actions expression inside run: block:\n{block}"
     assert _extract_embedded_python_snippets(run_blocks) == []
-
-    # ci.yml and osm-speed-audit.yml remain strictly free of live API secrets
-    for other_path in (CI_WORKFLOW_PATH, OSM_AUDIT_WORKFLOW_PATH):
-        other_text = other_path.read_text("utf-8")
-        assert "TANKERKOENIG_API_KEY" not in other_text
-        assert "EIA_API_KEY" not in other_text
-        assert "OPINET_API_KEY" not in other_text
-        assert "CNE_API_TOKEN" not in other_text
 
 
 def test_osm_speed_audit_workflow_exists_utf8_lf_and_zero_git_writes() -> None:
@@ -491,43 +688,6 @@ def test_osm_speed_audit_workflow_injection_safety_actions_and_rolling_issue() -
     for block in run_blocks:
         assert "${{" not in block, f"Unsafe GitHub Actions expression inside run: block:\n{block}"
     assert _extract_embedded_python_snippets(run_blocks) == []
-
-
-def _extract_job_block(yaml_text: str, job_name: str) -> str:
-    """Slice a top-level job block (2-space indented under ``jobs:``) out of a workflow YAML."""
-    lines = yaml_text.splitlines()
-    jobs_idx: int | None = None
-    for idx, line in enumerate(lines):
-        if re.match(r"^jobs:\s*(?:#.*)?$", line):
-            jobs_idx = idx
-            break
-    assert jobs_idx is not None, "Workflow YAML is missing top-level 'jobs:' section"
-
-    target_header = f"  {job_name}:"
-    start_idx: int | None = None
-    for idx in range(jobs_idx + 1, len(lines)):
-        line = lines[idx]
-        if line and not line.startswith(" ") and not line.startswith("#"):
-            break
-        if line.startswith(target_header) and (
-            len(line) == len(target_header) or line[len(target_header)].isspace()
-        ):
-            start_idx = idx
-            break
-    assert start_idx is not None, f"Missing job {job_name!r} under top-level 'jobs:' section"
-
-    end_idx = len(lines)
-    sibling_job_re = re.compile(r"^  [A-Za-z0-9_-]+:\s*(?:#.*)?$")
-    for idx in range(start_idx + 1, len(lines)):
-        line = lines[idx]
-        if line and not line.startswith(" ") and not line.startswith("#"):
-            end_idx = idx
-            break
-        if sibling_job_re.match(line):
-            end_idx = idx
-            break
-
-    return "\n".join(lines[start_idx:end_idx])
 
 
 def test_workshop_spike_workflow_exists_dormant_triggers_read_only_and_zero_git_writes() -> None:

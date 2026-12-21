@@ -16,7 +16,7 @@ import tempfile
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
-from typing import Final, Literal, Protocol
+from typing import Final, Literal, Protocol, cast
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -28,12 +28,16 @@ from ets2_realism.publish.totp import (
 from ets2_realism.publish.vdf import StagingLayout, parse_vdf_publishedfileid
 from ets2_realism.registry.models import Season
 
-SteamAuthMode = Literal["totp", "config_vdf"]
+SteamAuthMode = Literal["totp", "config_vdf", "cached_login"]
 
 DEFAULT_BOOTSTRAP_TIMEOUT_SECONDS: Final[float] = 180.0
 DEFAULT_UPLOAD_TIMEOUT_SECONDS: Final[float] = 300.0
 MAX_DIAGNOSTIC_LINES: Final[int] = 40
 REDACTED_TOKEN: Final[str] = "[REDACTED]"
+_CACHED_LOGIN_REFRESH_HINT: Final[str] = (
+    "Refresh the local cached session once interactively with "
+    "`steamcmd.exe +login <user>` and retry."
+)
 
 _SUCCESS_MARKER_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:Committing update\.\.\.\s*Success\.|^\s*Success\.\s*$|\bSuccess\.(?:\s|\(|$))",
@@ -49,14 +53,20 @@ _COMMAND_ECHO_LINE_RE: Final[re.Pattern[str]] = re.compile(
 )
 _AUTH_FAILURE_PATTERNS: Final[tuple[tuple[re.Pattern[str], str], ...]] = (
     (re.compile(r"Invalid Login Auth Code", re.IGNORECASE), "invalid_auth_code"),
+    (re.compile(r"Two-factor code mismatch", re.IGNORECASE), "invalid_auth_code"),
     (re.compile(r"Access Denied", re.IGNORECASE), "access_denied"),
     (re.compile(r"Rate Limit Exceeded", re.IGNORECASE), "rate_limit_exceeded"),
     (re.compile(r"Cached credentials not found", re.IGNORECASE), "cached_credentials_missing"),
+    (re.compile(r"No cached credentials", re.IGNORECASE), "cached_credentials_missing"),
+    (re.compile(r"FAILED login with result code 5", re.IGNORECASE), "cached_credentials_missing"),
+    (re.compile(r"Login Failure", re.IGNORECASE), "cached_credentials_missing"),
 )
 _USER_STATUS_NAME_RE: Final[re.Pattern[str]] = re.compile(
     r"(?i)(\b(?:Logging in|for)\s+user\s+['\"])[^'\"\n]+(['\"])"
 )
-_LOGIN_LINE_RE: Final[re.Pattern[str]] = re.compile(r"(?im)^(\s*(?:Steam>\s*)?login\b).*$")
+_LOGIN_LINE_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?im)^(\s*(?:Steam>\s*)?login\b)(?!\s+failure\b).*$"
+)
 _PLUS_LOGIN_RE: Final[re.Pattern[str]] = re.compile(r"(?i)(\+login\b)[^\n]*")
 _CONNECT_CACHE_BLOCK_RE: Final[re.Pattern[str]] = re.compile(r'(?is)"?ConnectCache"?\s*\{[^}]*\}')
 _CONNECT_CACHE_INLINE_RE: Final[re.Pattern[str]] = re.compile(
@@ -83,9 +93,13 @@ _ALLOWLISTED_DIAGNOSTIC_RE: Final[re.Pattern[str]] = re.compile(
     r"|^\s*ERROR!"
     r"|\bFAILED\s*\("
     r"|\bInvalid Login Auth Code\b"
+    r"|\bTwo-factor code mismatch\b"
     r"|\bAccess Denied\b"
     r"|\bRate Limit Exceeded\b"
     r"|\bCached credentials not found\b"
+    r"|\bNo cached credentials\b"
+    r"|\bFAILED login with result code 5\b"
+    r"|\bLogin Failure\b"
     r"|\bPublishedFileID\b"
     r"|\bpublishedfileid\b"
     r"|\bWorkshop item\b"
@@ -103,6 +117,7 @@ __all__ = [
     "SteamCmdCredentials",
     "SteamCmdPublishReceipt",
     "SubprocessRunner",
+    "SubprocessRunnerWithCwd",
     "classify_auth_failure",
     "decode_config_vdf_b64",
     "evaluate_steamcmd_output",
@@ -135,8 +150,26 @@ class SubprocessRunner(Protocol):
     ) -> subprocess.CompletedProcess[str]: ...
 
 
+class SubprocessRunnerWithCwd(Protocol):
+    """Subprocess runner protocol supporting optional ``cwd`` propagation."""
+
+    def __call__(
+        self,
+        args: Sequence[str],
+        *,
+        capture_output: bool = ...,
+        text: bool = ...,
+        encoding: str | None = ...,
+        errors: str | None = ...,
+        timeout: float | None = ...,
+        env: Mapping[str, str] | None = ...,
+        cwd: str | Path | None = ...,
+        check: bool = ...,
+    ) -> subprocess.CompletedProcess[str]: ...
+
+
 class SteamCmdCredentials(BaseModel):
-    """Secret-redacting SteamCMD credentials container for ``totp`` or ``config_vdf`` auth."""
+    """Secret-redacting SteamCMD credentials for ``totp``, ``config_vdf``, or ``cached_login``."""
 
     model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
 
@@ -245,6 +278,12 @@ def render_steamcmd_runscript(
         clean_pass = validate_runscript_token(password, field_name="password")
         clean_totp = validate_runscript_token(totp_code, field_name="totp_code")
         login_line = f'login "{clean_user}" "{clean_pass}" "{clean_totp}"'
+    elif auth_mode == "cached_login":
+        if password is not None:
+            raise ValueError("password must not be provided for auth_mode='cached_login'")
+        if totp_code is not None:
+            raise ValueError("totp_code must not be provided for auth_mode='cached_login'")
+        login_line = f'login "{clean_user}"'
     else:
         if password is not None:
             clean_pass = validate_runscript_token(password, field_name="password")
@@ -509,6 +548,39 @@ def _validate_positive_timeout(value: float, *, field_name: str) -> float:
     return float(value)
 
 
+def _invoke_runner(
+    runner: SubprocessRunner | SubprocessRunnerWithCwd,
+    args: Sequence[str],
+    *,
+    timeout: float,
+    env: Mapping[str, str],
+    working_dir: Path | None,
+) -> subprocess.CompletedProcess[str]:
+    if working_dir is not None:
+        cwd_runner = cast(SubprocessRunnerWithCwd, runner)
+        return cwd_runner(
+            args,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            env=env,
+            cwd=str(working_dir),
+            check=False,
+        )
+    return runner(
+        args,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+        env=env,
+        check=False,
+    )
+
+
 def run_steamcmd_publish(
     *,
     steamcmd_executable: Path,
@@ -519,13 +591,14 @@ def run_steamcmd_publish(
     credentials: SteamCmdCredentials,
     layout: StagingLayout = "dir",
     temp_root: Path | None = None,
+    working_dir: Path | None = None,
     payload_sha256: str | None = None,
     package_version: str | None = None,
     min_totp_remaining_seconds: float = DEFAULT_MIN_REMAINING_SECONDS,
     bootstrap_timeout_seconds: float = DEFAULT_BOOTSTRAP_TIMEOUT_SECONDS,
     upload_timeout_seconds: float = DEFAULT_UPLOAD_TIMEOUT_SECONDS,
     on_dynamic_secret: Callable[[str], None] | None = None,
-    runner: SubprocessRunner = subprocess.run,
+    runner: SubprocessRunner | SubprocessRunnerWithCwd = subprocess.run,
     clock: Callable[[], float] = time.time,
     sleeper: Callable[[float], None] = time.sleep,
 ) -> SteamCmdPublishReceipt:
@@ -556,6 +629,13 @@ def run_steamcmd_publish(
             raise ValueError("shared_secret_b64 is required for auth_mode='totp'")
         decode_shared_secret(credentials.shared_secret_b64)
         secrets_to_scrub.extend([credentials.password, credentials.shared_secret_b64])
+    elif auth_mode == "cached_login":
+        if credentials.password is not None:
+            raise ValueError("password must not be provided for auth_mode='cached_login'")
+        if credentials.shared_secret_b64 is not None:
+            raise ValueError("shared_secret_b64 must not be provided for auth_mode='cached_login'")
+        if credentials.config_vdf_b64 is not None:
+            raise ValueError("config_vdf_b64 must not be provided for auth_mode='cached_login'")
     else:
         if credentials.config_vdf_b64 is None:
             raise ValueError("config_vdf_b64 is required for auth_mode='config_vdf'")
@@ -601,15 +681,12 @@ def run_steamcmd_publish(
             child_env["XDG_DATA_HOME"] = str(xdg_data_home)
 
         try:
-            bootstrap_proc = runner(
+            bootstrap_proc = _invoke_runner(
+                runner,
                 [str(steamcmd_executable), "+quit"],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
                 timeout=validated_bootstrap_timeout,
                 env=child_env,
-                check=False,
+                working_dir=working_dir,
             )
         except subprocess.TimeoutExpired as exc:
             partial_out = scrub_steamcmd_output(
@@ -664,6 +741,12 @@ def run_steamcmd_publish(
                 secrets=secrets_to_scrub,
                 case_insensitive_secrets=case_insensitive_secrets_to_scrub,
             )
+            boot_auth_failure = classify_auth_failure(boot_combined)
+            boot_error_summary = (
+                f"SteamCMD bootstrap (+quit) exited with non-zero code {bootstrap_proc.returncode}"
+            )
+            if auth_mode == "cached_login" and boot_auth_failure is not None:
+                boot_error_summary = f"{boot_error_summary}. {_CACHED_LOGIN_REFRESH_HINT}"
             return SteamCmdPublishReceipt(
                 edition=edition,
                 auth_mode=auth_mode,
@@ -675,11 +758,8 @@ def run_steamcmd_publish(
                 success_confirmed=False,
                 publishedfileid_confirmed=False,
                 vdf_publishedfileid_matched=False,
-                auth_failure_reason=classify_auth_failure(boot_combined),
-                error_summary=(
-                    f"SteamCMD bootstrap (+quit) exited with non-zero code "
-                    f"{bootstrap_proc.returncode}"
-                ),
+                auth_failure_reason=boot_auth_failure,
+                error_summary=boot_error_summary,
                 payload_sha256=payload_sha256,
                 package_version=package_version,
                 diagnostics=extract_allowlisted_diagnostics(boot_combined),
@@ -711,15 +791,12 @@ def run_steamcmd_publish(
         _write_secret_file_0600(runscript_path, runscript_text.encode("utf-8"))
 
         try:
-            upload_proc = runner(
+            upload_proc = _invoke_runner(
+                runner,
                 [str(steamcmd_executable), "+runscript", str(runscript_path)],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
                 timeout=validated_upload_timeout,
                 env=child_env,
-                check=False,
+                working_dir=working_dir,
             )
         except subprocess.TimeoutExpired as exc:
             partial_out = scrub_steamcmd_output(
@@ -797,6 +874,12 @@ def run_steamcmd_publish(
 
         if not vdf_matched and error_summary is None:
             error_summary = f"Post-run VDF publishedfileid did not match expected {publishedfileid}"
+
+        if auth_mode == "cached_login" and auth_failure_reason is not None:
+            if error_summary is not None:
+                error_summary = f"{error_summary}. {_CACHED_LOGIN_REFRESH_HINT}"
+            else:
+                error_summary = _CACHED_LOGIN_REFRESH_HINT
 
         ok = (
             bootstrap_proc.returncode == 0

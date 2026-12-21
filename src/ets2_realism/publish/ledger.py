@@ -244,13 +244,18 @@ def finalize_published_ledger(
     write_state: bool = False,
     changelogs_in_dir: Path | None = None,
     changelogs_out_dir: Path | None = None,
+    promote_candidates_without_receipts: bool = False,
 ) -> LedgerFinalizationResult:
-    """Selectively advance ``state/published.json`` for editions with confirmed receipts."""
+    """Selectively advance ``state/published.json`` for confirmed receipts or Phase A handoff."""
     if write_state and state_path is None:
         raise ValueError("state_path is required when write_state=True")
     if (changelogs_in_dir is None) != (changelogs_out_dir is None):
         raise ValueError(
             "changelogs_in_dir and changelogs_out_dir must both be provided or both be None"
+        )
+    if promote_candidates_without_receipts and receipts:
+        raise ValueError(
+            "promote_candidates_without_receipts=True cannot be combined with SteamCMD receipts"
         )
 
     changed_set = set(changed_editions)
@@ -316,6 +321,14 @@ def finalize_published_ledger(
             retained_editions.append(edition)
             if existing_state is not None:
                 new_editions[edition] = existing_state
+        elif promote_candidates_without_receipts and edition in changed_set:
+            assert candidate is not None
+            if existing_state is not None and existing_state == candidate:
+                new_editions[edition] = existing_state
+                retained_editions.append(edition)
+            else:
+                new_editions[edition] = candidate
+                advanced_editions.append(edition)
         elif (
             edition not in changed_set
             and edition in snapshot_changed_set

@@ -824,7 +824,7 @@ ets2-realism publish local-sync [OPTIONS]
 | `--baseline-dir` | `Path` | `None` *(bundled `data/baselines/ets2_1.62_def`)* | Directory containing clean-room ETS2 baseline JSON files for fresh local Offline SCS Validation. |
 | `--allow-core-anomalies` | flag | `False` | Override Core fetch/price anomaly gate blocks **ONLY** (never bypasses Offline SCS Workshop Validator errors/warnings or `ETS2R-INV-LICENSE-TAINT`). |
 | `--force` | flag | `False` | Upload targeted editions even when local `state/published.json` canonical SHA-256 already matches. |
-| `--dry-run` | flag | `False` | Run fresh local Offline SCS Validation, anomaly gate, and `steamcmd-prep` staging preview without invoking SteamCMD upload, writing local state/changelogs, or running git commands. |
+| `--dry-run` | flag | `False` | Run fresh local Offline SCS Validation, anomaly gate, and (when item IDs are supplied) `steamcmd-prep` staging preview without invoking SteamCMD upload, writing local state/changelogs, or running git commands. |
 | `--git-commit` | flag | `False` | Opt-in: stage strictly allowlisted release files (`state/published.json`, `state/prices.lock.json`, `CHANGELOG_SUMMER.md`, `CHANGELOG_WINTER.md`) and create a local git commit. |
 | `--git-push` | flag | `False` | Opt-in: run plain `git push` (never `--force`) after `--git-commit`. **Requires `--git-commit`.** |
 | `--out` | `Path` | `None` *(stdout)* | Optional atomic output file path for text summary or `--json` payload. |

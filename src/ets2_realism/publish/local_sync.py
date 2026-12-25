@@ -530,23 +530,19 @@ def run_local_workshop_sync(
     item_ids: dict[Season, int | None] = {
         "summer": (
             _validate_positive_item_id(summer_item_id, edition="summer")
-            if "summer" in targeted_editions
-            else summer_item_id
+            if summer_item_id is not None
+            else None
         ),
         "winter": (
             _validate_positive_item_id(winter_item_id, edition="winter")
-            if "winter" in targeted_editions
-            else winter_item_id
+            if winter_item_id is not None
+            else None
         ),
     }
 
-    clean_username: str | None = None
-    if not dry_run:
-        if steamcmd_executable is None:
-            raise ValueError("steamcmd_executable is required when dry_run=False")
-        if steam_username is None or not steam_username.strip():
-            raise ValueError("steam_username is required when dry_run=False")
-        clean_username = steam_username.strip()
+    clean_username: str | None = (
+        steam_username.strip() if steam_username is not None and steam_username.strip() else None
+    )
 
     resolved_baseline_dir = resolve_bundled_path(DEFAULT_BASELINE_REL, explicit=baseline_dir)
     base_temp = _resolve_temp_base(temp_root)
@@ -685,7 +681,6 @@ def run_local_workshop_sync(
                 raise ValueError(f"Release summary is missing edition {edition!r}")
 
             item_id = item_ids[edition]
-            assert item_id is not None
             existing_state = existing_ledger.editions.get(edition)
             if (
                 not force
@@ -716,9 +711,32 @@ def run_local_workshop_sync(
                     f"ETS2 Country Realism ({edition.capitalize()}) {edition_res.package_version}\n"
                 )
 
+            if dry_run and item_id is None:
+                editions_outcomes[edition] = LocalSyncEditionOutcome(
+                    edition=edition,
+                    status="dry_run_prepared",
+                    publishedfileid=None,
+                    payload_sha256=edition_res.payload_sha256,
+                    package_version=edition_res.package_version,
+                )
+                continue
+
+            effective_item_id = _validate_positive_item_id(item_id, edition=edition)
+            if not dry_run:
+                if steamcmd_executable is None:
+                    raise ValueError(
+                        "steamcmd_executable is required when dry_run=False and "
+                        "an edition requires upload"
+                    )
+                if clean_username is None:
+                    raise ValueError(
+                        "steam_username is required when dry_run=False and "
+                        "an edition requires upload"
+                    )
+
             prepared = prepare_steamcmd_upload(
                 edition=edition,
-                publishedfileid=item_id,
+                publishedfileid=effective_item_id,
                 source_workshop_dir=bundle_paths.workshop_dirs[edition],
                 staging_dir=stage_root / edition,
                 vdf_path=vdf_root / f"workshop-{edition}.vdf",
@@ -731,7 +749,7 @@ def run_local_workshop_sync(
                 editions_outcomes[edition] = LocalSyncEditionOutcome(
                     edition=edition,
                     status="dry_run_prepared",
-                    publishedfileid=item_id,
+                    publishedfileid=effective_item_id,
                     payload_sha256=edition_res.payload_sha256,
                     package_version=edition_res.package_version,
                 )
@@ -744,7 +762,7 @@ def run_local_workshop_sync(
                 steamcmd_executable=resolved_steamcmd,
                 vdf_path=prepared.vdf_path,
                 edition=edition,
-                publishedfileid=item_id,
+                publishedfileid=effective_item_id,
                 auth_mode="cached_login",
                 credentials=SteamCmdCredentials(username=clean_username),
                 layout=layout,
@@ -761,7 +779,7 @@ def run_local_workshop_sync(
             editions_outcomes[edition] = LocalSyncEditionOutcome(
                 edition=edition,
                 status="uploaded" if receipt.ok else "failed",
-                publishedfileid=item_id,
+                publishedfileid=effective_item_id,
                 payload_sha256=edition_res.payload_sha256,
                 package_version=edition_res.package_version,
                 receipt=receipt,

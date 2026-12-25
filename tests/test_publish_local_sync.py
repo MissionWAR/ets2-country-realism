@@ -2149,3 +2149,65 @@ def test_local_sync_partial_release_summary_raises_value_error_not_key_error(
     assert res_summer.ok is True
     assert res_summer.editions["summer"].status == "dry_run_prepared"
     assert res_summer.editions["winter"].status == "skipped_not_targeted"
+
+
+def test_local_sync_dry_run_without_item_ids_and_unchanged_without_steamcmd(
+    tmp_path: Path,
+    session_core_editions: dict[str, BuiltEditionPaths],
+) -> None:
+    """WR-07: dry-run works without item IDs; unchanged non-dry-run works without steamcmd."""
+    from ets2_realism.publish.local_sync import run_local_workshop_sync
+
+    bundle_dir, release_summary = _stage_fake_bundle(
+        tmp_path / "wr07_bundle",
+        session_core_editions,
+        nested_dist=True,
+    )
+    state_path = tmp_path / "state" / "published.json"
+    write_published_ledger(PublishedLedger(), state_path)
+
+    # 1. Standalone dry-run without item IDs, steamcmd, or username succeeds cleanly
+    dry_res = run_local_workshop_sync(
+        bundle_dir=bundle_dir,
+        state_path=state_path,
+        baseline_dir=BASELINE_DIR,
+        dry_run=True,
+    )
+    assert dry_res.ok is True
+    assert dry_res.exit_code == 0
+    assert dry_res.editions["summer"].status == "dry_run_prepared"
+    assert dry_res.editions["summer"].publishedfileid is None
+    assert dry_res.editions["winter"].status == "dry_run_prepared"
+    assert dry_res.editions["winter"].publishedfileid is None
+
+    # 2. Non-dry-run with changed edition still requires steamcmd/username/item ID
+    with pytest.raises(ValueError, match="steamcmd_executable is required"):
+        run_local_workshop_sync(
+            summer_item_id=3111111111,
+            target_edition="summer",
+            bundle_dir=bundle_dir,
+            state_path=state_path,
+            baseline_dir=BASELINE_DIR,
+            dry_run=False,
+        )
+
+    # 3. Non-dry-run when all targeted editions are already unchanged needs no steamcmd
+    synced_editions: dict[Season, PublishedEditionState] = {}
+    for edition in ("summer", "winter"):
+        ed_key: Season = edition
+        cand = release_summary.editions[ed_key].candidate_state
+        assert cand is not None
+        synced_editions[ed_key] = cand
+    write_published_ledger(PublishedLedger(editions=synced_editions), state_path)
+
+    noop_res = run_local_workshop_sync(
+        bundle_dir=bundle_dir,
+        state_path=state_path,
+        prices_lock_out_path=tmp_path / "state" / "prices.lock.json",
+        baseline_dir=BASELINE_DIR,
+        dry_run=False,
+    )
+    assert noop_res.ok is True
+    assert noop_res.exit_code == 0
+    assert noop_res.editions["summer"].status == "skipped_unchanged"
+    assert noop_res.editions["winter"].status == "skipped_unchanged"

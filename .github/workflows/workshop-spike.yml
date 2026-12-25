@@ -137,7 +137,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends lib32gcc-s1
           mkdir -p "$RUNNER_TEMP/steamcmd"
-          curl -fsSL -o "$RUNNER_TEMP/steamcmd/steamcmd_linux.tar.gz" "https://client-update.steamstatic.com/installer/steamcmd_linux.tar.gz"
+          curl -fsSL --retry 3 --retry-delay 5 --max-time 60 -o "$RUNNER_TEMP/steamcmd/steamcmd_linux.tar.gz" "https://client-update.steamstatic.com/installer/steamcmd_linux.tar.gz"
           tar -xzf "$RUNNER_TEMP/steamcmd/steamcmd_linux.tar.gz" -C "$RUNNER_TEMP/steamcmd"
 
       - name: Stage Workshop payload and generate strict 4-key update VDF

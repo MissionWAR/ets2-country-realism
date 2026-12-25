@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import contextlib
 import os
 import re
 import shutil
-import tempfile
 from pathlib import Path
 from typing import Final, Literal
 
@@ -14,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ets2_realism.package.builder import write_deterministic_zip
 from ets2_realism.paths import DEFAULT_BASELINE_REL, resolve_bundled_path
+from ets2_realism.publish._io import is_dir_junction, write_bytes_atomic
 from ets2_realism.registry.models import Season
 from ets2_realism.validate.workshop import validate_workshop_package
 from ets2_realism.vfs.types import normalize_vfs_path
@@ -38,6 +37,9 @@ _MD_HEADING_RE: Final[re.Pattern[str]] = re.compile(r"^\s*#{1,6}\s+(.*?)(?:\s+#+
 _MD_BLOCKQUOTE_RE: Final[re.Pattern[str]] = re.compile(r"^\s*>\s?")
 _MD_BULLET_RE: Final[re.Pattern[str]] = re.compile(r"^\s*[*+]\s+")
 _MD_BOLD_UNDERSCORE_RE: Final[re.Pattern[str]] = re.compile(r"__(?=\S)(.+?)(?<=\S)__")
+_MD_ITALIC_ASTERISK_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?<![\w/\\*])\*(?=\S)([^*\n]+?)(?<=\S)\*(?![\w/*])"
+)
 _EXCESS_BLANK_LINES_RE: Final[re.Pattern[str]] = re.compile(r"\n{3,}")
 
 __all__ = [
@@ -154,11 +156,9 @@ def _truncate_utf8_prefix(text: str, max_bytes: int) -> str:
 def format_plain_text_changenote(
     markdown_text: str,
     *,
-    edition: Season | None = None,
     max_bytes: int = MAX_CHANGENOTE_UTF8_BYTES,
 ) -> tuple[str, bool]:
     """Convert Markdown release notes to Steam-safe plain text capped at ``max_bytes`` UTF-8."""
-    _ = edition
     if max_bytes <= 0:
         raise ValueError(f"max_bytes must be positive, got {max_bytes}")
 
@@ -174,6 +174,7 @@ def format_plain_text_changenote(
             line = _MD_BULLET_RE.sub("- ", line)
         line = line.replace("`", "")
         line = line.replace("**", "")
+        line = _MD_ITALIC_ASTERISK_RE.sub(r"\1", line)
         line = _MD_BOLD_UNDERSCORE_RE.sub(r"\1", line)
         cleaned_lines.append(line.rstrip())
 
@@ -228,32 +229,11 @@ def render_update_vdf(spec: WorkshopUpdateVdfSpec) -> str:
     return f'"workshopitem"\n{{\n{body}\n}}\n'
 
 
-def _write_bytes_atomic(path: Path, data: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path: Path | None = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="wb",
-            dir=path.parent,
-            prefix=f".{path.name}.",
-            suffix=".tmp",
-            delete=False,
-        ) as tmp_file:
-            tmp_path = Path(tmp_file.name)
-            tmp_file.write(data)
-        os.replace(tmp_path, path)
-    except BaseException:
-        if tmp_path is not None:
-            with contextlib.suppress(OSError):
-                tmp_path.unlink()
-        raise
-
-
 def write_update_vdf(spec: WorkshopUpdateVdfSpec, vdf_path: Path) -> Path:
     """Write a strict 4-key update VDF atomically strictly outside ``spec.contentfolder``."""
     assert_vdf_outside_contentfolder(vdf_path, spec.contentfolder)
     raw = render_update_vdf(spec).encode("utf-8")
-    _write_bytes_atomic(vdf_path, raw)
+    write_bytes_atomic(vdf_path, raw)
     return vdf_path.resolve()
 
 
@@ -345,13 +325,8 @@ def parse_vdf_publishedfileid(vdf_text: str) -> int:
     return parsed
 
 
-def _is_dir_junction(path: Path) -> bool:
-    is_junction = getattr(path, "is_junction", None)
-    return bool(is_junction()) if callable(is_junction) else False
-
-
 def _assert_safe_source_path(path: Path, resolved_root: Path, label: str) -> None:
-    if path.is_symlink() or _is_dir_junction(path):
+    if path.is_symlink() or is_dir_junction(path):
         raise ValueError(
             f"Symlinks or directory junctions are not allowed in Workshop payload ({label}): {path}"
         )
@@ -395,7 +370,7 @@ def stage_workshop_contentfolder(
     layout: StagingLayout = "dir",
 ) -> tuple[Path, int, str | None]:
     """Stage a Workshop payload into ``staging_dir`` as ``dir`` or ``zip`` layout."""
-    if source_workshop_dir.is_symlink() or _is_dir_junction(source_workshop_dir):
+    if source_workshop_dir.is_symlink() or is_dir_junction(source_workshop_dir):
         raise ValueError(
             f"Symlinks or junctions are not allowed as source Workshop root: {source_workshop_dir}"
         )
@@ -423,7 +398,7 @@ def stage_workshop_contentfolder(
 
     universal_entries = _collect_universal_entries(resolved_src, source_workshop_dir / "universal")
 
-    if staging_dir.is_symlink() or _is_dir_junction(staging_dir):
+    if staging_dir.is_symlink() or is_dir_junction(staging_dir):
         raise ValueError(f"staging_dir must not be a symlink or junction: {staging_dir}")
     if staging_dir.exists():
         shutil.rmtree(staging_dir)
@@ -464,7 +439,7 @@ def prepare_steamcmd_upload(
         raise ValueError(f"publishedfileid must be a positive integer, got {publishedfileid!r}")
 
     assert_vdf_outside_contentfolder(vdf_path, staging_dir)
-    changenote, truncated = format_plain_text_changenote(changenote_markdown, edition=edition)
+    changenote, truncated = format_plain_text_changenote(changenote_markdown)
     resolved_contentfolder, staged_file_count, zip_sha256 = stage_workshop_contentfolder(
         source_workshop_dir,
         staging_dir,

@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import json
 import os
-import tempfile
 from collections.abc import Collection, Mapping, Sequence
 from datetime import date
 from pathlib import Path
@@ -14,6 +12,7 @@ from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ets2_realism.publish._io import is_dir_junction, write_bytes_atomic
 from ets2_realism.publish.steamcmd import SteamCmdPublishReceipt
 from ets2_realism.registry.models import Season
 from ets2_realism.sii.document import SiiDocument
@@ -91,14 +90,9 @@ def _normalize_manifest_bytes(raw: bytes) -> bytes:
     return doc.to_bytes()
 
 
-def _is_dir_junction(path: Path) -> bool:
-    is_junction = getattr(path, "is_junction", None)
-    return bool(is_junction()) if callable(is_junction) else False
-
-
 def compute_workshop_canonical_sha256(workshop_dir: Path) -> str:
     """Compute a length-prefixed SHA-256 over sorted POSIX files, ignoring ``package_version``."""
-    if workshop_dir.is_symlink() or _is_dir_junction(workshop_dir):
+    if workshop_dir.is_symlink() or is_dir_junction(workshop_dir):
         raise ValueError(f"Symlinks or junctions are not allowed as Workshop root: {workshop_dir}")
     if not workshop_dir.is_dir():
         raise FileNotFoundError(f"Workshop directory does not exist: {workshop_dir}")
@@ -109,7 +103,7 @@ def compute_workshop_canonical_sha256(workshop_dir: Path) -> str:
         cur_dir = Path(dirpath_str)
         for dname in list(dirnames):
             dpath = cur_dir / dname
-            if dpath.is_symlink() or _is_dir_junction(dpath):
+            if dpath.is_symlink() or is_dir_junction(dpath):
                 raise ValueError(
                     f"Symlinks or directory junctions are not allowed in Workshop payload: {dpath}"
                 )
@@ -119,7 +113,7 @@ def compute_workshop_canonical_sha256(workshop_dir: Path) -> str:
 
         for fname in sorted(filenames):
             candidate = cur_dir / fname
-            if candidate.is_symlink() or _is_dir_junction(candidate):
+            if candidate.is_symlink() or is_dir_junction(candidate):
                 raise ValueError(
                     f"Symlinks or junctions are not allowed in Workshop payload: {candidate}"
                 )
@@ -198,31 +192,10 @@ def load_published_ledger(path: Path) -> PublishedLedger:
     return PublishedLedger.model_validate_json(raw.decode("utf-8"))
 
 
-def _write_bytes_atomic(path: Path, data: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path: Path | None = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="wb",
-            dir=path.parent,
-            prefix=f".{path.name}.",
-            suffix=".tmp",
-            delete=False,
-        ) as tmp_file:
-            tmp_path = Path(tmp_file.name)
-            tmp_file.write(data)
-        os.replace(tmp_path, path)
-    except BaseException:
-        if tmp_path is not None:
-            with contextlib.suppress(OSError):
-                tmp_path.unlink()
-        raise
-
-
 def write_published_ledger(ledger: PublishedLedger, path: Path) -> bytes:
     """Write ``PublishedLedger`` deterministically and atomically to ``path``."""
     raw = serialize_ledger_bytes(ledger)
-    _write_bytes_atomic(path, raw)
+    write_bytes_atomic(path, raw)
     return raw
 
 
@@ -360,7 +333,7 @@ def finalize_published_ledger(
         for edition in advanced_editions:
             filename = f"CHANGELOG_{edition.upper()}.md"
             src_path = changelogs_in_dir / filename
-            if src_path.is_symlink() or _is_dir_junction(src_path):
+            if src_path.is_symlink() or is_dir_junction(src_path):
                 raise ValueError(f"Symlinked source changelog is not allowed: {src_path}")
             if not src_path.is_file():
                 raise FileNotFoundError(
@@ -379,7 +352,7 @@ def finalize_published_ledger(
 
     promoted_changelogs: list[Path] = []
     for dst_path, raw_bytes in changelogs_to_promote:
-        _write_bytes_atomic(dst_path, raw_bytes)
+        write_bytes_atomic(dst_path, raw_bytes)
         promoted_changelogs.append(dst_path)
 
     return LedgerFinalizationResult(

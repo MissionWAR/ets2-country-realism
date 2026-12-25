@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final, cast
 
 from ets2_realism.normalize.currencies import EXTENDED_GLOBAL_CURRENCIES
+from ets2_realism.publish._io import read_utf8_no_bom
 from ets2_realism.publish.changelog import (
     _EXTENDED_FX_ALERT_ROLLUP_THRESHOLD,  # pyright: ignore[reportPrivateUsage]
     _sanitize_markdown_inline,  # pyright: ignore[reportPrivateUsage]
@@ -47,8 +48,8 @@ _PR_HANDOFF_HEADER_LINES: Final[tuple[str, ...]] = (
 
 
 def load_fetch_summary_json(path: Path) -> dict[str, object]:
-    """Load and validate ``dist/fetch_summary.json`` as a JSON object."""
-    raw_obj: object = json.loads(path.read_text("utf-8"))
+    """Load and validate ``dist/fetch_summary.json`` as a JSON object (UTF-8 no-BOM)."""
+    raw_obj: object = json.loads(read_utf8_no_bom(path, label="Fetch summary"))
     if not isinstance(raw_obj, dict):
         raise ValueError(f"Expected JSON object in {path}")
     return cast(dict[str, object], raw_obj)

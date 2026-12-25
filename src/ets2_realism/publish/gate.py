@@ -17,6 +17,7 @@ from ets2_realism.normalize.currencies import (
 from ets2_realism.normalize.fuel import SEEDED_LOCKFILE_SOURCES, normalize_iso2_alias
 from ets2_realism.normalize.lockfile import load_prices_lockfile
 from ets2_realism.normalize.models import PricesLockfile
+from ets2_realism.publish._io import read_utf8_no_bom
 from ets2_realism.publish.release import PhaseAReleaseSummary
 from ets2_realism.publish.workflow_summary import load_fetch_summary_json
 from ets2_realism.validate.models import ValidationReport
@@ -73,15 +74,6 @@ class AnomalyGateReport(BaseModel):
     blocking_reasons: list[GateFinding] = Field(default_factory=list)
     overridden_anomaly_reasons: list[GateFinding] = Field(default_factory=list)
     informational_warnings: list[GateFinding] = Field(default_factory=list)
-
-
-def _read_utf8_no_bom(path: Path, *, label: str) -> str:
-    if not path.is_file():
-        raise FileNotFoundError(f"{label} does not exist: {path}")
-    raw = path.read_bytes()
-    if raw.startswith(b"\xef\xbb\xbf"):
-        raise ValueError(f"{label} must not contain a UTF-8 BOM: {path}")
-    return raw.decode("utf-8")
 
 
 def _validate_bool(value: object, *, label: str) -> bool:
@@ -179,13 +171,13 @@ def _alert_text(alert: Mapping[str, object], key: str, default: str) -> str:
 
 def load_validation_report_json(path: Path) -> ValidationReport:
     """Load and strictly validate an Offline SCS Validator JSON report (UTF-8 no-BOM)."""
-    text = _read_utf8_no_bom(path, label="Validation report")
+    text = read_utf8_no_bom(path, label="Validation report")
     return ValidationReport.model_validate_json(text)
 
 
 def load_release_summary_json(path: Path) -> PhaseAReleaseSummary:
     """Load and strictly validate a Phase A ``release_summary.json`` report (UTF-8 no-BOM)."""
-    text = _read_utf8_no_bom(path, label="Release summary")
+    text = read_utf8_no_bom(path, label="Release summary")
     return PhaseAReleaseSummary.model_validate_json(text)
 
 
@@ -485,7 +477,6 @@ def evaluate_publish_anomaly_gate_from_paths(
     allow_core_anomalies: bool = False,
 ) -> AnomalyGateReport:
     """Load gate inputs from filesystem paths and evaluate the publish anomaly gate."""
-    _read_utf8_no_bom(fetch_summary_path, label="Fetch summary")
     fetch_data = load_fetch_summary_json(fetch_summary_path)
     validation_reports = [load_validation_report_json(path) for path in validation_report_paths]
     prices_lock = load_prices_lockfile(prices_lock_path) if prices_lock_path is not None else None

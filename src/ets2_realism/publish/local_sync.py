@@ -393,20 +393,37 @@ def _download_latest_phase_a_bundle(
     return raw_run_id
 
 
+def _select_allowlisted_updated_git_paths(
+    repo_root: Path,
+    updated_paths: Sequence[Path],
+) -> list[str]:
+    """Filter ``updated_paths`` to existing allowlisted POSIX paths inside ``repo_root``."""
+    resolved_repo_root = repo_root.resolve()
+    allowlisted_set = set(LOCAL_SYNC_ALLOWLISTED_GIT_FILES)
+    selected: set[str] = set()
+    for raw_path in updated_paths:
+        resolved_path = raw_path.resolve()
+        if not resolved_path.is_file():
+            continue
+        if not resolved_path.is_relative_to(resolved_repo_root):
+            continue
+        rel_posix = resolved_path.relative_to(resolved_repo_root).as_posix()
+        if rel_posix in allowlisted_set:
+            selected.add(rel_posix)
+    return [rel for rel in LOCAL_SYNC_ALLOWLISTED_GIT_FILES if rel in selected]
+
+
 def _run_opt_in_git_sync(
     *,
     repo_root: Path,
     build_date: str,
+    updated_paths: Sequence[Path],
     git_executable: str,
     git_push: bool,
     runner: SubprocessRunner | SubprocessRunnerWithCwd,
 ) -> tuple[bool, bool]:
-    """Stage allowlisted release files, commit if staged diff exists, and optionally push."""
-    existing_allowlisted = [
-        rel_path
-        for rel_path in LOCAL_SYNC_ALLOWLISTED_GIT_FILES
-        if (repo_root / rel_path).is_file()
-    ]
+    """Stage allowlisted updated release files, commit if staged diff exists, and opt-in push."""
+    existing_allowlisted = _select_allowlisted_updated_git_paths(repo_root, updated_paths)
     if not existing_allowlisted:
         return False, False
 
@@ -750,59 +767,77 @@ def run_local_workshop_sync(
         git_committed = False
         git_pushed = False
 
-        if not dry_run:
-            candidate_states: dict[Season, PublishedEditionState | None] = {
-                edition: res.candidate_state for edition, res in release_summary.editions.items()
-            }
-            snapshot_changed_editions: list[Season] = [
-                edition for edition, res in release_summary.editions.items() if res.snapshot_changed
-            ]
-            if receipts or snapshot_changed_editions:
-                can_promote_changelogs = bundle_paths.changelogs_dir is not None and all(
-                    (bundle_paths.changelogs_dir / f"CHANGELOG_{r.edition.upper()}.md").is_file()
-                    for r in receipts
-                    if r.ok
-                    and existing_ledger.editions.get(r.edition) != candidate_states.get(r.edition)
-                )
-                finalization = finalize_published_ledger(
-                    existing_ledger,
-                    candidate_states,
-                    receipts,
-                    changed_editions=release_summary.changed_editions,
-                    snapshot_changed_editions=snapshot_changed_editions,
-                    state_path=state_path,
-                    write_state=True,
-                    changelogs_in_dir=(
-                        bundle_paths.changelogs_dir if can_promote_changelogs else None
-                    ),
-                    changelogs_out_dir=(changelogs_out_dir if can_promote_changelogs else None),
-                )
-
-            if bundle_paths.prices_lock_path is not None:
-                new_lock_bytes = bundle_paths.prices_lock_path.read_bytes()
-                existing_lock_bytes = (
-                    prices_lock_out_path.read_bytes() if prices_lock_out_path.is_file() else None
-                )
-                if existing_lock_bytes != new_lock_bytes:
-                    _write_bytes_atomic(prices_lock_out_path, new_lock_bytes)
-                    prices_lock_updated = True
-
-            if git_commit:
-                effective_repo_root = (
-                    repo_root.resolve() if repo_root is not None else Path.cwd().resolve()
-                )
-                git_committed, git_pushed = _run_opt_in_git_sync(
-                    repo_root=effective_repo_root,
-                    build_date=release_summary.build_date,
-                    git_executable=git_executable,
-                    git_push=git_push,
-                    runner=runner,
-                )
-
         ok = gate_report.allow and all(
             outcome.status != "failed" for outcome in editions_outcomes.values()
         )
         exit_code: Literal[0, 1, 2] = 0 if ok else (2 if not gate_report.allow else 1)
+
+        if not dry_run:
+            any_upload_succeeded = any(r.ok for r in receipts)
+            all_uploads_failed = bool(receipts) and not any_upload_succeeded
+            updated_paths: list[Path] = []
+
+            if not all_uploads_failed:
+                candidate_states: dict[Season, PublishedEditionState | None] = {
+                    edition: res.candidate_state
+                    for edition, res in release_summary.editions.items()
+                }
+                snapshot_changed_editions: list[Season] = [
+                    edition
+                    for edition, res in release_summary.editions.items()
+                    if res.snapshot_changed
+                ]
+                if receipts or snapshot_changed_editions:
+                    can_promote_changelogs = bundle_paths.changelogs_dir is not None and all(
+                        (
+                            bundle_paths.changelogs_dir / f"CHANGELOG_{r.edition.upper()}.md"
+                        ).is_file()
+                        for r in receipts
+                        if r.ok
+                        and existing_ledger.editions.get(r.edition)
+                        != candidate_states.get(r.edition)
+                    )
+                    finalization = finalize_published_ledger(
+                        existing_ledger,
+                        candidate_states,
+                        receipts,
+                        changed_editions=release_summary.changed_editions,
+                        snapshot_changed_editions=snapshot_changed_editions,
+                        state_path=state_path,
+                        write_state=True,
+                        changelogs_in_dir=(
+                            bundle_paths.changelogs_dir if can_promote_changelogs else None
+                        ),
+                        changelogs_out_dir=(changelogs_out_dir if can_promote_changelogs else None),
+                    )
+                    if finalization.wrote_ledger:
+                        updated_paths.append(state_path)
+                    updated_paths.extend(finalization.promoted_changelogs)
+
+                if bundle_paths.prices_lock_path is not None:
+                    new_lock_bytes = bundle_paths.prices_lock_path.read_bytes()
+                    existing_lock_bytes = (
+                        prices_lock_out_path.read_bytes()
+                        if prices_lock_out_path.is_file()
+                        else None
+                    )
+                    if existing_lock_bytes != new_lock_bytes:
+                        _write_bytes_atomic(prices_lock_out_path, new_lock_bytes)
+                        prices_lock_updated = True
+                        updated_paths.append(prices_lock_out_path)
+
+                if git_commit and updated_paths:
+                    effective_repo_root = (
+                        repo_root.resolve() if repo_root is not None else Path.cwd().resolve()
+                    )
+                    git_committed, git_pushed = _run_opt_in_git_sync(
+                        repo_root=effective_repo_root,
+                        build_date=release_summary.build_date,
+                        updated_paths=updated_paths,
+                        git_executable=git_executable,
+                        git_push=git_push and ok,
+                        runner=runner,
+                    )
 
         return LocalSyncSummary(
             bundle_dir=effective_bundle_dir,

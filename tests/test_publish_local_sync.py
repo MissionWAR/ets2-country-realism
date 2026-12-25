@@ -657,6 +657,7 @@ def test_local_workshop_sync_opt_in_git_commit_push_allowlist_and_never_force(
     prices_lock_out = repo_root / "state" / "prices.lock.json"
     write_published_ledger(PublishedLedger(), state_path)
     (repo_root / "UNRELATED.txt").write_text("do not stage\n", encoding="utf-8")
+    (repo_root / "CHANGELOG_WINTER.md").write_text("unrelated winter edit\n", encoding="utf-8")
 
     steamcmd_exe = tmp_path / "steamcmd.exe"
     steamcmd_exe.write_bytes(b"")
@@ -729,6 +730,7 @@ def test_local_workshop_sync_opt_in_git_commit_push_allowlist_and_never_force(
     staged_files = set(add_cmd[3:])
     assert staged_files <= set(LOCAL_SYNC_ALLOWLISTED_GIT_FILES)
     assert "UNRELATED.txt" not in staged_files
+    assert "CHANGELOG_WINTER.md" not in staged_files
     assert "state/published.json" in staged_files
     assert "state/prices.lock.json" in staged_files
     assert "CHANGELOG_SUMMER.md" in staged_files
@@ -740,8 +742,31 @@ def test_local_workshop_sync_opt_in_git_commit_push_allowlist_and_never_force(
         assert "--force" not in cmd
         assert "-f" not in cmd
 
-    # Clean staged diff (rc == 0) skips commit & push cleanly
+    # No-op run (no updated files) skips git entirely
     git_cmds.clear()
+    res_noop = run_local_workshop_sync(
+        steamcmd_executable=steamcmd_exe,
+        steam_username="local_maintainer",
+        summer_item_id=3111111111,
+        target_edition="summer",
+        bundle_dir=bundle_dir,
+        state_path=state_path,
+        prices_lock_out_path=prices_lock_out,
+        changelogs_out_dir=repo_root,
+        repo_root=repo_root,
+        baseline_dir=BASELINE_DIR,
+        git_commit=True,
+        git_push=True,
+        runner=git_and_steam_runner,
+    )
+    assert res_noop.ok is True
+    assert res_noop.git_committed is False
+    assert res_noop.git_pushed is False
+    assert git_cmds == []
+
+    # Clean staged diff (rc == 0) when a file was updated skips commit & push cleanly
+    git_cmds.clear()
+    prices_lock_out.write_bytes(b"{}\n")
     staged_dirty["dirty"] = False
     res_clean = run_local_workshop_sync(
         steamcmd_executable=steamcmd_exe,
@@ -759,9 +784,11 @@ def test_local_workshop_sync_opt_in_git_commit_push_allowlist_and_never_force(
         runner=git_and_steam_runner,
     )
     assert res_clean.ok is True
+    assert res_clean.prices_lock_updated is True
     assert res_clean.git_committed is False
     assert res_clean.git_pushed is False
     assert len(git_cmds) == 2
+    assert git_cmds[0] == ["git", "add", "--", "state/prices.lock.json"]
     assert git_cmds[1] == ["git", "diff", "--cached", "--quiet"]
 
 
@@ -1817,3 +1844,131 @@ def test_local_sync_and_cli_steamcmd_run_resolve_relative_steamcmd_executable(
     for argv, cwd_val in recorded:
         assert Path(argv[0]) == exe_file.resolve()
         assert cwd_val == str(tools_dir.resolve())
+
+
+def test_local_sync_total_failure_preserves_prices_lock_and_partial_failure_blocks_git_push(
+    tmp_path: Path,
+    session_core_editions: dict[str, BuiltEditionPaths],
+) -> None:
+    """WR-01: total failure preserves prices.lock/git; partial failure never runs git push."""
+    from ets2_realism.publish.local_sync import run_local_workshop_sync
+
+    bundle_dir, _ = _stage_fake_bundle(
+        tmp_path / "wr01_bundle",
+        session_core_editions,
+        nested_dist=True,
+    )
+    repo_root = tmp_path / "repo"
+    state_path = repo_root / "state" / "published.json"
+    prices_lock_out = repo_root / "state" / "prices.lock.json"
+    write_published_ledger(PublishedLedger(), state_path)
+    original_lock_bytes = b'{"sentinel": "keep_me"}\n'
+    prices_lock_out.write_bytes(original_lock_bytes)
+    before_ledger = state_path.read_bytes()
+
+    steamcmd_exe = tmp_path / "steamcmd.exe"
+    steamcmd_exe.write_bytes(b"")
+
+    git_cmds: list[list[str]] = []
+
+    def _all_fail_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        cwd: str | Path | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (capture_output, text, encoding, errors, timeout, env, cwd, check)
+        cmd = list(args)
+        if cmd[0] == "git":
+            git_cmds.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        if "+quit" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, "Steam Console Client\n", "")
+        return subprocess.CompletedProcess(cmd, 5, "No cached credentials found\n", "")
+
+    # 1. Total upload failure -> prices.lock.json NOT overwritten, ledger untouched, 0 git calls
+    res_fail = run_local_workshop_sync(
+        steamcmd_executable=steamcmd_exe,
+        steam_username="local_maintainer",
+        summer_item_id=3111111111,
+        winter_item_id=3222222222,
+        bundle_dir=bundle_dir,
+        state_path=state_path,
+        prices_lock_out_path=prices_lock_out,
+        changelogs_out_dir=repo_root,
+        repo_root=repo_root,
+        baseline_dir=BASELINE_DIR,
+        git_commit=True,
+        git_push=True,
+        runner=_all_fail_runner,
+    )
+    assert res_fail.ok is False
+    assert res_fail.exit_code == 1
+    assert res_fail.prices_lock_updated is False
+    assert prices_lock_out.read_bytes() == original_lock_bytes
+    assert state_path.read_bytes() == before_ledger
+    assert res_fail.git_committed is False
+    assert res_fail.git_pushed is False
+    assert git_cmds == []
+
+    # 2. Partial failure (Summer ok, Winter fails) -> commits Summer only, NEVER runs git push
+    def _partial_fail_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        cwd: str | Path | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (capture_output, text, encoding, errors, timeout, env, cwd, check)
+        cmd = list(args)
+        if cmd[0] == "git":
+            git_cmds.append(cmd)
+            if cmd[1:4] == ["diff", "--cached", "--quiet"]:
+                return subprocess.CompletedProcess(cmd, 1, "", "")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        if "+quit" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, "Steam Console Client\n", "")
+        script_text = Path(cmd[cmd.index("+runscript") + 1]).read_text("utf-8")
+        if "workshop-summer.vdf" in script_text:
+            return subprocess.CompletedProcess(
+                cmd,
+                0,
+                "Logged in OK\nWorkshop item 3111111111\nCommitting update...Success.\n",
+                "",
+            )
+        return subprocess.CompletedProcess(cmd, 5, "No cached credentials found\n", "")
+
+    res_partial = run_local_workshop_sync(
+        steamcmd_executable=steamcmd_exe,
+        steam_username="local_maintainer",
+        summer_item_id=3111111111,
+        winter_item_id=3222222222,
+        bundle_dir=bundle_dir,
+        state_path=state_path,
+        prices_lock_out_path=prices_lock_out,
+        changelogs_out_dir=repo_root,
+        repo_root=repo_root,
+        baseline_dir=BASELINE_DIR,
+        git_commit=True,
+        git_push=True,
+        runner=_partial_fail_runner,
+    )
+    assert res_partial.ok is False
+    assert res_partial.exit_code == 1
+    assert res_partial.git_committed is True
+    assert res_partial.git_pushed is False
+    assert all(cmd[:2] != ["git", "push"] for cmd in git_cmds)
+    assert git_cmds[0][:3] == ["git", "add", "--"]
+    assert "CHANGELOG_SUMMER.md" in git_cmds[0][3:]
+    assert "CHANGELOG_WINTER.md" not in git_cmds[0][3:]

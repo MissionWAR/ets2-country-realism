@@ -26,7 +26,9 @@ from ets2_realism.publish import vdf as vdf_module
 from ets2_realism.publish.steamcmd import (
     MAX_DIAGNOSTIC_LINES,
     REDACTED_TOKEN,
+    SteamAuthMode,
     SteamCmdCredentials,
+    SteamCmdPublishReceipt,
     classify_auth_failure,
     decode_config_vdf_b64,
     evaluate_steamcmd_output,
@@ -3515,3 +3517,224 @@ def test_resolve_steamcmd_executable_handles_relative_and_bare_path_names(
         assert Path(argv[0]).is_absolute()
         assert Path(argv[0]) == exe_file.resolve()
         assert cwd_val == str(tools_dir.resolve())
+
+
+@pytest.mark.parametrize(
+    ("bad_sha", "bad_version", "expected_field"),
+    [
+        ("not-hex", "1.62.20261225", "payload_sha256"),
+        ("A" * 64, "1.62.20261225", "payload_sha256"),
+        ("a" * 63, "1.62.20261225", "payload_sha256"),
+        ("a" * 65, "1.62.20261225", "payload_sha256"),
+        ("a" * 64, "", "package_version"),
+    ],
+)
+def test_steamcmd_receipt_constraints_and_upfront_fail_fast(
+    tmp_path: Path,
+    bad_sha: str,
+    bad_version: str,
+    expected_field: str,
+) -> None:
+    """D-04 (13 IN-03): Receipt enforces SHA-256 hex & non-empty version; runner fails fast."""
+    with pytest.raises(ValidationError, match=expected_field):
+        SteamCmdPublishReceipt(
+            edition="summer",
+            auth_mode="totp",
+            layout="dir",
+            publishedfileid=3123456789,
+            ok=True,
+            exit_code=0,
+            bootstrap_exit_code=0,
+            success_confirmed=True,
+            publishedfileid_confirmed=True,
+            vdf_publishedfileid_matched=True,
+            payload_sha256=bad_sha,
+            package_version=bad_version,
+        )
+
+    vdf_path = _write_minimal_test_vdf(tmp_path, 3123456789)
+    fake_steamcmd = tmp_path / "steamcmd.sh"
+    fake_steamcmd.write_text("#!/bin/sh\n", encoding="utf-8")
+    temp_root = tmp_path / "rt_fail_fast"
+    temp_root.mkdir()
+    calls: list[list[str]] = []
+
+    def _never_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (capture_output, text, encoding, errors, timeout, env, check)
+        calls.append(list(args))
+        return subprocess.CompletedProcess(args=list(args), returncode=0, stdout="", stderr="")
+
+    with pytest.raises(ValueError, match=expected_field):
+        run_steamcmd_publish(
+            steamcmd_executable=fake_steamcmd,
+            vdf_path=vdf_path,
+            edition="summer",
+            publishedfileid=3123456789,
+            auth_mode="cached_login",
+            credentials=SteamCmdCredentials(username="fail_fast_user"),
+            temp_root=temp_root,
+            payload_sha256=bad_sha,
+            package_version=bad_version,
+            runner=_never_runner,
+        )
+
+    assert calls == []
+    assert list(temp_root.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("steam_output", "auth_mode", "expected_reason"),
+    [
+        (
+            "Logging in user 'bot' to Steam Public...FAILED login with result code 5",
+            "totp",
+            "invalid_password",
+        ),
+        (
+            "Login Failure",
+            "totp",
+            "invalid_password",
+        ),
+        (
+            "Logging in user 'bot' to Steam Public...FAILED login with result code 5",
+            "cached_login",
+            "cached_credentials_missing",
+        ),
+        (
+            "Login Failure",
+            "cached_login",
+            "cached_credentials_missing",
+        ),
+        (
+            "Logging in user 'bot' to Steam Public...FAILED login with result code 5",
+            "config_vdf",
+            "cached_credentials_missing",
+        ),
+        (
+            "Login Failure",
+            "config_vdf",
+            "cached_credentials_missing",
+        ),
+        (
+            "Logging in user 'bot' to Steam Public...FAILED login with result code 5",
+            None,
+            "cached_credentials_missing",
+        ),
+        (
+            "Login Failure",
+            None,
+            "cached_credentials_missing",
+        ),
+        (
+            "Cached credentials not found\nLogin Failure",
+            "totp",
+            "cached_credentials_missing",
+        ),
+        (
+            "No cached credentials\nFAILED login with result code 5",
+            "totp",
+            "cached_credentials_missing",
+        ),
+        (
+            "Cached credentials not found",
+            "cached_login",
+            "cached_credentials_missing",
+        ),
+        (
+            "No cached credentials",
+            "config_vdf",
+            "cached_credentials_missing",
+        ),
+    ],
+)
+def test_classify_auth_failure_and_evaluate_output_mode_aware(
+    steam_output: str,
+    auth_mode: SteamAuthMode | None,
+    expected_reason: str,
+) -> None:
+    """D-07 (14 IN-04): EResult 5 / Login Failure classifies mode-awarely across helpers."""
+    assert classify_auth_failure(steam_output, auth_mode=auth_mode) == expected_reason
+    ok_confirmed, _, reason, error_summary = evaluate_steamcmd_output(
+        steam_output,
+        "",
+        exit_code=5,
+        expected_publishedfileid=3123456789,
+        auth_mode=auth_mode,
+    )
+    assert ok_confirmed is False
+    assert reason == expected_reason
+    assert error_summary == f"SteamCMD authentication failed ({expected_reason})"
+
+
+@pytest.mark.parametrize(
+    ("steam_output", "fail_in_bootstrap"),
+    [
+        ("FAILED login with result code 5", False),
+        ("Login Failure", False),
+        ("FAILED login with result code 5", True),
+    ],
+)
+def test_run_steamcmd_publish_totp_threads_auth_mode_for_invalid_password(
+    tmp_path: Path,
+    steam_output: str,
+    fail_in_bootstrap: bool,
+) -> None:
+    """D-07 (14 IN-04): run_steamcmd_publish threads auth_mode='totp' into bootstrap & upload."""
+    vdf_path = _write_minimal_test_vdf(tmp_path, 3123456789)
+    fake_steamcmd = tmp_path / "steamcmd.sh"
+    fake_steamcmd.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    def _runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (capture_output, text, encoding, errors, timeout, env, check)
+        argv = list(args)
+        if argv == [str(fake_steamcmd), "+quit"]:
+            if fail_in_bootstrap:
+                return subprocess.CompletedProcess(
+                    args=argv, returncode=5, stdout=f"{steam_output}\n", stderr=""
+                )
+            return subprocess.CompletedProcess(args=argv, returncode=0, stdout="", stderr="")
+        return subprocess.CompletedProcess(
+            args=argv, returncode=5, stdout=f"{steam_output}\n", stderr=""
+        )
+
+    receipt = run_steamcmd_publish(
+        steamcmd_executable=fake_steamcmd,
+        vdf_path=vdf_path,
+        edition="summer",
+        publishedfileid=3123456789,
+        auth_mode="totp",
+        credentials=SteamCmdCredentials(
+            username="totp_user",
+            password="WrongPassword!1",
+            shared_secret_b64="MTIzNDU2Nzg5MDEyMzQ1Njc4OTA=",
+        ),
+        temp_root=tmp_path / "rt_totp_invalid_pw",
+        min_totp_remaining_seconds=0.0,
+        runner=_runner,
+    )
+
+    assert receipt.ok is False
+    assert receipt.auth_mode == "totp"
+    assert receipt.auth_failure_reason == "invalid_password"
+    assert receipt.error_summary is not None
+    assert "steamcmd.exe +login <user>" not in receipt.error_summary

@@ -4,17 +4,17 @@ milestone: v2.0
 milestone_name: Automated Workshop Publishing, Coach Realism & Patch Future-Proofing
 current_phase: "14.1"
 current_phase_name: "Address v2.0 tech debt: Phase 13-14 info review items, README/ARCHITECTURE sync & release hygiene"
-status: Not started
-stopped_at: Phase 14.1 context gathered
-last_updated: "2026-12-25T13:48:05.901Z"
+status: executing
+stopped_at: Completed 14.1-01-PLAN.md
+last_updated: "2026-12-25T18:22:41.802Z"
 last_activity: 2026-12-25
-last_activity_desc: Phase 14.1 inserted after Phase 14
-state_head: 4f673f17b685d0ad8e2a9e588ec27046ad579e0e
+last_activity_desc: Completed 14.1-01-PLAN.md
+state_head: 03aa378c205b4805575f463ef06ec1c97c1d9411
 progress:
   total_phases: 5
   completed_phases: 4
   total_plans: 27
-  completed_plans: 22
+  completed_plans: 23
   percent: 80
 ---
 
@@ -25,14 +25,14 @@ progress:
 See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-12-25), [.planning/ROADMAP.md](ROADMAP.md), [.planning/REQUIREMENTS.md](REQUIREMENTS.md), and [.planning/MILESTONES.md](MILESTONES.md)
 
 **Core value:** One public, open-source (`MIT` / `CC BY 4.0`), reproducible pipeline generating bug-free **Summer** and **Winter** ETS2 `1.62+` country realism mods and Zero-DDS multi-currency gas-station totems — preserving map-mod geometry, zones, and regions cleanly across Vanilla+DLC, ProMods (`EU + ME + MA + TGS`), and arbitrary global map combos via `ets2-realism compose-local`.
-**Current focus:** Phase 14.1 (INSERTED) — Address v2.0 tech debt: Phase 13-14 info review items, README/ARCHITECTURE sync & release hygiene
+**Current focus:** Phase 14.1 — Address v2.0 tech debt: Phase 13-14 info review items, README/ARCHITECTURE sync & release hygiene
 
 ## Current Position
 
-Phase: 14.1 (Address v2.0 tech debt: Phase 13-14 info review items, README/ARCHITECTURE sync & release hygiene) — READY TO EXECUTE
-Plan: Not started
-Status: Not started
-Last activity: 2026-12-25 — Phase 14.1 inserted after Phase 14
+Phase: 14.1 (Address v2.0 tech debt: Phase 13-14 info review items, README/ARCHITECTURE sync & release hygiene) — EXECUTING
+Plan: 2 of 5
+Status: Ready to execute
+Last activity: 2026-12-25 — Completed 14.1-01-PLAN.md
 
 Progress: [████████░░] 80%
 
@@ -76,6 +76,7 @@ Progress: [████████░░] 80%
 | Phase 14 P03 | 47min | 3 tasks | 7 files |
 | Phase ETS2R-14 P04 | 6min | 2 tasks | 2 files |
 | Phase 14 P05 | 27min | 3 tasks | 6 files |
+| Phase 14.1 P01 | 26min | 2 tasks | 9 files |
 
 ## Accumulated Context
 
@@ -111,6 +112,8 @@ Key v2.0 planning decisions from [SUMMARY.md](research/SUMMARY.md):
 - [Phase 14]: Authored UTF-8 no-BOM LF Windows launchers scripts/local_workshop_sync.{ps1,cmd} reading gitignored JSON via ConvertFrom-Json with forbidden secret-key rejection and -NoPause
 - [Phase ETS2R-14]: Gated publish-workshop-summer and publish-workshop-winter consistently on vars.ENABLE_CLOUD_PHASE_B == 'true' across schedule and workflow_dispatch (including dry_run: true), uploaded dist/-only phase-a-release-bundle unconditionally, and guarded publish finalize-ledger --write-state on GATE_ALLOWED == 'true' first
 - [Phase 14]: Synchronized CLI_REFERENCE.md (all 7 publish subcommands / 19 local-sync flags), local-first WORKSHOP_PUBLISHING.md (cached_login + Task Scheduler + opt-in Cloud Phase B), and ARCHITECTURE.md with 100% offline gate pass (1015 passed, 91.44% coverage)
+- [Phase 14.1]: Extracted stdlib-only internal leaf publish/_io.py exporting non-underscore is_dir_junction, read_utf8_no_bom, write_bytes_atomic via module os.replace() to satisfy strict basedpyright and preserve ledger.os.replace crash-recovery monkeypatching
+- [Phase 14.1]: Moved fail-closed UTF-8 no-BOM enforcement into workflow_summary.load_fetch_summary_json() so publish/gate.py reads fetch_summary.json strictly once, cleaned format_plain_text_changenote() signature & *italic* stripping, and guarded totp._validate_timestamp() 64-bit counter overflow with ValueError
 
 ### Pending Todos
 
@@ -136,7 +139,7 @@ Key v2.0 planning decisions from [SUMMARY.md](research/SUMMARY.md):
 
 ## Session Continuity
 
-Last session: 2026-12-25T12:46:57.630Z
-Stopped at: Phase 14.1 context gathered
+Last session: 2026-12-25T18:22:41.802Z
+Stopped at: Completed 14.1-01-PLAN.md
 Resume file: None
-Next action: Run /gsd-plan-phase 14.1
+Next action: Execute 14.1-02-PLAN.md

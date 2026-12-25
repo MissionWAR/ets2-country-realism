@@ -518,6 +518,193 @@ def test_local_workshop_sync_gh_download_and_root_layout_and_gh_failures(
         )
 
 
+def test_local_sync_forwards_repo_root_cwd_to_gh_and_omits_when_none(
+    tmp_path: Path,
+    session_core_editions: dict[str, BuiltEditionPaths],
+) -> None:
+    """14 IN-03: forward repo_root cwd to both gh calls and omit cwd when repo_root is None."""
+    from ets2_realism.publish.local_sync import run_local_workshop_sync
+
+    state_path = tmp_path / "state" / "published.json"
+    write_published_ledger(PublishedLedger(), state_path)
+    explicit_repo_root = tmp_path / "custom_repo_root"
+    explicit_repo_root.mkdir(parents=True, exist_ok=True)
+
+    recorded_gh_calls: list[tuple[list[str], str | Path | None]] = []
+
+    def recording_gh_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        cwd: str | Path | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (capture_output, text, encoding, errors, timeout, env, check)
+        cmd = list(args)
+        assert cmd[0] == "gh"
+        recorded_gh_calls.append((cmd, cwd))
+        if cmd[1:3] == ["run", "list"]:
+            payload = json.dumps(
+                [
+                    {
+                        "databaseId": 123456789,
+                        "headSha": "cafebabe" * 5,
+                        "url": "https://github.com/MissionWAR/ETS2-Country-Realism/actions/runs/123456789",
+                    }
+                ]
+            )
+            return subprocess.CompletedProcess(cmd, 0, payload, "")
+        if cmd[1:3] == ["run", "download"]:
+            dl_dir = Path(cmd[cmd.index("--dir") + 1])
+            _stage_fake_bundle(dl_dir, session_core_editions, nested_dist=True)
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        raise AssertionError(f"Unexpected cmd: {cmd}")
+
+    # 1. Explicit repo_root forwards resolved cwd to both `gh run list` and `gh run download`
+    res_with_root = run_local_workshop_sync(
+        bundle_dir=None,
+        target_edition="summer",
+        state_path=state_path,
+        repo_root=explicit_repo_root,
+        baseline_dir=BASELINE_DIR,
+        dry_run=True,
+        temp_root=tmp_path / "tmp_gh_cwd_explicit",
+        runner=recording_gh_runner,
+    )
+    assert res_with_root.ok is True
+    assert res_with_root.downloaded_run_id == 123456789
+    assert len(recorded_gh_calls) == 2
+    assert recorded_gh_calls[0][0][:3] == ["gh", "run", "list"]
+    assert recorded_gh_calls[1][0][:3] == ["gh", "run", "download"]
+    expected_cwd = str(explicit_repo_root.resolve())
+    assert recorded_gh_calls[0][1] == expected_cwd
+    assert recorded_gh_calls[1][1] == expected_cwd
+
+    # 2. repo_root=None omits cwd (compatible with legacy SubprocessRunner without cwd param)
+    recorded_gh_calls.clear()
+    res_without_root = run_local_workshop_sync(
+        bundle_dir=None,
+        target_edition="summer",
+        state_path=state_path,
+        repo_root=None,
+        baseline_dir=BASELINE_DIR,
+        dry_run=True,
+        temp_root=tmp_path / "tmp_gh_cwd_none",
+        runner=recording_gh_runner,
+    )
+    assert res_without_root.ok is True
+    assert len(recorded_gh_calls) == 2
+    assert recorded_gh_calls[0][1] is None
+    assert recorded_gh_calls[1][1] is None
+
+    legacy_gh_cmds: list[list[str]] = []
+
+    def legacy_runner_no_cwd(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (capture_output, text, encoding, errors, timeout, env, check)
+        cmd = list(args)
+        legacy_gh_cmds.append(cmd)
+        if cmd[1:3] == ["run", "list"]:
+            return subprocess.CompletedProcess(cmd, 0, json.dumps([{"databaseId": 222222}]), "")
+        if cmd[1:3] == ["run", "download"]:
+            dl_dir = Path(cmd[cmd.index("--dir") + 1])
+            _stage_fake_bundle(dl_dir, session_core_editions, nested_dist=True)
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        raise AssertionError(f"Unexpected cmd: {cmd}")
+
+    res_legacy = run_local_workshop_sync(
+        bundle_dir=None,
+        target_edition="summer",
+        state_path=state_path,
+        repo_root=None,
+        baseline_dir=BASELINE_DIR,
+        dry_run=True,
+        temp_root=tmp_path / "tmp_gh_legacy",
+        runner=legacy_runner_no_cwd,
+    )
+    assert res_legacy.ok is True
+    assert len(legacy_gh_cmds) == 2
+
+
+def test_local_sync_reads_fetch_summary_strictly_once_and_rejects_bom(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    session_core_editions: dict[str, BuiltEditionPaths],
+) -> None:
+    """D-05: run_local_workshop_sync reads fetch_summary.json strictly once and rejects BOM."""
+    from ets2_realism.publish.local_sync import run_local_workshop_sync
+
+    bundle_dir, _ = _stage_fake_bundle(
+        tmp_path / "single_read_bundle",
+        session_core_editions,
+        nested_dist=True,
+    )
+    state_path = tmp_path / "state" / "published.json"
+    write_published_ledger(PublishedLedger(), state_path)
+
+    fetch_summary_path = (bundle_dir / "dist" / "fetch_summary.json").resolve()
+    orig_read_bytes = Path.read_bytes
+    orig_read_text = Path.read_text
+    read_bytes_count = 0
+    read_text_count = 0
+
+    def spy_read_bytes(self: Path) -> bytes:
+        nonlocal read_bytes_count
+        if self.resolve() == fetch_summary_path:
+            read_bytes_count += 1
+        return orig_read_bytes(self)
+
+    def spy_read_text(
+        self: Path,
+        encoding: str | None = None,
+        errors: str | None = None,
+    ) -> str:
+        nonlocal read_text_count
+        if self.resolve() == fetch_summary_path:
+            read_text_count += 1
+        return orig_read_text(self, encoding=encoding, errors=errors)
+
+    monkeypatch.setattr(Path, "read_bytes", spy_read_bytes)
+    monkeypatch.setattr(Path, "read_text", spy_read_text)
+
+    res = run_local_workshop_sync(
+        bundle_dir=bundle_dir,
+        target_edition="summer",
+        state_path=state_path,
+        baseline_dir=BASELINE_DIR,
+        dry_run=True,
+    )
+    assert res.ok is True
+    assert read_bytes_count == 1
+    assert read_text_count == 0
+
+    # UTF-8 BOM-prefixed fetch_summary.json still fails closed
+    monkeypatch.undo()
+    fetch_summary_path.write_bytes(b"\xef\xbb\xbf" + fetch_summary_path.read_bytes())
+    with pytest.raises(ValueError, match="BOM"):
+        run_local_workshop_sync(
+            bundle_dir=bundle_dir,
+            target_edition="summer",
+            state_path=state_path,
+            baseline_dir=BASELINE_DIR,
+            dry_run=True,
+        )
+
+
 def test_local_workshop_sync_gate_block_and_non_bypassable_validator_and_dry_run(
     tmp_path: Path,
     session_core_editions: dict[str, BuiltEditionPaths],

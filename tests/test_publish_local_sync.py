@@ -339,6 +339,7 @@ def test_local_workshop_sync_gh_download_and_root_layout_and_gh_failures(
     """Verify gh run list/download with root bundle layout and actionable gh auth login errors."""
     from ets2_realism.publish.local_sync import (
         DEFAULT_PHASE_A_ARTIFACT_NAME,
+        DEFAULT_PHASE_A_BRANCH,
         DEFAULT_PHASE_A_WORKFLOW,
         run_local_workshop_sync,
     )
@@ -412,16 +413,53 @@ def test_local_workshop_sync_gh_download_and_root_layout_and_gh_failures(
     assert res.editions["summer"].status == "uploaded"
     assert res.editions["winter"].status == "skipped_not_targeted"
     assert len(recorded_gh_cmds) == 2
-    assert recorded_gh_cmds[0][:7] == [
+    assert recorded_gh_cmds[0][:9] == [
         "gh",
         "run",
         "list",
         "--workflow",
         DEFAULT_PHASE_A_WORKFLOW,
+        "--branch",
+        DEFAULT_PHASE_A_BRANCH,
         "--status",
         "success",
     ]
     assert DEFAULT_PHASE_A_ARTIFACT_NAME in recorded_gh_cmds[1]
+
+    # Explicit custom branch override is forwarded to `gh run list --branch`
+    recorded_gh_cmds.clear()
+    res_custom_branch = run_local_workshop_sync(
+        steamcmd_executable=steamcmd_exe,
+        steam_username="local_maintainer",
+        summer_item_id=3111111111,
+        target_edition="summer",
+        bundle_dir=None,
+        branch="release/staging",
+        state_path=state_path,
+        prices_lock_out_path=tmp_path / "state" / "prices.lock.json",
+        changelogs_out_dir=tmp_path,
+        baseline_dir=BASELINE_DIR,
+        force=True,
+        temp_root=tmp_path / "tmp_gh_custom_branch",
+        runner=fake_gh_and_steam_runner,
+    )
+    assert res_custom_branch.ok is True
+    assert recorded_gh_cmds[0][5:7] == ["--branch", "release/staging"]
+
+    # Blank or flag-like branch names are rejected up front
+    for bad_branch in ("", "   ", "--all"):
+        with pytest.raises(ValueError, match="Invalid Git branch filter"):
+            run_local_workshop_sync(
+                steamcmd_executable=steamcmd_exe,
+                steam_username="local_maintainer",
+                summer_item_id=3111111111,
+                target_edition="summer",
+                bundle_dir=None,
+                branch=bad_branch,
+                state_path=state_path,
+                baseline_dir=BASELINE_DIR,
+                runner=fake_gh_and_steam_runner,
+            )
 
     # gh run list failure produces actionable gh auth login guidance
     def failing_gh_runner(
@@ -803,6 +841,7 @@ def test_publish_barrel_exports_phase14_symbols_in_ruf022_order() -> None:
     expected_phase14 = {
         "DEFAULT_ALERT_ISSUE_MAX_CHARS",
         "DEFAULT_PHASE_A_ARTIFACT_NAME",
+        "DEFAULT_PHASE_A_BRANCH",
         "DEFAULT_PHASE_A_WORKFLOW",
         "LOCAL_SYNC_ALLOWLISTED_GIT_FILES",
         "LocalSyncEditionOutcome",

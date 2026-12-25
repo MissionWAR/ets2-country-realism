@@ -810,6 +810,7 @@ ets2-realism publish local-sync [OPTIONS]
 | Option | Type / Choices | Default | Description |
 | --- | --- | --- | --- |
 | `--bundle-dir` | `Path` | `None` | Optional local directory containing an extracted `phase-a-release-bundle` (supports both Phase 14 `dist/` and legacy root layouts). Downloads the latest green workflow artifact via `gh` CLI when omitted. |
+| `--branch` | `str` | `master` | Git branch filter passed to `gh run list --branch` when downloading the latest green workflow artifact (prevents non-`master` feature-branch `dry_run` artifacts from being downloaded). |
 | `--steamcmd` | `Path` | `None` | Path to native local `steamcmd` executable (e.g., `C:\steamcmd\steamcmd.exe`). Required unless `--dry-run` is set or no editions need upload. |
 | `--steam-username` | `str` | `None` | Steam account username for passwordless `cached_login` (falls back to `STEAM_USERNAME` env var). Zero passwords, TOTP secrets, or `config.vdf` blobs are ever read or stored. |
 | `--summer-item-id` | `int` (`> 0`) | `None` | Live Summer Workshop `PublishedFileID` (falls back to `STEAM_SUMMER_ITEM_ID` env var). |

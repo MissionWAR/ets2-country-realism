@@ -29,6 +29,7 @@ from ets2_realism.publish import (
     DEFAULT_ALERT_ISSUE_MAX_CHARS,
     DEFAULT_BOOTSTRAP_TIMEOUT_SECONDS,
     DEFAULT_MAX_CORE_FALLBACKS,
+    DEFAULT_PHASE_A_BRANCH,
     DEFAULT_UPLOAD_TIMEOUT_SECONDS,
     GATE_EXIT_ERROR,
     AnomalyGateReport,
@@ -533,6 +534,7 @@ def _handle_publish_finalize_ledger(args: argparse.Namespace) -> int:
 
 def _handle_publish_local_sync(args: argparse.Namespace) -> int:
     bundle_dir = cast(Path | None, args.bundle_dir)
+    branch = cast(str, args.branch)
     steamcmd_executable = cast(Path | None, args.steamcmd)
     raw_username = cast(str | None, args.steam_username)
     summer_item_id = cast(int | None, args.summer_item_id)
@@ -575,6 +577,7 @@ def _handle_publish_local_sync(args: argparse.Namespace) -> int:
             summer_item_id=resolved_summer_id,
             winter_item_id=resolved_winter_id,
             bundle_dir=bundle_dir,
+            branch=branch,
             target_edition=target_edition,
             layout=layout,
             state_path=state_path,
@@ -1069,6 +1072,15 @@ def register_publish_parser(subparsers: _SubparsersRegistrar) -> None:
         help=(
             "Optional local directory containing an extracted phase-a-release-bundle "
             "(downloads latest green workflow artifact via gh CLI when omitted)."
+        ),
+    )
+    publish_local_sync.add_argument(
+        "--branch",
+        type=str,
+        default=DEFAULT_PHASE_A_BRANCH,
+        help=(
+            "Git branch filter for gh run list when downloading the latest green bundle "
+            f"(default: {DEFAULT_PHASE_A_BRANCH})."
         ),
     )
     publish_local_sync.add_argument(

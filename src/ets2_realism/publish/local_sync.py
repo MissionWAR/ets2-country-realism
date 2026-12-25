@@ -54,6 +54,7 @@ LocalSyncEditionStatus = Literal[
 ]
 
 DEFAULT_PHASE_A_ARTIFACT_NAME: Final[str] = "phase-a-release-bundle"
+DEFAULT_PHASE_A_BRANCH: Final[str] = "master"
 DEFAULT_PHASE_A_WORKFLOW: Final[str] = "phase-a-release.yml"
 LOCAL_SYNC_ALLOWLISTED_GIT_FILES: Final[tuple[str, ...]] = (
     "state/published.json",
@@ -68,6 +69,7 @@ _GIT_COMMAND_TIMEOUT_SECONDS: Final[float] = 120.0
 
 __all__ = [
     "DEFAULT_PHASE_A_ARTIFACT_NAME",
+    "DEFAULT_PHASE_A_BRANCH",
     "DEFAULT_PHASE_A_WORKFLOW",
     "LOCAL_SYNC_ALLOWLISTED_GIT_FILES",
     "LocalSyncEditionOutcome",
@@ -262,6 +264,7 @@ def _download_latest_phase_a_bundle(
     *,
     download_dir: Path,
     workflow_name: str,
+    branch: str,
     artifact_name: str,
     gh_executable: str,
     runner: SubprocessRunner | SubprocessRunnerWithCwd,
@@ -273,6 +276,8 @@ def _download_latest_phase_a_bundle(
         "list",
         "--workflow",
         workflow_name,
+        "--branch",
+        branch,
         "--status",
         "success",
         "--limit",
@@ -284,7 +289,7 @@ def _download_latest_phase_a_bundle(
     if list_proc.returncode != 0:
         err_detail = (list_proc.stderr or list_proc.stdout or "").strip()
         raise ValueError(
-            f"Failed to query latest green {workflow_name!r} run via gh CLI "
+            f"Failed to query latest green {workflow_name!r} run on branch {branch!r} via gh CLI "
             f"(exit={list_proc.returncode}). Run `gh auth login` and retry"
             f"{f': {err_detail}' if err_detail else '.'}"
         )
@@ -298,7 +303,7 @@ def _download_latest_phase_a_bundle(
 
     if not isinstance(raw_runs, list) or not raw_runs:
         raise ValueError(
-            f"No successful {workflow_name!r} runs found via gh CLI. "
+            f"No successful {workflow_name!r} runs found on branch {branch!r} via gh CLI. "
             "Verify repository context and run `gh auth login` if unauthenticated."
         )
 
@@ -423,6 +428,7 @@ def run_local_workshop_sync(
     baseline_dir: Path | None = None,
     repo_root: Path | None = None,
     workflow_name: str = DEFAULT_PHASE_A_WORKFLOW,
+    branch: str = DEFAULT_PHASE_A_BRANCH,
     artifact_name: str = DEFAULT_PHASE_A_ARTIFACT_NAME,
     gh_executable: str = "gh",
     git_executable: str = "git",
@@ -442,6 +448,9 @@ def run_local_workshop_sync(
         raise ValueError(f"Unsupported target_edition: {target_edition!r}")
     if layout not in {"dir", "zip"}:
         raise ValueError(f"Unsupported layout: {layout!r}")
+    clean_branch = branch.strip()
+    if not clean_branch or clean_branch.startswith("-"):
+        raise ValueError(f"Invalid Git branch filter for gh run list: {branch!r}")
 
     targeted_editions: tuple[Season, ...] = (
         _CANONICAL_EDITIONS if target_edition == "all" else (target_edition,)
@@ -481,6 +490,7 @@ def run_local_workshop_sync(
             downloaded_run_id = _download_latest_phase_a_bundle(
                 download_dir=effective_bundle_dir,
                 workflow_name=workflow_name,
+                branch=clean_branch,
                 artifact_name=artifact_name,
                 gh_executable=gh_executable,
                 runner=runner,

@@ -38,6 +38,7 @@ from ets2_realism.publish.ledger import (
 )
 from ets2_realism.publish.local_sync import (
     DEFAULT_PHASE_A_ARTIFACT_NAME,
+    DEFAULT_PHASE_A_BRANCH,
     DEFAULT_PHASE_A_WORKFLOW,
     LOCAL_SYNC_ALLOWLISTED_GIT_FILES,
     LocalSyncEditionOutcome,
@@ -124,6 +125,7 @@ __all__ = [
     "DEFAULT_MAX_CORE_FALLBACKS",
     "DEFAULT_MIN_REMAINING_SECONDS",
     "DEFAULT_PHASE_A_ARTIFACT_NAME",
+    "DEFAULT_PHASE_A_BRANCH",
     "DEFAULT_PHASE_A_WORKFLOW",
     "DEFAULT_UPLOAD_TIMEOUT_SECONDS",
     "EC_WOB_FALLBACK_PROVIDERS",

@@ -20,6 +20,7 @@ from typing import Final, Literal, Protocol, cast
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from ets2_realism.publish._io import write_bytes_atomic
 from ets2_realism.publish.totp import (
     DEFAULT_MIN_REMAINING_SECONDS,
     decode_shared_secret,
@@ -38,6 +39,8 @@ _CACHED_LOGIN_REFRESH_HINT: Final[str] = (
     "Refresh the local cached session once interactively with "
     "`steamcmd.exe +login <user>` and retry."
 )
+_SHA256_PATTERN: Final[str] = r"^[0-9a-f]{64}$"
+_SHA256_RE: Final[re.Pattern[str]] = re.compile(_SHA256_PATTERN)
 
 _SUCCESS_MARKER_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:Committing update\.\.\.\s*Success\.|^\s*Success\.\s*$|\bSuccess\.(?:\s|\(|$))",
@@ -58,8 +61,10 @@ _AUTH_FAILURE_PATTERNS: Final[tuple[tuple[re.Pattern[str], str], ...]] = (
     (re.compile(r"Rate Limit Exceeded", re.IGNORECASE), "rate_limit_exceeded"),
     (re.compile(r"Cached credentials not found", re.IGNORECASE), "cached_credentials_missing"),
     (re.compile(r"No cached credentials", re.IGNORECASE), "cached_credentials_missing"),
-    (re.compile(r"FAILED login with result code 5", re.IGNORECASE), "cached_credentials_missing"),
-    (re.compile(r"Login Failure", re.IGNORECASE), "cached_credentials_missing"),
+)
+_LOGIN_FAILURE_PATTERNS: Final[tuple[re.Pattern[str], ...]] = (
+    re.compile(r"FAILED login with result code 5", re.IGNORECASE),
+    re.compile(r"Login Failure", re.IGNORECASE),
 )
 _USER_STATUS_NAME_RE: Final[re.Pattern[str]] = re.compile(
     r"(?i)(\b(?:Logging in|for)\s+user\s+['\"])[^'\"\n]+(['\"])"
@@ -213,8 +218,8 @@ class SteamCmdPublishReceipt(BaseModel):
     vdf_publishedfileid_matched: bool
     auth_failure_reason: str | None = None
     error_summary: str | None = None
-    payload_sha256: str | None = None
-    package_version: str | None = None
+    payload_sha256: str | None = Field(default=None, pattern=_SHA256_PATTERN)
+    package_version: str | None = Field(default=None, min_length=1)
     diagnostics: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
@@ -403,11 +408,18 @@ def extract_allowlisted_diagnostics(
     return selected
 
 
-def classify_auth_failure(scrubbed_output: str) -> str | None:
+def classify_auth_failure(
+    scrubbed_output: str,
+    *,
+    auth_mode: SteamAuthMode | None = None,
+) -> str | None:
     """Classify known SteamCMD authentication failure signatures without blind retries."""
     for pattern, reason in _AUTH_FAILURE_PATTERNS:
         if pattern.search(scrubbed_output):
             return reason
+    for pattern in _LOGIN_FAILURE_PATTERNS:
+        if pattern.search(scrubbed_output):
+            return "invalid_password" if auth_mode == "totp" else "cached_credentials_missing"
     return None
 
 
@@ -417,10 +429,11 @@ def evaluate_steamcmd_output(
     *,
     exit_code: int,
     expected_publishedfileid: int,
+    auth_mode: SteamAuthMode | None = None,
 ) -> tuple[bool, bool, str | None, str | None]:
     """Evaluate scrubbed SteamCMD output for explicit success, ID parity, and auth failures."""
     combined = f"{scrubbed_stdout}\n{scrubbed_stderr}"
-    auth_failure_reason = classify_auth_failure(combined)
+    auth_failure_reason = classify_auth_failure(combined, auth_mode=auth_mode)
     has_error_marker = bool(_ERROR_MARKER_RE.search(combined))
     has_success_marker = bool(_SUCCESS_MARKER_RE.search(scrubbed_stdout))
 
@@ -463,31 +476,10 @@ def serialize_receipt_bytes(receipt: SteamCmdPublishReceipt) -> bytes:
     return text.encode("utf-8")
 
 
-def _write_bytes_atomic(path: Path, data: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path: Path | None = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="wb",
-            dir=path.parent,
-            prefix=f".{path.name}.",
-            suffix=".tmp",
-            delete=False,
-        ) as tmp_file:
-            tmp_path = Path(tmp_file.name)
-            tmp_file.write(data)
-        os.replace(tmp_path, path)
-    except BaseException:
-        if tmp_path is not None:
-            with contextlib.suppress(OSError):
-                tmp_path.unlink()
-        raise
-
-
 def write_publish_receipt(receipt: SteamCmdPublishReceipt, path: Path) -> bytes:
     """Write ``SteamCmdPublishReceipt`` atomically to ``path`` as canonical UTF-8 LF JSON."""
     raw = serialize_receipt_bytes(receipt)
-    _write_bytes_atomic(path, raw)
+    write_bytes_atomic(path, raw)
     return raw
 
 
@@ -623,6 +615,13 @@ def run_steamcmd_publish(
         upload_timeout_seconds,
         field_name="upload_timeout_seconds",
     )
+    if payload_sha256 is not None and _SHA256_RE.fullmatch(payload_sha256) is None:
+        raise ValueError(
+            "payload_sha256 must be a lowercase 64-character hex SHA-256 digest, "
+            f"got {payload_sha256!r}"
+        )
+    if package_version is not None and len(package_version) == 0:
+        raise ValueError("package_version must be a non-empty string when provided")
 
     effective_steamcmd = (
         resolve_steamcmd_executable(steamcmd_executable)
@@ -757,7 +756,7 @@ def run_steamcmd_publish(
                 secrets=secrets_to_scrub,
                 case_insensitive_secrets=case_insensitive_secrets_to_scrub,
             )
-            boot_auth_failure = classify_auth_failure(boot_combined)
+            boot_auth_failure = classify_auth_failure(boot_combined, auth_mode=auth_mode)
             boot_error_summary = (
                 f"SteamCMD bootstrap (+quit) exited with non-zero code {bootstrap_proc.returncode}"
             )
@@ -881,6 +880,7 @@ def run_steamcmd_publish(
             scrubbed_stderr,
             exit_code=upload_proc.returncode,
             expected_publishedfileid=publishedfileid,
+            auth_mode=auth_mode,
         )
         try:
             post_vdf_id = parse_vdf_publishedfileid(vdf_path.read_text("utf-8"))
@@ -892,10 +892,8 @@ def run_steamcmd_publish(
             error_summary = f"Post-run VDF publishedfileid did not match expected {publishedfileid}"
 
         if auth_mode == "cached_login" and auth_failure_reason is not None:
-            if error_summary is not None:
-                error_summary = f"{error_summary}. {_CACHED_LOGIN_REFRESH_HINT}"
-            else:
-                error_summary = _CACHED_LOGIN_REFRESH_HINT
+            assert error_summary is not None
+            error_summary = f"{error_summary}. {_CACHED_LOGIN_REFRESH_HINT}"
 
         ok = (
             bootstrap_proc.returncode == 0

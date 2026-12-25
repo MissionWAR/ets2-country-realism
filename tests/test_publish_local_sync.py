@@ -1782,7 +1782,41 @@ def test_windows_local_sync_launchers_hygiene_zero_taint_security_and_gitignore(
     assert "scripts/local_workshop_sync.local.json" in gitignore_lines
 
 
-def test_windows_local_sync_ps1_ast_parses_cleanly() -> None:
+def _run_pwsh_redirected(
+    pwsh_bin: str,
+    pwsh_args: Sequence[str],
+    *,
+    tmp_dir: Path,
+    label: str,
+    timeout: float = 30.0,
+) -> subprocess.CompletedProcess[str]:
+    """Run PowerShell non-interactively with temp-file stdio (avoids Windows pipe-EOF timeouts)."""
+    cmd = [pwsh_bin, "-NoProfile", "-NonInteractive", *pwsh_args]
+    stdout_path = tmp_dir / f"{label}.stdout.txt"
+    stderr_path = tmp_dir / f"{label}.stderr.txt"
+    with (
+        stdout_path.open("wb") as out_fh,
+        stderr_path.open("wb") as err_fh,
+    ):
+        proc = subprocess.run(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=out_fh,
+            stderr=err_fh,
+            timeout=timeout,
+            check=False,
+        )
+    stdout_text = stdout_path.read_bytes().decode("utf-8", errors="replace")
+    stderr_text = stderr_path.read_bytes().decode("utf-8", errors="replace")
+    return subprocess.CompletedProcess(
+        args=cmd,
+        returncode=proc.returncode,
+        stdout=stdout_text,
+        stderr=stderr_text,
+    )
+
+
+def test_windows_local_sync_ps1_ast_parses_cleanly(tmp_path: Path) -> None:
     """Parse scripts/local_workshop_sync.ps1 with PowerShell's AST parser (zero errors)."""
     import shutil
 
@@ -1800,14 +1834,11 @@ def test_windows_local_sync_ps1_ast_parses_cleanly() -> None:
         "$errors | ForEach-Object { Write-Error $_.Message }; exit 1 "
         "}; Write-Output 'PS1_AST_OK'"
     )
-    proc = subprocess.run(
-        [pwsh_bin, "-NoProfile", "-Command", parse_cmd],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=30,
-        check=False,
+    proc = _run_pwsh_redirected(
+        pwsh_bin,
+        ["-Command", parse_cmd],
+        tmp_dir=tmp_path,
+        label="ast_parse",
     )
     assert proc.returncode == 0, f"PowerShell AST parse failed: {proc.stderr}"
     assert "PS1_AST_OK" in proc.stdout
@@ -1829,11 +1860,10 @@ def test_windows_local_sync_ps1_rejects_missing_config_non_object_json_and_typos
     if pwsh_bin is None:
         pytest.skip("pwsh/powershell not installed on host")
 
-    def _run_ps1(cfg_path: Path) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
+    def _run_ps1(cfg_path: Path, label: str) -> subprocess.CompletedProcess[str]:
+        return _run_pwsh_redirected(
+            pwsh_bin,
             [
-                pwsh_bin,
-                "-NoProfile",
                 "-ExecutionPolicy",
                 "Bypass",
                 "-File",
@@ -1842,16 +1872,12 @@ def test_windows_local_sync_ps1_rejects_missing_config_non_object_json_and_typos
                 str(cfg_path),
                 "-NoPause",
             ],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=30,
-            check=False,
+            tmp_dir=tmp_path,
+            label=label,
         )
 
     # 1. Explicit -ConfigPath pointing to non-existent file fails explicitly
-    missing_proc = _run_ps1(tmp_path / "does_not_exist.json")
+    missing_proc = _run_ps1(tmp_path / "does_not_exist.json", "missing_config")
     assert missing_proc.returncode == 1
     assert "Explicit -ConfigPath does not exist" in (missing_proc.stdout + missing_proc.stderr)
 
@@ -1859,20 +1885,20 @@ def test_windows_local_sync_ps1_rejects_missing_config_non_object_json_and_typos
     for idx, bad_json in enumerate(("[]", "null")):
         bad_file = tmp_path / f"non_object_{idx}.json"
         bad_file.write_text(bad_json + "\n", encoding="utf-8", newline="\n")
-        proc = _run_ps1(bad_file)
+        proc = _run_ps1(bad_file, f"non_object_{idx}")
         assert proc.returncode == 1
         assert "top-level JSON object" in (proc.stdout + proc.stderr)
 
     # 3. Invalid target_edition and layout typos fail explicitly (never silently fall back)
     bad_target = tmp_path / "bad_target.json"
     bad_target.write_text('{"target_edition": "sumer"}\n', encoding="utf-8", newline="\n")
-    proc_target = _run_ps1(bad_target)
+    proc_target = _run_ps1(bad_target, "bad_target_edition")
     assert proc_target.returncode == 1
     assert "Invalid 'target_edition'" in (proc_target.stdout + proc_target.stderr)
 
     bad_layout = tmp_path / "bad_layout.json"
     bad_layout.write_text('{"layout": "zpi"}\n', encoding="utf-8", newline="\n")
-    proc_layout = _run_ps1(bad_layout)
+    proc_layout = _run_ps1(bad_layout, "bad_layout")
     assert proc_layout.returncode == 1
     assert "Invalid 'layout'" in (proc_layout.stdout + proc_layout.stderr)
 

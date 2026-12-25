@@ -14,6 +14,7 @@ import subprocess
 import zipfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 from pydantic import ValidationError
@@ -342,7 +343,7 @@ def test_changenote_multibyte_utf8_truncation_and_empty_rejection() -> None:
         "+ Updated € / ö prices\n\n\n\n"
         "Done.\n"
     )
-    plain, truncated = format_plain_text_changenote(sample_md, edition="summer")
+    plain, truncated = format_plain_text_changenote(sample_md)
     assert truncated is False
     assert "#" not in plain
     assert "`" not in plain
@@ -352,6 +353,9 @@ def test_changenote_multibyte_utf8_truncation_and_empty_rejection() -> None:
     assert "- DE (germany): petrol_95 and tier3_curated_baseline" in plain
     assert "- Updated € / ö prices" in plain
     assert "\n\n\n" not in plain
+
+    with pytest.raises(TypeError):
+        cast(Any, format_plain_text_changenote)(sample_md, edition="summer")
 
     # Multi-line multi-byte UTF-8 truncation <= 8,000 bytes
     multi_lines = "\n".join(f"- Line {i:04d}: €1.85 — Österreich 🚛" for i in range(400))
@@ -369,6 +373,25 @@ def test_changenote_multibyte_utf8_truncation_and_empty_rejection() -> None:
     single_bytes = trunc_single.encode("utf-8")
     assert len(single_bytes) <= MAX_CHANGENOTE_UTF8_BYTES
     assert single_bytes.decode("utf-8") == trunc_single
+
+
+def test_changenote_strips_italic_asterisks_while_preserving_bullets_arithmetic_and_globs() -> None:
+    """Strip inline *italic* and ***bold italic*** spans without harming bullets, math, or globs."""
+    sample_md = (
+        "* Leading *italic* bullet with *a* single char and (*italic*) plus *italic*, done\n"
+        "- Emphasis: ***bold italic*** and *two words*\n"
+        "- Math stays intact: 2 * 3 * 4 and 2*3*4\n"
+        "- Globs stay intact: def/sign/board/*.sii and locale/*.sii\n"
+    )
+    plain, truncated = format_plain_text_changenote(sample_md)
+    assert truncated is False
+    lines = plain.splitlines()
+    assert lines == [
+        "- Leading italic bullet with a single char and (italic) plus italic, done",
+        "- Emphasis: bold italic and two words",
+        "- Math stays intact: 2 * 3 * 4 and 2*3*4",
+        "- Globs stay intact: def/sign/board/*.sii and locale/*.sii",
+    ]
 
 
 def test_vdf_staging_rejects_symlinks_junctions_overlap_and_validator_failures(
@@ -532,9 +555,9 @@ def test_totp_rejects_empty_and_invalid_secret_without_echoing_secret_material()
 
 
 def test_totp_rejects_negative_nan_inf_timestamp_and_invalid_threshold() -> None:
-    """Reject negative, NaN, and Inf timestamps as well as out-of-range thresholds."""
+    """Reject negative, NaN, Inf, and 64-bit-overflow timestamps plus out-of-range thresholds."""
     seed_b64 = "MTIzNDU2Nzg5MDEyMzQ1Njc4OTA="
-    for bad_ts in (-1.0, -0.001, math.nan, math.inf, -math.inf):
+    for bad_ts in (-1.0, -0.001, math.nan, math.inf, -math.inf, float(1 << 64) * 30, 1e25):
         with pytest.raises(ValueError, match="timestamp"):
             generate_steam_totp_code(seed_b64, timestamp=bad_ts)
         with pytest.raises(ValueError, match="timestamp"):

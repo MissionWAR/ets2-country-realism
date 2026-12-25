@@ -349,7 +349,11 @@ def test_phase_a_workflow_job1_build_and_validate_isolation_inputs_and_gate() ->
         "OPINET_API_KEY: ${{ secrets.OPINET_API_KEY }}",
         "CNE_API_TOKEN: ${{ secrets.CNE_API_TOKEN }}",
         "cp state/prices.lock.json dist/prices.lock.json",
-        "ets2-realism fetch --lock-path dist/prices.lock.json --json > dist/fetch_summary.json",
+        "fetch_rc=0",
+        "ets2-realism fetch --lock-path dist/prices.lock.json --json > dist/fetch_summary.json "
+        "|| fetch_rc=$?",
+        "if [ ! -s dist/fetch_summary.json ]; then",
+        "delegating anomaly evaluation to publish gate",
         "ets2-realism publish format-summary --mode step-summary "
         '--fetch-summary dist/fetch_summary.json --out "$GITHUB_STEP_SUMMARY" --append',
         "gh release download snapshots-latest",

@@ -130,7 +130,15 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           cp state/prices.lock.json dist/prices.lock.json
-          uv run --offline ets2-realism fetch --lock-path dist/prices.lock.json --json > dist/fetch_summary.json
+          fetch_rc=0
+          uv run --offline ets2-realism fetch --lock-path dist/prices.lock.json --json > dist/fetch_summary.json || fetch_rc=$?
+          if [ ! -s dist/fetch_summary.json ]; then
+            echo "error: ets2-realism fetch failed without emitting dist/fetch_summary.json (rc=$fetch_rc)" >&2
+            exit 1
+          fi
+          if [ "$fetch_rc" -ne 0 ]; then
+            echo "::warning::ets2-realism fetch exited $fetch_rc with fetch_summary.json emitted; delegating anomaly evaluation to publish gate."
+          fi
 
       - name: Publish fetch alert summary to step summary
         run: |

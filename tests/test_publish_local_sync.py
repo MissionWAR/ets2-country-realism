@@ -1877,6 +1877,89 @@ def test_windows_local_sync_ps1_rejects_missing_config_non_object_json_and_typos
     assert "Invalid 'layout'" in (proc_layout.stdout + proc_layout.stderr)
 
 
+def test_windows_local_sync_ps1_tests_use_redirected_noninteractive_helper(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """D-11: both Windows pwsh tests use _run_pwsh_redirected with -NonInteractive & temp files."""
+    from typing import Any, BinaryIO, cast
+
+    tree = ast.parse(Path(__file__).read_text("utf-8"))
+    target_names = {
+        "test_windows_local_sync_ps1_ast_parses_cleanly",
+        "test_windows_local_sync_ps1_rejects_missing_config_non_object_json_and_typos",
+    }
+    found_funcs: dict[str, ast.FunctionDef] = {
+        node.name: node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name in target_names
+    }
+    assert set(found_funcs) == target_names
+
+    for fn_name, fn_node in found_funcs.items():
+        called_names: set[str] = set()
+        used_capture_output = False
+        for child in ast.walk(fn_node):
+            if isinstance(child, ast.Call):
+                if isinstance(child.func, ast.Name):
+                    called_names.add(child.func.id)
+                for kw in child.keywords:
+                    if kw.arg == "capture_output":
+                        used_capture_output = True
+        assert not used_capture_output, f"{fn_name} must not use capture_output=True pipes"
+        assert "_run_pwsh_redirected" in called_names, (
+            f"{fn_name} must invoke _run_pwsh_redirected()"
+        )
+
+    helper = globals().get("_run_pwsh_redirected")
+    assert callable(helper), "_run_pwsh_redirected helper must be defined"
+
+    captured_calls: list[dict[str, object]] = []
+
+    def fake_subprocess_run(
+        args: Sequence[str],
+        **kwargs: Any,
+    ) -> subprocess.CompletedProcess[bytes]:
+        captured_calls.append({"args": list(args), "kwargs": dict(kwargs)})
+        out_fh = cast(BinaryIO, kwargs["stdout"])
+        err_fh = cast(BinaryIO, kwargs["stderr"])
+        out_fh.write(b"PS1_AST_OK\xff\n")
+        err_fh.write(b"err\xfe\n")
+        out_fh.flush()
+        err_fh.flush()
+        return subprocess.CompletedProcess(list(args), 0)
+
+    monkeypatch.setattr(subprocess, "run", fake_subprocess_run)
+    proc = cast(
+        subprocess.CompletedProcess[str],
+        helper(
+            "pwsh",
+            ["-Command", "Write-Output ok"],
+            tmp_dir=tmp_path,
+            label="unit_sample",
+            timeout=15.0,
+        ),
+    )
+    assert len(captured_calls) == 1
+    assert captured_calls[0]["args"] == [
+        "pwsh",
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "Write-Output ok",
+    ]
+    call_kwargs = cast(dict[str, object], captured_calls[0]["kwargs"])
+    assert "capture_output" not in call_kwargs
+    assert call_kwargs["stdin"] is subprocess.DEVNULL
+    assert call_kwargs["timeout"] == 15.0
+    assert call_kwargs["check"] is False
+    assert (tmp_path / "unit_sample.stdout.txt").is_file()
+    assert (tmp_path / "unit_sample.stderr.txt").is_file()
+    assert proc.returncode == 0
+    assert "PS1_AST_OK\ufffd" in proc.stdout
+    assert "err\ufffd" in proc.stderr
+
+
 def test_local_sync_rejects_symlinked_bundle_changelog_and_json_before_steamcmd(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

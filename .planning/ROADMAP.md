@@ -157,13 +157,13 @@ Phases execute in numeric order: 11 → 12 → 13 → 14 → 14.1
 **Goal:** Close all non-blocking v2.0 tech debt surfaced in `.planning/v2.0-MILESTONE-AUDIT.md` prior to `/gsd-complete-milestone v2.0`: fix all 9 open Phase 13–14 `info` code-review items (`13 IN-01..04`, `14 IN-01..05`), harden Windows `pwsh` subprocess tests, sync `README.md`/`docs/ARCHITECTURE.md`/`CONTRIBUTING.md`/`tests/test_docs_sync.py` to v2.0, and reconcile audit/release hygiene (`13-VERIFICATION.md`, `13/14-REVIEW-DISPOSITION.md`, `.gitignore`/`.planning/state.json`, `.planning/STATE.md`) with zero PyPI dependency changes.
 **Requirements**: TBD (mapped to locked decisions `D-01`..`D-14` in `14.1-CONTEXT.md`; all 15 v2.0 requirements already satisfied)
 **Depends on:** Phase 14
-**Plans:** 2/5 plans executed
+**Plans:** 3/5 plans executed
 **Wave 1**
 - [x] 14.1-01-PLAN.md — Extract internal `publish/_io.py`, wire single-read `gate.py`/`workflow_summary.py`, deduplicate `vdf.py`/`ledger.py`, clean changenote `*italic*`/signature & `totp.py` counter bound (`13 IN-01..04`, `14 IN-05` test rename)
 - [x] 14.1-02-PLAN.md — Drop hardcoded module count in `docs/ARCHITECTURE.md` (`14 IN-05`), sync `README.md`/`docs/ARCHITECTURE.md`/`CONTRIBUTING.md` to v2.0, and enroll `docs/WORKSHOP_PUBLISHING.md` in `tests/test_docs_sync.py`
 
 **Wave 2** *(blocked on Wave 1 completion)*
-- [ ] 14.1-03-PLAN.md — Consolidate `publish/local_sync.py` onto `publish/_io.py` (`is_dir_junction`, `read_utf8_no_bom`, `write_bytes_atomic`), drop dead `gate_report.allow`, forward `gh` `cwd` (`14 IN-01/03`), and harden Windows `pwsh` tests with non-interactive temp-file stdio (`D-11`)
+- [x] 14.1-03-PLAN.md — Consolidate `publish/local_sync.py` onto `publish/_io.py` (`is_dir_junction`, `read_utf8_no_bom`, `write_bytes_atomic`), drop dead `gate_report.allow`, forward `gh` `cwd` (`14 IN-01/03`), and harden Windows `pwsh` tests with non-interactive temp-file stdio (`D-11`)
 - [ ] 14.1-04-PLAN.md — Wire `publish/steamcmd.py` onto `publish/_io.py`, enforce receipt schema + upfront validation, mode-aware `classify_auth_failure()`, remove dead `else:` (`13 IN-02/03`, `14 IN-02/04`), and bound `workshop-spike.yml` `curl` retries (`13 IN-04`)
 
 **Wave 3** *(blocked on Wave 2 completion)*
@@ -190,4 +190,4 @@ Phases execute in numeric order: 11 → 12 → 13 → 14 → 14.1
 | 12. Real-World Summer & Winter Coach (`bus`) Speed Limits Audit | v2.0 | 6/6 | Complete    | 2026-12-20 |
 | 13. Phase B Publishing Primitives & Multi-Day Hidden-Item Verification Spike | v2.0 | 6/6 | Complete    | 2026-12-20 |
 | 14. Live Friday Phase B Auto-Publish Cutover & Fallback Hardening | v2.0 | 5/5 | Complete    | 2026-12-25 |
-| 14.1. Address v2.0 tech debt: Phase 13-14 info review items, README/ARCHITECTURE sync & release hygiene | v2.0 | 2/5 | In Progress | - |
+| 14.1. Address v2.0 tech debt: Phase 13-14 info review items, README/ARCHITECTURE sync & release hygiene | v2.0 | 3/5 | In Progress | - |

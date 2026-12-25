@@ -117,10 +117,10 @@ Key v2.0 planning decisions from [SUMMARY.md](research/SUMMARY.md):
 
 ### Blockers/Concerns
 
-- **Phase 14 post-execution follow-ups (recommended before `/gsd-complete-milestone v2.0`):**
-  - `14-REVIEW.md` recorded **4 Critical + 7 Warning + 5 Info** findings (`CR-01`..`CR-04`, `WR-01`..`WR-07`) — run `/gsd-code-review 14 --fix` to resolve them and refresh `14-VERIFICATION.md` fingerprint.
-  - `workflow.security_enforcement` is enabled and `14-SECURITY.md` has not been generated yet — run `/gsd-secure-phase 14`.
-  - `workflow.nyquist_validation` is enabled and `14-VALIDATION.md` is still `draft` — run `/gsd-validate-phase 14`.
+- **Phase 14 post-execution follow-ups (before `/gsd-complete-milestone v2.0`):**
+  - ✓ `14-REVIEW.md` Critical + Warning findings (`11/11`) fixed & reconciled (`14-REVIEW-FIX.md`, `14-REVIEW-DISPOSITION.md`; `14-VERIFICATION.md` fingerprint refreshed & `passed`).
+  - ✓ `14-SECURITY.md` verified (`17/17` ASVS L2 threats closed, `threats_open: 0`).
+  - `workflow.nyquist_validation` is enabled and `14-VALIDATION.md` is still `draft` — run `/gsd-validate-phase 14` in a fresh chat before `/gsd-complete-milestone v2.0`.
 
 ## Deferred Items
 
@@ -133,4 +133,4 @@ Key v2.0 planning decisions from [SUMMARY.md](research/SUMMARY.md):
 Last session: 2026-12-25T00:36:00.000Z
 Stopped at: Phase 14 complete — all v2.0 phases (11–14) complete
 Resume file: None
-Next action: Run `/gsd-code-review 14 --fix`, `/gsd-secure-phase 14`, `/gsd-validate-phase 14`, then `/gsd-complete-milestone v2.0`
+Next action: Run `/gsd-validate-phase 14`, then `/gsd-complete-milestone v2.0` in a fresh chat

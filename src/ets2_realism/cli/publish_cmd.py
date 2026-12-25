@@ -224,6 +224,8 @@ def _handle_publish_format_summary(args: argparse.Namespace) -> int:
                 or finalization_result is not None
                 or bool(loaded_receipts)
                 or cloud_phase_b
+                or summer_job_result is not None
+                or winter_job_result is not None
                 or run_url is not None
             )
             if has_phase_b_flags:
@@ -233,10 +235,16 @@ def _handle_publish_format_summary(args: argparse.Namespace) -> int:
                     finalization_result=finalization_result,
                     receipts=loaded_receipts,
                     cloud_phase_b_enabled=cloud_phase_b,
+                    summer_job_result=summer_job_result,
+                    winter_job_result=winter_job_result,
                     run_url=run_url,
+                    max_chars=max_chars,
                 )
             else:
-                rendered = render_release_pr_body_markdown(fetch_data_opt)
+                rendered = render_release_pr_body_markdown(
+                    fetch_data_opt,
+                    max_chars=max_chars,
+                )
         elif mode == "github-output":
             summary = PhaseAReleaseSummary.model_validate_json(
                 release_summary_path.read_text("utf-8")
@@ -747,13 +755,13 @@ def register_publish_parser(subparsers: _SubparsersRegistrar) -> None:
         "--summer-job-result",
         type=str,
         default=None,
-        help="Optional publish-workshop-summer job status string for alert-issue mode.",
+        help="Optional publish-workshop-summer job status string for pr-body or alert-issue modes.",
     )
     publish_format_summary.add_argument(
         "--winter-job-result",
         type=str,
         default=None,
-        help="Optional publish-workshop-winter job status string for alert-issue mode.",
+        help="Optional publish-workshop-winter job status string for pr-body or alert-issue modes.",
     )
     publish_format_summary.add_argument(
         "--run-url",
@@ -766,7 +774,7 @@ def register_publish_parser(subparsers: _SubparsersRegistrar) -> None:
         type=int,
         default=DEFAULT_ALERT_ISSUE_MAX_CHARS,
         help=(
-            "Maximum character length for --mode alert-issue output "
+            "Maximum character length for --mode pr-body or alert-issue output "
             f"(default: {DEFAULT_ALERT_ISSUE_MAX_CHARS})."
         ),
     )

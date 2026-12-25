@@ -576,17 +576,17 @@ ets2-realism publish format-summary --mode {step-summary,pr-body,github-output,r
 | `--gate-report` | `Path` | `None` | Optional path to `AnomalyGateReport` JSON for `pr-body` or `alert-issue` modes. |
 | `--finalization-report` | `Path` | `None` | Optional path to `LedgerFinalizationResult` JSON for `pr-body` or `alert-issue` modes. |
 | `--cloud-phase-b` | flag | `False` | Indicate Cloud Phase B publishing was enabled for `pr-body` or `alert-issue` modes. |
-| `--summer-job-result` | `str` | `None` | Optional `publish-workshop-summer` job status string for `alert-issue` mode. |
-| `--winter-job-result` | `str` | `None` | Optional `publish-workshop-winter` job status string for `alert-issue` mode. |
+| `--summer-job-result` | `str` | `None` | Optional `publish-workshop-summer` job status string for `pr-body` or `alert-issue` modes (prevents pre-receipt job failure from being reported as Cloud Phase B success). |
+| `--winter-job-result` | `str` | `None` | Optional `publish-workshop-winter` job status string for `pr-body` or `alert-issue` modes (prevents pre-receipt job failure from being reported as Cloud Phase B success). |
 | `--run-url` | `str` | `None` | Optional GitHub Actions workflow run URL for `pr-body` or `alert-issue` modes. |
-| `--max-chars` | `int` (`> 0`) | `58000` | Maximum character count for `alert-issue` line-boundary truncation (safely below GitHub's 65,536-character issue body cap). |
+| `--max-chars` | `int` (`> 0`) | `58000` | Maximum character count for `pr-body` and `alert-issue` line-boundary truncation (safely below GitHub's 65,536-character PR/issue body cap). |
 | `--out` | `Path` | `None` *(stdout)* | Optional output file path. Writes atomically (UTF-8 no-BOM LF) unless `--append` is set. |
 | `--append` | flag | `False` | Append UTF-8 LF output in place preserving the target file inode (for runner-managed `$GITHUB_STEP_SUMMARY` / `$GITHUB_OUTPUT`). **Requires `--out`.** |
 
 **Behavior & Safety Guarantees:**
 
 - **Missing-file semantics:** In `pr-body` mode, a missing `--fetch-summary` file degrades gracefully, emitting the Maintainer Handoff Checklist (and any optional Phase B status sections) without the `Circuit-Breaker & Staleness Alerts` section. In `step-summary`, `github-output`, and `receipt-summary` modes, missing, unreadable, non-object, or schema-invalid JSON inputs fail fast with exit `1`.
-- **Sanitization, allowlisted receipts & rollups:** Inline alert text, gate findings, job results, and allowlisted receipt metadata are sanitized via `_sanitize_markdown_inline()` (neutralizing HTML tags, backticks, pipes, and Markdown link/image brackets). Both `alert-issue` and Phase B `pr-body` modes exclude raw SteamCMD `diagnostics` logs completely, and `alert-issue` truncates cleanly on line boundaries at `--max-chars` (`58,000` default). More than 5 `extended_fx_alerts` warnings roll up into one summary bullet, and `stale_tier3_curated` warnings roll up into one territory count bullet.
+- **Sanitization, allowlisted receipts & rollups:** Inline alert text, gate findings, job results, and allowlisted receipt metadata are sanitized via `_sanitize_markdown_inline()` (neutralizing HTML tags, backticks, pipes, and Markdown link/image brackets). Both `alert-issue` and Phase B `pr-body` modes exclude raw SteamCMD `diagnostics` logs completely, and both `pr-body` and `alert-issue` truncate cleanly on line boundaries at `--max-chars` (`58,000` default). More than 5 `extended_fx_alerts` warnings roll up into one summary bullet, and `stale_tier3_curated` warnings roll up into one territory count bullet.
 - **`GITHUB_OUTPUT` injection guard:** Emits exact single-line pairs (`any_changed`, `snapshots_changed`, `summer_changed`, `winter_changed`, `changed_editions`, `force_run`) and rejects any embedded `\r` or `\n` in keys or values (exit `1`).
 
 **Exit behavior:** Returns `0` on success; returns `1` if `--append` is passed without `--out`, if `--mode receipt-summary` receives more than one `--receipt`, if required inputs are missing/corrupt/schema-invalid, or if output validation/writing fails.

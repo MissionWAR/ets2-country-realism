@@ -302,7 +302,13 @@ def _render_ledger_section_lines(
     return lines
 
 
-def _truncate_alert_markdown(markdown_text: str, *, max_chars: int) -> str:
+def _truncate_alert_markdown(
+    markdown_text: str,
+    *,
+    max_chars: int,
+    label: str = "Alert",
+    body_kind: str = "Issue",
+) -> str:
     """Normalize line endings to LF and truncate cleanly on a line boundary <= max_chars."""
     normalized = markdown_text.replace("\r\n", "\n").replace("\r", "\n")
     if not normalized.endswith("\n"):
@@ -312,8 +318,8 @@ def _truncate_alert_markdown(markdown_text: str, *, max_chars: int) -> str:
 
     footer = (
         f"\n\n---\n\n"
-        f"> **Alert truncated** at `<= {max_chars:,}` characters to stay within GitHub's "
-        "65,536-character Issue body limit. Inspect the workflow run artifacts for full "
+        f"> **{label} truncated** at `<= {max_chars:,}` characters to stay within GitHub's "
+        f"65,536-character {body_kind} body limit. Inspect the workflow run artifacts for full "
         "sanitized details.\n"
     )
     budget = max(0, max_chars - len(footer))
@@ -416,14 +422,20 @@ def render_release_pr_body_markdown(
     finalization_result: LedgerFinalizationResult | None = None,
     receipts: Sequence[SteamCmdPublishReceipt] = (),
     cloud_phase_b_enabled: bool = False,
+    summer_job_result: str | None = None,
+    winter_job_result: str | None = None,
     run_url: str | None = None,
+    max_chars: int = DEFAULT_ALERT_ISSUE_MAX_CHARS,
 ) -> str:
     """Render the persistent Release PR body with optional Phase B gate/receipt/ledger context."""
+    validated_max = _validate_max_chars(max_chars)
     has_phase_b_context = (
         gate_report is not None
         or finalization_result is not None
         or bool(receipts)
         or cloud_phase_b_enabled
+        or summer_job_result is not None
+        or winter_job_result is not None
         or run_url is not None
     )
     if not has_phase_b_context:
@@ -433,11 +445,26 @@ def render_release_pr_body_markdown(
             alert_bullets = _render_alert_bullets(alerts)
             if alert_bullets:
                 lines.extend(["", "### Circuit-Breaker & Staleness Alerts", *alert_bullets])
-        return "\n".join(lines) + "\n"
+        return _truncate_alert_markdown(
+            "\n".join(lines) + "\n",
+            max_chars=validated_max,
+            label="PR body",
+            body_kind="PR",
+        )
+
+    failed_job_states = {"failure", "cancelled", "timed_out"}
+    summer_job_failed = (
+        summer_job_result is not None and summer_job_result.strip().lower() in failed_job_states
+    )
+    winter_job_failed = (
+        winter_job_result is not None and winter_job_result.strip().lower() in failed_job_states
+    )
 
     all_succeeded_cloud = (
         cloud_phase_b_enabled
         and (gate_report is None or gate_report.allow)
+        and not summer_job_failed
+        and not winter_job_failed
         and bool(receipts)
         and all(receipt.ok for receipt in receipts)
         and (finalization_result is None or not finalization_result.failed_editions)
@@ -479,9 +506,18 @@ def render_release_pr_body_markdown(
     else:
         lines = list(_PR_HANDOFF_HEADER_LINES)
 
+    meta_bullets: list[str] = []
     if run_url is not None and run_url.strip():
         safe_run_url = _sanitize_markdown_inline(run_url, max_len=_MAX_RUN_URL_LEN)
-        lines.extend(["", f"- **Workflow Run:** {safe_run_url}"])
+        meta_bullets.append(f"- **Workflow Run:** {safe_run_url}")
+    if summer_job_result is not None and summer_job_result.strip():
+        safe_summer = _sanitize_markdown_inline(summer_job_result, max_len=_MAX_JOB_RESULT_LEN)
+        meta_bullets.append(f"- **Summer Publish Job:** `{safe_summer}`")
+    if winter_job_result is not None and winter_job_result.strip():
+        safe_winter = _sanitize_markdown_inline(winter_job_result, max_len=_MAX_JOB_RESULT_LEN)
+        meta_bullets.append(f"- **Winter Publish Job:** `{safe_winter}`")
+    if meta_bullets:
+        lines.extend(["", *meta_bullets])
 
     if gate_report is not None:
         lines.append("")
@@ -510,8 +546,12 @@ def render_release_pr_body_markdown(
         if alert_bullets:
             lines.extend(["", "### Circuit-Breaker & Staleness Alerts", *alert_bullets])
 
-    normalized = ("\n".join(lines) + "\n").replace("\r\n", "\n").replace("\r", "\n")
-    return normalized
+    return _truncate_alert_markdown(
+        "\n".join(lines) + "\n",
+        max_chars=validated_max,
+        label="PR body",
+        body_kind="PR",
+    )
 
 
 def render_release_github_outputs(summary: PhaseAReleaseSummary) -> str:

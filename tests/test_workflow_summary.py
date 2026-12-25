@@ -1903,3 +1903,90 @@ def test_render_release_pr_body_markdown_backward_compat_and_phase_b_modes() -> 
     # 6-key GITHUB_OUTPUT contract stays exact
     outputs = render_release_github_outputs(_sample_release_summary_model())
     assert len(outputs.strip().splitlines()) == 6
+
+
+def test_pr_body_pre_receipt_job_failure_uses_fallback_and_truncates_at_max_chars(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """WR-05: pre-receipt job failure switches to fallback checklist and caps PR body length."""
+    summer_ok = _sample_publish_receipt(edition="summer", ok=True, publishedfileid=3400000001)
+    ok_gate = _sample_gate_report(allow=True)
+    # Winter failed BEFORE steamcmd-run wrote a receipt -> retained_editions=['winter'], failed=[]
+    fin_retained = _sample_finalization_result(
+        advanced=["summer"],
+        retained=["winter"],
+        failed=[],
+    )
+
+    pr_pre_receipt_fail = render_release_pr_body_markdown(
+        None,
+        gate_report=ok_gate,
+        finalization_result=fin_retained,
+        receipts=[summer_ok],
+        cloud_phase_b_enabled=True,
+        summer_job_result="success",
+        winter_job_result="failure",
+    )
+    assert "Cloud Workshop publish succeeded" not in pr_pre_receipt_fail
+    assert "### Maintainer Fallback Checklist" in pr_pre_receipt_fail
+    assert "- **Summer Publish Job:** `success`" in pr_pre_receipt_fail
+    assert "- **Winter Publish Job:** `failure`" in pr_pre_receipt_fail
+
+    # Oversized gate report truncates cleanly <= max_chars (well below GitHub's 65,536-char limit)
+    huge_findings = [
+        GateFinding(
+            code=f"finding_{idx:04d}",
+            severity="blocking",
+            scope="core_36",
+            detail="X" * 200,
+        )
+        for idx in range(500)
+    ]
+    huge_gate = _sample_gate_report(allow=False, blocking_reasons=huge_findings)
+    capped_default = render_release_pr_body_markdown(
+        None,
+        gate_report=huge_gate,
+        cloud_phase_b_enabled=True,
+    )
+    assert len(capped_default) <= 58_000
+    assert capped_default.endswith("\n")
+    assert "PR body truncated" in capped_default
+
+    # CLI --mode pr-body forwards --summer-job-result, --winter-job-result, and --max-chars
+    summer_receipt_path = tmp_path / "summer-receipt.json"
+    summer_receipt_path.write_text(
+        json.dumps(summer_ok.model_dump(mode="json")),
+        encoding="utf-8",
+    )
+    gate_path = tmp_path / "gate.json"
+    gate_path.write_text(
+        json.dumps(ok_gate.model_dump(mode="json")),
+        encoding="utf-8",
+    )
+    rc = main(
+        [
+            "publish",
+            "format-summary",
+            "--mode",
+            "pr-body",
+            "--fetch-summary",
+            str(tmp_path / "missing_fetch.json"),
+            "--gate-report",
+            str(gate_path),
+            "--receipt",
+            str(summer_receipt_path),
+            "--cloud-phase-b",
+            "--summer-job-result",
+            "success",
+            "--winter-job-result",
+            "failure",
+            "--max-chars",
+            "1200",
+        ]
+    )
+    cap = capsys.readouterr()
+    assert rc == 0
+    assert "Cloud Workshop publish succeeded" not in cap.out
+    assert "### Maintainer Fallback Checklist" in cap.out
+    assert len(cap.out) <= 1200

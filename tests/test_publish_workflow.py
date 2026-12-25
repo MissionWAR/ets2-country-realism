@@ -601,6 +601,16 @@ def test_phase_a_workflow_job4_finalize_release_reconciliation_pr_and_alert_issu
         >= 4
     )
 
+    # WR-05: PR body step forwards job results and 58,000-char cap to publish format-summary
+    pr_step_slice = finalize_block[
+        finalize_block.index("Create or update persistent Release PR") : finalize_block.index(
+            "Upsert deduplicated workshop-publish-alert"
+        )
+    ]
+    assert 'pr_args+=(--summer-job-result "$SUMMER_JOB_RESULT")' in pr_step_slice
+    assert 'pr_args+=(--winter-job-result "$WINTER_JOB_RESULT")' in pr_step_slice
+    assert "--max-chars 58000" in pr_step_slice
+
     # D-11: Gate guard MUST precede `publish finalize-ledger` so gate-blocked runs NEVER
     # advance state/published.json (including snapshot_sha256) regardless of cloud_phase_b_enabled
     gate_guard_pos = finalize_block.index('if [ "${GATE_ALLOWED:-false}" != "true" ]; then')

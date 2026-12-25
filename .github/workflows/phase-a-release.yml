@@ -672,6 +672,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CHANGED_EDITIONS: ${{ needs.build-and-validate.outputs.changed_editions }}
           CLOUD_PHASE_B_ENABLED: ${{ needs.build-and-validate.outputs.cloud_phase_b_enabled }}
+          SUMMER_JOB_RESULT: ${{ needs.publish-workshop-summer.result }}
+          WINTER_JOB_RESULT: ${{ needs.publish-workshop-winter.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
@@ -694,6 +696,7 @@ jobs:
           pr_args=(
             --mode pr-body
             --fetch-summary dist/fetch_summary.json
+            --max-chars 58000
             --out dist/pr_body.md
           )
           if [ -f dist/gate_report.json ]; then
@@ -709,6 +712,12 @@ jobs:
           shopt -u nullglob
           if [ "${CLOUD_PHASE_B_ENABLED:-false}" = "true" ]; then
             pr_args+=(--cloud-phase-b)
+          fi
+          if [ -n "${SUMMER_JOB_RESULT:-}" ]; then
+            pr_args+=(--summer-job-result "$SUMMER_JOB_RESULT")
+          fi
+          if [ -n "${WINTER_JOB_RESULT:-}" ]; then
+            pr_args+=(--winter-job-result "$WINTER_JOB_RESULT")
           fi
           if [ -n "${RUN_URL:-}" ]; then
             pr_args+=(--run-url "$RUN_URL")

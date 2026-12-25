@@ -3,16 +3,17 @@ gsd_state_version: "1.0"
 milestone: v2.0
 milestone_name: Automated Workshop Publishing, Coach Realism & Patch Future-Proofing
 current_phase: "14.1"
+current_phase_name: "Address v2.0 tech debt: Phase 13-14 info review items, README/ARCHITECTURE sync & release hygiene"
 status: Not started
 stopped_at: Phase 14.1 context gathered
-last_updated: "2026-12-25T12:46:58.639Z"
+last_updated: "2026-12-25T13:48:05.901Z"
 last_activity: 2026-12-25
 last_activity_desc: Phase 14.1 inserted after Phase 14
-state_head: bbfc93dc31288dacb83fadf54d3e6e2e2bc66a4e
+state_head: 4f673f17b685d0ad8e2a9e588ec27046ad579e0e
 progress:
   total_phases: 5
   completed_phases: 4
-  total_plans: 22
+  total_plans: 27
   completed_plans: 22
   percent: 80
 ---
@@ -28,7 +29,7 @@ See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-12-25), [.planning/ROADMAP
 
 ## Current Position
 
-Phase: 14.1
+Phase: 14.1 (Address v2.0 tech debt: Phase 13-14 info review items, README/ARCHITECTURE sync & release hygiene) — READY TO EXECUTE
 Plan: Not started
 Status: Not started
 Last activity: 2026-12-25 — Phase 14.1 inserted after Phase 14

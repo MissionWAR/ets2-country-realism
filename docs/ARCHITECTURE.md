@@ -8,7 +8,7 @@
 
 ## Component Diagram & Layered Dependency DAG
 
-The package is organized into **12** subpackages (`cli/` + 11 domain subpackages) plus the stdlib-only leaf module `src/ets2_realism/paths.py` (**90** Python modules total under `src/ets2_realism/`). Every internal dependency flows strictly downward with zero cycles, and read-only clean-room assets resolve from the Hatchling sibling `_ets2_realism_data` package when installed from a wheel.
+The package is organized into **12** subpackages (`cli/` + 11 domain subpackages) plus the stdlib-only leaf module `src/ets2_realism/paths.py`. Every internal dependency flows strictly downward with zero cycles, and read-only clean-room assets resolve from the Hatchling sibling `_ets2_realism_data` package when installed from a wheel.
 
 ```mermaid
 graph TD
@@ -21,7 +21,7 @@ graph TD
     audit["Quarantined Audit (audit/)"]
     reg["Registry & Snapshots (registry/)"]
     norm["Offline Normalizer (normalize/)"]
-    base["Baseline Extractor (baseline/)"]
+    base["Baseline Extractor, Diff & Refresh (baseline/)"]
     core["Foundation (vfs/, sii/)"]
     paths["Stdlib Leaf (paths.py -> _ets2_realism_data)"]
 
@@ -67,7 +67,7 @@ graph TD
 | :--- | :--- | :--- | :--- |
 | `paths.py` | **All non-stdlib** | **All internal / relative** | Stdlib-only leaf for `_ets2_realism_data` asset resolution and cross-platform Steam/ETS2 discovery. |
 | `vfs/`, `sii/` | *(none; leaf layers)* | `audit`, `cli` | Pure binary/text archive and span-preserving SII/SUI primitives. |
-| `baseline/` | *(none AST-enforced; offline in practice)* | `audit`, `cli` | Clean-room extraction from local ETS2 archives via `vfs/` + `sii/`. |
+| `baseline/` | `httpx`, `openpyxl` | `normalize`, `registry`, `fetch`, `package`, `validate`, `merge`, `publish`, `audit`, `cli` | Clean-room extraction (`extractor.py`), 6-domain patch drift detection (`diff.py`), and atomic baseline refresh (`refresh.py`) via `vfs/` + `sii/`. |
 | `fetch/` | *(none; online network boundary)* | `audit`, `cli` | Concurrent multi-tier FX & fuel HTTP ingestion; isolated from `audit/`. |
 | `normalize/` | `httpx`, `openpyxl` | `fetch`, `registry`, `package`, `validate`, `merge`, `publish`, `audit`, `cli` | Pure deterministic FX, fuel bounds, lockfile, and totem formatting math. |
 | `registry/` | `httpx`, `openpyxl` | `fetch`, `package`, `validate`, `merge`, `publish`, `audit`, `cli` | Offline canonical law loading, dynamic seasonal DST math, and `RealismSnapshot` v1. |
@@ -120,7 +120,7 @@ graph TD
 
 ### Canonical Realism Registry & Seasonal Snapshot Contract (`registry/`, `baseline/`)
 
-- **Clean-Room Baselines (`data/baselines/ets2_1.62_def/`, `baseline/extractor.py`):** Extracted from ETS2 `1.62.3.3` archives into deterministic JSON (`manifest.json`, `countries.json`, `speed_limits.json`, `fuel_boards.json`, `locales.json`): **36** Vanilla+DLC countries, **36** speed-limit files, **461** extracted fuel boards (`373` active `fp_*` + `88` placeholder/blank), **43** active locales, **12** `tz_*` keys, and **99** `fp_*` keys across `12,942` scanned sign boards.
+- **Clean-Room Baselines (`data/baselines/ets2_1.62_def/`, `baseline/extractor.py`, `baseline/diff.py`, `baseline/refresh.py`):** Extracted from ETS2 `1.62.3.3` archives into deterministic JSON (`manifest.json`, `countries.json`, `speed_limits.json`, `fuel_boards.json`, `locales.json`): **36** Vanilla+DLC countries, **36** speed-limit files, **461** extracted fuel boards (`373` active `fp_*` + `88` placeholder/blank), **43** active locales, **12** `tz_*` keys, and **99** `fp_*` keys across `12,942` scanned sign boards. `baseline/diff.py` performs 6-domain ETS2 game-patch drift detection and `baseline/refresh.py` performs atomic clean-room baseline refreshes.
 - **Global Statutory Registry (`data/laws/`, `data/mappings/`):** Strictly typed Pydantic v2 models (`registry/models.py`) validating **225** per-territory statutory law files (`data/laws/countries/<iso2>.json`), **225** canonical country mappings (`ets2_countries.json`, of which **36** have `vanilla_1_62: true`), **151** ISO-4217 currencies (`currencies.json`), and **119** map-mod slug aliases (`country_aliases.json`, supporting optional `iana_timezone_override`).
 - **Dynamic Seasonal DST Timezone Resolver (`registry/timezone.py`):** Replaces hardcoded `2026` anchors with `default_anchor_year(ref_date=None)` (defaulting to the current UTC year, validated within `1970..2100`). Computes UTC offsets and DST state dynamically via Python stdlib `zoneinfo` + `tzdata` at 12:00 local noon on **July 15** (`SUMMER_ANCHOR_MONTH_DAY`) or **January 15** (`WINTER_ANCHOR_MONTH_DAY`). Emits ETS2 `@@tz_*@@` tokens strictly when present in ETS2's **12** supported localization keys (`tz_bst`, `tz_cdt`, `tz_cest`, `tz_eest`, `tz_eet`, `tz_gmt`, `tz_mdt`, `tz_msk`, `tz_mst`, `tz_pdt`, `tz_trt`, `tz_west`), falling back to human abbreviations (`IANA_NUMERIC_ABBR_OVERRIDES`) or `UTC±H[:MM]`.
 - **Frozen `RealismSnapshot` v1 Contract (`registry/snapshot.py`):** Locked `schema_version=1` JSON contract encapsulating resolved seasonal timezones, speed limits, axle limits, daytime lights, fatigue offense flags, `imperial_units`, and fuel prices. `load_or_build_snapshot()` strictly enforces mutual exclusion between `--snapshot` and `--anchor-year` (prebuilt snapshots already embed their `anchor_date` and DST offsets). `verify_snapshot_file()` validates UTF-8 no-BOM LF hygiene, schema, optional edition match, and `SHA256SUMS.txt` via a single bounded read (`MAX_SNAPSHOT_BYTES = 64 MiB`, `MAX_CHECKSUMS_BYTES = 1 MiB`) and constant-time `hmac.compare_digest`.
@@ -222,12 +222,12 @@ Isolated by AST walls from `package/`, `merge/`, `normalize/`, `fetch/`, `publis
 
 ```text
 .
-├── src/ets2_realism/         # Main Python 3.12+ package (MIT; 90 modules across 12 subpackages + paths.py)
+├── src/ets2_realism/         # Main Python 3.12+ package (MIT; 12 subpackages + stdlib-only leaf paths.py)
 │   ├── paths.py              # Stdlib-only leaf: _ets2_realism_data asset resolution & cross-platform ETS2 discovery
 │   ├── cli/                  # Modular top-of-DAG CLI (`__init__`, `__main__`, `_common`, 9 `*_cmd.py`; `audit_cmd.py` sole `audit/` importer)
 │   ├── vfs/                  # Read-only HashFS v1/v2, ZIP, directory readers, 64 KiB `read_stream_bounded` & lazy `VfsStack`
 │   ├── sii/                  # Span-preserving SII/SUI lexer, batched `apply_edits`, consolidated `format.py` & hygiene checker
-│   ├── baseline/             # Clean-room ETS2 1.62 JSON baseline extractor and schemas
+│   ├── baseline/             # Clean-room ETS2 1.62 JSON baseline extractor (`extractor.py`), 6-domain patch drift detector (`diff.py`) & atomic refresher (`refresh.py`)
 │   ├── normalize/            # Pure offline FX cross-validation (`excluded_providers`), 3-decimal fuel math, lockfile & totem formatting
 │   ├── registry/             # 225-territory law loader, dynamic `default_anchor_year` DST resolver & v1 snapshot engine
 │   ├── fetch/                # 6-stage concurrent HTTP collectors (`_HostLimitedTransport`), Tier 1 EU/Global APIs & 5 active Tier 2 portals

@@ -49,27 +49,27 @@ findings:
     title: "`docs/CLI_REFERENCE.md` contradicts `publish local-sync` runtime requirements for `--steamcmd` and `--dry-run`"
   - id: IN-01
     severity: info
-    disposition: open
+    disposition: fixed
     title: "Impossible-state guard — unreachable `gate_report.allow` check after early return in `run_local_workshop_sync()`"
   - id: IN-02
     severity: info
-    disposition: open
+    disposition: fixed
     title: "Unreachable `else:` branch when appending `_CACHED_LOGIN_REFRESH_HINT` in `run_steamcmd_publish()`"
   - id: IN-03
     severity: info
-    disposition: open
+    disposition: fixed
     title: "`_download_latest_phase_a_bundle()` does not propagate `repo_root` as `cwd` to `gh` CLI"
   - id: IN-04
     severity: info
-    disposition: open
+    disposition: fixed
     title: "`classify_auth_failure()` labels Steamworks `EResult` code 5 / `Login Failure` as `cached_credentials_missing` even in `totp` mode"
   - id: IN-05
     severity: info
-    disposition: open
+    disposition: fixed
     title: "Stale test function name (`six` vs `7` subcommands) and hardcoded module count in `docs/ARCHITECTURE.md`"
-open: 5
+open: 0
 total: 16
-recorded: 2026-12-25T01:31:00.000Z
+recorded: 2026-12-25T19:55:00.000Z
 ---
 
 # Phase 14: Code Review Disposition
@@ -87,11 +87,11 @@ recorded: 2026-12-25T01:31:00.000Z
 | WR-05 | warning | fixed | 14-REVIEW-FIX.md |
 | WR-06 | warning | fixed | 14-REVIEW-FIX.md |
 | WR-07 | warning | fixed | 14-REVIEW-FIX.md |
-| IN-01 | info | open | - |
-| IN-02 | info | open | - |
-| IN-03 | info | open | - |
-| IN-04 | info | open | - |
-| IN-05 | info | open | - |
+| IN-01 | info | fixed | `14.1-03` (`963aeed`) — removed unreachable `gate_report.allow` check after early return in `run_local_workshop_sync()` |
+| IN-02 | info | fixed | `14.1-04` (`a7bda96`) — removed unreachable `else:` branch when appending `_CACHED_LOGIN_REFRESH_HINT` in `run_steamcmd_publish()` |
+| IN-03 | info | fixed | `14.1-03` (`963aeed`) — forwarded `repo_root.resolve()` as `cwd` to `gh run list` and `gh run download` in `_download_latest_phase_a_bundle()` |
+| IN-04 | info | fixed | `14.1-04` (`a7bda96`) — made `classify_auth_failure()` and `evaluate_steamcmd_output()` `auth_mode`-aware (`invalid_password` in `totp` mode vs `cached_credentials_missing`) and threaded `auth_mode` in `run_steamcmd_publish()` |
+| IN-05 | info | fixed | `14.1-01` (`6f1a2f2`, `4e44ff6`), `14.1-02` (`9de21df`) — renamed 7-subcommand publish CLI audit test in `tests/test_publish_gate.py` and replaced hardcoded `90`-module count in `docs/ARCHITECTURE.md` with structural 12-subpackage + `paths.py` description |
 
 Dispositions: `open` (recorded, not yet triaged), `fixed`, `skipped`, `deferred`.
 Set `deferred` by hand and put the reason in the Source cell; both are preserved. A `|` in the reason is kept as prose and escaped on the next run.

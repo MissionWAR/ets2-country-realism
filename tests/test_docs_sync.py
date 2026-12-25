@@ -1,4 +1,4 @@
-"""Regression tests keeping user and contributor documentation synced with v1.1 code."""
+"""Regression tests keeping user and contributor documentation synced with v2.0 code."""
 
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ USER_DOCS: tuple[pathlib.Path, ...] = (
     REPO_ROOT / "docs" / "USER_GUIDE.md",
     REPO_ROOT / "docs" / "CLI_REFERENCE.md",
     REPO_ROOT / "docs" / "ARCHITECTURE.md",
+    REPO_ROOT / "docs" / "WORKSHOP_PUBLISHING.md",
 )
 
 _STALE_TOKEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -238,7 +239,7 @@ def test_user_docs_contain_zero_stale_tokens_and_workstation_paths(
 
 
 def test_user_docs_relative_markdown_links_and_anchors_resolve_on_disk() -> None:
-    """Verify every relative file link and intra-document #anchor across all 5 docs resolves."""
+    """Verify every relative file link and intra-document #anchor across all 6 docs resolves."""
     checked_file_links = 0
     checked_anchor_links = 0
     broken: list[str] = []
@@ -510,3 +511,48 @@ def test_docs_document_coach_bus_speed_limit_policy_and_stay_taint_free() -> Non
         report = collector.build_report(label, "workshop")
         assert report.ok is True, f"License taint detected in {label}: {report.issues}"
         assert report.issues == []
+
+
+def test_docs_document_v2_0_publishing_baseline_and_structural_architecture() -> None:
+    """Verify docs/ARCHITECTURE.md structural layout, baseline/ AST wall, and clean-room runbook."""
+    arch = (REPO_ROOT / "docs" / "ARCHITECTURE.md").read_text("utf-8")
+    workshop_pub_path = REPO_ROOT / "docs" / "WORKSHOP_PUBLISHING.md"
+
+    assert re.search(r"\*\*90\*\*|90 modules", arch) is None, (
+        "docs/ARCHITECTURE.md must not hardcode the stale 90 Python module count"
+    )
+    for token in ("12 subpackages", "paths.py", "baseline/diff.py", "baseline/refresh.py"):
+        assert token in arch, (
+            f"docs/ARCHITECTURE.md missing v2.0 structural/baseline token {token!r}"
+        )
+
+    baseline_rows = [line for line in arch.splitlines() if line.startswith("| `baseline/` |")]
+    assert len(baseline_rows) == 1, "Expected exactly one `baseline/` row in AST DAG wall table"
+    baseline_row = baseline_rows[0]
+    assert "none AST-enforced" not in baseline_row
+    for forbidden_imp in (
+        "httpx",
+        "openpyxl",
+        "normalize",
+        "registry",
+        "fetch",
+        "package",
+        "validate",
+        "merge",
+        "publish",
+        "audit",
+        "cli",
+    ):
+        assert f"`{forbidden_imp}`" in baseline_row, (
+            f"docs/ARCHITECTURE.md baseline/ AST wall row missing `{forbidden_imp}`"
+        )
+
+    collector = ValidationCollector()
+    check_license_taint_bytes(
+        workshop_pub_path.read_bytes(), "docs/WORKSHOP_PUBLISHING.md", collector
+    )
+    report = collector.build_report("docs/WORKSHOP_PUBLISHING.md", "workshop")
+    assert report.ok is True, (
+        f"License taint detected in docs/WORKSHOP_PUBLISHING.md: {report.issues}"
+    )
+    assert report.issues == []

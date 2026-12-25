@@ -120,6 +120,7 @@ class LocalSyncSummary(BaseModel):
 
 @dataclass(frozen=True)
 class _ResolvedBundlePaths:
+    bundle_base_dir: Path
     bundle_root: Path
     fetch_summary_path: Path
     release_summary_path: Path
@@ -198,9 +199,34 @@ def _validate_positive_item_id(value: int | None, *, edition: Season) -> int:
     return value
 
 
+def _is_symlink_or_junction(path: Path) -> bool:
+    is_junction = getattr(path, "is_junction", None)
+    return path.is_symlink() or (callable(is_junction) and bool(is_junction()))
+
+
+def _assert_safe_bundle_path(path: Path, resolved_bundle_root: Path, *, label: str) -> None:
+    """Reject symlinks, directory junctions, and escapes outside ``resolved_bundle_root``."""
+    current = path
+    while True:
+        if _is_symlink_or_junction(current):
+            raise ValueError(f"Symlinked or junctioned {label} is not allowed: {current}")
+        if current == resolved_bundle_root or current.parent == current:
+            break
+        current = current.parent
+    resolved_target = path.resolve()
+    if not resolved_target.is_relative_to(resolved_bundle_root):
+        raise ValueError(f"{label} escapes bundle directory: {path}")
+
+
 def _has_any_changelog(directory: Path) -> bool:
+    if _is_symlink_or_junction(directory):
+        return False
     return directory.is_dir() and any(
-        (directory / f"CHANGELOG_{edition.upper()}.md").is_file() for edition in _CANONICAL_EDITIONS
+        (
+            (directory / f"CHANGELOG_{edition.upper()}.md").is_file()
+            or _is_symlink_or_junction(directory / f"CHANGELOG_{edition.upper()}.md")
+        )
+        for edition in _CANONICAL_EDITIONS
     )
 
 
@@ -209,25 +235,37 @@ def _resolve_bundle_paths(bundle_dir: Path) -> _ResolvedBundlePaths:
     if not bundle_dir.is_dir():
         raise FileNotFoundError(f"Release bundle directory does not exist: {bundle_dir}")
 
-    nested_dist = bundle_dir / "dist"
-    if (nested_dist / "release_summary.json").is_file():
+    resolved_bundle_root = bundle_dir.resolve()
+    nested_dist = resolved_bundle_root / "dist"
+    if _is_symlink_or_junction(nested_dist):
+        raise ValueError(
+            f"Symlinked or junctioned bundle dist directory is not allowed: {nested_dist}"
+        )
+
+    nested_release = nested_dist / "release_summary.json"
+    root_release = resolved_bundle_root / "release_summary.json"
+    if nested_release.is_file() or _is_symlink_or_junction(nested_release):
         root = nested_dist
-    elif (bundle_dir / "release_summary.json").is_file():
-        root = bundle_dir
+        release_summary_path = nested_release
+    elif root_release.is_file() or _is_symlink_or_junction(root_release):
+        root = resolved_bundle_root
+        release_summary_path = root_release
     else:
         raise FileNotFoundError(
             f"Missing release_summary.json under {bundle_dir} (checked both root and dist/ layout)"
         )
+    _assert_safe_bundle_path(release_summary_path, resolved_bundle_root, label="Release summary")
 
     fetch_summary_path = root / "fetch_summary.json"
-    if not fetch_summary_path.is_file():
-        alt_fetch = bundle_dir / "fetch_summary.json"
-        if alt_fetch.is_file():
+    if not (fetch_summary_path.is_file() or _is_symlink_or_junction(fetch_summary_path)):
+        alt_fetch = resolved_bundle_root / "fetch_summary.json"
+        if alt_fetch.is_file() or _is_symlink_or_junction(alt_fetch):
             fetch_summary_path = alt_fetch
         else:
             raise FileNotFoundError(
                 f"Missing fetch_summary.json under {bundle_dir} (checked both root and dist/)"
             )
+    _assert_safe_bundle_path(fetch_summary_path, resolved_bundle_root, label="Fetch summary")
 
     workshop_dirs: dict[Season, Path] = {
         "summer": root / "workshop" / "summer",
@@ -235,25 +273,41 @@ def _resolve_bundle_paths(bundle_dir: Path) -> _ResolvedBundlePaths:
     }
 
     changelogs_dir: Path | None = None
-    for candidate_dir in (root / "changelogs", root, bundle_dir / "changelogs", bundle_dir):
+    for candidate_dir in (
+        root / "changelogs",
+        root,
+        resolved_bundle_root / "changelogs",
+        resolved_bundle_root,
+    ):
+        if _is_symlink_or_junction(candidate_dir):
+            raise ValueError(
+                f"Symlinked or junctioned changelogs directory is not allowed: {candidate_dir}"
+            )
         if _has_any_changelog(candidate_dir):
+            _assert_safe_bundle_path(
+                candidate_dir, resolved_bundle_root, label="Changelogs directory"
+            )
             changelogs_dir = candidate_dir
             break
 
     prices_lock_path: Path | None = None
     for candidate_lock in (
         root / "prices.lock.json",
-        bundle_dir / "prices.lock.json",
-        bundle_dir / "state" / "prices.lock.json",
+        resolved_bundle_root / "prices.lock.json",
+        resolved_bundle_root / "state" / "prices.lock.json",
     ):
-        if candidate_lock.is_file():
+        if candidate_lock.is_file() or _is_symlink_or_junction(candidate_lock):
+            _assert_safe_bundle_path(
+                candidate_lock, resolved_bundle_root, label="Bundle prices lockfile"
+            )
             prices_lock_path = candidate_lock
             break
 
     return _ResolvedBundlePaths(
+        bundle_base_dir=resolved_bundle_root,
         bundle_root=root,
         fetch_summary_path=fetch_summary_path,
-        release_summary_path=root / "release_summary.json",
+        release_summary_path=release_summary_path,
         workshop_dirs=workshop_dirs,
         changelogs_dir=changelogs_dir,
         prices_lock_path=prices_lock_path,
@@ -509,10 +563,18 @@ def run_local_workshop_sync(
         validation_reports: list[ValidationReport] = []
         for edition in targeted_editions:
             ws_dir = bundle_paths.workshop_dirs[edition]
+            if _is_symlink_or_junction(ws_dir):
+                raise ValueError(
+                    f"Symlinked or junctioned Workshop directory ({edition}) is not allowed: "
+                    f"{ws_dir}"
+                )
             if not ws_dir.is_dir():
                 raise FileNotFoundError(
                     f"Missing Workshop directory for edition {edition!r} in bundle: {ws_dir}"
                 )
+            _assert_safe_bundle_path(
+                ws_dir, bundle_paths.bundle_base_dir, label=f"Workshop directory ({edition})"
+            )
             validation_reports.append(
                 validate_workshop_package(
                     ws_dir,
@@ -618,7 +680,12 @@ def run_local_workshop_sync(
             changelog_md: str | None = None
             if bundle_paths.changelogs_dir is not None:
                 cl_file = bundle_paths.changelogs_dir / f"CHANGELOG_{edition.upper()}.md"
-                if cl_file.is_file():
+                if cl_file.is_file() or _is_symlink_or_junction(cl_file):
+                    _assert_safe_bundle_path(
+                        cl_file,
+                        bundle_paths.bundle_base_dir,
+                        label=f"Changelog ({edition})",
+                    )
                     changelog_md = _read_utf8_no_bom(cl_file, label=f"Changelog ({edition})")
             if changelog_md is None:
                 changelog_md = (

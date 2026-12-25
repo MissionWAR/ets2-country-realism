@@ -1597,3 +1597,113 @@ def test_windows_local_sync_ps1_ast_parses_cleanly() -> None:
     )
     assert proc.returncode == 0, f"PowerShell AST parse failed: {proc.stderr}"
     assert "PS1_AST_OK" in proc.stdout
+
+
+def test_local_sync_rejects_symlinked_bundle_changelog_and_json_before_steamcmd(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    session_core_editions: dict[str, BuiltEditionPaths],
+) -> None:
+    """CR-03: Reject symlinked/escaped bundle files (CHANGELOG_*.md, JSONs) before SteamCMD."""
+    from ets2_realism.publish.local_sync import run_local_workshop_sync
+
+    bundle_dir, _ = _stage_fake_bundle(
+        tmp_path / "symlink_bundle",
+        session_core_editions,
+        nested_dist=True,
+    )
+    outside_secret = tmp_path / "outside_secret.txt"
+    outside_secret.write_text("TOP_SECRET_DATA\n", encoding="utf-8")
+
+    state_path = tmp_path / "state" / "published.json"
+    write_published_ledger(PublishedLedger(), state_path)
+    steamcmd_exe = tmp_path / "steamcmd.exe"
+    steamcmd_exe.write_bytes(b"")
+
+    steamcmd_invoked: list[list[str]] = []
+
+    def tracking_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        cwd: str | Path | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (capture_output, text, encoding, errors, timeout, env, cwd, check)
+        steamcmd_invoked.append(list(args))
+        return subprocess.CompletedProcess(list(args), 0, "", "")
+
+    real_is_symlink = Path.is_symlink
+    real_resolve = Path.resolve
+
+    def _make_fake_is_symlink(target: Path) -> object:
+        def _fake(path_obj: Path) -> bool:
+            return (real_resolve(path_obj) == target) or real_is_symlink(path_obj)
+
+        return _fake
+
+    # 1. Symlinked CHANGELOG_SUMMER.md must fail BEFORE SteamCMD upload is ever invoked
+    target_cl = real_resolve(bundle_dir / "dist" / "changelogs" / "CHANGELOG_SUMMER.md")
+    monkeypatch.setattr(Path, "is_symlink", _make_fake_is_symlink(target_cl))
+    with pytest.raises(ValueError, match="Symlinked or junctioned Changelog"):
+        run_local_workshop_sync(
+            steamcmd_executable=steamcmd_exe,
+            steam_username="local_maintainer",
+            summer_item_id=3111111111,
+            target_edition="summer",
+            bundle_dir=bundle_dir,
+            state_path=state_path,
+            baseline_dir=BASELINE_DIR,
+            runner=tracking_runner,
+        )
+    assert steamcmd_invoked == []
+
+    # 2. Containment escape (changelog resolving outside bundle root) is rejected before SteamCMD
+    monkeypatch.setattr(Path, "is_symlink", real_is_symlink)
+
+    def _fake_escape_resolve(path_obj: Path, strict: bool = False) -> Path:
+        resolved = real_resolve(path_obj, strict=strict)
+        if resolved == target_cl:
+            return real_resolve(outside_secret)
+        return resolved
+
+    monkeypatch.setattr(Path, "resolve", _fake_escape_resolve)
+    with pytest.raises(ValueError, match="escapes bundle directory"):
+        run_local_workshop_sync(
+            steamcmd_executable=steamcmd_exe,
+            steam_username="local_maintainer",
+            summer_item_id=3111111111,
+            target_edition="summer",
+            bundle_dir=bundle_dir,
+            state_path=state_path,
+            baseline_dir=BASELINE_DIR,
+            runner=tracking_runner,
+        )
+    monkeypatch.setattr(Path, "resolve", real_resolve)
+    assert steamcmd_invoked == []
+
+    # 3. Symlinked fetch_summary.json, prices.lock.json, and release_summary.json are rejected
+    for fname, expected_label in (
+        ("fetch_summary.json", "Fetch summary"),
+        ("prices.lock.json", "Bundle prices lockfile"),
+        ("release_summary.json", "Release summary"),
+    ):
+        target_file = real_resolve(bundle_dir / "dist" / fname)
+        monkeypatch.setattr(Path, "is_symlink", _make_fake_is_symlink(target_file))
+        with pytest.raises(ValueError, match=f"Symlinked or junctioned {expected_label}"):
+            run_local_workshop_sync(
+                steamcmd_executable=steamcmd_exe,
+                steam_username="local_maintainer",
+                summer_item_id=3111111111,
+                target_edition="summer",
+                bundle_dir=bundle_dir,
+                state_path=state_path,
+                baseline_dir=BASELINE_DIR,
+                runner=tracking_runner,
+            )
+    assert steamcmd_invoked == []

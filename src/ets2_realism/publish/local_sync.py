@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import json
 import os
 import shutil
@@ -17,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ets2_realism.normalize.lockfile import load_prices_lockfile
 from ets2_realism.paths import DEFAULT_BASELINE_REL, resolve_bundled_path
+from ets2_realism.publish._io import is_dir_junction, read_utf8_no_bom, write_bytes_atomic
 from ets2_realism.publish.gate import (
     DEFAULT_MAX_CORE_FALLBACKS,
     AnomalyGateReport,
@@ -130,36 +130,6 @@ class _ResolvedBundlePaths:
     prices_lock_path: Path | None
 
 
-def _write_bytes_atomic(path: Path, data: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path: Path | None = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="wb",
-            dir=path.parent,
-            prefix=f".{path.name}.",
-            suffix=".tmp",
-            delete=False,
-        ) as tmp_file:
-            tmp_path = Path(tmp_file.name)
-            tmp_file.write(data)
-        os.replace(tmp_path, path)
-    except BaseException:
-        if tmp_path is not None:
-            with contextlib.suppress(OSError):
-                tmp_path.unlink()
-        raise
-
-
-def _read_utf8_no_bom(path: Path, *, label: str) -> str:
-    if not path.is_file():
-        raise FileNotFoundError(f"{label} does not exist: {path}")
-    raw = path.read_bytes()
-    if raw.startswith(b"\xef\xbb\xbf"):
-        raise ValueError(f"{label} must not contain a UTF-8 BOM: {path}")
-    return raw.decode("utf-8")
-
-
 def _invoke_command(
     runner: SubprocessRunner | SubprocessRunnerWithCwd,
     args: Sequence[str],
@@ -201,8 +171,7 @@ def _validate_positive_item_id(value: int | None, *, edition: Season) -> int:
 
 
 def _is_symlink_or_junction(path: Path) -> bool:
-    is_junction = getattr(path, "is_junction", None)
-    return path.is_symlink() or (callable(is_junction) and bool(is_junction()))
+    return path.is_symlink() or is_dir_junction(path)
 
 
 def _assert_safe_bundle_path(path: Path, resolved_bundle_root: Path, *, label: str) -> None:
@@ -323,6 +292,7 @@ def _download_latest_phase_a_bundle(
     artifact_name: str,
     gh_executable: str,
     runner: SubprocessRunner | SubprocessRunnerWithCwd,
+    cwd: Path | None = None,
 ) -> int:
     """Download the latest green ``phase-a-release-bundle`` artifact via ``gh`` CLI."""
     list_cmd = [
@@ -340,7 +310,7 @@ def _download_latest_phase_a_bundle(
         "--json",
         "databaseId,headSha,url",
     ]
-    list_proc = _invoke_command(runner, list_cmd, timeout=_GH_COMMAND_TIMEOUT_SECONDS)
+    list_proc = _invoke_command(runner, list_cmd, timeout=_GH_COMMAND_TIMEOUT_SECONDS, cwd=cwd)
     if list_proc.returncode != 0:
         err_detail = (list_proc.stderr or list_proc.stdout or "").strip()
         raise ValueError(
@@ -382,7 +352,7 @@ def _download_latest_phase_a_bundle(
         "--dir",
         str(download_dir),
     ]
-    dl_proc = _invoke_command(runner, download_cmd, timeout=_GH_COMMAND_TIMEOUT_SECONDS)
+    dl_proc = _invoke_command(runner, download_cmd, timeout=_GH_COMMAND_TIMEOUT_SECONDS, cwd=cwd)
     if dl_proc.returncode != 0:
         err_detail = (dl_proc.stderr or dl_proc.stdout or "").strip()
         raise ValueError(
@@ -562,10 +532,10 @@ def run_local_workshop_sync(
                 artifact_name=artifact_name,
                 gh_executable=gh_executable,
                 runner=runner,
+                cwd=repo_root.resolve() if repo_root is not None else None,
             )
 
         bundle_paths = _resolve_bundle_paths(effective_bundle_dir)
-        _read_utf8_no_bom(bundle_paths.fetch_summary_path, label="Fetch summary")
         fetch_data = load_fetch_summary_json(bundle_paths.fetch_summary_path)
         release_summary = load_release_summary_json(bundle_paths.release_summary_path)
         bundle_prices_lock = (
@@ -705,7 +675,7 @@ def run_local_workshop_sync(
                         bundle_paths.bundle_base_dir,
                         label=f"Changelog ({edition})",
                     )
-                    changelog_md = _read_utf8_no_bom(cl_file, label=f"Changelog ({edition})")
+                    changelog_md = read_utf8_no_bom(cl_file, label=f"Changelog ({edition})")
             if changelog_md is None:
                 changelog_md = (
                     f"ETS2 Country Realism ({edition.capitalize()}) {edition_res.package_version}\n"
@@ -791,10 +761,8 @@ def run_local_workshop_sync(
         git_committed = False
         git_pushed = False
 
-        ok = gate_report.allow and all(
-            outcome.status != "failed" for outcome in editions_outcomes.values()
-        )
-        exit_code: Literal[0, 1, 2] = 0 if ok else (2 if not gate_report.allow else 1)
+        ok = all(outcome.status != "failed" for outcome in editions_outcomes.values())
+        exit_code: Literal[0, 1, 2] = 0 if ok else 1
 
         if not dry_run:
             any_upload_succeeded = any(r.ok for r in receipts)
@@ -846,7 +814,7 @@ def run_local_workshop_sync(
                         else None
                     )
                     if existing_lock_bytes != new_lock_bytes:
-                        _write_bytes_atomic(prices_lock_out_path, new_lock_bytes)
+                        write_bytes_atomic(prices_lock_out_path, new_lock_bytes)
                         prices_lock_updated = True
                         updated_paths.append(prices_lock_out_path)
 

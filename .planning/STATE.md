@@ -21,10 +21,10 @@ progress:
 
 ## Project Reference
 
-See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-12-13), [.planning/ROADMAP.md](ROADMAP.md), [.planning/REQUIREMENTS.md](REQUIREMENTS.md), and [.planning/MILESTONES.md](MILESTONES.md)
+See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-12-25), [.planning/ROADMAP.md](ROADMAP.md), [.planning/REQUIREMENTS.md](REQUIREMENTS.md), and [.planning/MILESTONES.md](MILESTONES.md)
 
 **Core value:** One public, open-source (`MIT` / `CC BY 4.0`), reproducible pipeline generating bug-free **Summer** and **Winter** ETS2 `1.62+` country realism mods and Zero-DDS multi-currency gas-station totems — preserving map-mod geometry, zones, and regions cleanly across Vanilla+DLC, ProMods (`EU + ME + MA + TGS`), and arbitrary global map combos via `ets2-realism compose-local`.
-**Current focus:** Phase ETS2R-14 — Live Friday Phase B Auto-Publish Cutover & Fallback Hardening
+**Current focus:** Milestone v2.0 complete (Phases 11–14 executed & verified) — follow-up review/security/Nyquist sign-off before `/gsd-complete-milestone v2.0`
 
 ## Current Position
 
@@ -113,11 +113,14 @@ Key v2.0 planning decisions from [SUMMARY.md](research/SUMMARY.md):
 
 ### Pending Todos
 
-- [Phase 14] Add 1-command local SteamCMD updater and optional Windows Task Scheduler automation (`.planning/todos/pending/2026-12-20-phase-14-one-click-local-steamcmd-updater-and-task-scheduler.md`)
+- *(none — Phase 14 local SteamCMD updater todo closed into `.planning/todos/completed/`)*
 
 ### Blockers/Concerns
 
-- **Phase 14 pre-plan:** Maintainer elected local-only per Phase 13 `D-12` (no burner Steam account; protecting primary 10-year-old Steam account `76561198446171414`). Scope Phase 14 to keep cloud Phase B opt-in/dormant (ready for contributors with a dedicated bot account) AND deliver the 1-command local PC SteamCMD updater + optional Windows Task Scheduler automation, plus confirm `master` branch protection behavior for `finalize-release` ledger commits.
+- **Phase 14 post-execution follow-ups (recommended before `/gsd-complete-milestone v2.0`):**
+  - `14-REVIEW.md` recorded **4 Critical + 7 Warning + 5 Info** findings (`CR-01`..`CR-04`, `WR-01`..`WR-07`) — run `/gsd-code-review 14 --fix` to resolve them and refresh `14-VERIFICATION.md` fingerprint.
+  - `workflow.security_enforcement` is enabled and `14-SECURITY.md` has not been generated yet — run `/gsd-secure-phase 14`.
+  - `workflow.nyquist_validation` is enabled and `14-VALIDATION.md` is still `draft` — run `/gsd-validate-phase 14`.
 
 ## Deferred Items
 
@@ -127,7 +130,7 @@ Key v2.0 planning decisions from [SUMMARY.md](research/SUMMARY.md):
 
 ## Session Continuity
 
-Last session: 2026-12-21T19:11:01.845Z
-Stopped at: Phase 14 complete — all phases complete
+Last session: 2026-12-25T00:36:00.000Z
+Stopped at: Phase 14 complete — all v2.0 phases (11–14) complete
 Resume file: None
-Next action: Discuss Phase 14 (`/gsd-discuss-phase 14`)
+Next action: Run `/gsd-code-review 14 --fix`, `/gsd-secure-phase 14`, `/gsd-validate-phase 14`, then `/gsd-complete-milestone v2.0`

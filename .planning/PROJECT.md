@@ -50,13 +50,14 @@ One public, open-source, reproducible pipeline generating bug-free **Summer** an
 - ✓ **FEED-01 / FEED-02 / FEED-03 / FEED-04 / FEED-05:** All 6 PR `#1` broken feeds fixed (+ `fionnhughes_ec_wob` long/wide CSV fallback), dual-regime FX `excluded_providers` (`SYP`/`KPW`) + `IRR`/`VES` bands, 5 defunct Tier 2 retirements + live `ubuntu-latest` triage/demotion, 6-stage bounded-concurrency `fetch/pipeline.py` (`_HostLimitedTransport(max_per_host=2)`, `--max-workers`), and 30 opt-in `@pytest.mark.live_network` canaries (`< 90s` SLA) — v1.1
 - ✓ **ARCH-01 / ARCH-02 / ARCH-03 / ARCH-04:** Decomposed `validate/{workshop,_manifest,_contents}.py` (3× fewer SII scans), 5-stage `merge/compose.py`, modular 12-file `src/ets2_realism/cli/` package (`cli/audit_cmd.py` sole `audit/` importer), dynamic AST DAG walls + 3-header `uv.lock` GPL-free gate, SHA-256 guarded session fixtures, and Python 3.12 `sysmon` coverage (`90.54%`) — v1.1
 - ✓ **CI-01 / CI-02 / CI-03 / CI-04:** Quarantined `publish format-summary` & `audit format-summary` CLI helpers removing all 6 inline YAML Python heredocs, 40-char immutable SHA-pinned Actions across all 3 workflows, CI `--cov-fail-under=85` + external-CWD offline wheel smoke gate, and synchronized v1.1 docs & `"ETS2R"` config — v1.1
+- ✓ **PATCH-01 / PATCH-02 / PATCH-03 (`PATCH-V2`):** Clean-room ETS2 game-patch drift detector (`baseline diff`) and automated baseline refresh (`baseline refresh`) for future ETS2 `1.63+` patches and map DLCs — Phase 11
+- ✓ **COACH-01 / COACH-02 / COACH-03 / COACH-04 (`COACH-V2`):** Statutory Summer & Winter Coach (`bus`) speed limits audit across all 36 Vanilla+DLC countries and European ProMods territories backed by OSM drift audit and tests — Phase 12
+- ✓ **PUB-01..PUB-05 (`PUB-V2-02`):** Phase B publishing primitives (`publish/{vdf,gate,steamcmd,ledger}.py`), dual-mode headless Steam auth (`totp`/`config_vdf`), deterministic `dir`/`zip` staging, Core-vs-Extended anomaly gate, dormant `.github/workflows/workshop-spike.yml`, and local-first `docs/WORKSHOP_PUBLISHING.md` — Phase 13
+- ✓ **PUB-06 / PUB-07 (`PUB-V2-01`):** Secret-isolated 4-job opt-in Friday `06:00 UTC` Phase A→B workflow (`.github/workflows/phase-a-release.yml` gated on `vars.ENABLE_CLOUD_PHASE_B`), Core-vs-Validator override separation (`publish/gate.py`), Phase A handoff ledger + sanitized `workshop-publish-alert` issue (`publish/{ledger,workflow_summary}.py`), zero-cloud-secret `cached_login` + 1-command `ets2-realism publish local-sync` + Windows Task Scheduler launchers (`scripts/local_workshop_sync.{ps1,cmd}`), job-scoped workflow security tests, and synced docs — Phase 14
 
 ### Active
 
-- [ ] **PUB-V2-01**: Hands-off Friday GitHub Actions `steamcmd +workshop_build_item` publishing for live Summer & Winter editions with durable headless auth, isolated `summer`/`winter` jobs, sanitized logging, and automatic anomaly-gated pause + fallback Release PR
-- [ ] **PUB-V2-02**: Multi-day hidden-item Workshop verification spike proving zero auth token rot, clean ETS2 `1.62+` loading, and SCS Workshop Uploader re-adoption before touching live Workshop IDs
-- [ ] **COACH-V2**: Statutory Summer & Winter Coach (`bus`) speed limits audit across all 36 Vanilla+DLC countries and European ProMods territories (including winter coach speed reductions and Tempo-100 accuracy)
-- [ ] **PATCH-V2**: One-command ETS2 game-patch drift detector and clean-room baseline refresh CLI (`baseline diff` / `baseline refresh`) for ETS2 `1.63+` and future map DLCs
+- *(All v2.0 milestone requirements satisfied across Phases 11–14; ready for pre-archive review/security/Nyquist sign-off and `/gsd-complete-milestone v2.0`)*
 
 ### Out of Scope
 
@@ -80,6 +81,9 @@ One public, open-source, reproducible pipeline generating bug-free **Summer** an
 | Modular `src/ets2_realism/cli/` with `cli/audit_cmd.py` as sole `audit/` importer | Replaces 1,996-line `cli.py` monolith while preserving `ets2_realism.cli:main`, monkeypatch seams, and `CC BY-SA` AST quarantine | ✓ Good |
 | Python 3.12 `COVERAGE_CORE=sysmon` (`branch = false`) + SHA-256 guarded session fixtures | Delivers near-native CI coverage speed (`90.54% >= 85%`) and ~2× faster heavy test suites with zero cross-test mutation bleed | ✓ Good |
 | Quarantined `publish`/`audit format-summary` CLIs + 40-char SHA Action pins | Removes 253 lines of untestable inline YAML Python heredocs and hardens all 3 workflows against upstream tag mutation | ✓ Good |
+| Opt-in `vars.ENABLE_CLOUD_PHASE_B` 4-job Phase A→B workflow + local `cached_login` `publish local-sync` | Protects maintainer's primary Steam account (`76561198446171414`) with zero cloud Steam secrets while delivering a complete opt-in 4-job cloud pipeline and 1-command Windows/Task Scheduler local sync | ✓ Good |
+| Core-vs-Validator anomaly gate partition (`allow_core_anomalies`) | Allows operators to override Core fetch/price outages via `force_publish_override` without ever bypassing Offline SCS Workshop Validator errors/warnings or `ETS2R-INV-LICENSE-TAINT` | ✓ Good |
+| `TYPE_CHECKING`-guarded `publish/workflow_summary.py` + allowlisted receipt alerts | Keeps `publish/gate.py` ↔ `publish/workflow_summary.py` cycle-free and prevents raw SteamCMD logs or secrets from entering public PRs or `workshop-publish-alert` issues | ✓ Good |
 
 ## Locked Architecture & Scope Decisions
 
@@ -122,4 +126,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-12-13 after v2.0 milestone initialization*
+*Last updated: 2026-12-25 after Phase 14 completion*

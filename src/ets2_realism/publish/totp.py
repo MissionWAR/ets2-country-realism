@@ -59,11 +59,17 @@ def decode_shared_secret(shared_secret_b64: str) -> bytes:
 
 
 def _validate_timestamp(ts: float) -> float:
-    if isinstance(ts, bool) or not math.isfinite(ts) or ts < 0.0:
+    if isinstance(ts, bool):
         raise ValueError(f"timestamp must be finite and >= 0.0, got {ts!r}")
-    if int(ts) // STEAM_TOTP_PERIOD_SECONDS >= (1 << 64):
+    try:
+        value = float(ts)
+    except OverflowError:
+        raise ValueError(f"timestamp exceeds 64-bit TOTP counter range, got {ts!r}") from None
+    if not math.isfinite(value) or value < 0.0:
+        raise ValueError(f"timestamp must be finite and >= 0.0, got {ts!r}")
+    if int(value) // STEAM_TOTP_PERIOD_SECONDS >= (1 << 64):
         raise ValueError(f"timestamp exceeds 64-bit TOTP counter range, got {ts!r}")
-    return float(ts)
+    return value
 
 
 def _validate_min_remaining_seconds(value: float) -> float:

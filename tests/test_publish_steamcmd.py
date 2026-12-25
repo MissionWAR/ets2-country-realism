@@ -559,7 +559,18 @@ def test_totp_rejects_empty_and_invalid_secret_without_echoing_secret_material()
 def test_totp_rejects_negative_nan_inf_timestamp_and_invalid_threshold() -> None:
     """Reject negative, NaN, Inf, and 64-bit-overflow timestamps plus out-of-range thresholds."""
     seed_b64 = "MTIzNDU2Nzg5MDEyMzQ1Njc4OTA="
-    for bad_ts in (-1.0, -0.001, math.nan, math.inf, -math.inf, float(1 << 64) * 30, 1e25):
+    bad_timestamps: tuple[float, ...] = (
+        -1.0,
+        -0.001,
+        math.nan,
+        math.inf,
+        -math.inf,
+        (1 << 64) * 30 - 1,
+        float(1 << 64) * 30,
+        1e25,
+        10**400,
+    )
+    for bad_ts in bad_timestamps:
         with pytest.raises(ValueError, match="timestamp"):
             generate_steam_totp_code(seed_b64, timestamp=bad_ts)
         with pytest.raises(ValueError, match="timestamp"):

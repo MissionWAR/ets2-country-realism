@@ -514,9 +514,27 @@ def test_docs_document_coach_bus_speed_limit_policy_and_stay_taint_free() -> Non
 
 
 def test_docs_document_v2_0_publishing_baseline_and_structural_architecture() -> None:
-    """Verify docs/ARCHITECTURE.md structural layout, baseline/ AST wall, and clean-room runbook."""
+    """Verify v2.0 README/ARCHITECTURE/CONTRIBUTING sync and clean-room WORKSHOP_PUBLISHING.md."""
+    readme = (REPO_ROOT / "README.md").read_text("utf-8")
     arch = (REPO_ROOT / "docs" / "ARCHITECTURE.md").read_text("utf-8")
+    contributing = (REPO_ROOT / "CONTRIBUTING.md").read_text("utf-8")
     workshop_pub_path = REPO_ROOT / "docs" / "WORKSHOP_PUBLISHING.md"
+
+    for token in (
+        "docs/WORKSHOP_PUBLISHING.md",
+        "ci.yml",
+        "phase-a-release.yml",
+        "workshop-spike.yml",
+        "osm-speed-audit.yml",
+        "baseline diff",
+        "baseline refresh",
+        "publish local-sync",
+        "scripts/local_workshop_sync.",
+        "vars.ENABLE_CLOUD_PHASE_B",
+    ):
+        assert token in readme, f"README.md missing v2.0 documentation token {token!r}"
+    assert "All three workflows" not in readme, "README.md still mentions 'All three workflows'"
+    assert "v1.1 check suite" not in readme, "README.md still mentions stale 'v1.1 check suite'"
 
     assert re.search(r"\*\*90\*\*|90 modules", arch) is None, (
         "docs/ARCHITECTURE.md must not hardcode the stale 90 Python module count"
@@ -546,6 +564,21 @@ def test_docs_document_v2_0_publishing_baseline_and_structural_architecture() ->
         assert f"`{forbidden_imp}`" in baseline_row, (
             f"docs/ARCHITECTURE.md baseline/ AST wall row missing `{forbidden_imp}`"
         )
+
+    for token in (
+        "dry_run",
+        "target_edition",
+        "force_publish_override",
+        "vars.ENABLE_CLOUD_PHASE_B",
+        "publish local-sync",
+        "docs/WORKSHOP_PUBLISHING.md",
+    ):
+        assert token in contributing, (
+            f"CONTRIBUTING.md missing v2.0 maintainer workflow token {token!r}"
+        )
+    assert re.search(r"\bforce_run\b", contributing) is None, (
+        "CONTRIBUTING.md still mentions retired force_run workflow_dispatch input"
+    )
 
     collector = ValidationCollector()
     check_license_taint_bytes(

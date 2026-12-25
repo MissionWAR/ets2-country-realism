@@ -2,19 +2,19 @@
 gsd_state_version: "1.0"
 milestone: v2.0
 milestone_name: Automated Workshop Publishing, Coach Realism & Patch Future-Proofing
-current_phase: 14
-status: completed
-stopped_at: Phase 14 complete — all phases complete
-last_updated: "2026-12-25T02:18:00.000Z"
+current_phase: "14.1"
+status: Not started
+stopped_at: Phase 14.1 context gathered
+last_updated: "2026-12-25T12:46:58.639Z"
 last_activity: 2026-12-25
-last_activity_desc: Phase 14 complete
-state_head: 252f0c6065fb2f8f3f9d67e163c5a755fdf122f1
+last_activity_desc: Phase 14.1 inserted after Phase 14
+state_head: bbfc93dc31288dacb83fadf54d3e6e2e2bc66a4e
 progress:
-  total_phases: 4
+  total_phases: 5
   completed_phases: 4
   total_plans: 22
   completed_plans: 22
-  percent: 100
+  percent: 80
 ---
 
 # Project State
@@ -24,16 +24,16 @@ progress:
 See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-12-25), [.planning/ROADMAP.md](ROADMAP.md), [.planning/REQUIREMENTS.md](REQUIREMENTS.md), and [.planning/MILESTONES.md](MILESTONES.md)
 
 **Core value:** One public, open-source (`MIT` / `CC BY 4.0`), reproducible pipeline generating bug-free **Summer** and **Winter** ETS2 `1.62+` country realism mods and Zero-DDS multi-currency gas-station totems — preserving map-mod geometry, zones, and regions cleanly across Vanilla+DLC, ProMods (`EU + ME + MA + TGS`), and arbitrary global map combos via `ets2-realism compose-local`.
-**Current focus:** Milestone v2.0 complete (Phases 11–14 executed, verified, security-audited, Nyquist-validated, and UAT-passed) — ready for `/gsd-complete-milestone v2.0`
+**Current focus:** Phase 14.1 (INSERTED) — Address v2.0 tech debt: Phase 13-14 info review items, README/ARCHITECTURE sync & release hygiene
 
 ## Current Position
 
-Phase: 14
+Phase: 14.1
 Plan: Not started
-Status: All phases complete
-Last activity: 2026-12-25 — Phase 14 complete
+Status: Not started
+Last activity: 2026-12-25 — Phase 14.1 inserted after Phase 14
 
-Progress: [██████████] 100%
+Progress: [████████░░] 80%
 
 ## Performance Metrics
 
@@ -123,6 +123,10 @@ Key v2.0 planning decisions from [SUMMARY.md](research/SUMMARY.md):
   - ✓ `14-VALIDATION.md` audited (`status: validated`, `nyquist_compliant: true`).
   - ✓ `14-UAT.md` complete (`20/20 passed`, `0 issues`, `phase uat-passed 14 --require-verification` passed).
 
+### Roadmap Evolution
+
+- Phase 14.1 inserted after Phase 14: Address v2.0 tech debt: Phase 13-14 info review items, README/ARCHITECTURE sync & release hygiene (URGENT)
+
 ## Deferred Items
 
 | Category | Item | Status | Deferred At | Milestone |
@@ -131,7 +135,7 @@ Key v2.0 planning decisions from [SUMMARY.md](research/SUMMARY.md):
 
 ## Session Continuity
 
-Last session: 2026-12-25T02:18:00.000Z
-Stopped at: Phase 14 complete & UAT verified (20/20 passed) — all v2.0 phases (11–14) complete
+Last session: 2026-12-25T12:46:57.630Z
+Stopped at: Phase 14.1 context gathered
 Resume file: None
-Next action: Run `/gsd-complete-milestone v2.0` (or `/gsd-audit-milestone v2.0` first) in a fresh chat
+Next action: Run /gsd-plan-phase 14.1

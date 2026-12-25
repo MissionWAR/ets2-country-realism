@@ -104,8 +104,8 @@ Copy-paste PowerShell registration snippet (adjust the repository path, SteamCMD
 ```powershell
 $repoRoot    = "C:\path\to\ets2-country-realism"
 $steamCmdDir = "C:\steamcmd"
-$pwshExe     = (Get-Command pwsh.exe -ErrorAction SilentlyContinue)?.Source
-if (-not $pwshExe) { $pwshExe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" }
+$pwshCmd     = Get-Command pwsh.exe -ErrorAction SilentlyContinue
+$pwshExe     = if ($pwshCmd) { $pwshCmd.Source } else { "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" }
 
 $action = New-ScheduledTaskAction `
   -Execute $pwshExe `

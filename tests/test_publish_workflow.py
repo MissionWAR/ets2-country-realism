@@ -925,6 +925,14 @@ def test_workshop_publishing_runbook_exists_hygiene_sections_and_zero_taint() ->
     # Local-first Friday upload guidance MUST precede optional cloud workshop-sandbox spike (D-01)
     assert text.index("Easy Local Friday Upload") < text.index("Optional Cloud Hidden-Item Spike")
 
+    # WR-03: PowerShell Task Scheduler snippet must stay Windows PowerShell 5.1 compatible (no `?.`)
+    ps_blocks = re.findall(r"```powershell\n(.*?)```", text, re.DOTALL)
+    assert ps_blocks, "Expected PowerShell snippets in docs/WORKSHOP_PUBLISHING.md"
+    for ps_block in ps_blocks:
+        assert "?." not in ps_block, (
+            "PowerShell snippet in docs/WORKSHOP_PUBLISHING.md uses PowerShell 7-only `?.` syntax"
+        )
+
     # T-13-28: Mandatory backup instruction before clearing mod_items_data.sii
     mod_items_pos = text.index("mod_items_data.sii")
     mod_items_window = text[max(0, mod_items_pos - 240) : mod_items_pos + 400].lower()

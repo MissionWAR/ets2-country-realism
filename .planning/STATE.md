@@ -5,10 +5,10 @@ milestone_name: Automated Workshop Publishing, Coach Realism & Patch Future-Proo
 current_phase: "14.1"
 status: completed
 stopped_at: Phase 14.1 complete — all phases complete
-last_updated: "2026-12-25T20:35:27.979Z"
-last_activity: 2026-12-25
+last_updated: "2026-12-25T22:03:31.050Z"
+last_activity: 2026-12-26
 last_activity_desc: Phase 14.1 complete
-state_head: 6c43d894123c5fcab2cd7d934eb37f4d401a7c4c
+state_head: 939e4158122febb56e3c346f0e0708349b54b296
 progress:
   total_phases: 5
   completed_phases: 5
@@ -21,17 +21,17 @@ progress:
 
 ## Project Reference
 
-See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-12-25), [.planning/ROADMAP.md](ROADMAP.md), [.planning/REQUIREMENTS.md](REQUIREMENTS.md), and [.planning/MILESTONES.md](MILESTONES.md)
+See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-12-26), [.planning/ROADMAP.md](ROADMAP.md), [.planning/REQUIREMENTS.md](REQUIREMENTS.md), and [.planning/MILESTONES.md](MILESTONES.md)
 
 **Core value:** One public, open-source (`MIT` / `CC BY 4.0`), reproducible pipeline generating bug-free **Summer** and **Winter** ETS2 `1.62+` country realism mods and Zero-DDS multi-currency gas-station totems — preserving map-mod geometry, zones, and regions cleanly across Vanilla+DLC, ProMods (`EU + ME + MA + TGS`), and arbitrary global map combos via `ets2-realism compose-local`.
-**Current focus:** Phase 14.1 — Address v2.0 tech debt: Phase 13-14 info review items, README/ARCHITECTURE sync & release hygiene
+**Current focus:** Milestone v2.0 complete (Phases 11–14.1) — ready for `/gsd-complete-milestone v2.0`
 
 ## Current Position
 
 Phase: 14.1
 Plan: Not started
 Status: All phases complete
-Last activity: 2026-12-25 — Phase 14.1 complete
+Last activity: 2026-12-26 — Phase 14.1 complete
 
 Progress: [██████████] 100%
 
@@ -121,11 +121,12 @@ Key v2.0 planning decisions from [SUMMARY.md](research/SUMMARY.md):
 
 ### Blockers/Concerns
 
-- **Phase 14 post-execution sign-offs (all complete):**
-  - ✓ `14-REVIEW.md` Critical + Warning findings (`11/11`) fixed & reconciled (`14-REVIEW-FIX.md`, `14-REVIEW-DISPOSITION.md`; `14-VERIFICATION.md` fingerprint refreshed & `passed`).
-  - ✓ `14-SECURITY.md` verified (`17/17` ASVS L2 threats closed, `threats_open: 0`).
-  - ✓ `14-VALIDATION.md` audited (`status: validated`, `nyquist_compliant: true`).
-  - ✓ `14-UAT.md` complete (`20/20 passed`, `0 issues`, `phase uat-passed 14 --require-verification` passed).
+- **Phase 14.1 post-execution sign-offs (all complete):**
+  - ✓ `14.1-REVIEW.md` Critical + Warning in-scope finding (`WR-01`) fixed (`7e890a0`, `14.1-REVIEW-FIX.md`, `14.1-REVIEW-DISPOSITION.md`).
+  - ✓ `14.1-VERIFICATION.md` re-verified (`10/10` must-haves, `status: passed`, covered-input fingerprint refreshed after `7e890a0`) + cross-phase regression gate passed (`406 passed, 34 deselected` across 21 prior-phase test files).
+  - ✓ `14.1-SECURITY.md` verified (`11/11` ASVS L2 threats closed, `threats_open: 0`).
+  - ✓ `14.1-VALIDATION.md` audited (`status: validated`, `nyquist_compliant: true`).
+  - ✓ `14.1-UAT.md` complete (`26/26 passed`, `0 issues`, `phase uat-passed 14.1 --require-verification` passed).
 
 ### Roadmap Evolution
 
@@ -139,7 +140,7 @@ Key v2.0 planning decisions from [SUMMARY.md](research/SUMMARY.md):
 
 ## Session Continuity
 
-Last session: 2026-12-25T20:19:50.237Z
-Stopped at: Phase 14.1 complete — all phases complete
+Last session: 2026-12-26T00:05:00+03:00
+Stopped at: Phase 14.1 complete — all v2.0 phases verified and signed off
 Resume file: None
-Next action: Execute 14.1-02-PLAN.md
+Next action: /gsd-complete-milestone v2.0

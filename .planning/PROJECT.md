@@ -54,10 +54,11 @@ One public, open-source, reproducible pipeline generating bug-free **Summer** an
 - ✓ **COACH-01 / COACH-02 / COACH-03 / COACH-04 (`COACH-V2`):** Statutory Summer & Winter Coach (`bus`) speed limits audit across all 36 Vanilla+DLC countries and European ProMods territories backed by OSM drift audit and tests — Phase 12
 - ✓ **PUB-01..PUB-05 (`PUB-V2-02`):** Phase B publishing primitives (`publish/{vdf,gate,steamcmd,ledger}.py`), dual-mode headless Steam auth (`totp`/`config_vdf`), deterministic `dir`/`zip` staging, Core-vs-Extended anomaly gate, dormant `.github/workflows/workshop-spike.yml`, and local-first `docs/WORKSHOP_PUBLISHING.md` — Phase 13
 - ✓ **PUB-06 / PUB-07 (`PUB-V2-01`):** Secret-isolated 4-job opt-in Friday `06:00 UTC` Phase A→B workflow (`.github/workflows/phase-a-release.yml` gated on `vars.ENABLE_CLOUD_PHASE_B`), Core-vs-Validator override separation (`publish/gate.py`), Phase A handoff ledger + sanitized `workshop-publish-alert` issue (`publish/{ledger,workflow_summary}.py`), zero-cloud-secret `cached_login` + 1-command `ets2-realism publish local-sync` + Windows Task Scheduler launchers (`scripts/local_workshop_sync.{ps1,cmd}`), job-scoped workflow security tests, and synced docs — Phase 14
+- ✓ **v2.0 Tech Debt & Release Hygiene (`D-01`–`D-14`):** Stdlib-only `publish/_io.py` consolidation across `publish/{vdf,ledger,steamcmd,local_sync,gate,workflow_summary}.py`, all 9 Phase 13–14 `info` code-review findings closed (`0` open across 26 findings), hardened `totp.py` float-coerced 64-bit counter guard (`WR-01`), mode-aware `classify_auth_failure()`, bounded `workshop-spike.yml` `curl` retries, stabilized non-interactive temp-file Windows `pwsh` tests, v2.0 `README.md`/`docs/ARCHITECTURE.md`/`CONTRIBUTING.md` sync + `docs/WORKSHOP_PUBLISHING.md` `USER_DOCS` guard, gitignored `.planning/state.json`, reconciled `13-VERIFICATION.md`/`13&14-REVIEW-DISPOSITION.md`/`STATE.md`, and `0`-byte `pyproject.toml`/`uv.lock` delta — Phase 14.1
 
 ### Active
 
-- *(All v2.0 milestone requirements satisfied across Phases 11–14; ready for pre-archive review/security/Nyquist sign-off and `/gsd-complete-milestone v2.0`)*
+- *(All v2.0 milestone requirements and tech debt satisfied across Phases 11–14.1; all sign-offs complete — ready for `/gsd-complete-milestone v2.0`)*
 
 ### Out of Scope
 
@@ -84,6 +85,8 @@ One public, open-source, reproducible pipeline generating bug-free **Summer** an
 | Opt-in `vars.ENABLE_CLOUD_PHASE_B` 4-job Phase A→B workflow + local `cached_login` `publish local-sync` | Protects maintainer's primary Steam account (`76561198446171414`) with zero cloud Steam secrets while delivering a complete opt-in 4-job cloud pipeline and 1-command Windows/Task Scheduler local sync | ✓ Good |
 | Core-vs-Validator anomaly gate partition (`allow_core_anomalies`) | Allows operators to override Core fetch/price outages via `force_publish_override` without ever bypassing Offline SCS Workshop Validator errors/warnings or `ETS2R-INV-LICENSE-TAINT` | ✓ Good |
 | `TYPE_CHECKING`-guarded `publish/workflow_summary.py` + allowlisted receipt alerts | Keeps `publish/gate.py` ↔ `publish/workflow_summary.py` cycle-free and prevents raw SteamCMD logs or secrets from entering public PRs or `workshop-publish-alert` issues | ✓ Good |
+| Stdlib-only internal leaf `src/ets2_realism/publish/_io.py` + non-interactive `_run_pwsh_redirected()` | Deduplicates atomic writes, junction checks, and single-read BOM-checked JSON across `publish/` while preserving `ledger.os.replace` monkeypatching and eliminating Windows `pwsh` pipe-EOF hangs | ✓ Good |
+| Structural `docs/ARCHITECTURE.md` inventory (`12 subpackages + paths.py`) + 6-doc `USER_DOCS` guard | Eliminates hardcoded module-count drift and extends UTF-8 no-BOM LF, link/anchor, and clean-room taint gates to `docs/WORKSHOP_PUBLISHING.md` | ✓ Good |
 
 ## Locked Architecture & Scope Decisions
 
@@ -126,4 +129,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-12-25 after Phase 14 completion*
+*Last updated: 2026-12-26 after Phase 14.1 completion*

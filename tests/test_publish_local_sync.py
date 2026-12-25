@@ -1626,6 +1626,70 @@ def test_windows_local_sync_ps1_ast_parses_cleanly() -> None:
     assert "PS1_AST_OK" in proc.stdout
 
 
+def test_windows_local_sync_ps1_rejects_missing_config_non_object_json_and_typos(
+    tmp_path: Path,
+) -> None:
+    """WR-02: reject missing explicit -ConfigPath, non-object JSON, and invalid target/layout."""
+    import shutil
+
+    ps1_path = REPO_ROOT / "scripts" / "local_workshop_sync.ps1"
+    ps1_text = ps1_path.read_text("utf-8")
+    assert "$ErrorActionPreference = 'Continue'" in ps1_text
+    assert "$configObject -isnot [PSCustomObject]" in ps1_text
+    assert "$PSBoundParameters.ContainsKey('ConfigPath')" in ps1_text
+
+    pwsh_bin = shutil.which("pwsh") or shutil.which("powershell")
+    if pwsh_bin is None:
+        pytest.skip("pwsh/powershell not installed on host")
+
+    def _run_ps1(cfg_path: Path) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [
+                pwsh_bin,
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                str(ps1_path),
+                "-ConfigPath",
+                str(cfg_path),
+                "-NoPause",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+            check=False,
+        )
+
+    # 1. Explicit -ConfigPath pointing to non-existent file fails explicitly
+    missing_proc = _run_ps1(tmp_path / "does_not_exist.json")
+    assert missing_proc.returncode == 1
+    assert "Explicit -ConfigPath does not exist" in (missing_proc.stdout + missing_proc.stderr)
+
+    # 2. Non-object JSON ([], null) fails explicitly
+    for idx, bad_json in enumerate(("[]", "null")):
+        bad_file = tmp_path / f"non_object_{idx}.json"
+        bad_file.write_text(bad_json + "\n", encoding="utf-8", newline="\n")
+        proc = _run_ps1(bad_file)
+        assert proc.returncode == 1
+        assert "top-level JSON object" in (proc.stdout + proc.stderr)
+
+    # 3. Invalid target_edition and layout typos fail explicitly (never silently fall back)
+    bad_target = tmp_path / "bad_target.json"
+    bad_target.write_text('{"target_edition": "sumer"}\n', encoding="utf-8", newline="\n")
+    proc_target = _run_ps1(bad_target)
+    assert proc_target.returncode == 1
+    assert "Invalid 'target_edition'" in (proc_target.stdout + proc_target.stderr)
+
+    bad_layout = tmp_path / "bad_layout.json"
+    bad_layout.write_text('{"layout": "zpi"}\n', encoding="utf-8", newline="\n")
+    proc_layout = _run_ps1(bad_layout)
+    assert proc_layout.returncode == 1
+    assert "Invalid 'layout'" in (proc_layout.stdout + proc_layout.stderr)
+
+
 def test_local_sync_rejects_symlinked_bundle_changelog_and_json_before_steamcmd(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

@@ -66,103 +66,132 @@ function Resolve-Setting {
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $configObject = $null
+$exitCode = 1
+$hadConfigError = $false
 
-if (-not [string]::IsNullOrWhiteSpace($ConfigPath) -and (Test-Path -LiteralPath $ConfigPath -PathType Leaf)) {
-    $rawJson = Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8
-    $configObject = $rawJson | ConvertFrom-Json
-
-    $forbiddenKeys = @(
-        'steam_password',
-        'password',
-        'shared_secret',
-        'steam_shared_secret',
-        'config_vdf',
-        'steam_config_vdf'
-    )
-    foreach ($prop in $configObject.PSObject.Properties) {
-        if ($forbiddenKeys -contains $prop.Name.ToLowerInvariant()) {
-            throw "Refusing to load config '$ConfigPath': forbidden secret key '$($prop.Name)' is not allowed. Use native SteamCMD cached_login without storing secrets on disk."
+try {
+    if ($PSBoundParameters.ContainsKey('ConfigPath')) {
+        if ([string]::IsNullOrWhiteSpace($ConfigPath) -or -not (Test-Path -LiteralPath $ConfigPath -PathType Leaf)) {
+            throw "Explicit -ConfigPath does not exist: '$ConfigPath'"
         }
     }
-}
 
-$resolvedBundleDir = Resolve-Setting -CliValue $BundleDir -EnvName '' -ConfigObject $configObject -ConfigKey 'bundle_dir'
-$resolvedSteamCmd = Resolve-Setting -CliValue $SteamCmd -EnvName 'ETS2R_STEAMCMD' -ConfigObject $configObject -ConfigKey 'steamcmd'
-$resolvedUsername = Resolve-Setting -CliValue $SteamUsername -EnvName 'STEAM_USERNAME' -ConfigObject $configObject -ConfigKey 'steam_username'
-$resolvedSummerId = Resolve-Setting -CliValue $SummerItemId -EnvName 'STEAM_SUMMER_ITEM_ID' -ConfigObject $configObject -ConfigKey 'summer_item_id'
-$resolvedWinterId = Resolve-Setting -CliValue $WinterItemId -EnvName 'STEAM_WINTER_ITEM_ID' -ConfigObject $configObject -ConfigKey 'winter_item_id'
+    if (-not [string]::IsNullOrWhiteSpace($ConfigPath) -and (Test-Path -LiteralPath $ConfigPath -PathType Leaf)) {
+        $rawJson = Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8
+        $configObject = $rawJson | ConvertFrom-Json
 
-$resolvedTarget = $TargetEdition
-if (-not $PSBoundParameters.ContainsKey('TargetEdition')) {
-    $cfgTarget = Resolve-Setting -CliValue '' -EnvName '' -ConfigObject $configObject -ConfigKey 'target_edition'
-    if ($cfgTarget -in @('all', 'summer', 'winter')) {
-        $resolvedTarget = $cfgTarget
+        if ($null -eq $configObject -or $configObject -isnot [PSCustomObject]) {
+            throw "Config file '$ConfigPath' must contain a top-level JSON object."
+        }
+
+        $forbiddenKeys = @(
+            'steam_password',
+            'password',
+            'shared_secret',
+            'steam_shared_secret',
+            'config_vdf',
+            'steam_config_vdf'
+        )
+        foreach ($prop in $configObject.PSObject.Properties) {
+            if ($forbiddenKeys -contains $prop.Name.ToLowerInvariant()) {
+                throw "Refusing to load config '$ConfigPath': forbidden secret key '$($prop.Name)' is not allowed. Use native SteamCMD cached_login without storing secrets on disk."
+            }
+        }
+    }
+
+    $resolvedBundleDir = Resolve-Setting -CliValue $BundleDir -EnvName '' -ConfigObject $configObject -ConfigKey 'bundle_dir'
+    $resolvedSteamCmd = Resolve-Setting -CliValue $SteamCmd -EnvName 'ETS2R_STEAMCMD' -ConfigObject $configObject -ConfigKey 'steamcmd'
+    $resolvedUsername = Resolve-Setting -CliValue $SteamUsername -EnvName 'STEAM_USERNAME' -ConfigObject $configObject -ConfigKey 'steam_username'
+    $resolvedSummerId = Resolve-Setting -CliValue $SummerItemId -EnvName 'STEAM_SUMMER_ITEM_ID' -ConfigObject $configObject -ConfigKey 'summer_item_id'
+    $resolvedWinterId = Resolve-Setting -CliValue $WinterItemId -EnvName 'STEAM_WINTER_ITEM_ID' -ConfigObject $configObject -ConfigKey 'winter_item_id'
+
+    $resolvedTarget = $TargetEdition
+    if (-not $PSBoundParameters.ContainsKey('TargetEdition')) {
+        $cfgTarget = Resolve-Setting -CliValue '' -EnvName '' -ConfigObject $configObject -ConfigKey 'target_edition'
+        if (-not [string]::IsNullOrWhiteSpace($cfgTarget)) {
+            if ($cfgTarget -notin @('all', 'summer', 'winter')) {
+                throw "Invalid 'target_edition' value '$cfgTarget' in '$ConfigPath' (expected 'all', 'summer', or 'winter')."
+            }
+            $resolvedTarget = $cfgTarget
+        }
+    }
+
+    $resolvedLayout = $Layout
+    if (-not $PSBoundParameters.ContainsKey('Layout')) {
+        $cfgLayout = Resolve-Setting -CliValue '' -EnvName '' -ConfigObject $configObject -ConfigKey 'layout'
+        if (-not [string]::IsNullOrWhiteSpace($cfgLayout)) {
+            if ($cfgLayout -notin @('dir', 'zip')) {
+                throw "Invalid 'layout' value '$cfgLayout' in '$ConfigPath' (expected 'dir' or 'zip')."
+            }
+            $resolvedLayout = $cfgLayout
+        }
+    }
+
+    $uvArgs = [System.Collections.Generic.List[string]]::new()
+    foreach ($baseArg in @('run', '--offline', 'ets2-realism', 'publish', 'local-sync')) {
+        $uvArgs.Add($baseArg)
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($resolvedBundleDir)) {
+        $uvArgs.Add('--bundle-dir')
+        $uvArgs.Add($resolvedBundleDir)
+    }
+    if (-not [string]::IsNullOrWhiteSpace($resolvedSteamCmd)) {
+        $uvArgs.Add('--steamcmd')
+        $uvArgs.Add($resolvedSteamCmd)
+    }
+    if (-not [string]::IsNullOrWhiteSpace($resolvedUsername)) {
+        $uvArgs.Add('--steam-username')
+        $uvArgs.Add($resolvedUsername)
+    }
+    if (-not [string]::IsNullOrWhiteSpace($resolvedSummerId)) {
+        $uvArgs.Add('--summer-item-id')
+        $uvArgs.Add($resolvedSummerId)
+    }
+    if (-not [string]::IsNullOrWhiteSpace($resolvedWinterId)) {
+        $uvArgs.Add('--winter-item-id')
+        $uvArgs.Add($resolvedWinterId)
+    }
+
+    $uvArgs.Add('--target-edition')
+    $uvArgs.Add($resolvedTarget)
+    $uvArgs.Add('--layout')
+    $uvArgs.Add($resolvedLayout)
+
+    if ($AllowCoreAnomalies) { $uvArgs.Add('--allow-core-anomalies') }
+    if ($Force) { $uvArgs.Add('--force') }
+    if ($DryRun) { $uvArgs.Add('--dry-run') }
+    if ($GitCommit) { $uvArgs.Add('--git-commit') }
+    if ($GitPush) { $uvArgs.Add('--git-push') }
+
+    Push-Location -LiteralPath $repoRoot
+    $prevErrorAction = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        & uv @uvArgs
+        $exitCode = if ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 1 }
+    }
+    finally {
+        $ErrorActionPreference = $prevErrorAction
+        Pop-Location
     }
 }
+catch {
+    $hadConfigError = $true
+    $exitCode = 1
+    Write-Host "Local Workshop sync error: $($_.Exception.Message)" -ForegroundColor Red
+}
 
-$resolvedLayout = $Layout
-if (-not $PSBoundParameters.ContainsKey('Layout')) {
-    $cfgLayout = Resolve-Setting -CliValue '' -EnvName '' -ConfigObject $configObject -ConfigKey 'layout'
-    if ($cfgLayout -in @('dir', 'zip')) {
-        $resolvedLayout = $cfgLayout
+if (-not $hadConfigError) {
+    if ($exitCode -eq 0) {
+        Write-Host 'Local Workshop sync completed cleanly (exit code 0).' -ForegroundColor Green
     }
-}
-
-$uvArgs = [System.Collections.Generic.List[string]]::new()
-foreach ($baseArg in @('run', '--offline', 'ets2-realism', 'publish', 'local-sync')) {
-    $uvArgs.Add($baseArg)
-}
-
-if (-not [string]::IsNullOrWhiteSpace($resolvedBundleDir)) {
-    $uvArgs.Add('--bundle-dir')
-    $uvArgs.Add($resolvedBundleDir)
-}
-if (-not [string]::IsNullOrWhiteSpace($resolvedSteamCmd)) {
-    $uvArgs.Add('--steamcmd')
-    $uvArgs.Add($resolvedSteamCmd)
-}
-if (-not [string]::IsNullOrWhiteSpace($resolvedUsername)) {
-    $uvArgs.Add('--steam-username')
-    $uvArgs.Add($resolvedUsername)
-}
-if (-not [string]::IsNullOrWhiteSpace($resolvedSummerId)) {
-    $uvArgs.Add('--summer-item-id')
-    $uvArgs.Add($resolvedSummerId)
-}
-if (-not [string]::IsNullOrWhiteSpace($resolvedWinterId)) {
-    $uvArgs.Add('--winter-item-id')
-    $uvArgs.Add($resolvedWinterId)
-}
-
-$uvArgs.Add('--target-edition')
-$uvArgs.Add($resolvedTarget)
-$uvArgs.Add('--layout')
-$uvArgs.Add($resolvedLayout)
-
-if ($AllowCoreAnomalies) { $uvArgs.Add('--allow-core-anomalies') }
-if ($Force) { $uvArgs.Add('--force') }
-if ($DryRun) { $uvArgs.Add('--dry-run') }
-if ($GitCommit) { $uvArgs.Add('--git-commit') }
-if ($GitPush) { $uvArgs.Add('--git-push') }
-
-$exitCode = 1
-Push-Location -LiteralPath $repoRoot
-try {
-    & uv @uvArgs
-    $exitCode = $LASTEXITCODE
-}
-finally {
-    Pop-Location
-}
-
-if ($exitCode -eq 0) {
-    Write-Host 'Local Workshop sync completed cleanly (exit code 0).' -ForegroundColor Green
-}
-elseif ($exitCode -eq 2) {
-    Write-Host 'Local Workshop sync paused by publish anomaly gate (exit code 2). Review gate report before retrying.' -ForegroundColor Yellow
-}
-else {
-    Write-Host "Local Workshop sync failed (exit code $exitCode)." -ForegroundColor Red
+    elseif ($exitCode -eq 2) {
+        Write-Host 'Local Workshop sync paused by publish anomaly gate (exit code 2). Review gate report before retrying.' -ForegroundColor Yellow
+    }
+    else {
+        Write-Host "Local Workshop sync failed (exit code $exitCode)." -ForegroundColor Red
+    }
 }
 
 if (-not $NoPause -and [Environment]::UserInteractive) {

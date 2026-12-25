@@ -817,6 +817,11 @@ def test_workshop_spike_workflow_two_job_secret_isolation_and_native_steamcmd() 
     assert "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093" in publish_block
     assert "lib32gcc-s1" in publish_block
     assert "https://client-update.steamstatic.com/installer/steamcmd_linux.tar.gz" in publish_block
+    assert (
+        "curl -fsSL --retry 3 --retry-delay 5 --max-time 60 -o "
+        '"$RUNNER_TEMP/steamcmd/steamcmd_linux.tar.gz" '
+        '"https://client-update.steamstatic.com/installer/steamcmd_linux.tar.gz"'
+    ) in publish_block
     assert "STEAM_SANDBOX_ITEM_ID: ${{ secrets.STEAM_SANDBOX_ITEM_ID }}" in publish_block
     assert "STEAM_USERNAME: ${{ secrets.STEAM_USERNAME }}" in publish_block
     assert "STEAM_PASSWORD: ${{ secrets.STEAM_PASSWORD }}" in publish_block

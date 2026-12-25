@@ -329,7 +329,7 @@ jobs:
             --out "$RUNNER_TEMP/workshop-vdf/prep-summer.json"
 
       - name: Install Valve native SteamCMD
-        if: needs.build-and-validate.outputs.effective_dry_run != 'true'
+        if: needs.build-and-validate.outputs.effective_dry_run != 'true' && (github.event_name == 'schedule' || github.ref == 'refs/heads/master')
         run: |
           # Note: steamcmd +quit self-update bootstrap runs internally inside steamcmd-run
           # immediately before minting the 30-second TOTP code.
@@ -342,7 +342,7 @@ jobs:
           tar -xzf "$RUNNER_TEMP/steamcmd/steamcmd_linux.tar.gz" -C "$RUNNER_TEMP/steamcmd"
 
       - name: Run sanitized SteamCMD Summer Workshop upload
-        if: needs.build-and-validate.outputs.effective_dry_run != 'true'
+        if: needs.build-and-validate.outputs.effective_dry_run != 'true' && (github.event_name == 'schedule' || github.ref == 'refs/heads/master')
         env:
           STEAM_USERNAME: ${{ secrets.STEAM_USERNAME }}
           STEAM_PASSWORD: ${{ secrets.STEAM_PASSWORD }}
@@ -482,7 +482,7 @@ jobs:
             --out "$RUNNER_TEMP/workshop-vdf/prep-winter.json"
 
       - name: Install Valve native SteamCMD
-        if: needs.build-and-validate.outputs.effective_dry_run != 'true'
+        if: needs.build-and-validate.outputs.effective_dry_run != 'true' && (github.event_name == 'schedule' || github.ref == 'refs/heads/master')
         run: |
           # Note: steamcmd +quit self-update bootstrap runs internally inside steamcmd-run
           # immediately before minting the 30-second TOTP code.
@@ -495,7 +495,7 @@ jobs:
           tar -xzf "$RUNNER_TEMP/steamcmd/steamcmd_linux.tar.gz" -C "$RUNNER_TEMP/steamcmd"
 
       - name: Run sanitized SteamCMD Winter Workshop upload
-        if: needs.build-and-validate.outputs.effective_dry_run != 'true'
+        if: needs.build-and-validate.outputs.effective_dry_run != 'true' && (github.event_name == 'schedule' || github.ref == 'refs/heads/master')
         env:
           STEAM_USERNAME: ${{ secrets.STEAM_USERNAME }}
           STEAM_PASSWORD: ${{ secrets.STEAM_PASSWORD }}
@@ -724,9 +724,12 @@ jobs:
 
       - name: Upsert deduplicated workshop-publish-alert GitHub Issue on failure
         if: >-
-          needs.build-and-validate.outputs.gate_allowed != 'true' ||
-          needs.publish-workshop-summer.result == 'failure' ||
-          needs.publish-workshop-winter.result == 'failure'
+          (github.event_name == 'schedule' || github.ref == 'refs/heads/master') &&
+          (
+            needs.build-and-validate.outputs.gate_allowed != 'true' ||
+            needs.publish-workshop-summer.result == 'failure' ||
+            needs.publish-workshop-winter.result == 'failure'
+          )
         env:
           GH_TOKEN: ${{ github.token }}
           CLOUD_PHASE_B_ENABLED: ${{ needs.build-and-validate.outputs.cloud_phase_b_enabled }}
@@ -792,6 +795,7 @@ jobs:
 
       - name: Close deduplicated workshop-publish-alert GitHub Issue on clean unfiltered run
         if: >-
+          (github.event_name == 'schedule' || github.ref == 'refs/heads/master') &&
           needs.build-and-validate.outputs.gate_allowed == 'true' &&
           needs.build-and-validate.outputs.target_edition == 'all' &&
           needs.publish-workshop-summer.result != 'failure' &&

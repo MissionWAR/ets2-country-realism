@@ -251,8 +251,8 @@ Phase 14 upgrades `.github/workflows/phase-a-release.yml` into a secret-isolated
 | Repository Variable | `vars.ENABLE_CLOUD_PHASE_B` | Set to `'true'` to enable Cloud Phase B publishing jobs; leave unset (default) to stay local-only. |
 | Repository Variable | `vars.STEAM_AUTH_MODE` | `'totp'` *(default)* or `'config_vdf'`. |
 | Repository Variable | `vars.WORKSHOP_LAYOUT` | `'dir'` *(default, matches `421800`)* or `'zip'`. |
-| Environment `workshop-summer` | `STEAM_ITEM_ID` + publisher credentials | Positive numeric Summer `PublishedFileID` + dedicated publisher account `STEAM_USERNAME` and (`STEAM_PASSWORD` + `STEAM_SHARED_SECRET`) or `STEAM_CONFIG_VDF`. |
-| Environment `workshop-winter` | `STEAM_ITEM_ID` + publisher credentials | Positive numeric Winter `PublishedFileID` + dedicated publisher account credentials. |
+| Environment `workshop-summer` | `STEAM_ITEM_ID` + publisher credentials | Positive numeric Summer `PublishedFileID` + dedicated publisher account `STEAM_USERNAME` and (`STEAM_PASSWORD` + `STEAM_SHARED_SECRET`) or `STEAM_CONFIG_VDF`. **Configure deployment branch policy to `master` only** (defense in depth alongside the workflow's `schedule \|\| refs/heads/master` guard). |
+| Environment `workshop-winter` | `STEAM_ITEM_ID` + publisher credentials | Positive numeric Winter `PublishedFileID` + dedicated publisher account credentials. **Configure deployment branch policy to `master` only.** |
 
 ### Safe Manual `workflow_dispatch` Controls (`phase-a-release.yml`)
 

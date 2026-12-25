@@ -453,8 +453,14 @@ def test_phase_a_workflow_jobs2_and_3_workshop_publish_isolation_and_chaining() 
                 f"Missing env mapping {required_secret_mapping!r} in publish-workshop-{edition}"
             )
 
-        # D-15: Native SteamCMD install and upload strictly gated on effective_dry_run != 'true'
-        assert block.count("if: needs.build-and-validate.outputs.effective_dry_run != 'true'") >= 2
+        # D-15 / WR-04: SteamCMD install & upload gated on non-dry-run + master/schedule
+        assert (
+            block.count(
+                "if: needs.build-and-validate.outputs.effective_dry_run != 'true' && "
+                "(github.event_name == 'schedule' || github.ref == 'refs/heads/master')"
+            )
+            >= 2
+        )
         assert "lib32gcc-s1" in block
         assert "https://client-update.steamstatic.com/installer/steamcmd_linux.tar.gz" in block
         assert "--release-summary dist/release_summary.json" in block
@@ -587,6 +593,13 @@ def test_phase_a_workflow_job4_finalize_release_reconciliation_pr_and_alert_issu
 
     # Must NOT mask 401/403/5xx API errors via bare `if gh release view`
     assert 'if gh release view "$TAG"' not in finalize_block
+
+    # WR-04: All 4 mutating finalize-release steps (snapshots, PR, alert upsert, alert close)
+    # enforce github.event_name == 'schedule' || github.ref == 'refs/heads/master'
+    assert (
+        finalize_block.count("github.event_name == 'schedule' || github.ref == 'refs/heads/master'")
+        >= 4
+    )
 
     # D-11: Gate guard MUST precede `publish finalize-ledger` so gate-blocked runs NEVER
     # advance state/published.json (including snapshot_sha256) regardless of cloud_phase_b_enabled

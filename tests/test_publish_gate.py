@@ -2966,7 +2966,60 @@ def test_cli_publish_finalize_ledger_zero_receipts_noop_and_error_exits(
     assert state_path.read_bytes() == initial_bytes
 
 
-def test_cli_publish_help_lists_all_six_subcommands_and_domain_modules_have_no_print_or_logging(
+def test_evaluate_publish_anomaly_gate_from_paths_reads_fetch_summary_strictly_once(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify gate reads fetch_summary.json strictly once while keeping fail-closed BOM checks."""
+    from ets2_realism.publish.gate import evaluate_publish_anomaly_gate_from_paths
+
+    fetch_path = tmp_path / "fetch_summary.json"
+    fetch_path.write_text(json.dumps(_sample_fetch_summary_payload()) + "\n", encoding="utf-8")
+    val_path = tmp_path / "val_summer.json"
+    val_path.write_text(json.dumps(_sample_validation_report_payload()) + "\n", encoding="utf-8")
+
+    read_bytes_count = 0
+    read_text_count = 0
+    orig_read_bytes = Path.read_bytes
+    orig_read_text = Path.read_text
+
+    def _spy_read_bytes(self: Path) -> bytes:
+        nonlocal read_bytes_count
+        if self == fetch_path:
+            read_bytes_count += 1
+        return orig_read_bytes(self)
+
+    def _spy_read_text(
+        self: Path,
+        encoding: str | None = None,
+        errors: str | None = None,
+    ) -> str:
+        nonlocal read_text_count
+        if self == fetch_path:
+            read_text_count += 1
+        return orig_read_text(self, encoding=encoding, errors=errors)
+
+    monkeypatch.setattr(Path, "read_bytes", _spy_read_bytes)
+    monkeypatch.setattr(Path, "read_text", _spy_read_text)
+
+    report = evaluate_publish_anomaly_gate_from_paths(
+        fetch_summary_path=fetch_path,
+        validation_report_paths=[val_path],
+    )
+    assert report.allow is True
+    assert read_bytes_count == 1
+    assert read_text_count == 0
+
+    bom_fetch = tmp_path / "fetch_summary_bom.json"
+    bom_fetch.write_bytes(b"\xef\xbb\xbf" + orig_read_bytes(fetch_path))
+    with pytest.raises(ValueError, match="BOM"):
+        evaluate_publish_anomaly_gate_from_paths(
+            fetch_summary_path=bom_fetch,
+            validation_report_paths=[val_path],
+        )
+
+
+def test_cli_publish_help_lists_all_seven_subcommands_and_domain_modules_have_no_print_or_logging(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Verify publish help exposes all 7 subcommands and publish/ modules avoid print/logging."""
@@ -2987,6 +3040,7 @@ def test_cli_publish_help_lists_all_six_subcommands_and_domain_modules_have_no_p
         assert subcmd in help_out, f"Missing subcommand {subcmd!r} in `publish --help`"
 
     for rel_path in (
+        Path("src/ets2_realism/publish/_io.py"),
         Path("src/ets2_realism/publish/local_sync.py"),
         Path("src/ets2_realism/publish/gate.py"),
         Path("src/ets2_realism/publish/steamcmd.py"),
@@ -2994,7 +3048,9 @@ def test_cli_publish_help_lists_all_six_subcommands_and_domain_modules_have_no_p
         Path("src/ets2_realism/publish/workflow_summary.py"),
         Path("src/ets2_realism/publish/__init__.py"),
     ):
-        tree = ast.parse((REPO_ROOT / rel_path).read_text("utf-8"), filename=str(rel_path))
+        full_path = REPO_ROOT / rel_path
+        assert full_path.is_file(), f"Missing domain module: {rel_path}"
+        tree = ast.parse(full_path.read_text("utf-8"), filename=str(rel_path))
         for node in ast.walk(tree):
             if (
                 isinstance(node, ast.Call)

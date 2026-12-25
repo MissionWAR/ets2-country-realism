@@ -442,6 +442,16 @@ def test_load_fetch_summary_json_rejects_non_object_and_corrupt_json(
         load_fetch_summary_json(bad_file)
 
 
+def test_load_fetch_summary_json_rejects_utf8_bom_and_missing_file(tmp_path: Path) -> None:
+    bom_file = tmp_path / "fetch_summary_bom.json"
+    bom_file.write_bytes(b"\xef\xbb\xbf" + json.dumps({"ok": True}).encode("utf-8"))
+    with pytest.raises(ValueError, match="Fetch summary must not contain a UTF-8 BOM"):
+        load_fetch_summary_json(bom_file)
+
+    with pytest.raises(FileNotFoundError, match="Fetch summary does not exist"):
+        load_fetch_summary_json(tmp_path / "missing_fetch_summary.json")
+
+
 def test_emit_text_output_normalizes_crlf_and_cr_to_lf(tmp_path: Path) -> None:
     out_file = tmp_path / "nested" / "out.txt"
     _emit_text_output("line1\r\nline2\rline3", out_path=out_file, append=False)

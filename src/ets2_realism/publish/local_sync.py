@@ -667,16 +667,22 @@ def run_local_workshop_sync(
         vdf_root = ephemeral_root / "vdf"
 
         for edition in _CANONICAL_EDITIONS:
-            edition_res = release_summary.editions[edition]
+            edition_res = release_summary.editions.get(edition)
             if edition not in targeted_editions:
                 editions_outcomes[edition] = LocalSyncEditionOutcome(
                     edition=edition,
                     status="skipped_not_targeted",
                     publishedfileid=item_ids[edition],
-                    payload_sha256=edition_res.payload_sha256,
-                    package_version=edition_res.package_version,
+                    payload_sha256=(
+                        edition_res.payload_sha256 if edition_res is not None else None
+                    ),
+                    package_version=(
+                        edition_res.package_version if edition_res is not None else None
+                    ),
                 )
                 continue
+            if edition_res is None:
+                raise ValueError(f"Release summary is missing edition {edition!r}")
 
             item_id = item_ids[edition]
             assert item_id is not None

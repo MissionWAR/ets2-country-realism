@@ -419,7 +419,9 @@ def _handle_publish_steamcmd_run(args: argparse.Namespace) -> int:
 
         if release_summary_path is not None:
             release_summary = load_release_summary_json(release_summary_path)
-            edition_res = release_summary.editions[edition]
+            edition_res = release_summary.editions.get(edition)
+            if edition_res is None:
+                raise ValueError(f"Release summary is missing edition {edition!r}")
             if payload_sha256 is None:
                 payload_sha256 = edition_res.payload_sha256
             if package_version is None:

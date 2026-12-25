@@ -2036,3 +2036,116 @@ def test_local_sync_total_failure_preserves_prices_lock_and_partial_failure_bloc
     assert git_cmds[0][:3] == ["git", "add", "--"]
     assert "CHANGELOG_SUMMER.md" in git_cmds[0][3:]
     assert "CHANGELOG_WINTER.md" not in git_cmds[0][3:]
+
+
+def test_cli_steamcmd_run_missing_edition_in_release_summary_returns_exit_1(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """WR-06: partial release_summary.json missing --edition returns exit 1 (no KeyError)."""
+    from ets2_realism.cli import main
+
+    partial_summary = PhaseAReleaseSummary(
+        build_date="2026-11-20",
+        force_run=False,
+        any_changed=True,
+        snapshots_changed=False,
+        summer_changed=True,
+        winter_changed=False,
+        changed_editions=["summer"],
+        editions={
+            "summer": EditionReleaseResult(
+                edition="summer",
+                changed=True,
+                snapshot_changed=False,
+                package_version="1.62-2026.47",
+                previous_package_version=None,
+                payload_sha256="1" * 64,
+                snapshot_sha256="2" * 64,
+                workshop_dir=Path("dist/workshop/summer"),
+                local_zip_path=Path("dist/local/summer.zip"),
+                snapshot_path=Path("dist/snapshots/summer.json"),
+                changelog_path=Path("CHANGELOG_SUMMER.md"),
+                validation_ok=True,
+            ),
+        },
+    )
+    rs_path = tmp_path / "partial_release_summary.json"
+    rs_path.write_text(
+        json.dumps(partial_summary.model_dump(mode="json"), indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    vdf_path = tmp_path / "winter.vdf"
+    vdf_path.write_text('"workshopitem"\n{\n}\n', encoding="utf-8")
+    monkeypatch.setenv("STEAM_USERNAME", "local_user")
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+
+    rc = main(
+        [
+            "publish",
+            "steamcmd-run",
+            "--steamcmd",
+            str(tmp_path / "steamcmd.exe"),
+            "--vdf",
+            str(vdf_path),
+            "--edition",
+            "winter",
+            "--publishedfileid",
+            "3222222222",
+            "--auth-mode",
+            "cached_login",
+            "--release-summary",
+            str(rs_path),
+            "--receipt-out",
+            str(tmp_path / "winter-receipt.json"),
+        ]
+    )
+    cap = capsys.readouterr()
+    assert rc == 1
+    assert "Release summary is missing edition 'winter'" in cap.err
+
+
+def test_local_sync_partial_release_summary_raises_value_error_not_key_error(
+    tmp_path: Path,
+    session_core_editions: dict[str, BuiltEditionPaths],
+) -> None:
+    """WR-06: partial release_summary.json raises clean ValueError when targeted edition missing."""
+    from ets2_realism.publish.local_sync import run_local_workshop_sync
+
+    bundle_dir, _ = _stage_fake_bundle(
+        tmp_path / "partial_rs_bundle",
+        session_core_editions,
+        nested_dist=True,
+    )
+    rs_path = bundle_dir / "dist" / "release_summary.json"
+    raw_rs = json.loads(rs_path.read_text("utf-8"))
+    del raw_rs["editions"]["winter"]
+    rs_path.write_text(json.dumps(raw_rs, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+    state_path = tmp_path / "state" / "published.json"
+    write_published_ledger(PublishedLedger(), state_path)
+
+    with pytest.raises(ValueError, match="Release summary is missing edition 'winter'"):
+        run_local_workshop_sync(
+            summer_item_id=3111111111,
+            winter_item_id=3222222222,
+            bundle_dir=bundle_dir,
+            target_edition="all",
+            state_path=state_path,
+            baseline_dir=BASELINE_DIR,
+            dry_run=True,
+        )
+
+    # Targeting only the present edition succeeds cleanly without KeyError
+    res_summer = run_local_workshop_sync(
+        summer_item_id=3111111111,
+        bundle_dir=bundle_dir,
+        target_edition="summer",
+        state_path=state_path,
+        baseline_dir=BASELINE_DIR,
+        dry_run=True,
+    )
+    assert res_summer.ok is True
+    assert res_summer.editions["summer"].status == "dry_run_prepared"
+    assert res_summer.editions["winter"].status == "skipped_not_targeted"

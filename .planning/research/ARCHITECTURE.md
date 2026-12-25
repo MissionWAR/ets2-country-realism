@@ -1,291 +1,520 @@
-# Architecture Patterns: ETS2 1.62 Map Combo & Generator Architecture
+# Architecture Research: ETS2 Country Realism v2.0 Integration
 
-**Domain:** Euro Truck Simulator 2 (ETS2 `1.62.3.3s`) Map Combo Country Definitions, Realism Overlays & Automated Mod Generator  
-**Researched:** 2026-11-15  
-**Overall Confidence:** **HIGH** (empirically verified against ETS2 `1.62.3.3s` game archives, Workshop mods `3249064596` & `3668352310`, `86` country-touching map mods in `D:\ETS2Data\Euro Truck Simulator 2\mod`, local `scs-modding-wiki` docs, and official SCS Software forum documentation)
-
----
-
-## Executive Recommendation
-
-**Do NOT build 50 hardcoded map-combo presets, and do NOT ship a monolithic 75-to-200 country `.sui` dump like Workshop `3249064596`.**
-
-Adopt **Option C: Modular Field-Ownership Registry + Dual-Track Build Architecture**:
-1. **Strict Field-Ownership Separation (`RealismOverlay` vs `MapGeometryAndIdentity`):** Treat `fuel_price`, seasonal `time_zone`/`time_zone_name`, seasonal `lights_mandatory`, `driving_tired_offence`, and `speed_limits` (`car`/`truck`/`bus`) as realism-owned overlays, while treating `country_id`, `country_code`, `iso_country_code`, `name*`, `pos`, `imperial_units`, `leftside_traffic`, `secondary_time_zone*`, `regions[]`, `region_areas[]`, rail/tram speed classes, and map-higher `mass_limit_per_axle_count[]` as map-owned geometry/identity state that must be **preserved, never invented**.
-2. **Track 1 — Steam Workshop Core Editions (`Summer` & `Winter`) + Single Optional ProMods Addon:**
-   - **Core (`ETS2 V2 Realism - Summer` / `Winter`):** Targets Vanilla ETS2 `1.62+` + all official SCS DLCs cleanly (`36` vanilla countries sourced fresh from `def.scs`, `def/sign/board/*.sii` referencing untouched base textures via `local_module.ets2v2_fuel.sii`, `mp_mod_optional: true`, `base/`/`dlc_*` ready if future DLC overrides diverge). Zero ProMods/map-mod files leak into Core.
-   - **Optional ProMods Addon (or thin ProMods EU+ME+TGS+MA patch):** Built cleanly from pinned ProMods def baselines (`pm_fuel`, `pm_me_fuel`, `pm_tgs_fuel` + ProMods-only countries + merged UK/Finland/Russia/etc.), preserving `scotland`/`wales` regions and ProMods localizations.
-3. **Track 2 — Open-Source Local Auto-Merger CLI (`ets2v2 compose`):** Ships the same VFS + SII/SUI merge engine used in CI, consuming the project's versioned global `realism-snapshot-{summer|winter}.json` (~200+ world countries/territories) to scan a user's *own* `mod/` folder and active load order, extract their exact winning country/speed-limit definitions (`ProMods + RusMap + RoEx + UMCF + TST + Beyond + JRR + SE Asia + RoC + EAA + Africa`), patch only realism-owned fields, and emit a single personalized `zz_ETS2V2_ComboPatch_{Summer|Winter}.scs` placed at the top of Mod Manager.
+**Domain:** ETS2 `1.62+` clean-room data pipeline, mod compiler, SteamCMD Workshop CD, and game-patch drift tooling (`ets2_realism`)
+**Researched:** 2026-12-13
+**Confidence:** HIGH (grounded in direct inspection of `src/ets2_realism/`, `tests/`, `.github/workflows/`, `pyproject.toml`, SCS Modding Wiki Workshop Uploader docs, and Valve Steamworks `workshop_build_item` VDF specifications)
 
 ---
 
-## 1. How ETS2 `1.62.3.3s` & Map Mods Define and Load Countries (Verified Facts)
+## Standard Architecture
 
-### 1.1 Vanilla Game Baseline (`def.scs` + `dlc_*.scs`)
-Empirically inspected in `D:\SteamLibrary\steamapps\common\Euro Truck Simulator 2` (build `1.62.3.3`):
+### System Overview (v2.0 Target Architecture)
 
-- **`def.scs` (`HashFS v2`, 66,066 entries)** contains:
-  - `def/country.sii`: Master country storage file containing `@include "country/<name>.sui"` for **36 countries**, including `iceland.sui` (`country_id: 26`, `country_code: "IS"`, `mass_limit_per_axle_count` up to `60000` kg / 5 axles).
-  - `def/country.custom.sii`: Legacy backward-compatibility stub (`@include "/custom/country.sii"`) carrying an explicit SCS deprecation warning; mods must never rely on it.
-  - **Regional sub-boxes in 1.62 Vanilla (`regions[]` + `region_areas[]`):** Four vanilla countries in `def.scs` already declare regional bounding boxes (`left, right, top, bottom`):
-    - `bosnia.sui`: 6× `regions[]: rep_srpska` + `region_areas[]`
-    - `finland.sui`: `regions[]: the_north` + `region_areas[]` (consumed by `def/country/finland/traffic_density.sii` to halve AI density via `spawn_frequency_modifier: 0.5`)
-    - `norway.sui`: `regions[]: rc_train` and `regions[]: the_north` + `region_areas[]`
-    - `spain.sui`: `regions[]: catalonia`, `navarre`, and 2× `basque` + `region_areas[]`
-  - **Per-country subfolders (`def/country/<country>/`):** `speed_limits.sii`, `license_plates.sii`, `traffic.sii`, `bus_data.sii`, and optionally `traffic_density.sii`. Inside `speed_limits.sii`, SCS defines dot-prefixed unit names `.speed_limit.car`, `.speed_limit.truck`, `.speed_limit.bus`, `.speed_limit.train`, and `.speed_limit.tram`.
-  - **Fuel price totems:** `def.scs` contains `12,956` `def/sign/board/*.sii` templates, of which `555` are gas/fuel price signs (`es_95_01.sii`, `gas_de_big_95.sii`, `gas_gb_big_95.sii`, etc.) using `model_name: ""` and localization placeholders like `@@fp_es_natural95@@`. Those `@@fp_*@@` keys resolve against SCS's stripped-directory `locale.scs` database.
-- **`dlc_*.scs` country footprint:** Inspecting all official map DLCs in `1.62.3.3s` confirms **zero** DLC archives define `def/country.*.sii` or `def/country/*.sui`. Only five DLCs carry `def/country/` overrides at all, exclusively `traffic.dlc_<id>.sii`:
-  - `dlc_balt.scs` (4), `dlc_fr.scs` (1), `dlc_iberia.scs` (2), `dlc_it.scs` (9), `dlc_north.scs` (3). `dlc_greece`, `dlc_iceland`, `dlc_balkan_e`, `dlc_balkan_w`, and `dlc_east` carry `0` `def/country*` files.
-
-### 1.2 Real-World Map Mod Ecosystem Patterns (Census of 503 User Mods)
-Scanning all `503` packages in `D:\ETS2Data\Euro Truck Simulator 2\mod` found **`86` mods** modifying `def/country*`, `speed_limits.sii`, or fuel boards, revealing **six structural variations** that break naive generators:
-
-| Map Mod / Fix | Archive Type | Registration File(s) (`def/country*.sii`) | Fragment Format & Location | Special Complexity Discovered |
-| :--- | :--- | :--- | :--- | :--- |
-| **ProMods EU v2.84** | ZIP | `country.promods.sii` (19 includes), `country.rus.sii` (`belarus`) | 59 `.sui`, 58 `speed_limits.sii` in `def/country/` | Adds `regions[]: scotland`, `wales` in `uk.sui` (used by `uk/traffic.promods.sii` & `mb_sprinter_amb/{scotland,wales}.sii`); changes `belgium`/`czech`/`greece`/`finland` attrs; `450` `sign/board/*.sii` in `promods-eu-map` read `@@fp_*@@` from `promods-eu-assets/.../local_module.pm_fuel.sii`. |
-| **ProMods ME v2.84 / MA v1.04 / TGS v1.70** | ZIP | `country.mideast.sii` (8), `country.mgm.sii` (2), `country.kz.sii` (3) | `.sui` (9 ME, 4 MA, 4 TGS) | Ships unused un-included `.sui`s (`libya.sui` in ME; `algeria`/`libya1` in MA); TGS `russia.sui` has `16` secondary TZs + `cc="RUS"`; ME/TGS totems read `local_module.pm_me_fuel.sii` & `pm_tgs_fuel.sii`. |
-| **RusMap Def** | HashFS v1 | `country.rus.sii` (`belarus`) | 2 `.sui` (`belarus`, `russia`) | `russia.sui` has `9` secondary TZs, `pos=(100000,0,-44500)`, and **6-axle `48000` kg**. |
-| **Trans-Siberian Truckway (TST)** | ZIP | `country.tsibir.sii` (`japan`) | 2 `.sui` (`japan.sui`, `russia.sui`) | `russia.sui` has **`27` secondary TZs** and **6-axle `48000` kg**. |
-| **ROEX 5.4 / SibirMap / Baikal / Far East / RussiaEast / WesternYakutia** | HashFS v1 & ZIP | `country.roext.sii` (ROEX), `country.kzsum.sii` (Sibir), none (regional addons) | Mostly `russia.sui` / `kazakhstan.sui` / `belarus.sui` | `WesternYakutia-B3.scs` ships malformed un-included `def/country/russia.a331.sii`. Multiple eastern addons ship competing full `russia.sui` copies. |
-| **GMC Map Combo Fixes (`UMCF`, `gmc.beyond.fix`, `UMCF PM Patch`)** | ZIP | `country.7rm2.sii` (**empty `{}`**), `country.kz.rtc.sii` (**empty `{}`**), `country.kz.sii`, `country.beyond.sii` (**empty `{}`**), `country.byd*.sii` | Mixed `.sui` & `.sii` (`chad.sii`, `thailand.sii`, `kazakhstan.sii`, `iraq1.sui`, `saudia1.sui`, `sudan1.sui`, `rta_azerbjn.sui`) | **Combo suppression idiom:** Disables duplicate `country.*.sii` declarations from lower-priority maps by shadowing their exact `.sii` path with an empty `SiiNunit { }` stub! `UMCF` `kazakhstan.sui` uses `time_zone: 360` (`ALMT`), Cyrillic name, + `5` active (`7` declared) secondary TZ rects. |
-| **Southeast Asia Map / Roads of Chunghwa (RoC) / Project Japan Relocated** | ZIP | `country.sea.sii` (11), `country.taiwan.sii` (1–2), `country.tsibir.sii` (`japan.sii`) | **`.sii` extension** instead of `.sui` (`thailand.sii`, `taiwan.sii`, `china.sii`, `japan.sii`) | Fragments inside `def/country/` omit `SiiNunit` (included via `@include`), yet use `.sii` filenames! PJ Relocated ships 38 prefecture `.sii` files (`aichi.sii`, `id=229`, `#\material\ui\flags`) alongside `japan.sii`. |
-| **JRR (Indonesia)** | ZIP | `country.indo.sii` | 3 sub-country `.sui` (`indo_b` id=57, `indo_th` id=495, `indo_tm` id=496) | Sub-national IDs share `cc="ID"`. Gas totems hardcode numeric strings (`text: 15100` in `indo_gas_totem_01a.sii`) instead of `@@fp_*@@`. |
-| **EAA Rescaled & `eaa_map_semeuropa_v1`** | ZIP / HashFS v1 | `base/def/country.{eaa,mod_polar_circle,}.sii` vs `def/country.sii` (**empty `{}`**) | **1.48+ `base/` mount prefix** (`EAA Rescaled`); 39 state `.sui`s (`acre`..`tocantins`) in SemEuropa | `EAA Rescaled` overrides `base/def/country.sii` and raises axle limit up to **`80000` kg** (7 axles). `SemEuropa` removes Europe completely via empty `def/country.sii`! |
-| **Protected / Encrypted Archives (`12` total: `9` non-standard + `3` ZIP-encrypted)** | `AEM!` (`6` confirmed), `Bad magic` (`3`: PJ model2 + 2 rain mods), & encrypted ZIP (`3`) | Encrypted ZIPs: `Beyond_by_TerraMaps_1.scs`, `Beyond_by_TerraMaps_5.scs`, `161HybridPlus2.scs`; `AEM!`: `2.projectjapan-161-model1.scs`, `ProjectRussia5.7.1a.scs`, `Altai_Map 1.7.2.scs`, `M12_vostok_V.3.0.scs`, `nnmap130.scs`, `rfex.scs` | Unreadable directly with standard `zipfile` / `HashFS` readers | Central directory paths in encrypted ZIPs remain visible (`Beyond_1` lists 27 `.sui`s; `Beyond_5` lists 3), and GMC fix packs above them are plain ZIPs, while `AEM!` headers require external extraction tools (`sk-zk/Extractor` / `SXC Extractor`) or explicit fallback registries. |
-
-### 1.3 Engine Rules & Failure Mechanics (Verified)
-1. **Un-included `.sui` / `speed_limits.sii` files are inert:** Any file inside `def/country/<x>.sui` or `def/country/<x>/speed_limits.sii` is **not parsed by ETS2** unless an active `def/country(.infix).sii` storage file explicitly `@include`s it (`Documentation/Engine/Units` & `Game_data`). Evidence: `3249064596` ships `39` extra ProMods `.sui`s with zero `def/country.*.sii` files; ProMods EU ships `58` `speed_limits.sii` folders even though `country.promods.sii` + `country.rus.sii` register only `20` extra countries.
-2. **Duplicate `country_data` unit registration fails loudly:** All `def/country*.sii` files across all mounted archives are loaded into a single unit namespace. If our mod ships a *new* `def/country.realism.sii` that `@include`s a country already loaded by ProMods/RusMap/Beyond/etc., ETS2 fails with:
-   `<ERROR> [unit] The unit name 'country.data.<name>' is already taken by an existing unit (of type 'country_data').`
-   Conversely, overwriting a map mod's own `def/country.promods.sii` breaks combo overrides (`161HybridPlus2.scs` or `gmc.beyond.fix.scs`) and silently registers phantom countries with missing `/material/ui/flags/<iso>.mat` icons when the map mod is disabled.
-3. **Whole-file VFS shadowing with no partial attribute patching:** In ETS2 SII units, defining a second `country_data : country.data.uk` block to override only `fuel_price` causes the exact same duplicate-unit error. A realism mod **must** emit a complete `country_data` block for the overridden path.
-4. **Why `base/` vs `dlc_*` does NOT solve map mods:** Confirmed via SCS Wiki (`mod_manager.md`, `validation_errors_and_solutions_for_them.md`) and SCS Forums (`t=342966`, Aug 2025): `dlc_<id>/` mounts conditionally **only for official SCS DLCs** (where `dlc_` overrides `base/`), and **there is no `mod_<id>/` conditional directory feature**.
-5. **`speed_limits.sii` must override the exact file path, not use `.infix.sii`:** Because base/map `speed_limits.sii` files use file-scoped anonymous units (`.speed_limit.car`, `.speed_limit.truck`, `.speed_limit.bus`), adding `speed_limits.realism.sii` creates competing speed units where the engine uses the first encountered unit (`Games/ETS2/Modding_guides/1.19`). Direct replacement of `def/country/<c>/speed_limits.sii` is mandatory.
-6. **Steam Workshop & Convoy constraints (`1.62`):** Workshop Uploader requires `versions.sii` / `manifest.sii`, `mp_mod_optional: true`, valid UTF-8 (no BOM recommended, Unix `/` paths, no `..`), `mod_icon.jpg` (`276×162`), ZIP/folder or HashFS v2 (HashFS v1 prohibited for new uploads since 1.50). Each `base/` and `dlc_*` subdir must validate independently.
-
-### 1.4 Forensics of Existing Reference Mods (`3249064596` & `3668352310`)
-- **Why `3249064596` (*Real life fuel prices*) works across Vanilla + ProMods:** It ships **0 `def/country.*.sii`** files, **75 `def/country/*.sui`** files (`36` vanilla + `39` ProMods EU/ME/TGS/MA), **375 `def/sign/board/*.sii`** (`370` rewriting vanilla hardcoded/vanilla-`locale.scs` `@@fp_*@@` placeholders to `@@fp_*_kwo@@`, all with `model_name: ""`, paired with `locale/*/local_module.kworey_fuel_ets.sii`), plus direct overrides of ProMods' isolated totem files `locale/*/local_module.{pm_fuel,pm_me_fuel,pm_tgs_fuel}.sii`. When ProMods is absent, unused `.sui`s and `local_module.pm_*` keys are harmlessly ignored; when ProMods is active, ProMods' own `country.*.sii` includes `3249064596`'s `.sui`s and ProMods' `sign/board/*.sii` totems look up `3249064596`'s updated `local_module.pm_*` strings.
-- **Exact reasons `3249064596` broke Map Combos & ETS2 `1.62`:** Because its 75 `.sui` files are stale monolithic copies rather than field-level merges:
-  1. **ProMods UK (`uk.sui`):** Reverts `country_code` `"GB"` → `"UK"`, resets `pos` to `(-42290, 0, -14150)`, and **deletes `regions[]: scotland` & `regions[]: wales` + `region_areas[]`**, breaking ProMods' regional Scottish/Welsh AI ambulance spawns (`uk/traffic.promods.sii`).
-  2. **RusMap & Trans-Siberian Russia (`russia.sui`):** Freezes `15` ProMods TGS secondary timezones & max `44t` axle weight — deleting **12 eastern Siberian timezones** from TST (`27` secondary TZs) and stripping `48t` 6-axle limits from both RusMap (`9` TZs, `48t`) and TST (`48t`). Placing `3249064596` below them breaks fuel prices instead.
-  3. **UMCF Kazakhstan (`kazakhstan.sui`):** Reverts `time_zone: 360` (`ALMT`) → `300`, `"Казахстан"` → `"Kazakhstan"`, and wipes all `5` active `secondary_time_zone_area[]` rectangles (`AQTT`).
-  4. **ETS2 `1.62` regressions & authoring bugs:** Ships `iceland.sui` with old `40t` max (nerfing Vanilla `1.62` Iceland's `60t` limit), `greece.sui` with `40t` (vs `1.62` `44t`), `armenia.sui` with `leftside_traffic: true` (wrong side of the road!), and `estonia.sui` with `name: "@@tz_eest@@i"` (botched regex replace of `"Eesti"`).
-- **Exact pitfall in `3668352310` (*Updated WINTER speed limits*):** Injects `@include "_vtd/<country>.sui"` at the bottom of `36` `.sui` files (plus `3nK`-encoded `speed_limits.sii`), which **drops** vanilla `1.62` `regions[]`/`region_areas[]` (`bosnia` `rep_srpska`, `finland` `the_north`, `norway` `rc_train`/`the_north`, `spain` `catalonia`/`navarre`/`basque`) and hardcodes `_worldmap`/`_helsinki` third-party traffic-density regions. V2 must **preserve** base `regions[]`/`region_areas[]` cleanly.
-
----
-
-## 2. Map Combo Architecture Comparison
-
-| Criterion | Option A: Static Combo Presets (Monolithic / 50+ Packs) | Option B: Pure Local CLI Auto-Merger Only | Option C (**Recommended**): Field-Ownership Registry + Clean Workshop Core/PM + Local Auto-Merger CLI |
-| :--- | :--- | :--- | :--- |
-| **Casual Workshop UX** | Good only for exact Vanilla or 1 PM snapshot | Poor (requires running local CLI + repacking mod) | **Best** — 1-click Subscribe for Vanilla+DLC Core (`Summer`/`Winter`) + 1 optional ProMods Addon |
-| **Arbitrary Map Combos** (`50–150+` map mods, beyond/JRR/SEA/RoC/EAA/Africa/TST/HybridPlus) | **Broken** — requires N×2 presets; silently breaks when any map updates | **Perfect** — builds directly against user's exact installed files | **Best** — CLI uses same generator engine + global `realism-snapshot.json` to emit a single tailored `zz_ETS2V2_ComboPatch.scs` |
-| **Convoy / MP (`mp_mod_optional: true`)** | Works on Workshop; impossible per-combo without spam | Harder (friends must share generated `.scs` or run same CLI) | **Optimal** — Core & PM Addon stay canonical on Steam Workshop; heavy combo users already share custom load orders |
-| **Zero-Clobber Field Safety** | Fragile (manual `build_country_merge.py` drifts per update) | High (reads user's live map defs) | **Enforced by schema** — generator refuses to overwrite map-owned geometry/region/TZ fields |
-| **Encrypted / `AEM!` Map Mods** | Fails unless author manually extracts every update | Partial (needs fallback or user-extracted defs) | **Handled cleanly** — reads unencrypted GMC fix packs above encrypted base mods + `realism-snapshot` geometry fallback + clear error report |
-| **CI/CD & Maintenance Burden** | Unmaintainable (`50+ × 2` builds) | Low CI cost, high user friction | **Low** — CI publishes 1 Summer + 1 Winter Core (+ optional PM Addon) + `realism-snapshot-{season}.json` artifact |
-
-**Why Option C wins:** Trying to maintain Workshop compatibility packs for every combination of ProMods, RusMap, ROEX, HybridPlus, UMCF, Beyond, SibirMap, Altai, TST, JRR, SE Asia, RoC, Project Japan, EAA, and RIW creates an unmaintainable $O(2^k)$ combinatorial matrix and permanently lags map releases. Conversely, dropping Steam Workshop support in favor of a CLI-only tool alienates 90%+ of subscribers and Convoy players. Separating **data collection + realism rules** (`realism-snapshot-{season}.json`) from **target geometry acquisition** lets the **exact same `compose/merge` core** power both automated CI builds (Workshop Core + ProMods Addon) and zero-guesswork local combo patching (`ets2v2 compose`).
-
----
-
-## 3. Recommended System Architecture
-
-### 3.1 System & Data-Flow Pipeline
-
-```mermaid
-flowchart LR
-    subgraph S1["1. Fetch & Snapshot"]
-        FX["ECB / FX API"]
-        FUEL["Fuel Sources (EU WOB, UK, GlobalPetrolPrices, EIA...)"]
-        LAWS["Curated Laws YAML (Speeds, Lights, DST, Axles)"]
-    end
-
-    subgraph S2["2. Normalize & Validate"]
-        NORM["Schema Validator & Currency/Unit Converter"]
-        SNAP["realism-snapshot-{summer|winter}.json (200+ countries/regions)"]
-    end
-
-    subgraph S3["3. VFS & Geometry Inspection"]
-        BASE["ETS2 1.62 def.scs Extractor"]
-        PM["Pinned ProMods Def Baseline (Optional Addon)"]
-        LOCAL["User mod/ + game.log / profile.sii Scanner (CLI Mode)"]
-    end
-
-    subgraph S4["4. Compose & Merge (Field-Ownership Engine)"]
-        RESOLVE["Country Identity Resolver (iso_country_code / country_id / slug alias)"]
-        MERGE["AST-Safe SII/SUI & speed_limits Merger"]
-        TOTEM["Sign Board & local_module Generator (Zero-DDS)"]
-    end
-
-    subgraph S5["5. Validate & Package"]
-        LINT["Static Validator (IDs, UTF-8, @include, SII syntax, Uploader rules)"]
-        PACK["Emitter: Folder / ZIP / HashFS v2 + Workshop Uploader Manifests"]
-    end
-
-    FX --> NORM
-    FUEL --> NORM
-    LAWS --> NORM
-    NORM --> SNAP
-
-    SNAP --> MERGE
-    BASE --> RESOLVE
-    PM --> RESOLVE
-    LOCAL --> RESOLVE
-    RESOLVE --> MERGE
-    SNAP --> TOTEM
-
-    MERGE --> LINT
-    TOTEM --> LINT
-    LINT --> PACK
-```
-
-### 3.2 Component Boundaries
-
-| Component / Package | Responsibility | Inputs | Outputs | Must NOT Do |
-| :--- | :--- | :--- | :--- | :--- |
-| `src/ets2v2/fetch/` | Fetch live FX rates & international fuel prices with retry, caching, staleness thresholds (`max_age_hours`) | Public fuel APIs/pages, ECB rates, fallback overrides | Raw fetched records + provenance metadata | Hardcode game paths or write `.sui` directly |
-| `src/ets2v2/normalize/` | Convert national currencies → EUR/L, reconcile diesel/gasoline grades (`95`/`98`/`diesel`/`lpg` for totems), validate laws YAML (`summer`/`winter` DST, lights, speed limits) | Raw fuel records, `data/laws/*.yaml`, `data/country_aliases.yaml` | `realism-snapshot-{summer\|winter}.json` (schema-validated) | Guess missing `country_id` or map coordinates |
-| `src/ets2v2/vfs/` | Read `def.scs`, `dlc_*.scs`, and local `mod/` archives (`zip`, `HashFS v1`, `HashFS v2`, unpacked dirs); simulate ETS2 load order including `base/`, `dlc_*/`, `.sui`/`.sii` resolution, and empty `country.*.sii` suppressors | Archive paths + ordered mod list | `EffectiveVfsSnapshot` (winning raw files + origin provenance + unreadable `AEM!`/encrypted list) | Silently ignore unreadable encrypted archives |
-| `src/ets2v2/sii/` | Tokenize/parse/edit `country_data`, `country_speed_limit`, `sign_board_template`, `localization_db` while preserving comments, formatting, `secondary_time_zone*`, `regions[]`, `region_areas[]`, rail/tram blocks | Raw `.sii`/`.sui` bytes | Typed `CountryDef`, `SpeedLimitsDef`, diagnostic lints | Regex-replace raw substrings (`"est"` → `"@@tz_eest@@i"` bug) |
-| `src/ets2v2/merge/` | Enforce **Field-Ownership Contract**; map target `CountryDef` (e.g. `indo_b`→`IDN`, `aichi`→`JPN`, `westbank`→`PSE`, `nireland`→`GBR`) to `RealismSnapshot`; apply seasonal patches | `EffectiveVfsSnapshot` + `RealismSnapshot` + merge policy | Merged virtual file map (`def/country/*`, `def/sign/board/*`, `locale/*`) | Emit `def/country.*.sii` registration files or overwrite `pos`/`country_id`/`regions[]` |
-| `src/ets2v2/validate/` | Static verification: balanced braces, unique `country_id` & unit names across VFS, valid `@@tz_*@@` / `@@fp_*@@` keys, no `model_name` leaks, UTF-8 validity, Workshop `versions.sii` / `manifest.sii` / `276×162` JPG checks | Output mod tree + target `EffectiveVfsSnapshot` | Pass/fail validation report + exit code | Pass a build if any generated country fails parse or duplicates a unit |
-| `src/ets2v2/package/` | Write clean build directories, uncompressed ZIP-`.scs` (Workshop-ready), or local `HashFS v2`; preserve `base/` / `dlc_*` layout if needed | Validated mod tree + edition metadata | Ready-to-upload Workshop stage or `zz_ETS2V2_ComboPatch_*.scs` | Emit legacy HashFS v1 for Steam Workshop |
-| `src/ets2v2/cli.py` | Orchestrate `fetch`, `build-snapshot`, `build-workshop`, `build-promods`, and `compose-local` commands | CLI args, config paths | Exit codes + concise diff/conflict summaries | Mix network scraping directly inside `compose-local` |
-
----
-
-## 4. Critical Architectural Patterns to Follow
-
-### Pattern 1: Strict Field-Ownership Contract (Map Identity vs Realism Overlay)
-Never store whole `.sui` blobs in source control or static templates. Model field ownership explicitly in code:
-
-```python
-from dataclasses import dataclass
-from typing import Literal
-
-@dataclass(frozen=True)
-class FieldOwnershipPolicy:
-    # REALISM-OWNED (safe to patch from RealismSnapshot when enabled)
-    fuel_price: Literal["always"] = "always"
-    lights_mandatory: Literal["always"] = "always"
-    driving_tired_offence: Literal["always"] = "always"
-    speed_limits_road: Literal["always"] = "always"  # car, truck, bus only; NEVER overwrite train/tram
-
-    # CONDITIONAL / GUARDED REALISM FIELDS
-    time_zone: Literal["patch_if_single_tz", "always_dst_shift"] = "patch_if_single_tz"
-    axle_mass_limits: Literal["max_of_map_and_real", "always", "preserve_map"] = "max_of_map_and_real"
-
-    # MAP-OWNED IDENTITY & GEOMETRY (NEVER overwrite from RealismSnapshot)
-    # country_id, name, name_localized, country_code, iso_country_code, pos,
-    # imperial_units, leftside_traffic, trailer_standalone,
-    # secondary_time_zone_area[], secondary_time_zone[], secondary_time_zone_name[],
-    # regions[], region_areas[]
-```
-
-**Why `patch_if_single_tz` and `max_of_map_and_real` prevent Map Combo disasters:**
-- Multi-timezone countries (`russia.sui` with 1–27 `secondary_time_zone_area[]` rects; `kazakhstan.sui` in UMCF with `ALMT` + 5 `AQTT` rects; `brazil.sui` in EAA with 2 rects) retain their primary/secondary TZ geometry untouched unless the TZ engine verifies no regional secondary zone collision occurs.
-- Axle limit updates never downgrade a map's higher regional standard (preserving ETS2 `1.62` Vanilla Iceland `60t`, Finland `105t`, RusMap/TST Russia `48t`, and EAA South America `80t`).
-- Base `regions[]` / `region_areas[]` (`rep_srpska`, `the_north`, `rc_train`, `catalonia`, `navarre`, `basque`, `scotland`, `wales`) are **always preserved verbatim**, avoiding both `3249064596`'s ProMods UK breakage and `3668352310`'s `_vtd` breakage.
-
-### Pattern 2: Include-Aware Target Discovery (`.sui`, `.sii`, `base/`, Empty Stubs)
-In `compose-local` (and when building the ProMods Addon), **never assume** country definitions are named `def/country/*.sui`. Always parse active `def/country(.infix).sii` files from the simulated VFS:
-1. Collect all mounted files matching `^(?:base/|dlc_[^/]+/)?def/country(?:\.[^/]+)?\.sii$` (respecting load-order winner per relative VFS path after normalizing `base/`/`dlc_*/` mount rules).
-2. Extract `@include "..."` directives (ignoring `#`/`//` comments; tolerating BOM and both `.sui` and `.sii` targets — solving **Southeast Asia**, **Roads of Chunghwa**, **Project Japan**, and **GMC Beyond Fix** automatically!).
-3. If a higher-priority compatibility fix ships an **empty** `def/country.<mod>.sii` (`SiiNunit { }` like `UMCF`'s `country.7rm2.sii` or `eaa_map_semeuropa_v1`'s `country.sii`), the lower-priority mod's includes are automatically discarded!
-4. Emit merged outputs at the exact winning relative path (`def/country/<slug>.sui` OR `def/country/<slug>.sii`), **without** emitting `def/country.*.sii` unless needed, and normalize output mount layout consistently (`def/country/...` at top priority overrides `base/def/country/...` cleanly in VFS, or mirror `base/` if generating a replacement package).
-
-### Pattern 3: Zero-DDS Dual-Tier Fuel Totem Architecture
-Confirmed by V1's `DDS-SPIKE-VERDICT.md` (custom Pillow DDS textures fail due to missing mipmaps/DXGI sRGB rejection in DX11) and `def.scs` + `3249064596` inspection:
-- **Vanilla totems (`def.scs` `555` gas boards, `370+` active price slots):** Rewrite only `def/sign/board/*.sii` `sign_template_text.text` placeholders from `@@fp_<c>_<grade>@@` to mod-namespaced keys `@@fp_<c>_<grade>_ets2v2@@`, preserving every `font_face`, `coords_*`, and `model_name: ""`, backed by `locale/*/local_module.ets2v2_fuel.sii`.
-- **ProMods totems (`promods-eu-map`, `promods-tgs-defmap`):** Leave ProMods' `def/sign/board/*.sii` untouched and override only `locale/*/local_module.{pm_fuel,pm_me_fuel,pm_tgs_fuel}.sii` inside the ProMods Addon (or `compose-local` output when ProMods assets are detected), updating all 450+ ProMods boards without asset duplication.
-- **Community map hardcoded totems (`JRR`, `7RM`):** In `compose-local`, optionally scan `def/sign/board/*.sii` for numeric-literal boards matching known map totem naming patterns (`kg_gas_*`, `indo_gas_totem_*`), or keep scope opt-in via `--patch-hardcoded-totems`.
-
-### Pattern 4: Safe SII Field Rewriter (Zero Naive Global String Substitution)
-Instead of global regex replacement on raw text (which turned `"Eesti"` into `"@@tz_eest@@i"` in `3249064596` when substituting `est`!), parse SII blocks into structural attribute spans (`key`, `value`, `inline_comment`, line span) and rewrite only targeted scalar/array attributes (`fuel_price`, `lights_mandatory`, `time_zone`, `time_zone_name`, `driving_tired_offence`, `mass_limit_per_axle_count[]`) while leaving surrounding comments, `regions[]`, `region_areas[]`, and `secondary_time_zone*` byte-for-byte intact.
-
----
-
-## 5. Anti-Patterns to Avoid
-
-1. **Shipping a global `def/country.ets2v2.sii` containing map-mod `@include`s:** Guaranteed `<ERROR> [unit] The unit name 'country.data.<x>' is already taken` whenever any map mod is enabled, and orphan country UI entries when disabled.
-2. **Bundling non-vanilla `.sui` files inside Core Vanilla+DLC Workshop mods:** Even though un-included `.sui` files don't crash vanilla, bundling stale ProMods/map `.sui` files into the Core Workshop edition creates the exact silent combo-breaking hazard `3249064596` suffers from. Keep Core strictly `def.scs`-scoped (`36` countries).
-3. **Editing or shipping `def/country.custom.sii`:** Explicitly deprecated by SCS in `def.scs` (`# will be removed in some future patch`).
-4. **Assuming `.sui` extension or root `def/` path:** Breaks Southeast Asia (`.sii`), Roads of Chunghwa (`.sii`), Project Japan (`.sii`), GMC Beyond Fix (mixed `.sui`/`.sii` + renamed files like `iraq1.sui`), and EAA Rescaled (`base/def/...`).
-5. **Silently skipping `AEM!` or encrypted ZIP archives in `compose-local`:** If a user's load order contains an encrypted def archive with no unencrypted GMC fix above it (`161HybridPlus2.scs`, `ProjectRussia5.7.1a.scs`), silently omitting it or overwriting with Vanilla defaults causes wrong TZs or duplicate-unit bugs. Always emit a clear actionable diagnostic listing unreadable archives and whether an unencrypted fix above them resolved the country.
-6. **Overwriting `speed_limits.sii` by dropping `train` / `tram` units or adding `speed_limits.realism.sii`:** Breaking `.sii` unit rules leaves stale base limits active or breaks city trams/trains. Always merge `car`/`truck`/`bus` into the target country's existing `speed_limits.sii` preserving all other `vehicle_speed_class` blocks.
-
----
-
-## 6. Proposed Repository Layout (`d:\CODE\Ets2 Mod V2`)
+v2.0 preserves the existing 12-subpackage AST-enforced DAG, `paths.py` stdlib-only leaf, `audit/` quarantine (`cli/audit_cmd.py` sole importer), zero-heredoc SHA-pinned GitHub Actions rules, and sibling `_ets2_realism_data` Hatchling wheel packaging. Every v2.0 capability slots into an existing architectural tier with zero new top-level subpackages and zero DAG wall relaxations.
 
 ```text
-d:\CODE\Ets2 Mod V2\
-├── pyproject.toml                     # Python 3.12+ package, CLI entrypoint `ets2v2`, ruff/pytest config
-├── data/
-│   ├── laws/
-│   │   ├── speed_limits.yaml          # Canonical seasonal car/truck/bus speed rules by ISO3 + subregions
-│   │   ├── lighting_and_tz.yaml       # Seasonal summer/winter DST timezones & DRL rules (200+ countries)
-│   │   └── weights_and_rules.yaml     # Optional axle caps + preserve_if_higher flags
-│   ├── mappings/
-│   │   ├── country_aliases.yaml       # Slug/ID -> ISO3 resolver (indo_b->IDN, aichi->JPN, westbank->PSE, etc.)
-│   │   ├── fuel_sign_boards.yaml      # Vanilla def/sign/board -> fp_<cc>_<grade> mapping
-│   │   └── pm_totem_keys.yaml         # ProMods pm_fuel / pm_me_fuel / pm_tgs_fuel key schema
-│   ├── baselines/
-│   │   └── ets2_1.62_def/             # Tracked metadata / schema manifest extracted from def.scs (or CI cache)
-│   └── sources.yaml                   # Live fuel endpoints, FX rate URLs, fallback/manual price overrides
-├── src/ets2v2/
-│   ├── cli.py                         # `fetch`, `snapshot`, `build`, `compose-local`, `validate`
-│   ├── fetch/                         # Live fuel scrapers/APIs + ECB FX + staleness checks
-│   ├── normalize/                     # Unit/currency conversion -> `realism-snapshot-{season}.json`
-│   ├── vfs/                           # HashFS v1/v2 + ZIP + unpacked reader, load-order & base/dlc_ resolver
-│   ├── sii/                           # Comment/region-preserving SII/SUI & speed_limits parser/editor
-│   ├── merge/                         # FieldOwnershipPolicy engine + identity resolver + totem generator
-│   ├── validate/                      # Brace/unit/UTF-8/ID-uniqueness/Workshop compliance checks
-│   └── package/                       # Folder / ZIP-.scs / HashFS v2 packager + manifest/versions/icon prep
-├── tests/
-│   ├── fixtures/                      # Minimal synthetic .sui, .sii, speed_limits, empty-stub Combo fixes
-│   ├── test_vfs_overlay.py            # base/, empty country.*.sii suppression, .sui vs .sii includes
-│   ├── test_merge_ownership.py        # Preserves UK regions, RusMap/TST TZs, EAA axles, no est->@@tz@@ bug
-│   └── test_validate_uploader.py      # Workshop Uploader rule conformance
-├── .github/workflows/
-│   ├── build-and-validate.yml         # PR/push lint + pytest + snapshot/mod generation check
-│   └── release-and-publish.yml        # Scheduled/manual refresh -> GitHub Release + Workshop deploy
-└── build/                             # Gitignored generated snapshots, staging dirs, .scs outputs
+┌──────────────────────────────────────────────────────────────────────────────┐
+│                 Top-of-DAG CLI & GitHub Actions Layer                        │
+│  `src/ets2_realism/cli/` (`baseline_cmd.py`, `publish_cmd.py`, `audit_cmd`)  │
+│  `.github/workflows/ci.yml`                (read-only, zero Steam secrets)   │
+│  `.github/workflows/osm-speed-audit.yml`   (read-only + issues:write)        │
+│  `.github/workflows/workshop-spike.yml`    [NEW] PUB-V2-02 hidden-item spike │
+│  `.github/workflows/phase-a-release.yml`   [MOD] Phase A->B multi-job graph  │
+├────────────────────────┬──────────────────────┬──────────────────────────────┤
+│   Baseline Refresh     │  Quarantined Audit   │  Phase A + Phase B Publish   │
+│   Orchestration        │  `cli/audit_cmd.py`  │  `publish/release.py`        │
+│   `cli/baseline_cmd`   │  (SOLE audit import) │  `publish/gate.py`     [NEW] │
+│   (cross-layer checks) │  `audit/osm_speeds`  │  `publish/steamcmd.py` [NEW] │
+│                        │  (+ coach tag audit) │  `publish/ledger.py`   [MOD] │
+│                        │                      │  `publish/workflow_summary`  │
+└───────────┬────────────┴──────────┬───────────┴──────────────┬───────────────┘
+            │                       │                          │
+            ▼                       ▼                          ▼
+┌─────────────────────┐  ┌──────────────────────┐  ┌───────────────────────────┐
+│ Core Packager &     │  │ Offline SCS Validator│  │ Merge & Combo Composer    │
+│ Zero-DDS Totems     │  │ `validate/`          │  │ `merge/policy.py`         │
+│ `package/`          │  │ (already validates   │  │ (already patches `bus`    │
+│ (`synthesize.py`    │  │  `universal/` AND    │  │  across ProMods & Combo)  │
+│  already emits bus) │  │  `universal.zip`!)   │  │                           │
+└───────────┬─────────┘  └──────────┬───────────┘  └───────────┬───────────────┘
+            │                       │                          │
+            ▼                       │                          ▼
+┌───────────────────────────────────┴──────────────────────────────────────────┐
+│                  Registry, Snapshots & Normalizer                            │
+│  `registry/` (`data/laws/countries/*.json` Coach `bus` updates, schema v1)   │
+│  `normalize/` (`totem_catalog.py` board classifier, `currencies.py`)         │
+└───────────────────────────────────┬──────────────────────────────────────────┘
+                                    │
+                                    ▼
+┌──────────────────────────────────────────────────────────────────────────────┐
+│                 Clean-Room Foundation & Baseline Layer                       │
+│  `baseline/extractor.py`  (ETS2 1.62+ archive extraction)                    │
+│  `baseline/diff.py`       [NEW] Pure baseline bundle loader + diff engine    │
+│  `baseline/refresh.py`    [NEW] Atomic clean-room baseline writer + checks   │
+│  `vfs/`  (HashFS v1/v2, ZIP, Dir, VfsStack)   `sii/` (CST SiiDocument)       │
+│  `paths.py` (Stdlib-only leaf: `_ets2_realism_data` + Steam auto-discovery)  │
+└───────────────────────────────────┬──────────────────────────────────────────┘
+                                    │
+                                    ▼
+┌──────────────────────────────────────────────────────────────────────────────┐
+│                  Versioned Data, State & External Targets                    │
+│  Clean-room data (synced into `_ets2_realism_data` wheel):                   │
+│    `data/baselines/ets2_1.62_def/*.json`, `data/laws/countries/*.json`,      │
+│    `data/laws/speed_audit_allowlist.json`, `data/mappings/*.json`            │
+│  CI ledger state (NOT in wheel): `state/published.json`, `state/prices.lock` │
+│  External Steam UGC: AppID `227300` (Hidden Sandbox ID -> Live Summer/Winter)│
+└──────────────────────────────────────────────────────────────────────────────┘
+```
+
+### Component Responsibilities (New vs. Modified in v2.0)
+
+| Component | Status | Responsibility | AST DAG Layer & Permitted Imports |
+|-----------|--------|----------------|-----------------------------------|
+| `src/ets2_realism/publish/gate.py` | **NEW** | Evaluates `FetchRunReport` + `PhaseAReleaseSummary` + `ValidationReport` against frozen `PublishGatePolicy`; emits `PublishGateDecision` (`publish_allowed`, per-edition flags, structured pause reasons). | `publish/` (offline; imports `normalize/`, `registry/`, `validate/`, stdlib, `pydantic`; **forbids** `httpx`, `openpyxl`, `fetch`, `merge`, `audit`, `cli`). |
+| `src/ets2_realism/publish/steamcmd.py` | **NEW** | Stages clean SteamCMD `contentfolder` (`versions.sii` + `universal.zip` or `universal/`), validates staged root via `validate_workshop_package()`, writes metadata-preserving VDF (`appid 227300`, `publishedfileid`, `contentfolder`, `changenote`), invokes `steamcmd` via stdlib `subprocess.run` with memory-buffered secret scrubbing, and writes frozen `SteamCmdPublishReceipt`. | `publish/` (stdlib `subprocess`/`re`/`tempfile` only; **zero** `httpx`, `openpyxl`, `fetch`, `merge`, `audit`, `cli`). |
+| `src/ets2_realism/publish/ledger.py` | **MOD** | Adds selective per-edition ledger advancement (`merge_published_ledger_receipts()`) so `state/published.json` only advances editions whose Workshop upload succeeded (preventing split-brain state on partial failure). | `publish/` (unchanged walls). |
+| `src/ets2_realism/publish/workflow_summary.py` | **MOD** | Extends `publish format-summary` modes (`gate-output`, `steamcmd-summary`, `fallback-pr-body`, `alert-issue-body`) so Phase B workflows maintain zero inline Python heredocs. | `publish/` (unchanged walls). |
+| `src/ets2_realism/cli/publish_cmd.py` | **MOD** | Adds `publish gate`, `publish steamcmd-prep`, `publish steamcmd-run`, `publish finalize-ledger`, and new `format-summary` modes. | `cli/` (top-of-DAG; never imports `audit/`). |
+| `src/ets2_realism/baseline/diff.py` | **NEW** | Loads an on-disk clean-room `BaselineBundle` (`load_baseline_bundle()`), diffs two `BaselineBundle` instances across all 7 ETS2 drift surfaces (`BaselineDiffReport`), and renders deterministic Markdown/JSON diff summaries. | `baseline/` (foundation; imports ONLY `baseline/`, `paths.py`, `sii/`, `vfs/`, stdlib, `pydantic`). |
+| `src/ets2_realism/baseline/refresh.py` | **NEW** | Performs guarded atomic baseline refresh (`refresh_baseline_bundle()`): blocks writing into `_ets2_realism_data` site-packages, writes 5 deterministic UTF-8 LF JSON files atomically, verifies via `verify_baseline_bundle()`, and enforces zero raw `.sii`/`.sui` leakage. | `baseline/` (foundation; zero upward imports). |
+| `src/ets2_realism/cli/baseline_cmd.py` | **MOD** | Adds `baseline diff` and `baseline refresh` subcommands; performs top-of-DAG cross-layer impact checks (`normalize.totem_catalog.classify_all_fuel_boards()`, `registry.loader.validate_law_registry()`, `paths.DEFAULT_BASELINE_REL` version check). | `cli/` (top-of-DAG; allowed to import `baseline/`, `normalize/`, `registry/`, `paths.py`; never `audit/`). |
+| `data/laws/countries/*.json` & `data/laws/speed_audit_allowlist.json` | **MOD** | Statutory Summer & Winter Coach (`bus`) speed-limit updates across all 36 Vanilla+DLC countries and European ProMods territories (incl. FI/LT/EE winter coach rules & Tempo-100), citing clean-room statutory sources only. | Clean-room CC BY 4.0 data (auto-bundled in `_ets2_realism_data`). |
+| `src/ets2_realism/audit/osm_speeds.py` | **MOD** | Extends read-only OSM `bus` tag extraction to inspect `maxspeed:coach` alongside `maxspeed:bus` / `maxspeed:bus:conditional` (advisory-only; never feeds build outputs). | `audit/` (quarantined; imported solely by `cli/audit_cmd.py`). |
+| `src/ets2_realism/package/metadata.py` & `publish/changelog.py` | **MOD** | Updates seasonal `description.txt` and initial changelog highlight prose to reflect verified Coach (`bus`) seasonal limits. | `package/` & `publish/` (unchanged walls). |
+| `.github/workflows/workshop-spike.yml` | **NEW** | Isolated `PUB-V2-02` verification workflow targeting hidden/unlisted Steam Workshop test item in GitHub Environment `workshop-sandbox` (40-char SHA-pinned, zero inline Python). | CI layer (isolated from production live Workshop IDs). |
+| `.github/workflows/phase-a-release.yml` | **MOD** | Evolves from single-job Phase A to 4-job Phase A->B pipeline (`build-and-validate` -> isolated `publish-workshop-summer` & `publish-workshop-winter` -> `finalize-release` with automatic fallback Release PR + alert issue). | CI layer (job-level secret isolation; `build-and-validate` & `finalize-release` receive zero Steam secrets). |
+
+---
+
+## Recommended Project Structure
+
+Only **new** (`[NEW]`) and **modified** (`[MOD]`) files are highlighted below against the existing repository layout:
+
+```text
+.github/
+└── workflows/
+    ├── ci.yml                                  # Unchanged (read-only quality + wheel smoke gate)
+    ├── osm-speed-audit.yml                     # Unchanged (read-only + issues:write)
+    ├── workshop-spike.yml                      # [NEW] PUB-V2-02 multi-day hidden-item spike
+    └── phase-a-release.yml                     # [MOD] Phase A->B multi-job auto-publish + fallback PR
+src/ets2_realism/
+├── paths.py                                    # Unchanged (remains 100% stdlib-only leaf)
+├── baseline/
+│   ├── __init__.py                             # [MOD] Export diff/refresh public symbols
+│   ├── extractor.py                            # Unchanged (reused by diff & refresh)
+│   ├── models.py                               # Unchanged (BaselineBundle already captures all 7 surfaces)
+│   ├── diff.py                                 # [NEW] load_baseline_bundle, diff_baseline_bundles, BaselineDiffReport
+│   └── refresh.py                              # [NEW] refresh_baseline_bundle (atomic + site-packages guard)
+├── package/
+│   └── metadata.py                             # [MOD] Coach (bus) seasonal summary copy in description.txt
+├── publish/
+│   ├── __init__.py                             # [MOD] Export gate & steamcmd public symbols
+│   ├── release.py                              # [MOD] Optional --no-write-state handoff to finalize-ledger
+│   ├── ledger.py                               # [MOD] Selective per-edition ledger merge from receipts
+│   ├── changelog.py                            # [MOD] Coach (bus) highlights & compact Steam changenote helper
+│   ├── gate.py                                 # [NEW] PublishGatePolicy, evaluate_publish_gate, PublishGateDecision
+│   ├── steamcmd.py                             # [NEW] Stage content, render VDF, sanitized steamcmd runner, receipt
+│   └── workflow_summary.py                     # [MOD] Phase B gate/steamcmd/fallback-PR/alert-issue formatters
+├── audit/
+│   └── osm_speeds.py                           # [MOD] Add `maxspeed:coach` candidate tag for bus drift checks
+└── cli/
+    ├── baseline_cmd.py                         # [MOD] `baseline diff` and `baseline refresh` + downstream checks
+    └── publish_cmd.py                          # [MOD] `publish gate`, `steamcmd-prep`, `steamcmd-run`, `finalize-ledger`
+data/laws/
+├── countries/<iso2>.json                       # [MOD] Verified Summer & Winter Coach (`bus`) speed limits (36+EU PM)
+└── speed_audit_allowlist.json                  # [MOD] Clean-room statutory `bus` allowlist entries (Tempo-100/seasonal)
+tests/
+├── test_baseline_diff_refresh.py               # [NEW] Offline synthetic diff/refresh + site-packages guard tests
+├── test_coach_speed_limits.py                  # [NEW] Statutory Summer/Winter `bus` regression & seasonal parity tests
+├── test_publish_gate.py                        # [NEW] Anomaly-gate unit tests (outages, jumps, warnings, clean pass)
+├── test_publish_steamcmd.py                    # [NEW] VDF generation, staging validation, log redaction, receipt parsing
+└── test_publish_workflow.py                    # [MOD] Extend zero-heredoc/SHA-pin/job-secret-isolation assertions
+```
+
+### Structure Rationale
+
+- **Zero new top-level subpackages:** Placing `gate.py` and `steamcmd.py` inside `publish/` and `diff.py` and `refresh.py` inside `baseline/` avoids altering `discovered_subpkgs` or weakening any AST DAG wall in `tests/test_cli_scaffold.py` (`test_phase5_ast_dag_isolation_walls`).
+- **Wheel data sync stays automatic (`240` bundled files):** Coach (`bus`) edits modify existing `data/laws/countries/<iso2>.json` and `data/laws/speed_audit_allowlist.json` in place. Baseline refreshes on ETS2 `1.62.x` update the 5 JSON files inside `data/baselines/ets2_1.62_def/` in place. Hatchling's `[tool.hatch.build.targets.wheel.force-include]` automatically ships updated files into `_ets2_realism_data/` without touching `pyproject.toml` or breaking `tests/test_wheel_packaging.py` (`EXPECTED_BUNDLED_FILE_COUNT == 240`).
+- **Zero `state/published.json` in wheel:** `state/published.json` and Phase B receipts remain CI/repo-only artifacts (already enforced by `test_wheel_zip_clean_room_inventory_and_size` in `tests/test_wheel_packaging.py:192`).
+
+---
+
+## Architectural Patterns
+
+### Pattern 1: Job-Isolated Phase A -> Phase B CI Graph with GitHub Environments
+
+**What:** Split the weekly release workflow into 4 strictly scoped jobs connected by immutable artifacts and single-line `GITHUB_OUTPUT` flags, confining SteamCMD secrets exclusively to dedicated per-edition GitHub Environments (`workshop-summer`, `workshop-winter`).
+
+**When to use:** Weekly Friday `06:00 UTC` cron and manual `workflow_dispatch` runs on `master`.
+
+**Trade-offs:**
+- *Pros:* `build-and-validate` and `finalize-release` have zero access to Steam credentials (preserving least-privilege blast-radius containment); Summer and Winter uploads execute in isolated jobs so a transient failure on one edition never blocks or corrupts the other; GitHub Environments natively support branch deployment protection (`master` only) and optional manual approval gates during initial rollout.
+- *Cons:* Requires passing built packages between jobs via `actions/upload-artifact` / `actions/download-artifact` and defensively re-validating downloaded artifacts inside each publish job before invoking SteamCMD.
+
+**Job Graph & Permissions:**
+
+```text
+Job 1: build-and-validate (permissions: contents: write [snapshots-latest only], ZERO Steam secrets)
+  │  outputs: any_changed, snapshots_changed, summer_changed, winter_changed,
+  │           publish_allowed, summer_publish, winter_publish, pause_reason
+  │  artifacts: workshop-summer, workshop-winter, release-metadata, phase-a-release-bundle
+  ├─────────────────────────────────────────┐
+  ▼ (if publish_allowed && summer_publish)  ▼ (if publish_allowed && winter_publish)
+Job 2a: publish-workshop-summer            Job 2b: publish-workshop-winter
+  environment: workshop-summer               environment: workshop-winter
+  permissions: contents: read                permissions: contents: read
+  secrets: STEAM_USERNAME,                   secrets: STEAM_USERNAME,
+           STEAM_AUTH_* (config/TOTP),                STEAM_AUTH_* (config/TOTP),
+           WORKSHOP_ITEM_ID_SUMMER                    WORKSHOP_ITEM_ID_WINTER
+  steps:                                     steps:
+    1. download workshop-summer                1. download workshop-winter
+    2. ets2-realism validate workshop          2. ets2-realism validate workshop
+    3. ets2-realism publish steamcmd-prep      3. ets2-realism publish steamcmd-prep
+    4. ets2-realism publish steamcmd-run       4. ets2-realism publish steamcmd-run
+    5. upload steamcmd-receipt-summer          5. upload steamcmd-receipt-winter
+  └───────────────────┬─────────────────────┘
+                      ▼ (needs: [build, summer, winter], if: always() && build == success)
+Job 3: finalize-release (permissions: contents: write, pull-requests: write, issues: write; ZERO Steam secrets)
+  - Downloads release-metadata + any steamcmd-receipt-{summer,winter} artifacts
+  - Runs `ets2-realism publish finalize-ledger` (advances state/published.json ONLY for verified published editions)
+  - Branch A (all changed editions published cleanly): commits ledger/lock/changelogs via bot PR or direct fast-forward + closes any open alert issue
+  - Branch B (gate paused OR any edition failed): opens/updates persistent `release/phase-a-weekly` fallback Release PR + opens/updates rolling `workshop-publish-alert` GitHub Issue
+```
+
+> **Test-Contract Note (`tests/test_publish_workflow.py`):** The existing `test_phase_a_workflow_zero_steam_secrets()` asserts that `phase-a-release.yml` contains zero Steam tokens. During `PUB-V2-02`, keep `phase-a-release.yml` 100% untouched and run the spike in a separate `.github/workflows/workshop-spike.yml`. At `PUB-V2-01` cutover, replace `test_phase_a_workflow_zero_steam_secrets()` with a **job-scoped secret-isolation test** verifying that `build-and-validate`, `finalize-release`, `ci.yml`, and `osm-speed-audit.yml` contain zero Steam secrets while `publish-workshop-summer` and `publish-workshop-winter` bind secrets exclusively via step-level `env:` under `environment: workshop-{summer|winter}`, keeping universal 40-char SHA pinning and zero inline Python across every workflow.
+
+---
+
+### Pattern 2: SCS-Conformant SteamCMD Staging & Metadata-Preserving VDF
+
+**What:** Stage an isolated, validator-verified SteamCMD `contentfolder` containing strictly SCS-legal Workshop entries (`versions.sii` + `universal.zip` or `universal/`), and emit a minimal VDF **outside** `contentfolder` that omits `title`, `description`, `previewfile`, and `visibility`.
+
+**When to use:** Both `PUB-V2-02` hidden-item spike and `PUB-V2-01` live Friday publishing.
+
+**Why this exact layout matters for ETS2 `1.62+` & SCS Workshop Uploader:**
+1. **`appid` is `"227300"` (ETS2 Game AppID), NOT `421800`** (SCS Workshop Uploader is a separate Steam Tool AppID used only for its GUI).
+2. **`versions.sii` + `universal.zip` vs `universal/`:**
+   - `build_core_edition()` already emits `dist/workshop/<edition>/versions.sii` (`package_name: "universal"`) and `dist/workshop/<edition>/universal/` (with Workshop `manifest.sii` omitting `display_name` and `compatible_versions[]`).
+   - `validate_workshop_package()` (`src/ets2_realism/validate/workshop.py:258-351`) **already supports validating both** `versions.sii` + `universal/` directory AND `versions.sii` + `universal.zip` (while rejecting side-by-side presence or extraneous root files like `.vdf` with SCS code `00003`).
+   - Staging `versions.sii` + `universal.zip` (built deterministically from `dist/workshop/<edition>/universal/` using `package.builder.write_deterministic_zip` — **never** `dist/local/*.zip`, which includes `display_name`!) reduces the Steam UGC upload from 579 files to 2 files and mirrors the exact on-disk layout uploaded by SCS Workshop Uploader. The `PUB-V2-02` spike must empirically verify both ETS2 `1.62+` mounting (`game.log.txt`) and SCS Workshop Uploader GUI re-adoption with `universal.zip` (with `--layout dir` retained as an immediate fallback switch).
+3. **Metadata Preservation:** Per Steamworks `workshop_build_item` behavior, omitting `"title"`, `"description"`, `"previewfile"`, and `"visibility"` preserves the Workshop page's existing live title, BBCode description, thumbnail, categories/tags, and visibility — updating only `contentfolder` and `changenote`.
+4. **Hard Guard Against Item Minting:** `publish/steamcmd.py` must reject `publishedfileid == "0"`, empty strings, or non-digit strings (`^[1-9][0-9]{5,15}$`) so CI can never accidentally create duplicate Steam Workshop items.
+
+**Staging Layout & VDF Example:**
+
+```text
+dist/steamcmd/summer/
+├── workshop_item.vdf             # OUTSIDE content/ (never uploaded to Steam UGC!)
+├── receipt.json                  # Emitted by `publish steamcmd-run`
+└── content/                      # Pointed to by VDF `contentfolder` (validated by `validate workshop`!)
+    ├── versions.sii
+    └── universal.zip             # Zipped from dist/workshop/summer/universal/ (workshop=True manifest!)
+```
+
+```vdf
+"workshopitem"
+{
+	"appid"		"227300"
+	"publishedfileid"		"3600000000"
+	"contentfolder"		"/home/runner/work/.../dist/steamcmd/summer/content"
+	"changenote"		"v1.62-2026.51: Weekly European & Global fuel price update (36 Core countries, 460 Zero-DDS totems)."
+}
 ```
 
 ---
 
-## 7. Scalability & Evolution Path
+### Pattern 3: Anomaly-Gated Auto-Publish + Split-Brain-Safe Selective Ledger
 
-| Stage / Scope | Target Countries | Build & Distribution Mechanism | How Map Combos Are Handled |
-| :--- | :--- | :--- | :--- |
-| **Milestone 1 (Core V2)** | 36 Vanilla + Official DLCs | Automated CI builds `Summer` & `Winter` Workshop mods (`mp_mod_optional: true`) + `realism-snapshot-{season}.json` (~200 countries) | Clean isolation: Core touches **only** the 36 `def.scs` countries — 0 combo corruption |
-| **Milestone 2 (ProMods & Major Defs)** | 36 Vanilla + ~39–45 ProMods EU/ME/TGS/MA + ProMods fuel totems | Separate optional **ProMods Realism Addon (`Summer`/`Winter`)** generated cleanly against pinned ProMods defs | Preserves UK `scotland`/`wales`, Finland `the_north`, ProMods `local_module.pm_*` |
-| **Milestone 3 (Arbitrary Global Combos)** | 150–250+ (RusMap, TST, UMCF, Beyond, ROEX, JRR, SE Asia, RoC, PJ, EAA, Africa) | **`ets2v2 compose-local`** CLI command reads user's local `mod/` + load order + `realism-snapshot-{season}.json` | Generates bespoke `zz_ETS2V2_ComboPatch_{Summer\|Winter}.scs` preserving 100% of user's exact combo geometry & timezones |
+**What:** Evaluate deterministic anomaly thresholds in `src/ets2_realism/publish/gate.py` before any SteamCMD job starts, and only advance `state/published.json` for editions that actually report `status == "published"` in their `SteamCmdPublishReceipt`.
+
+**When to use:** Every automated weekly run (`schedule` or `workflow_dispatch`).
+
+**Anomaly Gate Inputs (all already emitted by Phase A!):**
+- `dist/fetch_summary.json` (`FetchRunReport`): `ok`, `eu_tier1_feeds_failed`, `countries_updated`, `countries_fallback`, `alerts: list[LockAlert]` (`severity`, `code`, `scope`, `detail`)
+- `dist/release_summary.json` (`PhaseAReleaseSummary`): `any_changed`, `summer_changed`, `winter_changed`, `editions[season].validation_ok`
+- Explicit validator reports (`ValidationReport.ok`, `error_count == 0`, `warning_count == 0`)
+
+**Gate Policy Triggers (pause auto-publish -> fallback Release PR + alert issue):**
+1. Any validator error or warning (`validation_ok == False` or `warning_count > 0`).
+2. `fetch_summary.ok == False`.
+3. Any `LockAlert` with `severity == "error"` anywhere in `fetch_summary.json`.
+4. Any `LockAlert` affecting a **Core 36 Vanilla+DLC country** (`scope in VANILLA_36_ISO2S` or `scope in CORE_REFERENCE_FX_RATES`) with a circuit-breaker/outage code (e.g., `fuel_wow_jump_rejected`, `fx_divergence_exceeded`, `feed_outage`).
+5. Core feed degradation exceeding threshold (e.g., `eu_tier1_feeds_failed > max_eu_tier1_failures` or Core fallback count above `max_core_fallbacks`).
+6. Non-critical extended global FX warnings or Tier 3 >180d staleness (`stale_tier3_curated`) do **not** block Core 36 European Workshop publishing (they remain logged in the Step Summary and Changelog).
+
+**Why Selective Ledger Finalization Matters:**
+In Phase A, `publish release --write-state` wrote `state/published.json` immediately before manual upload. In Phase B, if Summer succeeds on SteamCMD (`receipt.status == "published"`) and Winter fails (`receipt.status == "auth_expired"` or `"rate_limited"`), advancing both editions in `state/published.json` would permanently skip Winter next Friday (canonical SHA-256 would match!), while advancing neither would re-publish Summer redundantly. Running `publish release` **without** `--write-state` in Job 1, then running `publish finalize-ledger --receipt-summer ... --receipt-winter ...` in Job 3 guarantees atomic, per-edition consistency between Steam Workshop and `state/published.json`.
 
 ---
 
-## 8. User Checkpoint Brief: Concrete Decisions Needed
+### Pattern 4: Bottom-of-DAG Baseline Diff + Top-of-DAG Cross-Impact Checks
 
-Before moving to `REQUIREMENTS.md` and roadmap phasing, the user checkpoint on **Map Combos** can be decided cleanly with three yes/no architectural confirmations:
+**What:** Split ETS2 game-patch drift detection into two clean layers matching the AST DAG:
+1. **Pure `baseline/` layer (`baseline/diff.py`, `baseline/refresh.py`):** Depends ONLY on `baseline/`, `vfs/`, `sii/`, `paths.py`, `pydantic`, stdlib. Extracts fresh `BaselineBundle` from local ETS2 install (`resolve_game_dir()`), loads committed `BaselineBundle` from `data/baselines/ets2_1.62_def/`, and computes a frozen `BaselineDiffReport` covering all 7 ETS2 drift surfaces.
+2. **Top-of-DAG CLI orchestration (`cli/baseline_cmd.py`):** Runs `baseline/diff.py` + `baseline/refresh.py`, then invokes downstream read-only compatibility probes (`normalize.totem_catalog.classify_all_fuel_boards()` and `registry.loader.validate_law_registry()`) to flag any unclassifiable new `gas_*` fuel boards, unmapped new DLC countries, new `slow_road` lanes, or axle ceiling regressions in a single command!
 
-1. **Confirm Core Workshop Split (Vanilla+DLC vs ProMods Addon):**
-   - *Recommendation:* Keep the two primary Workshop items (`Summer` and `Winter`) **strictly Vanilla + Official DLC (36 countries)** so they never corrupt ProMods/RusMap/1.62 `regions[]` or `iceland` 60t, and ship **ProMods (`EU+ME+TGS+MA` + `pm_*_fuel` totems)** as an optional companion Workshop addon (2 items or combined? → recommend 2 seasonal addons *or* one small addon per season matching Summer/Winter!).
-2. **Confirm Arbitrary Map Combos via Local Auto-Merger CLI (`ets2v2 compose-local`) instead of 50 static presets:**
-   - *Recommendation:* Do **not** maintain static Workshop packs for RusMap/Beyond/EAA/Asia/Africa/HybridPlus combos. Instead, publish `realism-snapshot-{summer|winter}.json` (covering ~200+ world countries) in the repo/GitHub Releases and provide `ets2v2 compose-local` to inspect a user's `mod/` folder + load order (`game.log.txt` / `profile.sii` / manual preset) and emit a personalized single top-priority `.scs` patch.
-3. **Confirm Optional Policy Defaults for `compose-local` & Locked Archives (`AEM!` / Encrypted ZIPs):**
-   - *Recommendation:* Default to **`max_of_map_and_real`** for axle mass limits (preserving 48t Russia, 60t Iceland, 80t Brazil, 105t Finland), **`patch_if_single_tz`** for countries with `secondary_time_zone_area[]` (preserving TST 27-TZ Russia & UMCF 5-TZ Kazakhstan while still updating their `fuel_price` and `speed_limits.sii`), and **explicitly warn + allow `--unpacked-defs` or external `Extractor` hook** whenever `AEM!` / encrypted ZIP mods lack an unencrypted GMC fix above them.
+**When to use:** Whenever SCS releases an ETS2 patch (`1.62.4+`, `1.63+`) or map DLC (Benelux rework, Ireland, Iceland, etc.).
+
+**Example (strictly DAG-compliant boundary):**
+
+```python
+# src/ets2_realism/baseline/diff.py  (ZERO imports from normalize/registry/validate/cli)
+class BaselineDiffReport(BaseModel):
+    model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
+
+    old_game_version: str
+    new_game_version: str
+    major_minor_changed: bool
+    has_drift: bool
+    added_countries: list[str]
+    removed_countries: list[str]
+    country_changes: dict[str, CountryDriftEntry]        # axle, regions, secondary_tz, identity
+    speed_limit_changes: dict[str, SpeedLimitDriftEntry] # vehicle_classes, lanes, defaults
+    added_fuel_boards: list[str]
+    removed_fuel_boards: list[str]
+    fuel_board_changes: dict[str, FuelBoardDriftEntry]   # classification, fp_key, slot
+    added_locales: list[str]
+    removed_locales: list[str]
+    added_tz_keys: list[str]
+    removed_tz_keys: list[str]
+    added_fp_keys: list[str]
+    removed_fp_keys: list[str]
+    dlc_audit_changes: dict[str, tuple[int | None, int | None]]
+```
+
+```python
+# src/ets2_realism/cli/baseline_cmd.py  (Top of DAG: allowed to call normalize + registry)
+# 1. Pure diff in baseline/
+report = diff_baseline_bundles(old_bundle, new_bundle)
+# 2. Optional downstream readiness probes (--check-downstream, default True)
+unclassified_boards = _probe_totem_classifier(new_bundle.fuel_boards)
+registry_issues = _probe_registry_compat(new_bundle, laws_dir=..., mappings_path=...)
+```
+
+**Trade-offs:**
+- *Pros:* Preserves `baseline/` as a pure foundation layer with zero circular imports; makes `baseline diff` 100% offline-testable using synthetic `BaselineBundle` fixtures; catches ETS2 `1.63+` breaking changes (like a new `gas_ie_diesel` board or a 37th Vanilla country) before a single file is committed.
+- *Cons:* Downstream impact checks live in `cli/baseline_cmd.py` rather than inside `baseline/` (acceptable because `cli/` is the intended cross-layer orchestrator and is tested via `tests/test_baseline_diff_refresh.py`).
 
 ---
 
-## Sources & Verification Confidence
+### Pattern 5: Clean-Room Statutory Coach (`bus`) Propagation & Advisory Audit
 
-| Source | Type | Confidence | Verified Facts |
-| :--- | :--- | :--- | :--- |
-| ETS2 `1.62.3.3s` `def.scs`, `dlc_*.scs`, `game.log.txt` | Direct local binary/archive inspection | **HIGH** | 36 vanilla `.sui`s, `iceland.sui` 60t, `regions[]`/`region_areas[]` on 4 countries, `traffic_density.sii`, `555` gas `sign/board`s using `@@fp_*@@`, `dlc_*` `traffic.dlc_*.sii`-only footprint |
-| `3249064596` & `3668352310` Workshop `.scs` archives | Direct local archive inspection | **HIGH** | Exact `0` `country.*.sii` + `75` `.sui` + `375` `sign/board` + `4` `local_module` pattern; exact UK/Russia/KZ/Estonia/Armenia/Iceland regressions; `_vtd` dropping vanilla `regions[]` |
-| `86` country-touching mods in `D:\ETS2Data\Euro Truck Simulator 2\mod` | Direct local census across 503 archives | **HIGH** | ProMods, RusMap, TST, UMCF, GMC Beyond Fix, JRR, SE Asia (`.sii`), RoC (`.sii`), PJ Relocated, EAA (`base/` & empty `country.sii`), `6` `AEM!` + `3` other `Bad magic` + `3` encrypted ZIP archives |
-| Local `scs-modding-wiki` (`mod_manager.md`, `formats.md`, `units.md`, `game_data.md`, `validation*.md`) | Official SCS wiki mirrored locally (`2026-06-29`) | **HIGH** | `base/` & `dlc_` rules, `@include` col-0 rules, Workshop Uploader constraints & HashFS v2 requirements |
-| SCS Forums (`t=342966`, `t=347407`, `t=246228`, `t=276948`) & `sk-zk/Extractor`, `Switch-Bros/easy-scsmodmanager` | Primary forum threads & OSS tooling docs | **HIGH** | `dlc_` overrides `base/`, no `mod_` folder exists, `<ERROR> [unit] ... already taken`, `SXC`/`Extractor` handling of stripped `locale.scs` & `3nK` / `AEM!` |
-| `D:\CODE\Ets2 Mod\docs\DDS-SPIKE-VERDICT.md` | Prior empirical DX11 spike in V1 repo | **HIGH** | Pillow DDS baking is NO-GO; `sign/board/*.sii` + `local_module` `@@fp_*@@` zero-DDS pattern works cleanly |
+**What:** Update `summer.speed_limits.bus` and `winter.speed_limits.bus` directly in `data/laws/countries/<iso2>.json` using exclusively official statutory sources, add clean-room `bus` allowlist entries to `data/laws/speed_audit_allowlist.json`, and enhance read-only `audit/osm_speeds.py` to also inspect `maxspeed:coach`.
+
+**When to use:** `COACH-V2` statutory audit across all 36 Vanilla+DLC countries and European ProMods territories.
+
+**Why zero pipeline rewrites are needed:**
+- `registry/models.py` already enforces `RoadVehicleClass = Literal["car", "truck", "bus"]` in both `summer` and `winter` (`SeasonalRuleSet`).
+- `registry/snapshot.py` already freezes `speed_limits["bus"]` into `RealismSnapshot` (`schema_version=1`, zero wire bump).
+- `package/synthesize.py:202-215` already synthesizes `bus` blocks verbatim into `def/country/<slug>/speed_limits.sii`.
+- `merge/policy.py:19` already patches `_ROAD_VEHICLE_CLASSES = ("car", "truck", "bus")` across ProMods Companion and `compose-local`.
+- `validate/invariants.py:34` already validates `bus` block existence, lane ordering, and hygiene.
+- `publish/changelog.py:19,280-318` already renders `bus` diffs automatically in `CHANGELOG_{SUMMER,WINTER}.md`!
+
+---
+
+## Data Flow
+
+### Flow 1: Phase A -> Phase B Weekly Workshop Auto-Publish
+
+```text
+[Friday 06:00 UTC / workflow_dispatch]
+        │
+        ▼ (Job 1: build-and-validate — ZERO Steam secrets)
+  ruff + basedpyright + pytest
+        │
+        ▼
+  ets2-realism fetch --lock-path state/prices.lock.json --json > dist/fetch_summary.json
+        │
+        ▼
+  ets2-realism publish release --out-dir dist (NO --write-state yet)
+        │  emits dist/workshop/{summer,winter}/, dist/local/*.zip, dist/snapshots/*,
+        │        dist/release_summary.json, CHANGELOG_{SUMMER,WINTER}.md
+        ▼
+  ets2-realism validate workshop + validate local + registry snapshot-verify
+        │
+        ▼
+  ets2-realism publish gate --fetch-summary dist/fetch_summary.json \
+      --release-summary dist/release_summary.json --out dist/publish_gate.json
+        │
+        ├─▶ (if changed || snapshots_changed) Update rolling `snapshots-latest` GitHub Release
+        │
+        ├─▶ [publish_allowed == true]
+        │     ├──▶ (Job 2a: workshop-summer, if summer_changed)
+        │     │      download workshop-summer -> validate workshop
+        │     │      -> publish steamcmd-prep (versions.sii + universal.zip + VDF outside content/)
+        │     │      -> publish steamcmd-run (scrubbed stdout/stderr -> receipt-summer.json)
+        │     │
+        │     └──▶ (Job 2b: workshop-winter, if winter_changed)
+        │            download workshop-winter -> validate workshop
+        │            -> publish steamcmd-prep (versions.sii + universal.zip + VDF outside content/)
+        │            -> publish steamcmd-run (scrubbed stdout/stderr -> receipt-winter.json)
+        │
+        ▼ (Job 3: finalize-release — ZERO Steam secrets, runs if build succeeded)
+  ets2-realism publish finalize-ledger --state state/published.json \
+      --release-summary dist/release_summary.json \
+      --receipt-summer ... --receipt-winter ...
+        │
+        ├─▶ [All changed editions published cleanly]
+        │     Push state/published.json + prices.lock.json + changelogs (auto-release commit/PR)
+        │     Close any open `workshop-publish-alert` issue
+        │
+        └─▶ [Gate paused OR any SteamCMD failure]
+              Create/update persistent `release/phase-a-weekly` fallback Release PR
+              (rendered via `publish format-summary --mode fallback-pr-body`)
+              Create/update rolling `workshop-publish-alert` GitHub Issue
+              (rendered via `publish format-summary --mode alert-issue-body`)
+```
+
+### Flow 2: Coach (`bus`) Speed-Limit Propagation
+
+```text
+data/laws/countries/<iso2>.json  (summer.speed_limits.bus & winter.speed_limits.bus)
+        │
+        ├──▶ [Wheel build] Hatchling force-include -> _ets2_realism_data/data/laws/
+        ├──▶ [Core]        registry/snapshot.py -> package/synthesize.py -> dist/workshop/{summer,winter}/
+        ├──▶ [ProMods]     registry/snapshot.py -> merge/promods_builder.py -> merge/policy.py
+        ├──▶ [Map Combos]  snapshots-latest -> merge/compose.py -> merge/policy.py
+        └──▶ [Audit ONLY]  cli/audit_cmd.py -> audit/osm_speeds.py (read-only vs OSM + allowlist)
+```
+
+### Flow 3: ETS2 Game-Patch Drift Detection & Baseline Refresh
+
+```text
+Local Steam ETS2 Install (version.scs, def.scs, locale.scs, dlc_*.scs)
+        │  resolved via paths.resolve_game_dir() (explicit > ETS2_GAME_DIR > VDF auto-discovery)
+        ▼
+  baseline.extract_baseline(game_dir)  ──▶ fresh BaselineBundle (in-memory)
+                                                │
+  baseline.load_baseline_bundle(baseline_dir) ──┼──▶ baseline.diff_baseline_bundles()
+                                                │          │
+                                                │          ▼
+                                                │    BaselineDiffReport (JSON + Markdown)
+                                                │          │
+                                                │          ▼ (CLI top-of-DAG probes)
+                                                │    classify_all_fuel_boards() + validate_law_registry()
+                                                │          │
+                                                ▼          ▼
+  [baseline diff]     Print drift + downstream impact report; exit 0 (no drift) or exit 2/1 (--fail-on-drift)
+  [baseline refresh]  Guard against _ets2_realism_data site-packages mutation
+                      -> atomic write 5 JSON files -> verify_baseline_bundle()
+                      -> print Patch Impact Checklist (if major.minor or country_count changed)
+```
+
+---
+
+## Scaling & Operational Resilience Considerations
+
+| Dimension | Current State (v1.1) | v2.0 Operational Requirement | Architectural Mechanism |
+|-----------|----------------------|------------------------------|-------------------------|
+| **SteamCMD Headless Auth Durability** | None (Phase A manual GUI upload) | Must survive weeks of Friday runs without silent token rot on ephemeral `ubuntu-latest` runners | `PUB-V2-02` multi-day spike evaluates durable auth (`config.vdf` refresh token vs Steam Guard TOTP shared secret) across separate runner IPs before live cutover; `steamcmd.py` explicitly classifies `auth_expired` vs transient `rate_limited` and opens an actionable alert issue + fallback PR immediately. |
+| **Partial Edition Failure** | Single Phase A PR | Summer may succeed while Winter hits Steam CDN timeout | Isolated `publish-workshop-summer` & `publish-workshop-winter` jobs + per-edition `SteamCmdPublishReceipt` + selective `publish finalize-ledger`. |
+| **ETS2 Major Patch (`1.63+`) & New Map DLCs** | Hardcoded `DEFAULT_BASELINE_REL = "data/baselines/ets2_1.62_def"` + 36 countries | Smooth detection & refresh when SCS adds countries (e.g. Ireland/UK/Benelux/Iceland updates), new `gas_*` boards, or new locales | `baseline diff` detects all 7 drift dimensions immediately; `baseline refresh` updates cleanly for `1.62.x` in place and outputs an exact 5-file Patch Impact Checklist (`paths.py`, `pyproject.toml`, `data/mappings/ets2_countries.json`, `normalize/currencies.py`, `validate/_contents.py`, `tests/test_wheel_packaging.py`) when `major.minor` or country count changes. |
+| **CI Test & Coverage Speed** | `90.54%` `sysmon` coverage (`>= 85%` floor) | New `publish/gate.py`, `publish/steamcmd.py`, `baseline/diff.py`, `baseline/refresh.py` must keep offline suite fast & `>= 85%` covered | All new modules use dependency injection (callable subprocess runner / synthetic `BaselineBundle` fixtures) so 100% of Phase B & baseline logic is unit-tested offline without network or local ETS2 archives. |
+
+---
+
+## Anti-Patterns
+
+### Anti-Pattern 1: Putting SteamCMD Secrets in `build-and-validate` or `finalize-release`
+
+**What people do:** Add `STEAM_USERNAME` / `STEAM_CONFIG_VDF` / `STEAM_TOTP_SECRET` at workflow level or inside the existing `release-phase-a` job.
+**Why it's wrong:** Exposes Steam account credentials during `uv sync`, `pytest`, live third-party HTTP `fetch` scraping, and `git push` steps; violates least-privilege secret scoping and expands supply-chain blast radius.
+**Do this instead:** Isolate Steam secrets inside dedicated GitHub Environments (`workshop-sandbox`, `workshop-summer`, `workshop-winter`) attached **only** to the minimal `publish-workshop-*` jobs (`permissions: { contents: read }`) that run strictly offline validation + SteamCMD upload.
+
+### Anti-Pattern 2: Including `title`, `description`, `previewfile`, or `visibility` in Production VDFs (or Allowing `publishedfileid: 0`)
+
+**What people do:** Emit a full SteamCMD VDF template containing all fields on every weekly update.
+**Why it's wrong:** SteamCMD overwrites the live Workshop page's curated Steam BBCode description, title, preview thumbnail, and visibility on every push, and a blank/zero `publishedfileid` silently mints a brand-new duplicate Workshop item.
+**Do this instead:** Omit `title`, `description`, `previewfile`, and `visibility` from update VDFs; strictly validate `publishedfileid` matches `^[1-9][0-9]{5,15}$`; place the `.vdf` file **outside** `contentfolder`.
+
+### Anti-Pattern 3: Shell-Piped SteamCMD Invocations or Inline YAML Python
+
+**What people do:** Run `steamcmd +login "$USER" "$PASS" ...` directly in bash or parse `fetch_summary.json` / SteamCMD logs via `python - <<'PY'` inside `.github/workflows/*.yml`.
+**Why it's wrong:** Breaks `tests/test_publish_workflow.py` (`test_all_workflows_pin_actions_to_full_sha_zero_inline_python_and_checkout_hygiene`), risks leaking credentials/tokens on shell error or echo, and leaves gate/log-parsing logic untestable offline.
+**Do this instead:** Route every workflow logic step through tested `ets2-realism publish ...` subcommands (`gate`, `steamcmd-prep`, `steamcmd-run`, `finalize-ledger`, `format-summary`) with in-memory secret scrubbing before printing any SteamCMD output.
+
+### Anti-Pattern 4: Importing `normalize/` or `registry/` Inside `src/ets2_realism/baseline/`
+
+**What people do:** Put fuel-board classification checks or `ets2_countries.json` validation directly inside `baseline/diff.py`.
+**Why it's wrong:** Creates a circular import (`normalize/` and `registry/` already import `baseline/`) and violates the layered DAG enforced by `tests/test_cli_scaffold.py`.
+**Do this instead:** Keep `baseline/diff.py` and `baseline/refresh.py` strictly on `BaselineBundle` + `vfs/` + `sii/` + `paths.py`, and run cross-layer downstream readiness checks inside `src/ets2_realism/cli/baseline_cmd.py`.
+
+### Anti-Pattern 5: Citing OSM / `osm-legal-default-speeds` in Coach (`bus`) Law Files
+
+**What people do:** Copy OSM `maxspeed:bus` / `maxspeed:coach` values or cite `openstreetmap.org` / `westnordost` in `data/laws/countries/<iso2>.json` or `speed_audit_allowlist.json`.
+**Why it's wrong:** Violates clean-room CC BY 4.0 licensing and triggers hard CI failure in `ETS2R-INV-LICENSE-TAINT` (`validate/invariants.py` and `audit/taint.py`).
+**Do this instead:** Source every `bus` speed limit from official government/statutory publications (national road traffic codes, EU *Going Abroad*), and use `ets2-realism audit osm-speeds` purely as a read-only drift detector.
+
+### Anti-Pattern 6: Allowing `baseline refresh` to Write into `_ets2_realism_data`
+
+**What people do:** Resolve `--out-dir` via `resolve_bundled_path(DEFAULT_BASELINE_REL)` and write refreshed JSONs there unconditionally.
+**Why it's wrong:** When invoked from a standalone wheel install (`uv tool install`), `resolve_bundled_path()` points inside `site-packages/_ets2_realism_data/` (read-only package installation, violating `test_isolated_wheel_external_cwd_cli_smoke_matrix`).
+**Do this instead:** `baseline refresh` must resolve default `--out-dir` strictly via `find_repo_root() / DEFAULT_BASELINE_REL` (or require explicit `--out-dir` outside `site-packages` when not inside a checkout), and refuse to write into any path inside `_ets2_realism_data`.
+
+---
+
+## Integration Points
+
+### External Services & Local Tools
+
+| External System | Integration Pattern | Architectural Gotchas & Guards |
+|-----------------|---------------------|--------------------------------|
+| **SteamCMD (`+workshop_build_item`)** | Invoked via `publish/steamcmd.py` (`subprocess.run` on pinned Linux `steamcmd` binary/container in GitHub Actions) | Always target `appid: "227300"` (ETS2); buffer stdout/stderr and scrub secrets + Steam tokens before printing; never place `.vdf` inside `contentfolder`; enforce timeout (e.g., 300s). |
+| **SCS Workshop Uploader (`AppID 421800`)** | Local maintainer fallback GUI for Phase A PRs and post-spike re-adoption | Requires exact `versions.sii` + `universal/` (or `universal.zip`) with `workshop=True` `manifest.sii` (no `display_name`, no `compatible_versions[]`). Preserved by omitting VDF metadata fields and verified in `PUB-V2-02`. |
+| **GitHub Environments & Releases** | `workshop-sandbox`, `workshop-summer`, `workshop-winter` environments + rolling `snapshots-latest` release + persistent `release/phase-a-weekly` PR + rolling `workshop-publish-alert` issue | All actions pinned to 40-char commit SHAs; zero `${{` inside `run:` blocks; pass all secrets/inputs via step-level `env:`; never add `pull_request` / `pull_request_target` triggers to release workflows. |
+| **Local Steam ETS2 Install** | Read-only HashFS v1/v2 extraction via `paths.resolve_game_dir()` + `vfs/` (`open_archive`) | Cross-platform Windows/Linux/macOS (`libraryfolders.vdf` UNC-safe parser); never copies raw `.sii`/`.sui` into `data/baselines/` (verified by `verify_baseline_bundle()`). |
+
+### Internal Module & Test Contracts
+
+| Boundary | Contract / Invariant | Impact in v2.0 |
+|----------|----------------------|----------------|
+| `tests/test_cli_scaffold.py` (`test_phase5_ast_dag_isolation_walls`) | Enforces forbidden imports across `validate`, `merge`, `package`, `publish`, `normalize`, `registry`, `audit`, `cli`, and stdlib-only `paths.py` | **Preserved 100%.** `publish/gate.py` and `publish/steamcmd.py` stay free of `httpx`/`openpyxl`/`fetch`/`merge`/`audit`/`cli`; `baseline/diff.py` and `baseline/refresh.py` stay free of upward imports; `paths.py` stays untouched. |
+| `tests/test_publish_workflow.py` | Enforces 40-char SHA pins, zero inline Python, zero `${{` in `run:`, UTF-8 LF hygiene, and secret isolation across all `.github/workflows/*.y*ml` | **Extended.** Add assertions for `workshop-spike.yml` and Phase B job-level secret isolation; keep zero-heredoc and SHA-pin gates universal. |
+| `tests/test_wheel_packaging.py` | Enforces `< 1 MiB` wheel, `240` `_ets2_realism_data` files, zero `.sii`/`.sui`/`.scs`, zero `state/published.json`, read-only `site-packages` under external CWD | **Preserved 100%.** In-place edits to `data/laws/` and `data/baselines/ets2_1.62_def/` stay at `240` files automatically. Only bumps if a future ETS2 `1.63+` DLC adds new country JSON files. |
+| `RealismSnapshot` (`schema_version: 1`) | Wire-compatible frozen contract consumed by offline `compose-local` and ProMods Companion Builder | **Preserved 100%.** Coach (`bus`) updates alter values only, zero schema bump. |
+| `state/published.json` (`schema_version: 1`) | Per-edition canonical SHA-256 ledger (`PublishedLedger`) | **Preserved / Additive.** Optional additive audit metadata (e.g. `last_workshop_publish_at` / `workshop_item_id`) should either stay out of `PublishedEditionState` (`extra="forbid"`) or be tracked strictly in CI receipts/changelogs to keep `schema_version: 1` backward compatible. |
+
+---
+
+## Suggested Build Order (Dependency-Driven Roadmap)
+
+Build order respects hard technical dependencies and risk-reduction sequencing (most importantly: **proving SteamCMD auth durability, ETS2 loading, and SCS Uploader re-adoption on a hidden Workshop item BEFORE ever touching live Workshop IDs**):
+
+1. **Phase 1 — ETS2 Game-Patch Drift Detector & Clean-Room Baseline Refresh (`PATCH-V2`)**
+   - *Builds:* `baseline/diff.py`, `baseline/refresh.py`, `cli/baseline_cmd.py` (`baseline diff` / `baseline refresh` + top-of-DAG downstream compatibility probes), and `tests/test_baseline_diff_refresh.py`.
+   - *Why first:* Purely offline/local with zero external credential dependencies; immediately establishes clean baseline inspection tooling before editing country laws or preparing for ETS2 `1.63+` / `dlc_bus.scs` changes.
+
+2. **Phase 2 — Real-World Summer & Winter Coach (`bus`) Speed Limits Audit (`COACH-V2`)**
+   - *Builds:* Statutory audit & updates across `data/laws/countries/*.json` (36 Vanilla+DLC + European ProMods territories, incl. FI/LT/EE winter coach reductions & Tempo-100), `data/laws/speed_audit_allowlist.json`, read-only `audit/osm_speeds.py` (`maxspeed:coach`), `package/metadata.py` / `publish/changelog.py` copy updates, and `tests/test_coach_speed_limits.py`.
+   - *Why second:* Zero workflow/secret risk; immediately verifiable with existing `ets2-realism audit osm-speeds`, `ets2-realism validate workshop`, `ETS2R-INV-LICENSE-TAINT`, and wheel smoke tests; ensures the payload published in Phase 4 already carries v2.0 Coach realism.
+
+3. **Phase 3 — Phase B Publishing Primitives & Multi-Day Hidden-Item Verification Spike (`PUB-V2-02`)**
+   - *Builds:* `publish/gate.py`, `publish/steamcmd.py`, `publish/ledger.py` (selective finalization), `publish/workflow_summary.py` (Phase B modes), `cli/publish_cmd.py` (`gate`, `steamcmd-prep`, `steamcmd-run`, `finalize-ledger`), `.github/workflows/workshop-spike.yml` (`environment: workshop-sandbox`), and `tests/test_publish_gate.py` + `tests/test_publish_steamcmd.py`.
+   - *Exit gate (mandatory before Phase 4):* Multi-day scheduled spike runs against the hidden/unlisted Workshop item prove: (a) zero auth token rot across runner IPs, (b) zero `[unit]`/`[mods]` errors in real ETS2 `1.62+` `game.log.txt` for `universal.zip` (or `universal/`), and (c) clean SCS Workshop Uploader GUI re-adoption with metadata preserved.
+
+4. **Phase 4 — Live Friday Phase B Auto-Publish Cutover & Fallback PR Hardening (`PUB-V2-01`)**
+   - *Builds:* Upgrade `.github/workflows/phase-a-release.yml` to the 4-job Phase A->B graph (`build-and-validate` -> isolated `publish-workshop-summer` & `publish-workshop-winter` -> `finalize-release` with anomaly-gated pause + fallback Release PR + `workshop-publish-alert` issue), configure GitHub Environments `workshop-summer` & `workshop-winter`, update `tests/test_publish_workflow.py` for job-level secret isolation, and retire/archive temporary spike cron.
+   - *Why last:* Strictly gated on Phase 3 empirical spike proof; reuses 100% of the already-tested CLI primitives from Phase 3.
+
+---
+
+## Sources
+
+- **Codebase (HIGH confidence — direct file inspection):**
+  - `src/ets2_realism/paths.py`, `src/ets2_realism/baseline/{extractor,models}.py`, `src/ets2_realism/cli/{__init__,baseline_cmd,publish_cmd,_common}.py`
+  - `src/ets2_realism/publish/{release,ledger,changelog,workflow_summary}.py`, `src/ets2_realism/package/{builder,metadata,synthesize,totems}.py`
+  - `src/ets2_realism/validate/{workshop,_manifest,_contents,invariants,models}.py`, `src/ets2_realism/merge/policy.py`, `src/ets2_realism/registry/models.py`, `src/ets2_realism/audit/osm_speeds.py`
+  - `.github/workflows/{ci,phase-a-release,osm-speed-audit}.yml`, `pyproject.toml`, `state/published.json`, `data/baselines/ets2_1.62_def/manifest.json`
+  - `tests/test_cli_scaffold.py` (AST DAG & stdlib leaf walls), `tests/test_publish_workflow.py` (SHA-pin & zero-inline-Python gates), `tests/test_wheel_packaging.py` (`_ets2_realism_data` 240-file clean-room wheel contract)
+- **Official SCS Modding Wiki (HIGH confidence — bundled skill docs):**
+  - `https://modding.scssoft.com/wiki/Documentation/Tools/SCS_Workshop_Uploader/Workshop_mod_structure`
+  - `https://modding.scssoft.com/wiki/Documentation/Tools/SCS_Workshop_Uploader/versions.sii`
+  - `https://modding.scssoft.com/wiki/Documentation/Tools/SCS_Workshop_Uploader/Difference_between_Workshop_mod_and_the_standard_mod`
+- **Valve Steamworks / SteamCMD Documentation (MEDIUM-HIGH confidence — official schema cross-checked with CI patterns; empirical ETS2 + token durability to be verified in `PUB-V2-02`):**
+  - Steamworks `workshop_build_item` VDF schema (`appid`, `publishedfileid`, `contentfolder`, `changenote`; metadata preservation when omitting `title`/`description`/`previewfile`/`visibility`)
+  - Headless GitHub Actions SteamCMD authentication (`config.vdf` token expiry risks vs Steam Guard TOTP shared secret)
+
+---
+*Architecture research for: ETS2 Country Realism v2.0*
+*Researched: 2026-12-13*

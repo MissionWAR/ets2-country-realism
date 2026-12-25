@@ -18,7 +18,7 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Ireland Road Traffic Act (metric km/h, LHT): 50 km/h urban, 80/100/120 km/h cars, 80/80/90 km/h trucks >3.5t."
+    "Ireland Road Traffic Act (metric km/h, LHT): 50 km/h urban, 80/100/120 km/h cars, 80/80/90 km/h trucks >3.5t; Road Traffic (Ordinary Speed Limits - Buses, Heavy Goods Vehicles, Etc.) Regulations 2008 (S.I. No. 546/2008) & EU Directive 2002/85/EC: 50/80/100/100 km/h M3 Class III touring coaches; motorway urban_limit aligned to motorway limit (120/90/100 km/h across car/truck/bus)."
   ],
   "summer": {
     "lights_mandatory": false,
@@ -43,7 +43,7 @@
           "limit": 100,
           "max_limit": 100,
           "uncommon": null,
-          "urban_limit": 50
+          "urban_limit": 100
         }
       ],
       "car": [
@@ -66,7 +66,7 @@
           "limit": 120,
           "max_limit": null,
           "uncommon": null,
-          "urban_limit": 50
+          "urban_limit": 120
         }
       ],
       "truck": [
@@ -89,7 +89,7 @@
           "limit": 90,
           "max_limit": 90,
           "uncommon": null,
-          "urban_limit": 50
+          "urban_limit": 90
         }
       ]
     }
@@ -117,7 +117,7 @@
           "limit": 100,
           "max_limit": 100,
           "uncommon": null,
-          "urban_limit": 50
+          "urban_limit": 100
         }
       ],
       "car": [
@@ -140,7 +140,7 @@
           "limit": 120,
           "max_limit": null,
           "uncommon": null,
-          "urban_limit": 50
+          "urban_limit": 120
         }
       ],
       "truck": [
@@ -163,7 +163,7 @@
           "limit": 90,
           "max_limit": 90,
           "uncommon": null,
-          "urban_limit": 50
+          "urban_limit": 90
         }
       ]
     }

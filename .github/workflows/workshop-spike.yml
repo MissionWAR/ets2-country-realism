@@ -1,0 +1,215 @@
+# Opt-in hidden-item Workshop verification spike (dormant by default per D-01, D-10, D-12).
+# Keeps live Workshop items on account 76561198446171414 and phase-a-release.yml untouched.
+name: Workshop Hidden-Item Verification Spike
+
+on:
+  # Dormant daily cron: stays commented out while workshop-sandbox secrets and a separate
+  # hidden (visibility: 2) test item are unconfigured. Uncomment for a 2-3 day empirical
+  # spike run, then re-comment afterward.
+  # schedule:
+  #   - cron: "0 9 * * *"
+  workflow_dispatch:
+    inputs:
+      edition:
+        description: "Core seasonal edition to build and upload to the hidden test item"
+        required: false
+        type: choice
+        options:
+          - summer
+          - winter
+        default: summer
+      layout:
+        description: "Staged Workshop payload layout (dir = versions.sii + universal/, zip = versions.sii + universal.zip)"
+        required: false
+        type: choice
+        options:
+          - dir
+          - zip
+        default: dir
+      auth_mode:
+        description: "Headless auth mode (totp primary or config_vdf fallback)"
+        required: false
+        type: choice
+        options:
+          - totp
+          - config_vdf
+        default: totp
+
+permissions:
+  contents: read
+
+concurrency:
+  group: workshop-spike
+  cancel-in-progress: false
+
+jobs:
+  build-and-validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SPIKE_EDITION: ${{ inputs.edition || 'summer' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Install locked dependencies
+        run: uv sync --locked
+
+      - name: Build and offline-validate selected Core edition
+        run: |
+          set -euo pipefail
+          case "$SPIKE_EDITION" in
+            summer|winter) ;;
+            *)
+              echo "error: unsupported edition: $SPIKE_EDITION" >&2
+              exit 1
+              ;;
+          esac
+          uv run --offline ets2-realism package build --edition "$SPIKE_EDITION" --out-dir dist
+          uv run --offline ets2-realism validate workshop "dist/workshop/$SPIKE_EDITION"
+          uv run --offline ets2-realism audit taint --package "dist/workshop/$SPIKE_EDITION"
+
+      - name: Upload validated Workshop spike payload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: workshop-spike-payload
+          retention-days: 7
+          if-no-files-found: error
+          path: dist/workshop
+
+  publish-sandbox:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: build-and-validate
+    environment: workshop-sandbox
+    env:
+      SPIKE_EDITION: ${{ inputs.edition || 'summer' }}
+      SPIKE_LAYOUT: ${{ inputs.layout || 'dir' }}
+      SPIKE_AUTH_MODE: ${{ inputs.auth_mode || 'totp' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Install locked dependencies
+        run: uv sync --locked
+
+      - name: Download validated Workshop spike payload
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: workshop-spike-payload
+          path: dist/workshop
+
+      - name: Re-validate downloaded Workshop payload
+        run: |
+          set -euo pipefail
+          case "$SPIKE_EDITION" in
+            summer|winter) ;;
+            *)
+              echo "error: unsupported edition: $SPIKE_EDITION" >&2
+              exit 1
+              ;;
+          esac
+          uv run --offline ets2-realism validate workshop "dist/workshop/$SPIKE_EDITION"
+          uv run --offline ets2-realism audit taint --package "dist/workshop/$SPIKE_EDITION"
+
+      - name: Install Valve native SteamCMD
+        run: |
+          # Note: steamcmd +quit self-update bootstrap runs internally inside the steamcmd-run step
+          # immediately before minting the 30-second TOTP code — never in an earlier workflow step.
+          set -euo pipefail
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends lib32gcc-s1
+          mkdir -p "$RUNNER_TEMP/steamcmd"
+          curl -fsSL --retry 3 --retry-delay 5 --max-time 60 -o "$RUNNER_TEMP/steamcmd/steamcmd_linux.tar.gz" "https://client-update.steamstatic.com/installer/steamcmd_linux.tar.gz"
+          tar -xzf "$RUNNER_TEMP/steamcmd/steamcmd_linux.tar.gz" -C "$RUNNER_TEMP/steamcmd"
+
+      - name: Stage Workshop payload and generate strict 4-key update VDF
+        env:
+          STEAM_SANDBOX_ITEM_ID: ${{ secrets.STEAM_SANDBOX_ITEM_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "${STEAM_SANDBOX_ITEM_ID:-}" ]; then
+            echo "error: STEAM_SANDBOX_ITEM_ID secret is empty or unconfigured in environment workshop-sandbox." >&2
+            exit 1
+          fi
+          case "$SPIKE_EDITION" in
+            summer) CHANGELOG_PATH="CHANGELOG_SUMMER.md" ;;
+            winter) CHANGELOG_PATH="CHANGELOG_WINTER.md" ;;
+            *)
+              echo "error: unsupported edition: $SPIKE_EDITION" >&2
+              exit 1
+              ;;
+          esac
+          mkdir -p "$RUNNER_TEMP/workshop-vdf"
+          uv run --offline ets2-realism publish steamcmd-prep \
+            --edition "$SPIKE_EDITION" \
+            --publishedfileid "$STEAM_SANDBOX_ITEM_ID" \
+            --source-dir "dist/workshop/$SPIKE_EDITION" \
+            --staging-dir "$RUNNER_TEMP/workshop-stage/$SPIKE_EDITION" \
+            --vdf-out "$RUNNER_TEMP/workshop-vdf/workshop-${SPIKE_EDITION}.vdf" \
+            --changelog "$CHANGELOG_PATH" \
+            --layout "$SPIKE_LAYOUT" \
+            --json \
+            --out "$RUNNER_TEMP/workshop-vdf/prep-${SPIKE_EDITION}.json"
+
+      - name: Run sanitized SteamCMD hidden-item upload
+        env:
+          STEAM_USERNAME: ${{ secrets.STEAM_USERNAME }}
+          STEAM_PASSWORD: ${{ secrets.STEAM_PASSWORD }}
+          STEAM_SHARED_SECRET: ${{ secrets.STEAM_SHARED_SECRET }}
+          STEAM_CONFIG_VDF: ${{ secrets.STEAM_CONFIG_VDF }}
+          STEAM_SANDBOX_ITEM_ID: ${{ secrets.STEAM_SANDBOX_ITEM_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "${STEAM_SANDBOX_ITEM_ID:-}" ]; then
+            echo "error: STEAM_SANDBOX_ITEM_ID secret is empty or unconfigured in environment workshop-sandbox." >&2
+            exit 1
+          fi
+          mkdir -p dist/receipts
+          uv run --offline ets2-realism publish steamcmd-run \
+            --steamcmd "$RUNNER_TEMP/steamcmd/steamcmd.sh" \
+            --vdf "$RUNNER_TEMP/workshop-vdf/workshop-${SPIKE_EDITION}.vdf" \
+            --edition "$SPIKE_EDITION" \
+            --publishedfileid "$STEAM_SANDBOX_ITEM_ID" \
+            --auth-mode "$SPIKE_AUTH_MODE" \
+            --layout "$SPIKE_LAYOUT" \
+            --receipt-out dist/receipts/workshop-spike-receipt.json \
+            --temp-root "$RUNNER_TEMP"
+
+      - name: Publish sanitized receipt summary to step summary
+        if: always()
+        run: |
+          set -euo pipefail
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ -f dist/receipts/workshop-spike-receipt.json ]; then
+            uv run --offline ets2-realism publish format-summary \
+              --mode receipt-summary \
+              --receipt dist/receipts/workshop-spike-receipt.json \
+              --out "$GITHUB_STEP_SUMMARY" \
+              --append
+          fi
+
+      - name: Upload sanitized Workshop spike receipt
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: workshop-spike-receipt
+          retention-days: 14
+          if-no-files-found: ignore
+          path: dist/receipts/workshop-spike-receipt.json

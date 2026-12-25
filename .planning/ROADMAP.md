@@ -4,6 +4,7 @@
 
 - ✅ **v1.0 — Phase A Semi-Auto Workshop & Local Map Combo Release** (Phases 1–5, 21/21 plans, 24/24 requirements) — Shipped 2026-11-26 ([Archive](milestones/v1.0-ROADMAP.md) | [Requirements](milestones/v1.0-REQUIREMENTS.md) | [Audit](v1.0-MILESTONE-AUDIT.md))
 - ✅ **v1.1 — Standalone Distribution, Live-Feed Reliability, Concurrency & Hardening** (Phases 6–10, 27/27 plans, 20/20 requirements) — Shipped 2026-12-07 ([Archive](milestones/v1.1-ROADMAP.md) | [Requirements](milestones/v1.1-REQUIREMENTS.md) | [Audit](milestones/v1.1-MILESTONE-AUDIT.md))
+- ✅ **v2.0 — Automated Workshop Publishing, Coach Realism & Patch Future-Proofing** (Phases 11–14.1, 27/27 plans, 15/15 requirements) — Shipped 2026-12-26 ([Archive](milestones/v2.0-ROADMAP.md) | [Requirements](milestones/v2.0-REQUIREMENTS.md) | [Audit](milestones/v2.0-MILESTONE-AUDIT.md))
 
 ## Phases
 
@@ -33,8 +34,19 @@ Full phase details archived in [milestones/v1.1-ROADMAP.md](milestones/v1.1-ROAD
 
 </details>
 
-## Future Milestone Scope (Deferred Candidates)
+<details>
+<summary>✅ v2.0 — Automated Workshop Publishing, Coach Realism & Patch Future-Proofing (Phases 11–14.1) — SHIPPED 2026-12-26</summary>
 
-### v2.0 Full-Auto Publishing (Deferred until Phase A proven across live weekly cycles)
-- **PUB-V2-01**: Full-auto GitHub Actions `steamcmd +workshop_build_item` publishing using inline post-self-update 30-second TOTP (`STEAM_SHARED_SECRET`), dedicated unrestricted (`$5+`) Steam publisher account owning `227300`, `steam-workshop-prod` Environment approval, isolated matrix jobs (`summer`, `winter`), and sanitized logging (`GHSA-mj96-mh85-r574`).
-- **PUB-V2-02**: Multi-day hidden-item (`visibility: 2`) Workshop verification spike proving zero `config.vdf` token rot (`#56`), Workshop metadata preservation, clean ETS2 `1.62+` `game.log.txt` loading, and SCS Workshop Uploader (`421800`) re-adoption after clearing `mod_items_data.sii`.
+- [x] **Phase 11: ETS2 Game-Patch Drift Detector & Baseline Refresh CLI** (5/5 plans) — completed 2026-12-13
+- [x] **Phase 12: Real-World Summer & Winter Coach (`bus`) Speed Limits Audit** (6/6 plans) — completed 2026-12-20
+- [x] **Phase 13: Phase B Publishing Primitives & Multi-Day Hidden-Item Verification Spike** (6/6 plans) — completed 2026-12-20
+- [x] **Phase 14: Live Friday Phase B Auto-Publish Cutover & Fallback Hardening** (5/5 plans) — completed 2026-12-25
+- [x] **Phase 14.1: Address v2.0 tech debt: Phase 13-14 info review items, README/ARCHITECTURE sync & release hygiene** *(INSERTED)* (5/5 plans) — completed 2026-12-25
+
+Full phase details archived in [milestones/v2.0-ROADMAP.md](milestones/v2.0-ROADMAP.md).
+
+</details>
+
+## Next Milestone
+
+Run `/gsd-new-milestone` to plan the next milestone (phases continue sequentially at Phase 15).

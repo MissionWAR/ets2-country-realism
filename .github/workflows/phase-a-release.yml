@@ -1,34 +1,62 @@
-# Automated weekly Phase A semi-auto release pipeline (Fridays 06:00 UTC + manual dispatch).
-name: Phase A Weekly Release
+# Automated weekly Phase A->B release pipeline (Fridays 06:00 UTC + manual dispatch).
+# Cloud Phase B uploads are strictly opt-in via vars.ENABLE_CLOUD_PHASE_B == 'true';
+# when unset or != 'true', Phase A weekly builds, snapshots-latest, and the persistent
+# release/phase-a-weekly PR run cleanly without any Workshop credentials.
+name: Phase A/B Weekly Release
 
 on:
   schedule:
     - cron: "0 6 * * 5"
   workflow_dispatch:
     inputs:
-      force_run:
-        description: "Force artifact and changelog generation even when canonical hashes match"
+      dry_run:
+        description: "Preview build/gate/VDF without uploading to Steam or mutating releases/PRs/issues"
+        required: false
+        type: boolean
+        default: true
+      target_edition:
+        description: "Target seasonal edition for Phase B upload"
+        required: false
+        type: choice
+        options:
+          - all
+          - summer
+          - winter
+        default: all
+      force_publish_override:
+        description: "Bypass hash no-op and Core fetch/price anomaly gate ONLY (never bypasses SCS Validator or taint)"
         required: false
         type: boolean
         default: false
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 concurrency:
   group: phase-a-release
   cancel-in-progress: false
 
 jobs:
-  release-phase-a:
+  build-and-validate:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    env:
-      FORCE_RUN: ${{ inputs.force_run }}
+    outputs:
+      effective_dry_run: ${{ steps.inputs.outputs.effective_dry_run }}
+      target_edition: ${{ steps.inputs.outputs.target_edition }}
+      force_publish_override: ${{ steps.inputs.outputs.force_publish_override }}
+      cloud_phase_b_enabled: ${{ steps.inputs.outputs.cloud_phase_b_enabled }}
+      gate_allowed: ${{ steps.gate.outputs.gate_allowed }}
+      any_changed: ${{ steps.release.outputs.any_changed }}
+      snapshots_changed: ${{ steps.release.outputs.snapshots_changed }}
+      summer_changed: ${{ steps.release.outputs.summer_changed }}
+      winter_changed: ${{ steps.release.outputs.winter_changed }}
+      changed_editions: ${{ steps.release.outputs.changed_editions }}
+      force_run: ${{ steps.release.outputs.force_run }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Set up uv and Python 3.12
         uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
@@ -38,6 +66,51 @@ jobs:
 
       - name: Install locked dependencies
         run: uv sync --locked
+
+      - name: Normalize trigger inputs and opt-in cloud mode
+        id: inputs
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_TARGET_EDITION: ${{ inputs.target_edition }}
+          INPUT_FORCE_PUBLISH_OVERRIDE: ${{ inputs.force_publish_override }}
+          VAR_ENABLE_CLOUD_PHASE_B: ${{ vars.ENABLE_CLOUD_PHASE_B }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "schedule" ]; then
+            EFFECTIVE_DRY_RUN="false"
+            TARGET_EDITION="all"
+            FORCE_OVERRIDE="false"
+          else
+            if [ "${INPUT_DRY_RUN:-true}" = "false" ]; then
+              EFFECTIVE_DRY_RUN="false"
+            else
+              EFFECTIVE_DRY_RUN="true"
+            fi
+            TARGET_EDITION="${INPUT_TARGET_EDITION:-all}"
+            if [ "${INPUT_FORCE_PUBLISH_OVERRIDE:-false}" = "true" ]; then
+              FORCE_OVERRIDE="true"
+            else
+              FORCE_OVERRIDE="false"
+            fi
+          fi
+          case "$TARGET_EDITION" in
+            all|summer|winter) ;;
+            *)
+              echo "error: unsupported target_edition: $TARGET_EDITION" >&2
+              exit 1
+              ;;
+          esac
+          CLOUD_ENABLED="false"
+          if [ "${VAR_ENABLE_CLOUD_PHASE_B:-false}" = "true" ]; then
+            CLOUD_ENABLED="true"
+          fi
+          {
+            echo "effective_dry_run=${EFFECTIVE_DRY_RUN}"
+            echo "target_edition=${TARGET_EDITION}"
+            echo "force_publish_override=${FORCE_OVERRIDE}"
+            echo "cloud_phase_b_enabled=${CLOUD_ENABLED}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Run offline quality gates
         run: |
@@ -56,7 +129,16 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          uv run --offline ets2-realism fetch --lock-path state/prices.lock.json --json > dist/fetch_summary.json
+          cp state/prices.lock.json dist/prices.lock.json
+          fetch_rc=0
+          uv run --offline ets2-realism fetch --lock-path dist/prices.lock.json --json > dist/fetch_summary.json || fetch_rc=$?
+          if [ ! -s dist/fetch_summary.json ]; then
+            echo "error: ets2-realism fetch failed without emitting dist/fetch_summary.json (rc=$fetch_rc)" >&2
+            exit 1
+          fi
+          if [ "$fetch_rc" -ne 0 ]; then
+            echo "::warning::ets2-realism fetch exited $fetch_rc with fetch_summary.json emitted; delegating anomaly evaluation to publish gate."
+          fi
 
       - name: Publish fetch alert summary to step summary
         run: |
@@ -77,33 +159,42 @@ jobs:
             --dir /tmp/prev-snapshots \
             --clobber || true
 
-      - name: Run Phase A diff-gated release build
+      - name: Run Phase A diff-gated release build (read-only candidate output)
         id: release
+        env:
+          FORCE_OVERRIDE: ${{ steps.inputs.outputs.force_publish_override }}
         run: |
           set -euo pipefail
+          mkdir -p dist/changelogs
           args=(
             --state state/published.json
-            --prices-lock state/prices.lock.json
+            --prices-lock dist/prices.lock.json
             --out-dir dist
-            --changelogs-dir .
-            --write-state
+            --changelogs-dir dist/changelogs
           )
           if [ -f /tmp/prev-snapshots/realism-snapshot-summer.json ] || [ -f /tmp/prev-snapshots/realism-snapshot-winter.json ]; then
             args+=(--previous-snapshots-dir /tmp/prev-snapshots)
           fi
-          if [ "${FORCE_RUN:-false}" = "true" ]; then
+          if [ "${FORCE_OVERRIDE:-false}" = "true" ]; then
             args+=(--force)
           fi
           uv run --offline ets2-realism publish release "${args[@]}"
           uv run --offline ets2-realism publish format-summary --mode github-output --release-summary dist/release_summary.json --out "$GITHUB_OUTPUT" --append
 
-      - name: Run explicit Offline SCS Workshop Validator checks
+      - name: Run explicit Offline SCS Workshop Validator and taint checks
         run: |
           set -euo pipefail
-          uv run --offline ets2-realism validate workshop dist/workshop/summer
-          uv run --offline ets2-realism validate workshop dist/workshop/winter
+          summer_rc=0
+          uv run --offline ets2-realism validate workshop dist/workshop/summer --json > dist/validation-summer.json || summer_rc=$?
+          winter_rc=0
+          uv run --offline ets2-realism validate workshop dist/workshop/winter --json > dist/validation-winter.json || winter_rc=$?
+          if [ ! -s dist/validation-summer.json ] || [ ! -s dist/validation-winter.json ]; then
+            echo "error: validate workshop failed to emit JSON reports (summer_rc=$summer_rc, winter_rc=$winter_rc)" >&2
+            exit 1
+          fi
           uv run --offline ets2-realism validate local dist/local/ETS2_Country_Realism_Core_Summer.zip
           uv run --offline ets2-realism validate local dist/local/ETS2_Country_Realism_Core_Winter.zip
+          uv run --offline ets2-realism audit taint --package dist/workshop/summer --package dist/workshop/winter --json > dist/taint_report.json
 
       - name: Verify v1 realism snapshots and SHA256SUMS manifest
         run: |
@@ -111,12 +202,41 @@ jobs:
           uv run --offline ets2-realism registry snapshot-verify dist/snapshots/realism-snapshot-summer.json --checksums dist/snapshots/SHA256SUMS.txt --expected-edition summer
           uv run --offline ets2-realism registry snapshot-verify dist/snapshots/realism-snapshot-winter.json --checksums dist/snapshots/SHA256SUMS.txt --expected-edition winter
 
+      - name: Evaluate publish anomaly and Offline SCS Validator gate
+        id: gate
+        env:
+          FORCE_OVERRIDE: ${{ steps.inputs.outputs.force_publish_override }}
+        run: |
+          set -euo pipefail
+          gate_args=(
+            --fetch-summary dist/fetch_summary.json
+            --validation-report dist/validation-summer.json
+            --validation-report dist/validation-winter.json
+            --prices-lock dist/prices.lock.json
+            --release-summary dist/release_summary.json
+            --json
+            --out dist/gate_report.json
+          )
+          if [ "${FORCE_OVERRIDE:-false}" = "true" ]; then
+            gate_args+=(--allow-core-anomalies)
+          fi
+          gate_rc=0
+          uv run --offline ets2-realism publish gate "${gate_args[@]}" || gate_rc=$?
+          if [ "$gate_rc" -eq 0 ]; then
+            echo "gate_allowed=true" >> "$GITHUB_OUTPUT"
+          elif [ "$gate_rc" -eq 2 ]; then
+            echo "::warning::Publish anomaly/validator gate blocked Phase B upload (exit 2); handing off to finalize-release for fallback PR and alert issue."
+            echo "gate_allowed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "error: publish gate failed unexpectedly with exit code $gate_rc" >&2
+            exit 1
+          fi
+
       - name: Log clean no-op exit when nothing changed
-        if: steps.release.outputs.any_changed != 'true' && steps.release.outputs.snapshots_changed != 'true' && env.FORCE_RUN != 'true' && steps.release.outputs.force_run != 'true'
+        if: steps.gate.outputs.gate_allowed == 'true' && steps.release.outputs.any_changed != 'true' && steps.release.outputs.snapshots_changed != 'true' && steps.inputs.outputs.force_publish_override != 'true' && steps.release.outputs.force_run != 'true'
         run: echo "No canonical content or snapshot changes detected for Summer or Winter; exiting cleanly as no-op."
 
       - name: Upload validated Phase A release artifacts
-        if: steps.release.outputs.any_changed == 'true' || steps.release.outputs.snapshots_changed == 'true' || env.FORCE_RUN == 'true' || steps.release.outputs.force_run == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: phase-a-release-bundle
@@ -125,13 +245,361 @@ jobs:
             dist/workshop
             dist/local
             dist/snapshots
+            dist/changelogs
+            dist/prices.lock.json
             dist/fetch_summary.json
             dist/release_summary.json
-            CHANGELOG_SUMMER.md
-            CHANGELOG_WINTER.md
+            dist/validation-summer.json
+            dist/validation-winter.json
+            dist/gate_report.json
+
+  publish-workshop-summer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: [build-and-validate]
+    environment: workshop-summer
+    if: >-
+      vars.ENABLE_CLOUD_PHASE_B == 'true' &&
+      needs.build-and-validate.outputs.gate_allowed == 'true' &&
+      (needs.build-and-validate.outputs.target_edition == 'all' || needs.build-and-validate.outputs.target_edition == 'summer') &&
+      (needs.build-and-validate.outputs.summer_changed == 'true' || needs.build-and-validate.outputs.force_publish_override == 'true')
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Install locked dependencies
+        run: uv sync --locked
+
+      - name: Download validated Phase A release bundle
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: phase-a-release-bundle
+          path: dist
+
+      - name: Re-validate downloaded Summer Workshop payload
+        run: |
+          set -euo pipefail
+          uv run --offline ets2-realism validate workshop dist/workshop/summer
+          uv run --offline ets2-realism audit taint --package dist/workshop/summer
+
+      - name: Stage Summer Workshop payload and generate strict 4-key update VDF
+        env:
+          STEAM_ITEM_ID: ${{ secrets.STEAM_ITEM_ID }}
+          EFFECTIVE_DRY_RUN: ${{ needs.build-and-validate.outputs.effective_dry_run }}
+          WORKSHOP_LAYOUT: ${{ vars.WORKSHOP_LAYOUT || 'dir' }}
+        run: |
+          set -euo pipefail
+          case "$WORKSHOP_LAYOUT" in
+            dir|zip) ;;
+            *)
+              echo "error: unsupported WORKSHOP_LAYOUT: $WORKSHOP_LAYOUT" >&2
+              exit 1
+              ;;
+          esac
+          if [ -z "${STEAM_ITEM_ID:-}" ]; then
+            if [ "${EFFECTIVE_DRY_RUN:-true}" = "true" ]; then
+              echo "Dry-run: STEAM_ITEM_ID not configured in workshop-summer; skipping steamcmd-prep preview cleanly."
+              exit 0
+            fi
+            echo "error: STEAM_ITEM_ID secret is empty or unconfigured in environment workshop-summer." >&2
+            exit 1
+          fi
+          CHANGELOG_PATH="dist/changelogs/CHANGELOG_SUMMER.md"
+          if [ ! -f "$CHANGELOG_PATH" ]; then
+            CHANGELOG_PATH="CHANGELOG_SUMMER.md"
+          fi
+          mkdir -p "$RUNNER_TEMP/workshop-vdf"
+          uv run --offline ets2-realism publish steamcmd-prep \
+            --edition summer \
+            --publishedfileid "$STEAM_ITEM_ID" \
+            --source-dir dist/workshop/summer \
+            --staging-dir "$RUNNER_TEMP/workshop-stage/summer" \
+            --vdf-out "$RUNNER_TEMP/workshop-vdf/workshop-summer.vdf" \
+            --changelog "$CHANGELOG_PATH" \
+            --layout "$WORKSHOP_LAYOUT" \
+            --json \
+            --out "$RUNNER_TEMP/workshop-vdf/prep-summer.json"
+
+      - name: Install Valve native SteamCMD
+        if: needs.build-and-validate.outputs.effective_dry_run != 'true' && (github.event_name == 'schedule' || github.ref == 'refs/heads/master')
+        run: |
+          # Note: steamcmd +quit self-update bootstrap runs internally inside steamcmd-run
+          # immediately before minting the 30-second TOTP code.
+          set -euo pipefail
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends lib32gcc-s1
+          mkdir -p "$RUNNER_TEMP/steamcmd"
+          curl -fsSL -o "$RUNNER_TEMP/steamcmd/steamcmd_linux.tar.gz" "https://client-update.steamstatic.com/installer/steamcmd_linux.tar.gz"
+          tar -xzf "$RUNNER_TEMP/steamcmd/steamcmd_linux.tar.gz" -C "$RUNNER_TEMP/steamcmd"
+
+      - name: Run sanitized SteamCMD Summer Workshop upload
+        if: needs.build-and-validate.outputs.effective_dry_run != 'true' && (github.event_name == 'schedule' || github.ref == 'refs/heads/master')
+        env:
+          STEAM_USERNAME: ${{ secrets.STEAM_USERNAME }}
+          STEAM_PASSWORD: ${{ secrets.STEAM_PASSWORD }}
+          STEAM_SHARED_SECRET: ${{ secrets.STEAM_SHARED_SECRET }}
+          STEAM_CONFIG_VDF: ${{ secrets.STEAM_CONFIG_VDF }}
+          STEAM_ITEM_ID: ${{ secrets.STEAM_ITEM_ID }}
+          STEAM_AUTH_MODE: ${{ vars.STEAM_AUTH_MODE || 'totp' }}
+          WORKSHOP_LAYOUT: ${{ vars.WORKSHOP_LAYOUT || 'dir' }}
+        run: |
+          set -euo pipefail
+          case "$STEAM_AUTH_MODE" in
+            totp|config_vdf) ;;
+            *)
+              echo "error: unsupported STEAM_AUTH_MODE: $STEAM_AUTH_MODE" >&2
+              exit 1
+              ;;
+          esac
+          case "$WORKSHOP_LAYOUT" in
+            dir|zip) ;;
+            *)
+              echo "error: unsupported WORKSHOP_LAYOUT: $WORKSHOP_LAYOUT" >&2
+              exit 1
+              ;;
+          esac
+          if [ -z "${STEAM_ITEM_ID:-}" ]; then
+            echo "error: STEAM_ITEM_ID secret is empty or unconfigured in environment workshop-summer." >&2
+            exit 1
+          fi
+          mkdir -p dist/receipts
+          uv run --offline ets2-realism publish steamcmd-run \
+            --steamcmd "$RUNNER_TEMP/steamcmd/steamcmd.sh" \
+            --vdf "$RUNNER_TEMP/workshop-vdf/workshop-summer.vdf" \
+            --edition summer \
+            --publishedfileid "$STEAM_ITEM_ID" \
+            --auth-mode "$STEAM_AUTH_MODE" \
+            --layout "$WORKSHOP_LAYOUT" \
+            --release-summary dist/release_summary.json \
+            --receipt-out dist/receipts/summer-receipt.json \
+            --temp-root "$RUNNER_TEMP"
+
+      - name: Publish sanitized Summer receipt summary to step summary
+        if: always()
+        run: |
+          set -euo pipefail
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ -f dist/receipts/summer-receipt.json ]; then
+            uv run --offline ets2-realism publish format-summary \
+              --mode receipt-summary \
+              --receipt dist/receipts/summer-receipt.json \
+              --out "$GITHUB_STEP_SUMMARY" \
+              --append
+          fi
+
+      - name: Upload sanitized Summer Workshop receipt
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: workshop-receipt-summer
+          retention-days: 14
+          if-no-files-found: ignore
+          path: dist/receipts/summer-receipt.json
+
+  publish-workshop-winter:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: [build-and-validate, publish-workshop-summer]
+    environment: workshop-winter
+    if: >-
+      !cancelled() &&
+      needs.build-and-validate.result == 'success' &&
+      vars.ENABLE_CLOUD_PHASE_B == 'true' &&
+      needs.build-and-validate.outputs.gate_allowed == 'true' &&
+      (needs.build-and-validate.outputs.target_edition == 'all' || needs.build-and-validate.outputs.target_edition == 'winter') &&
+      (needs.build-and-validate.outputs.winter_changed == 'true' || needs.build-and-validate.outputs.force_publish_override == 'true')
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Install locked dependencies
+        run: uv sync --locked
+
+      - name: Download validated Phase A release bundle
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: phase-a-release-bundle
+          path: dist
+
+      - name: Re-validate downloaded Winter Workshop payload
+        run: |
+          set -euo pipefail
+          uv run --offline ets2-realism validate workshop dist/workshop/winter
+          uv run --offline ets2-realism audit taint --package dist/workshop/winter
+
+      - name: Stage Winter Workshop payload and generate strict 4-key update VDF
+        env:
+          STEAM_ITEM_ID: ${{ secrets.STEAM_ITEM_ID }}
+          EFFECTIVE_DRY_RUN: ${{ needs.build-and-validate.outputs.effective_dry_run }}
+          WORKSHOP_LAYOUT: ${{ vars.WORKSHOP_LAYOUT || 'dir' }}
+        run: |
+          set -euo pipefail
+          case "$WORKSHOP_LAYOUT" in
+            dir|zip) ;;
+            *)
+              echo "error: unsupported WORKSHOP_LAYOUT: $WORKSHOP_LAYOUT" >&2
+              exit 1
+              ;;
+          esac
+          if [ -z "${STEAM_ITEM_ID:-}" ]; then
+            if [ "${EFFECTIVE_DRY_RUN:-true}" = "true" ]; then
+              echo "Dry-run: STEAM_ITEM_ID not configured in workshop-winter; skipping steamcmd-prep preview cleanly."
+              exit 0
+            fi
+            echo "error: STEAM_ITEM_ID secret is empty or unconfigured in environment workshop-winter." >&2
+            exit 1
+          fi
+          CHANGELOG_PATH="dist/changelogs/CHANGELOG_WINTER.md"
+          if [ ! -f "$CHANGELOG_PATH" ]; then
+            CHANGELOG_PATH="CHANGELOG_WINTER.md"
+          fi
+          mkdir -p "$RUNNER_TEMP/workshop-vdf"
+          uv run --offline ets2-realism publish steamcmd-prep \
+            --edition winter \
+            --publishedfileid "$STEAM_ITEM_ID" \
+            --source-dir dist/workshop/winter \
+            --staging-dir "$RUNNER_TEMP/workshop-stage/winter" \
+            --vdf-out "$RUNNER_TEMP/workshop-vdf/workshop-winter.vdf" \
+            --changelog "$CHANGELOG_PATH" \
+            --layout "$WORKSHOP_LAYOUT" \
+            --json \
+            --out "$RUNNER_TEMP/workshop-vdf/prep-winter.json"
+
+      - name: Install Valve native SteamCMD
+        if: needs.build-and-validate.outputs.effective_dry_run != 'true' && (github.event_name == 'schedule' || github.ref == 'refs/heads/master')
+        run: |
+          # Note: steamcmd +quit self-update bootstrap runs internally inside steamcmd-run
+          # immediately before minting the 30-second TOTP code.
+          set -euo pipefail
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends lib32gcc-s1
+          mkdir -p "$RUNNER_TEMP/steamcmd"
+          curl -fsSL -o "$RUNNER_TEMP/steamcmd/steamcmd_linux.tar.gz" "https://client-update.steamstatic.com/installer/steamcmd_linux.tar.gz"
+          tar -xzf "$RUNNER_TEMP/steamcmd/steamcmd_linux.tar.gz" -C "$RUNNER_TEMP/steamcmd"
+
+      - name: Run sanitized SteamCMD Winter Workshop upload
+        if: needs.build-and-validate.outputs.effective_dry_run != 'true' && (github.event_name == 'schedule' || github.ref == 'refs/heads/master')
+        env:
+          STEAM_USERNAME: ${{ secrets.STEAM_USERNAME }}
+          STEAM_PASSWORD: ${{ secrets.STEAM_PASSWORD }}
+          STEAM_SHARED_SECRET: ${{ secrets.STEAM_SHARED_SECRET }}
+          STEAM_CONFIG_VDF: ${{ secrets.STEAM_CONFIG_VDF }}
+          STEAM_ITEM_ID: ${{ secrets.STEAM_ITEM_ID }}
+          STEAM_AUTH_MODE: ${{ vars.STEAM_AUTH_MODE || 'totp' }}
+          WORKSHOP_LAYOUT: ${{ vars.WORKSHOP_LAYOUT || 'dir' }}
+        run: |
+          set -euo pipefail
+          case "$STEAM_AUTH_MODE" in
+            totp|config_vdf) ;;
+            *)
+              echo "error: unsupported STEAM_AUTH_MODE: $STEAM_AUTH_MODE" >&2
+              exit 1
+              ;;
+          esac
+          case "$WORKSHOP_LAYOUT" in
+            dir|zip) ;;
+            *)
+              echo "error: unsupported WORKSHOP_LAYOUT: $WORKSHOP_LAYOUT" >&2
+              exit 1
+              ;;
+          esac
+          if [ -z "${STEAM_ITEM_ID:-}" ]; then
+            echo "error: STEAM_ITEM_ID secret is empty or unconfigured in environment workshop-winter." >&2
+            exit 1
+          fi
+          mkdir -p dist/receipts
+          uv run --offline ets2-realism publish steamcmd-run \
+            --steamcmd "$RUNNER_TEMP/steamcmd/steamcmd.sh" \
+            --vdf "$RUNNER_TEMP/workshop-vdf/workshop-winter.vdf" \
+            --edition winter \
+            --publishedfileid "$STEAM_ITEM_ID" \
+            --auth-mode "$STEAM_AUTH_MODE" \
+            --layout "$WORKSHOP_LAYOUT" \
+            --release-summary dist/release_summary.json \
+            --receipt-out dist/receipts/winter-receipt.json \
+            --temp-root "$RUNNER_TEMP"
+
+      - name: Publish sanitized Winter receipt summary to step summary
+        if: always()
+        run: |
+          set -euo pipefail
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ -f dist/receipts/winter-receipt.json ]; then
+            uv run --offline ets2-realism publish format-summary \
+              --mode receipt-summary \
+              --receipt dist/receipts/winter-receipt.json \
+              --out "$GITHUB_STEP_SUMMARY" \
+              --append
+          fi
+
+      - name: Upload sanitized Winter Workshop receipt
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: workshop-receipt-winter
+          retention-days: 14
+          if-no-files-found: ignore
+          path: dist/receipts/winter-receipt.json
+
+  finalize-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: [build-and-validate, publish-workshop-summer, publish-workshop-winter]
+    if: >-
+      !cancelled() &&
+      needs.build-and-validate.result == 'success' &&
+      needs.build-and-validate.outputs.effective_dry_run != 'true'
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Install locked dependencies
+        run: uv sync --locked
+
+      - name: Download validated Phase A release bundle
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: phase-a-release-bundle
+          path: dist
+
+      - name: Download per-edition Workshop publish receipts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: workshop-receipt-*
+          merge-multiple: true
+          path: dist/receipts
 
       - name: Publish rolling public snapshots-latest GitHub Release
-        if: (steps.release.outputs.any_changed == 'true' || steps.release.outputs.snapshots_changed == 'true' || env.FORCE_RUN == 'true' || steps.release.outputs.force_run == 'true') && (github.event_name == 'schedule' || github.ref == 'refs/heads/master')
+        if: >-
+          needs.build-and-validate.outputs.gate_allowed == 'true' &&
+          (needs.build-and-validate.outputs.any_changed == 'true' || needs.build-and-validate.outputs.snapshots_changed == 'true' || needs.build-and-validate.outputs.force_publish_override == 'true' || needs.build-and-validate.outputs.force_run == 'true') &&
+          (github.event_name == 'schedule' || github.ref == 'refs/heads/master')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -162,11 +630,51 @@ jobs:
             gh release create "$TAG" "${ASSETS[@]}" --title "$TITLE" --notes "$NOTES"
           fi
 
+      - name: Update local lockfile and finalize release ledger
+        env:
+          GATE_ALLOWED: ${{ needs.build-and-validate.outputs.gate_allowed }}
+          CLOUD_PHASE_B_ENABLED: ${{ needs.build-and-validate.outputs.cloud_phase_b_enabled }}
+        run: |
+          set -euo pipefail
+          if [ -f dist/prices.lock.json ]; then
+            cp dist/prices.lock.json state/prices.lock.json
+          fi
+
+          if [ "${GATE_ALLOWED:-false}" != "true" ]; then
+            echo "Gate blocked: skipping publish finalize-ledger --write-state so state/published.json and changelogs remain unchanged."
+            exit 0
+          fi
+
+          mkdir -p dist/changelogs
+          finalize_args=(
+            --state state/published.json
+            --release-summary dist/release_summary.json
+            --write-state
+            --changelogs-in-dir dist/changelogs
+            --changelogs-out-dir .
+            --json
+            --out dist/finalization_report.json
+          )
+          if [ "${CLOUD_PHASE_B_ENABLED:-false}" = "true" ]; then
+            shopt -s nullglob
+            for receipt in dist/receipts/*.json; do
+              finalize_args+=(--receipt "$receipt")
+            done
+            shopt -u nullglob
+          else
+            finalize_args+=(--phase-a-handoff)
+          fi
+          uv run --offline ets2-realism publish finalize-ledger "${finalize_args[@]}"
+
       - name: Create or update persistent Release PR
-        if: (steps.release.outputs.any_changed == 'true' || steps.release.outputs.snapshots_changed == 'true') && (github.event_name == 'schedule' || github.ref == 'refs/heads/master')
+        if: github.event_name == 'schedule' || github.ref == 'refs/heads/master'
         env:
           GH_TOKEN: ${{ github.token }}
-          CHANGED_EDITIONS: ${{ steps.release.outputs.changed_editions }}
+          CHANGED_EDITIONS: ${{ needs.build-and-validate.outputs.changed_editions }}
+          CLOUD_PHASE_B_ENABLED: ${{ needs.build-and-validate.outputs.cloud_phase_b_enabled }}
+          SUMMER_JOB_RESULT: ${{ needs.publish-workshop-summer.result }}
+          WINTER_JOB_RESULT: ${{ needs.publish-workshop-winter.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
@@ -177,19 +685,141 @@ jobs:
           done
 
           if git diff --cached --quiet; then
-            echo "No staged release ledger or changelog changes to commit."
+            echo "No staged release ledger, lockfile, or changelog changes to commit."
             exit 0
           fi
 
-          git commit -m "chore(release): phase A weekly update (${CHANGED_EDITIONS:-none})"
+          git commit -m "chore(release): phase A/B weekly update (${CHANGED_EDITIONS:-none})"
           git push --force origin HEAD:release/phase-a-weekly
 
-          PR_TITLE="chore(release): Phase A weekly Core bundle update (${CHANGED_EDITIONS:-none})"
-          PR_BODY=$(uv run --offline ets2-realism publish format-summary --mode pr-body --fetch-summary dist/fetch_summary.json)
+          PR_TITLE="chore(release): Phase A/B weekly Core bundle update (${CHANGED_EDITIONS:-none})"
+          pr_args=(
+            --mode pr-body
+            --fetch-summary dist/fetch_summary.json
+            --max-chars 58000
+            --out dist/pr_body.md
+          )
+          if [ -f dist/gate_report.json ]; then
+            pr_args+=(--gate-report dist/gate_report.json)
+          fi
+          if [ -f dist/finalization_report.json ]; then
+            pr_args+=(--finalization-report dist/finalization_report.json)
+          fi
+          shopt -s nullglob
+          for receipt in dist/receipts/*.json; do
+            pr_args+=(--receipt "$receipt")
+          done
+          shopt -u nullglob
+          if [ "${CLOUD_PHASE_B_ENABLED:-false}" = "true" ]; then
+            pr_args+=(--cloud-phase-b)
+          fi
+          if [ -n "${SUMMER_JOB_RESULT:-}" ]; then
+            pr_args+=(--summer-job-result "$SUMMER_JOB_RESULT")
+          fi
+          if [ -n "${WINTER_JOB_RESULT:-}" ]; then
+            pr_args+=(--winter-job-result "$WINTER_JOB_RESULT")
+          fi
+          if [ -n "${RUN_URL:-}" ]; then
+            pr_args+=(--run-url "$RUN_URL")
+          fi
+          uv run --offline ets2-realism publish format-summary "${pr_args[@]}"
 
           EXISTING_PR=$(gh pr list --base master --head release/phase-a-weekly --state open --json number --jq '.[0].number // empty')
           if [ -n "$EXISTING_PR" ]; then
-            gh pr edit "$EXISTING_PR" --title "$PR_TITLE" --body "$PR_BODY"
+            gh pr edit "$EXISTING_PR" --title "$PR_TITLE" --body-file dist/pr_body.md
           else
-            gh pr create --base master --head release/phase-a-weekly --title "$PR_TITLE" --body "$PR_BODY"
+            gh pr create --base master --head release/phase-a-weekly --title "$PR_TITLE" --body-file dist/pr_body.md
+          fi
+
+      - name: Upsert deduplicated workshop-publish-alert GitHub Issue on failure
+        if: >-
+          (github.event_name == 'schedule' || github.ref == 'refs/heads/master') &&
+          (
+            needs.build-and-validate.outputs.gate_allowed != 'true' ||
+            needs.publish-workshop-summer.result == 'failure' ||
+            needs.publish-workshop-winter.result == 'failure'
+          )
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUD_PHASE_B_ENABLED: ${{ needs.build-and-validate.outputs.cloud_phase_b_enabled }}
+          SUMMER_JOB_RESULT: ${{ needs.publish-workshop-summer.result }}
+          WINTER_JOB_RESULT: ${{ needs.publish-workshop-winter.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          ISSUE_TITLE="Workshop Weekly Publish Gate / Upload Alert"
+          ISSUE_BODY_FILE="dist/alert_issue_body.md"
+
+          alert_args=(
+            --mode alert-issue
+            --max-chars 58000
+            --out "$ISSUE_BODY_FILE"
+          )
+          if [ -f dist/gate_report.json ]; then
+            alert_args+=(--gate-report dist/gate_report.json)
+          fi
+          if [ -f dist/finalization_report.json ]; then
+            alert_args+=(--finalization-report dist/finalization_report.json)
+          fi
+          shopt -s nullglob
+          for receipt in dist/receipts/*.json; do
+            alert_args+=(--receipt "$receipt")
+          done
+          shopt -u nullglob
+          if [ "${CLOUD_PHASE_B_ENABLED:-false}" = "true" ]; then
+            alert_args+=(--cloud-phase-b)
+          fi
+          if [ -n "${SUMMER_JOB_RESULT:-}" ]; then
+            alert_args+=(--summer-job-result "$SUMMER_JOB_RESULT")
+          fi
+          if [ -n "${WINTER_JOB_RESULT:-}" ]; then
+            alert_args+=(--winter-job-result "$WINTER_JOB_RESULT")
+          fi
+          if [ -n "${RUN_URL:-}" ]; then
+            alert_args+=(--run-url "$RUN_URL")
+          fi
+          uv run --offline ets2-realism publish format-summary "${alert_args[@]}"
+
+          gh label create workshop-publish-alert \
+            --description "Automated Phase A/B Workshop publish gate or upload failure alert" \
+            --color "d93f0b" \
+            --force || true
+
+          EXISTING_ISSUE=$(gh issue list \
+            --label workshop-publish-alert \
+            --state open \
+            --json number \
+            --jq '.[0].number // empty')
+
+          if [ -n "$EXISTING_ISSUE" ]; then
+            gh issue edit "$EXISTING_ISSUE" \
+              --title "$ISSUE_TITLE" \
+              --body-file "$ISSUE_BODY_FILE"
+          else
+            gh issue create \
+              --label workshop-publish-alert \
+              --title "$ISSUE_TITLE" \
+              --body-file "$ISSUE_BODY_FILE"
+          fi
+
+      - name: Close deduplicated workshop-publish-alert GitHub Issue on clean unfiltered run
+        if: >-
+          (github.event_name == 'schedule' || github.ref == 'refs/heads/master') &&
+          needs.build-and-validate.outputs.gate_allowed == 'true' &&
+          needs.build-and-validate.outputs.target_edition == 'all' &&
+          needs.publish-workshop-summer.result != 'failure' &&
+          needs.publish-workshop-winter.result != 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          EXISTING_ISSUE=$(gh issue list \
+            --label workshop-publish-alert \
+            --state open \
+            --json number \
+            --jq '.[0].number // empty')
+
+          if [ -n "$EXISTING_ISSUE" ]; then
+            gh issue close "$EXISTING_ISSUE" \
+              --comment "All-clear: latest unfiltered weekly release run passed the publish anomaly gate with zero Workshop publish failures."
           fi

@@ -2,6 +2,110 @@
   "entries": [
     {
       "field": "limit",
+      "iso2": "AL",
+      "lane_speed_class": "expressway",
+      "statutory_rationale": "Albanian Road Code (Kodi Rrugor, Law No. 8378/1998 Art. 140(3)(f)) sets a 90 km/h primary interurban expressway ceiling for touring coaches (aligned >= truck 80 km/h).",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-13"
+    },
+    {
+      "field": "urban_limit",
+      "iso2": "AL",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Albanian Road Code (Kodi Rrugor, Law No. 8378/1998 Art. 140(1)) sets a uniform 40 km/h general built-up urban speed limit applied across passenger cars, trucks, and touring coaches.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-13"
+    },
+    {
+      "field": "limit",
+      "iso2": "AT",
+      "lane_speed_class": "expressway",
+      "statutory_rationale": "Austrian Road Traffic Act (StVO §58) permits belted M3 Class III touring coaches (Autobusse with safety belts on all seats) up to 100 km/h on expressways (Autostraßen).",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-13"
+    },
+    {
+      "field": "limit",
+      "iso2": "AT",
+      "lane_speed_class": "motorway",
+      "statutory_rationale": "Austrian Road Traffic Act (StVO §58) permits belted M3 Class III touring coaches up to 100 km/h on motorways (Autobahnen), aligned with EU Directive 2002/85/EC speed-limitation devices.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-13"
+    },
+    {
+      "field": "limit",
+      "iso2": "BE",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Belgian Highway Code (KB 1 December 1975 Art. 11.2, regional Flemish default) sets a 70 km/h general rural speed ceiling for touring coaches outside built-up areas.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-13"
+    },
+    {
+      "field": "limit",
+      "iso2": "BE",
+      "lane_speed_class": "motorway",
+      "statutory_rationale": "Belgian Highway Code (KB 1 December 1975 Art. 11.2) permits belted M3 Class III touring coaches (autocars equipped with seat belts and a 100 km/h speed limiter) up to 100 km/h on motorways.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-13"
+    },
+    {
+      "field": "limit",
+      "iso2": "CH",
+      "lane_speed_class": "expressway",
+      "statutory_rationale": "Swiss Traffic Rules Ordinance (VRV Art. 5 Abs. 2 lit. a) permits belted Gesellschaftswagen (M3 Class III touring coaches) up to 100 km/h on expressways (Autostraßen).",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-13"
+    },
+    {
+      "field": "limit",
+      "iso2": "CH",
+      "lane_speed_class": "motorway",
+      "statutory_rationale": "Swiss Traffic Rules Ordinance (VRV Art. 5 Abs. 2 lit. a) permits belted Gesellschaftswagen (M3 Class III touring coaches) up to 100 km/h on motorways (Autobahnen).",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-13"
+    },
+    {
+      "field": "limit",
+      "iso2": "CY",
+      "lane_speed_class": "motorway",
+      "statutory_rationale": "Cyprus Motor Vehicles and Road Traffic Regulations set a 100 km/h motorway ceiling for standard M3 Class III belted touring coaches, aligned with EU Directive 2002/85/EC.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-13"
+    },
+    {
+      "field": "limit",
+      "iso2": "CZ",
+      "lane_speed_class": "expressway",
+      "statutory_rationale": "Czech Road Traffic Act (Act No. 361/2000 Coll. §18(5)) expressway ceiling for touring coaches is capped at 100 km/h by the mandatory EU Directive 2002/85/EC speed-limitation device.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-13"
+    },
+    {
+      "field": "limit",
+      "iso2": "CZ",
+      "lane_speed_class": "motorway",
+      "statutory_rationale": "Czech Road Traffic Act (Act No. 361/2000 Coll. §18(5)) motorway ceiling for M3 Class III touring coaches is capped at 100 km/h by the mandatory EU Directive 2002/85/EC speed-limitation device.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-13"
+    },
+    {
+      "field": "limit",
+      "iso2": "DE",
+      "lane_speed_class": "expressway",
+      "statutory_rationale": "German Road Traffic Act (StVO §18 Abs. 5 Nr. 3) permits Tempo-100 certified M3 Class III touring coaches up to 100 km/h on structurally separated dual-carriageway Kraftfahrstraßen.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-13"
+    },
+    {
+      "field": "limit",
+      "iso2": "DE",
+      "lane_speed_class": "motorway",
+      "statutory_rationale": "German Road Traffic Act (StVO §18 Abs. 5 Nr. 3) permits Tempo-100 certified M3 Class III touring coaches up to 100 km/h on Autobahnen.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-13"
+    },
+    {
+      "field": "limit",
       "iso2": "DE",
       "lane_speed_class": "expressway",
       "statutory_rationale": "German StVO dual-carriageway roads with separated lanes have no general statutory car speed ceiling (advisory 130 km/h), encoded as ETS2 limit 0.",
@@ -15,6 +119,30 @@
       "statutory_rationale": "German StVO Autobahn advisory speed (Richtgeschwindigkeit 130 km/h) has no general statutory ceiling, encoded as ETS2 limit 0.",
       "vehicle_class": "car",
       "verified_date": "2026-11-25"
+    },
+    {
+      "field": "limit",
+      "iso2": "DK",
+      "lane_speed_class": "motorway",
+      "statutory_rationale": "Danish Road Traffic Act (Færdselsloven §43) and the Tempo 100-busser Bekendtgørelse permit Tempo-100 certified touring coaches up to 100 km/h on motorways.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-13"
+    },
+    {
+      "field": "limit",
+      "iso2": "EE",
+      "lane_speed_class": "expressway",
+      "statutory_rationale": "Estonian Traffic Act (Liiklusseadus §15), Transpordiamet seasonal 2+2 corridor limits, and EU Directive 2002/85/EC set Summer 100 km/h vs Winter 90 km/h for touring coaches via dual ETS2 seasonal editions.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-13"
+    },
+    {
+      "field": "limit",
+      "iso2": "EE",
+      "lane_speed_class": "motorway",
+      "statutory_rationale": "Estonian Traffic Act (Liiklusseadus §15), Transpordiamet seasonal 2+2 corridor limits, and EU Directive 2002/85/EC set Summer 100 km/h vs Winter 90 km/h for touring coaches on divided highways via dual ETS2 seasonal editions.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-13"
     },
     {
       "field": "limit",
@@ -34,6 +162,30 @@
     },
     {
       "field": "limit",
+      "iso2": "ES",
+      "lane_speed_class": "expressway",
+      "statutory_rationale": "Spanish General Traffic Regulations (RGC Art. 48, 2019 reform) set a 90 km/h conventional-road expressway ceiling for touring coaches aligned with the 90 km/h passenger-car expressway limit.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-13"
+    },
+    {
+      "field": "limit",
+      "iso2": "FI",
+      "lane_speed_class": "expressway",
+      "statutory_rationale": "Finnish Road Traffic Act (Tieliikennelaki 729/2018) Class-100 linja-auto touring coach ceiling is 100 km/h in Summer and drops to 80 km/h in Winter via dual ETS2 seasonal editions.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-13"
+    },
+    {
+      "field": "limit",
+      "iso2": "FI",
+      "lane_speed_class": "motorway",
+      "statutory_rationale": "Finnish Road Traffic Act (Tieliikennelaki 729/2018) permits Class-100 linja-auto belted touring coaches up to 100 km/h year-round on motorways.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-13"
+    },
+    {
+      "field": "limit",
       "iso2": "FI",
       "lane_speed_class": "expressway",
       "statutory_rationale": "Finnish Road Traffic Act (Tieliikennelaki 729/2018) seasonal Summer (100 km/h) vs Winter (80 km/h) expressway ceiling modeled via dual ETS2 seasonal editions.",
@@ -47,6 +199,22 @@
       "statutory_rationale": "Finnish Road Traffic Act (Tieliikennelaki 729/2018) seasonal Summer (120 km/h) vs Winter (100 km/h) motorway ceiling modeled via dual ETS2 seasonal editions.",
       "vehicle_class": "car",
       "verified_date": "2026-11-25"
+    },
+    {
+      "field": "limit",
+      "iso2": "GB",
+      "lane_speed_class": "motorway",
+      "statutory_rationale": "UK Road Traffic Regulation Act 1984 Schedule 6 and Highway Code Rule 124 set a 60 mph motorway speed limit for full-size >12 m touring coaches, aligned with the mandatory 100 km/h (~62 mph) speed limiter.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-13"
+    },
+    {
+      "field": "limit",
+      "iso2": "HU",
+      "lane_speed_class": "motorway",
+      "statutory_rationale": "Hungarian Road Traffic Code (KRESZ 1/1975 KPM-BM §26) permits Tempo-100 certified touring coaches up to 100 km/h on motorways.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-13"
     },
     {
       "field": "limit",
@@ -87,6 +255,102 @@
       "statutory_rationale": "Lithuanian Road Traffic Rules (KET 131) seasonal Summer (130 km/h) vs Winter (110 km/h) motorway ceiling modeled via dual ETS2 seasonal editions.",
       "vehicle_class": "car",
       "verified_date": "2026-11-25"
+    },
+    {
+      "field": "limit",
+      "iso2": "LV",
+      "lane_speed_class": "expressway",
+      "statutory_rationale": "Latvian Road Traffic Regulations (CSN Cabinet Regulation No. 279 §§101-102) set a 90 km/h year-round statutory ceiling for solo touring coaches on non-urban highways.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-13"
+    },
+    {
+      "field": "limit",
+      "iso2": "LV",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Latvian Road Traffic Regulations (CSN Cabinet Regulation No. 279 §§101-102) set a 90 km/h year-round statutory ceiling for solo touring coaches outside built-up areas.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-13"
+    },
+    {
+      "field": "limit",
+      "iso2": "MK",
+      "lane_speed_class": "motorway",
+      "statutory_rationale": "North Macedonia Law on Road Traffic Safety (ZBSRP Art. 40) caps heavy buses >3.5 t at 80 km/h on motorways (100 km/h is restricted to light buses <=3.5 t).",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-13"
+    },
+    {
+      "field": "limit",
+      "iso2": "NL",
+      "lane_speed_class": "expressway",
+      "statutory_rationale": "Dutch Road Traffic Rules (RVV 1990 Art. 22) permit T100-certified touring coaches (T100-bus) up to 100 km/h on expressways (autowegen).",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-13"
+    },
+    {
+      "field": "limit",
+      "iso2": "NL",
+      "lane_speed_class": "motorway",
+      "statutory_rationale": "Dutch Road Traffic Rules (RVV 1990 Art. 22) permit T100-certified touring coaches (T100-bus) up to 100 km/h on motorways (autosnelwegen).",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-13"
+    },
+    {
+      "field": "limit",
+      "iso2": "NO",
+      "lane_speed_class": "motorway",
+      "statutory_rationale": "Norwegian Traffic Rules (Trafikkreglene) permit M3 Class III belted touring coaches up to 100 km/h on signed motorways.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-13"
+    },
+    {
+      "field": "limit",
+      "iso2": "PL",
+      "lane_speed_class": "expressway",
+      "statutory_rationale": "Polish Road Traffic Law (PoRD Art. 20 ust. 4) permits Tempo-100 certified touring coaches up to 100 km/h on expressways (drogi ekspresowe).",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-13"
+    },
+    {
+      "field": "limit",
+      "iso2": "PL",
+      "lane_speed_class": "motorway",
+      "statutory_rationale": "Polish Road Traffic Law (PoRD Art. 20 ust. 4) permits Tempo-100 certified touring coaches up to 100 km/h on motorways (autostrady).",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-13"
+    },
+    {
+      "field": "limit",
+      "iso2": "RO",
+      "lane_speed_class": "motorway",
+      "statutory_rationale": "Romanian Road Traffic Code (OUG 195/2002 Art. 50(1)(b)) Category D motorway ceiling is capped at 100 km/h by the mandatory EU Directive 2002/85/EC speed-limitation device.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-13"
+    },
+    {
+      "field": "limit",
+      "iso2": "SE",
+      "lane_speed_class": "expressway",
+      "statutory_rationale": "Swedish Road Traffic Ordinance (Trafikförordningen 4 kap. 20 §) permits belted heavy touring coaches (tung buss with seat belts on all seats) up to 100 km/h on expressways.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-13"
+    },
+    {
+      "field": "limit",
+      "iso2": "SE",
+      "lane_speed_class": "motorway",
+      "statutory_rationale": "Swedish Road Traffic Ordinance (Trafikförordningen 4 kap. 20 §) permits belted heavy touring coaches (tung buss with seat belts on all seats) up to 100 km/h on motorways.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-13"
+    },
+    {
+      "field": "limit",
+      "iso2": "XK",
+      "lane_speed_class": "expressway",
+      "statutory_rationale": "Kosovo Law on Road Traffic Rules (Law No. 08/L-186 Art. 54(2)) permits touring coaches up to 100 km/h on expressways (motoristradë) and motorways (autostradë).",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-13"
     }
   ],
   "schema_version": 1

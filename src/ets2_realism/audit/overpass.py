@@ -31,7 +31,12 @@ OVERPASS_ALLOWED_HOSTS: Final[frozenset[str]] = frozenset({"overpass-api.de"})
 DEFAULT_OVERPASS_SLEEP_SECONDS: Final[float] = 1.5
 DEFAULT_TAGINFO_URL: Final[str] = "https://taginfo.openstreetmap.org/api/4/key/values"
 TAGINFO_ALLOWED_HOSTS: Final[frozenset[str]] = frozenset({"taginfo.openstreetmap.org"})
-DEFAULT_TAGINFO_KEYS: Final[tuple[str, ...]] = ("maxspeed", "maxspeed:hgv", "maxspeed:bus")
+DEFAULT_TAGINFO_KEYS: Final[tuple[str, ...]] = (
+    "maxspeed",
+    "maxspeed:hgv",
+    "maxspeed:bus",
+    "maxspeed:coach",
+)
 
 _ISO2_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Z]{2}$")
 _TOP_N_MODAL: Final[int] = 3
@@ -119,6 +124,7 @@ def fetch_overpass_speed_spot_checks(
             car_buckets: dict[str, Counter[str]] = {}
             hgv_buckets: dict[str, Counter[str]] = {}
             bus_buckets: dict[str, Counter[str]] = {}
+            coach_buckets: dict[str, Counter[str]] = {}
             ways_sampled = 0
 
             for elem in cast(list[object], elements_obj):
@@ -147,6 +153,10 @@ def fetch_overpass_speed_spot_checks(
                 if isinstance(bus_obj, str) and bus_obj.strip():
                     bus_buckets.setdefault(highway, Counter())[bus_obj.strip()] += 1
 
+                coach_obj = tags.get("maxspeed:coach")
+                if isinstance(coach_obj, str) and coach_obj.strip():
+                    coach_buckets.setdefault(highway, Counter())[coach_obj.strip()] += 1
+
             results.append(
                 OverpassSpotCheck(
                     iso2=iso2,
@@ -155,6 +165,7 @@ def fetch_overpass_speed_spot_checks(
                     top_maxspeed_by_highway=_top_counts_by_highway(car_buckets),
                     top_maxspeed_hgv_by_highway=_top_counts_by_highway(hgv_buckets),
                     top_maxspeed_bus_by_highway=_top_counts_by_highway(bus_buckets),
+                    top_maxspeed_coach_by_highway=_top_counts_by_highway(coach_buckets),
                 )
             )
         except (HttpFetchError, httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
@@ -184,10 +195,17 @@ def fetch_taginfo_maxspeed_distributions(
     if not math.isfinite(sleep_seconds) or sleep_seconds < 0.0:
         raise ValueError(f"sleep_seconds must be finite and >= 0.0, got {sleep_seconds!r}")
 
+    normalized_keys: list[str] = []
+    for raw_key in keys:
+        key = raw_key.strip()
+        if not key:
+            raise ValueError(f"Taginfo key must be non-empty, got {raw_key!r}")
+        normalized_keys.append(key)
+
     sleeper = sleep_fn if sleep_fn is not None else time.sleep
     results: list[TaginfoDistribution] = []
 
-    for idx, key in enumerate(keys):
+    for idx, key in enumerate(normalized_keys):
         if idx > 0 and sleep_seconds > 0.0:
             sleeper(sleep_seconds)
         try:

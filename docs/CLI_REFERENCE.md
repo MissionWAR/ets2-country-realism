@@ -12,6 +12,8 @@ Complete reference for the `ets2-realism` command-line interface (`ets2_realism.
   - [`vfs inspect`](#vfs-inspect)
 - [`baseline`](#baseline)
   - [`baseline extract`](#baseline-extract)
+  - [`baseline diff`](#baseline-diff)
+  - [`baseline refresh`](#baseline-refresh)
 - [`registry`](#registry)
   - [`registry validate`](#registry-validate)
   - [`registry snapshot`](#registry-snapshot)
@@ -27,6 +29,11 @@ Complete reference for the `ets2-realism` command-line interface (`ets2_realism.
 - [`publish`](#publish)
   - [`publish release`](#publish-release)
   - [`publish format-summary`](#publish-format-summary)
+  - [`publish gate`](#publish-gate)
+  - [`publish steamcmd-prep`](#publish-steamcmd-prep)
+  - [`publish steamcmd-run`](#publish-steamcmd-run)
+  - [`publish finalize-ledger`](#publish-finalize-ledger)
+  - [`publish local-sync`](#publish-local-sync)
 - [`fetch`](#fetch)
 - [`compose-local`](#compose-local)
 - [`audit`](#audit)
@@ -91,7 +98,7 @@ Invoking `ets2-realism` (or any command group without a subcommand) prints usage
 | --- | --- |
 | `0` | Command succeeded (or help/version printed, or clean no-op in `publish release`). |
 | `1` | Runtime error, validation failure, out-of-range flag value, checksum mismatch, circuit-breaker error, taint violation, or unacknowledged drift (when `--fail-on-drift` is set). |
-| `2` | CLI argument syntax error (missing required option, invalid choice, or conflicting mutually exclusive flags from `argparse`). |
+| `2` | CLI argument syntax error (missing required option, invalid choice, or conflicting mutually exclusive flags from `argparse`), actionable game-patch drift / `--check-registry` readiness issues in `baseline diff --fail-on-drift`, or anomaly/validator policy block in `publish gate` / `publish local-sync`. |
 
 ---
 
@@ -100,11 +107,11 @@ Invoking `ets2-realism` (or any command group without a subcommand) prints usage
 | Command | Subcommands | Purpose | Network |
 | --- | --- | --- | --- |
 | `vfs` | `inspect` | Inspect `.scs`/`.zip` archives and unpacked VFS directories | Offline |
-| `baseline` | `extract` | Extract or byte-verify clean-room ETS2 1.62+ baseline JSONs | Offline |
+| `baseline` | `extract`, `diff`, `refresh` | Extract, diff, verify, and atomically refresh clean-room ETS2 1.62+ baseline JSONs | Offline |
 | `registry` | `validate`, `snapshot`, `snapshot-verify` | Validate law registries and export/verify v1 realism snapshots | Offline |
 | `package` | `icons`, `promods-icons`, `build`, `promods` | Generate 276×162 icons and build Core or ProMods editions | Offline |
 | `validate` | `workshop`, `local` | Run Offline SCS Workshop Validator and 1.62 realism invariants | Offline |
-| `publish` | `release`, `format-summary` | Build, validate, diff-gate Phase A Core releases and render workflow summaries | Offline |
+| `publish` | `release`, `format-summary`, `gate`, `steamcmd-prep`, `steamcmd-run`, `finalize-ledger`, `local-sync` | Build, validate, anomaly-gate, stage, publish via SteamCMD, locally sync bundles, finalize selective ledgers, and render workflow summaries | Offline (`steamcmd-run` / `local-sync` invoke local `steamcmd` and optional `gh`) |
 | `fetch` | *(direct)* | Collect multi-provider FX rates and Tier 1/Tier 2 fuel prices concurrently | Online (offline with `--seed-offline`) |
 | `compose-local` | *(direct)* | Compose an offline `zz_ETS2_Realism_ComboPatch_{Summer\|Winter}.scs` | Offline |
 | `audit` | `osm-speeds`, `taint`, `format-summary` | Run quarantined OSM speed-limit drift audits, taint scans, and audit workflow summaries | Online (`osm-speeds`) / Offline (`taint`, `format-summary`) |
@@ -163,7 +170,7 @@ ets2-realism baseline extract [OPTIONS]
 | --- | --- | --- | --- |
 | `--game-dir` | `Path` | `None` | ETS2 install directory. Precedence via `paths.py`: `--game-dir` > `ETS2_GAME_DIR` > cross-platform Steam auto-discovery (`winreg` + `libraryfolders.vdf` bounded to `1 MiB` and rejecting UNC paths, Linux `$XDG_DATA_HOME`/native/Flatpak/Snap, macOS `~/Library/Application Support/Steam`) > platform canonical Steam path. |
 | `--out-dir` | `Path` | `data/baselines/ets2_1.62_def` | CWD-relative target directory for extracted clean-room baseline JSON files. |
-| `--raw-cache-dir` | `Path` | `None` | Optional gitignored directory to dump raw `.sii`/`.sui` files for local testing. Must not equal or overlap `--out-dir`; ignored when `--check` is set. |
+| `--raw-cache-dir` | `Path` | `None` | Optional external directory outside the repository checkout to dump raw `.sii`/`.sui` files for local testing. Must not lie inside any `ets2-country-realism` checkout and must not equal or overlap `--out-dir`; ignored when `--check` is set. |
 | `--check` | flag | `False` | Verify existing baseline JSON files in `--out-dir` match fresh extraction with zero byte diff (does not overwrite files). |
 
 **Exit behavior:** Returns `0` on successful extraction or zero-diff `--check`; returns `1` if `--raw-cache-dir` overlaps `--out-dir`, extraction fails (including protected or unsupported archives), or `--check` detects any mismatch.
@@ -178,6 +185,68 @@ ets2-realism baseline extract \
 
 # Verify checked-in baseline JSONs match auto-discovered local ETS2 archives byte-for-byte
 ets2-realism baseline extract --check
+```
+
+### `baseline diff`
+
+Detect 6-domain ETS2 game-patch drift (`version`, `countries`, `speed_limits`, `fuel_boards`, `locales`, and `dlc_archives` including stripped-root HashFS v2 `dlc_*.scs` probing) between a committed baseline directory and either a local ETS2 installation or an offline candidate baseline directory.
+
+```bash
+ets2-realism baseline diff [OPTIONS]
+```
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--game-dir` | `Path` | `None` | Local ETS2 install directory to compare against `--baseline-dir` (resolved via `resolve_game_dir()` when both `--game-dir` and `--candidate-baseline-dir` are omitted). **Mutually exclusive with `--candidate-baseline-dir` (returns exit `1` if both are passed).** |
+| `--candidate-baseline-dir` | `Path` | `None` | Offline candidate baseline JSON directory to compare against `--baseline-dir` without requiring Steam archives (`dlc_probe_mode: "manifest_fallback"`). **Mutually exclusive with `--game-dir`.** |
+| `--baseline-dir` | `Path` | `None` *(bundled `data/baselines/ets2_1.62_def`)* | Reference baseline JSON directory (resolved via `explicit > repo checkout > _ets2_realism_data`). |
+| `--check-registry` | flag | `False` | Opt-in deterministic 5-point downstream readiness checklist across `data/mappings/ets2_countries.json`, `data/laws/countries/` (`validate_law_registry()`), exhaustive per-board `normalize/totem_catalog.py` classification, `paths.py` (`DEFAULT_BASELINE_REL` + 5-file `major.minor` migration checklist), and `validate.EXPECTED_CORE_COUNTRY_SLUGS`. |
+| `--json` | flag | `False` | Print `BaselineDiffReport` (plus optional `readiness` object) as deterministic sorted JSON to stdout. |
+| `--markdown` | `Path` | `None` | Atomically write a deterministic UTF-8 no-BOM LF Markdown drift report (with zero timestamps or host paths) to `PATH`. |
+| `--fail-on-drift` | flag | `False` | Return exit code `2` iff at least one `BREAKING` or `ACTION_REQUIRED` drift finding is present, or `--check-registry` reports any readiness issue. Clean runs and `INFO`-only drift return exit `0`. |
+
+**Exit behavior:** Returns `0` on clean or `INFO`-only drift (or whenever `--fail-on-drift` is omitted); returns `2` when `--fail-on-drift` is set and actionable drift (`BREAKING` / `ACTION_REQUIRED`) or enabled `--check-registry` issues exist; returns `1` when both `--game-dir` and `--candidate-baseline-dir` are passed or on any I/O, schema, `ProtectedPayloadError`, or `UnsupportedCompressionError` failure.
+
+**Examples:**
+
+```bash
+# Diff auto-discovered local ETS2 install against bundled baseline with 5-point readiness checklist
+ets2-realism baseline diff --check-registry --markdown dist/ets2_drift.md --fail-on-drift
+
+# Offline bundle-vs-bundle comparison without local Steam archives
+ets2-realism baseline diff \
+  --baseline-dir data/baselines/ets2_1.62_def \
+  --candidate-baseline-dir /tmp/ets2_1.63_baseline \
+  --check-registry \
+  --json
+```
+
+### `baseline refresh`
+
+Atomically refresh clean-room ETS2 baseline JSON files via sibling temp staging, pre-commit `verify_baseline_bundle()`, optional transactional `--verify-build` smoke testing, Windows-safe per-file `os.replace()` (`manifest.json` last), post-commit verification, and an automatic 5-point downstream readiness checklist. Refuses to write into installed `_ets2_realism_data`, `site-packages`, `dist-packages`, or the `ets2_realism` package tree, and omits raw `.sii`/`.sui` caching entirely.
+
+```bash
+ets2-realism baseline refresh [OPTIONS]
+```
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--game-dir` | `Path` | `None` | ETS2 install directory (overrides `ETS2_GAME_DIR` and cross-platform Steam auto-discovery via `resolve_game_dir()`). |
+| `--out-dir` | `Path` | `None` *(`<repo-root>/data/baselines/ets2_1.62_def`)* | Target clean-room baseline directory. When omitted, resolves strictly via `find_repo_root() / DEFAULT_BASELINE_REL` and fails fast outside an `ets2-country-realism` checkout. Refuses `_ets2_realism_data` / `site-packages` / installed package paths. |
+| `--dry-run` | flag | `False` | Extract, diff, run optional `--verify-build` in system temp, and emit the automatic 5-point readiness + 5-file migration checklist without modifying `--out-dir` on disk. |
+| `--verify-build` | flag | `False` | Transactional pre-commit gate: compiles both Summer and Winter Core editions (`build_core_edition()`) and validates both Workshop and local ZIP outputs (`validate_workshop_package()` + `validate_local_zip()`) against the staged candidate baseline before swapping files into `--out-dir`. Any build or validator failure aborts with exit `1` leaving `--out-dir` byte-identical. |
+| `--json` | flag | `False` | Print `BaselineRefreshResult`, `major_minor_changed`, `migration_checklist`, and `readiness` as deterministic sorted JSON to stdout. |
+
+**Exit behavior:** Returns `0` on `updated`, `bootstrapped`, `noop`, or `dry_run` (including non-blocking `BREAKING` drift updates, while prominently surfacing all findings and the 5-point readiness / 5-file `major.minor` migration checklist); returns `1` on unsafe `--out-dir` targets, omitted `--out-dir` outside a checkout, archive/extraction errors (`ProtectedPayloadError` / `UnsupportedCompressionError`), pre/post-commit verification mismatches, or `--verify-build` failures.
+
+**Examples:**
+
+```bash
+# Dry-run preflight with transactional Summer+Winter build and Offline SCS Validator smoke check
+ets2-realism baseline refresh --dry-run --verify-build
+
+# Atomically refresh checked-in clean-room baseline JSONs in place with pre-commit verification
+ets2-realism baseline refresh --game-dir "<ETS2_GAME_DIR>" --verify-build --json
 ```
 
 ---
@@ -444,7 +513,7 @@ ets2-realism validate local dist/local/zz_ETS2_Realism_ComboPatch_Summer.scs --p
 
 ## `publish`
 
-Run diff-gated Phase A seasonal Core release orchestration, snapshot publishing, changelog generation, and sanitized GitHub Actions workflow summary rendering.
+Run diff-gated Phase A seasonal Core release orchestration, snapshot publishing, changelog generation, sanitized GitHub Actions workflow summary & alert-issue rendering, Core-vs-Extended anomaly gating, strict 4-key SteamCMD staging/execution, selective per-edition ledger finalization, and 1-command local SteamCMD bundle syncing. For step-by-step local Friday upload procedures, Windows Task Scheduler setup, opt-in Cloud Phase B cutover, and optional `workshop-sandbox` hidden-item spike setup, see [WORKSHOP_PUBLISHING.md](WORKSHOP_PUBLISHING.md).
 
 ### `publish release`
 
@@ -492,27 +561,35 @@ ets2-realism publish release \
 
 ### `publish format-summary`
 
-Format sanitized GitHub Actions step summary Markdown, release PR handoff body Markdown, or single-line `GITHUB_OUTPUT` key-value lines from Phase A JSON outputs (implemented in quarantined `src/ets2_realism/publish/workflow_summary.py`, replacing inline workflow Python heredocs).
+Format sanitized GitHub Actions step summary Markdown, release PR handoff/Phase B body Markdown, single-line `GITHUB_OUTPUT` key-value lines, sanitized SteamCMD publish receipt step summaries, or deduplicated `workshop-publish-alert` issue bodies (implemented in quarantined `src/ets2_realism/publish/workflow_summary.py`, replacing inline workflow Python heredocs).
 
 ```bash
-ets2-realism publish format-summary --mode {step-summary,pr-body,github-output} [OPTIONS]
+ets2-realism publish format-summary --mode {step-summary,pr-body,github-output,receipt-summary,alert-issue} [OPTIONS]
 ```
 
 | Option | Type / Choices | Default | Description |
 | --- | --- | --- | --- |
-| `--mode` | `step-summary` \| `pr-body` \| `github-output` | *(required)* | Output format to render. `step-summary` and `pr-body` read `--fetch-summary`; `github-output` reads `--release-summary`. |
+| `--mode` | `step-summary` \| `pr-body` \| `github-output` \| `receipt-summary` \| `alert-issue` | *(required)* | Output format to render. `step-summary` reads `--fetch-summary`; `pr-body` reads `--fetch-summary` plus optional Phase B context flags; `github-output` reads `--release-summary`; `receipt-summary` reads one `--receipt`; `alert-issue` renders a sanitized `workshop-publish-alert` body from gate, receipt, finalization, and job-result inputs. |
 | `--fetch-summary` | `Path` | `dist/fetch_summary.json` | CWD-relative path to `fetch_summary.json` (accepts both `eu_tier1_feeds_*` and legacy `tier1_feeds_*` counter keys). |
 | `--release-summary` | `Path` | `dist/release_summary.json` | CWD-relative path to `PhaseAReleaseSummary` JSON (`github-output` mode). |
+| `--receipt` | `Path` (repeatable) | `None` *(single default `dist/receipts/workshop-spike-receipt.json` in `receipt-summary`)* | Repeatable path to `SteamCmdPublishReceipt` JSON for `receipt-summary` (at most one), `pr-body`, or `alert-issue` modes. |
+| `--gate-report` | `Path` | `None` | Optional path to `AnomalyGateReport` JSON for `pr-body` or `alert-issue` modes. |
+| `--finalization-report` | `Path` | `None` | Optional path to `LedgerFinalizationResult` JSON for `pr-body` or `alert-issue` modes. |
+| `--cloud-phase-b` | flag | `False` | Indicate Cloud Phase B publishing was enabled for `pr-body` or `alert-issue` modes. |
+| `--summer-job-result` | `str` | `None` | Optional `publish-workshop-summer` job status string for `pr-body` or `alert-issue` modes (prevents pre-receipt job failure from being reported as Cloud Phase B success). |
+| `--winter-job-result` | `str` | `None` | Optional `publish-workshop-winter` job status string for `pr-body` or `alert-issue` modes (prevents pre-receipt job failure from being reported as Cloud Phase B success). |
+| `--run-url` | `str` | `None` | Optional GitHub Actions workflow run URL for `pr-body` or `alert-issue` modes. |
+| `--max-chars` | `int` (`> 0`) | `58000` | Maximum character count for `pr-body` and `alert-issue` line-boundary truncation (safely below GitHub's 65,536-character PR/issue body cap). |
 | `--out` | `Path` | `None` *(stdout)* | Optional output file path. Writes atomically (UTF-8 no-BOM LF) unless `--append` is set. |
 | `--append` | flag | `False` | Append UTF-8 LF output in place preserving the target file inode (for runner-managed `$GITHUB_STEP_SUMMARY` / `$GITHUB_OUTPUT`). **Requires `--out`.** |
 
 **Behavior & Safety Guarantees:**
 
-- **Missing-file semantics:** In `pr-body` mode, a missing `--fetch-summary` file degrades gracefully, emitting the Maintainer Handoff Checklist without the `Circuit-Breaker & Staleness Alerts` section. In `step-summary` and `github-output` modes, missing, unreadable, non-object, or schema-invalid JSON inputs fail fast with exit `1`.
-- **Sanitization & rollups:** Inline alert text is sanitized via `_sanitize_markdown_inline()` (neutralizing HTML tags, backticks, pipes, and Markdown link/image brackets). More than 5 `extended_fx_alerts` warnings roll up into one summary bullet, and `stale_tier3_curated` warnings roll up into one territory count bullet.
+- **Missing-file semantics:** In `pr-body` mode, a missing `--fetch-summary` file degrades gracefully, emitting the Maintainer Handoff Checklist (and any optional Phase B status sections) without the `Circuit-Breaker & Staleness Alerts` section. In `step-summary`, `github-output`, and `receipt-summary` modes, missing, unreadable, non-object, or schema-invalid JSON inputs fail fast with exit `1`.
+- **Sanitization, allowlisted receipts & rollups:** Inline alert text, gate findings, job results, and allowlisted receipt metadata are sanitized via `_sanitize_markdown_inline()` (neutralizing HTML tags, backticks, pipes, and Markdown link/image brackets). Both `alert-issue` and Phase B `pr-body` modes exclude raw SteamCMD `diagnostics` logs completely, and both `pr-body` and `alert-issue` truncate cleanly on line boundaries at `--max-chars` (`58,000` default). More than 5 `extended_fx_alerts` warnings roll up into one summary bullet, and `stale_tier3_curated` warnings roll up into one territory count bullet.
 - **`GITHUB_OUTPUT` injection guard:** Emits exact single-line pairs (`any_changed`, `snapshots_changed`, `summer_changed`, `winter_changed`, `changed_editions`, `force_run`) and rejects any embedded `\r` or `\n` in keys or values (exit `1`).
 
-**Exit behavior:** Returns `0` on success; returns `1` if `--append` is passed without `--out`, if required inputs are missing/corrupt/schema-invalid, or if output validation/writing fails.
+**Exit behavior:** Returns `0` on success; returns `1` if `--append` is passed without `--out`, if `--mode receipt-summary` receives more than one `--receipt`, if required inputs are missing/corrupt/schema-invalid, or if output validation/writing fails.
 
 **Examples:**
 
@@ -531,8 +608,245 @@ ets2-realism publish format-summary \
   --out "$GITHUB_OUTPUT" \
   --append
 
-# Print weekly PR handoff body to stdout (graceful fallback if fetch_summary.json is absent)
-ets2-realism publish format-summary --mode pr-body --fetch-summary dist/fetch_summary.json
+# Append sanitized SteamCMD publish receipt summary to GitHub Actions step summary
+ets2-realism publish format-summary \
+  --mode receipt-summary \
+  --receipt dist/receipts/workshop-spike-receipt.json \
+  --out "$GITHUB_STEP_SUMMARY" \
+  --append
+
+# Render a sanitized workshop-publish-alert issue body capped at 58,000 chars
+ets2-realism publish format-summary \
+  --mode alert-issue \
+  --gate-report dist/gate_report.json \
+  --finalization-report dist/finalization_report.json \
+  --receipt dist/receipts/summer-receipt.json \
+  --cloud-phase-b \
+  --summer-job-result success \
+  --winter-job-result failure \
+  --run-url "https://github.com/MissionWAR/ets2-country-realism/actions/runs/12345" \
+  --out /tmp/publish_alert.md
+
+# Print weekly PR body with optional Phase B reconciliation context
+ets2-realism publish format-summary \
+  --mode pr-body \
+  --fetch-summary dist/fetch_summary.json \
+  --gate-report dist/gate_report.json \
+  --finalization-report dist/finalization_report.json \
+  --cloud-phase-b
+```
+
+### `publish gate`
+
+Evaluate `dist/fetch_summary.json`, one or more Offline SCS `ValidationReport` JSONs, optional `state/prices.lock.json`, and optional `dist/release_summary.json` against the Core-vs-Extended publishing anomaly policy (blocking on Core 36 feed outages, Core `±25%` price-spike trips, Core FX error alerts, `> --max-core-fallbacks` live Core fallbacks excluding permanently seeded Tier 3 entries, or any Offline SCS Validator error/warning).
+
+```bash
+ets2-realism publish gate [OPTIONS]
+```
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--fetch-summary` | `Path` | `dist/fetch_summary.json` | CWD-relative path to UTF-8 no-BOM `fetch_summary.json`. |
+| `--validation-report` | `Path` (repeatable) | `None` | Path to an Offline SCS `ValidationReport` JSON file. Repeat for multiple reports; omitting all reports blocks publishing (`exit 2`). |
+| `--prices-lock` | `Path` | `None` | Optional path to `state/prices.lock.json` for Core-36 live fallback calibration (excluding permanently seeded Core lockfile sources). |
+| `--release-summary` | `Path` | `None` | Optional path to `dist/release_summary.json` to cross-check `validation_ok` for each edition. |
+| `--max-core-fallbacks` | `int` | `6` | Maximum allowed live Core-36 runtime fallbacks before blocking (`> 6` of `36` blocks). |
+| `--allow-core-anomalies` | flag | `False` | Override Core fetch/price anomaly gate blocks **ONLY** (recording them in `overridden_anomaly_reasons`). **Never** bypasses Offline SCS Workshop Validator errors/warnings (`00001`–`00010`, `WARN 00001`/`00002`), `ETS2R-INV-LICENSE-TAINT`, missing validation reports, or `release_summary` `validation_ok=False`. |
+| `--out` | `Path` | `None` *(stdout)* | Optional atomic output file path for text or `--json` report (UTF-8 no-BOM LF). |
+| `--json` | flag | `False` | Emit `AnomalyGateReport` as deterministic sorted JSON. |
+
+**Exit behavior:** Returns `0` when publishing is allowed (`report.allow is True`); returns `2` when anomaly or validator policy checks block publishing (`report.allow is False`); returns `1` on missing, BOM-prefixed, corrupt, or schema-invalid JSON or I/O errors.
+
+**Examples:**
+
+```bash
+# Evaluate fetch summary + both seasonal validation reports against committed prices.lock.json
+ets2-realism publish gate \
+  --fetch-summary dist/fetch_summary.json \
+  --validation-report dist/validation-summer.json \
+  --validation-report dist/validation-winter.json \
+  --prices-lock state/prices.lock.json \
+  --json \
+  --out dist/gate_report.json
+```
+
+### `publish steamcmd-prep`
+
+Stage a Workshop payload into `--staging-dir` (`dir` or `zip` layout), re-run Offline SCS Workshop Validation against the staged `contentfolder`, convert `--changelog` into a sanitized `<= 8,000`-byte plain-text changenote, and write a strict 4-key Steamworks update `workshop.vdf` (`appid "227300"`, positive `publishedfileid`, `contentfolder`, `changenote`; omitting `title`/`description`/`previewfile`/`visibility`) strictly outside `--staging-dir`.
+
+```bash
+ets2-realism publish steamcmd-prep --edition {summer,winter} --publishedfileid ID --source-dir PATH --staging-dir PATH --vdf-out PATH --changelog PATH [OPTIONS]
+```
+
+| Option | Type / Choices | Default | Description |
+| --- | --- | --- | --- |
+| `--edition` | `summer` \| `winter` | *(required)* | Seasonal Core edition to stage. |
+| `--publishedfileid` | `int` (`> 0`) | *(required)* | Target Steam Workshop `PublishedFileID` (strictly rejects `<= 0`). |
+| `--source-dir` | `Path` | *(required)* | Source Workshop directory containing `versions.sii` and `universal/`. |
+| `--staging-dir` | `Path` | *(required)* | Clean target staging directory that becomes VDF `contentfolder`. |
+| `--vdf-out` | `Path` | *(required)* | Output path for strict 4-key `workshop.vdf` (must resolve strictly outside `--staging-dir` to avoid SCS `00003`). |
+| `--changelog` | `Path` | *(required)* | UTF-8 no-BOM Markdown changelog file converted to `<= 8,000` UTF-8 bytes of plain text. |
+| `--layout` | `dir` \| `zip` | `dir` | Staged Workshop layout: `dir` (`versions.sii` + `universal/`) or `zip` (`versions.sii` + deterministic `universal.zip`). |
+| `--baseline-dir` | `Path` | `None` *(bundled `data/baselines/ets2_1.62_def`)* | Directory containing clean-room ETS2 baseline JSON files for Offline SCS Validation. |
+| `--out` | `Path` | `None` *(stdout)* | Optional atomic output file path for prep summary or `--json` payload. |
+| `--json` | flag | `False` | Emit `PreparedSteamCmdUpload` as deterministic sorted JSON. |
+
+**Exit behavior:** Returns `0` on clean staging, validation, and VDF creation; returns `1` on `publishedfileid <= 0`, VDF path inside `--staging-dir`, symlinks/junctions, BOM/missing `--changelog`, Offline SCS Validation failure, or I/O errors.
+
+**Examples:**
+
+```bash
+# Stage unpacked universal/ layout and write workshop.vdf outside contentfolder
+ets2-realism publish steamcmd-prep \
+  --edition summer \
+  --publishedfileid 3123456789 \
+  --source-dir dist/workshop/summer \
+  --staging-dir dist/staging/summer \
+  --vdf-out dist/vdf/summer.vdf \
+  --changelog CHANGELOG_SUMMER.md \
+  --layout dir \
+  --json
+```
+
+### `publish steamcmd-run`
+
+Execute a sanitized two-phase SteamCMD Workshop upload (`steamcmd +quit` bootstrap followed by post-bootstrap 5-char TOTP, isolated temp-`HOME` `config_vdf`, or passwordless local `cached_login` `+runscript` upload), unconditionally shredding ephemeral `0600` secret/runscript files in `finally:`, scrubbing secrets from captured output, and persisting a sanitized `SteamCmdPublishReceipt` JSON to `--receipt-out` on both success and failure.
+
+**Security contract:** This subcommand intentionally defines **zero credential CLI flags**; all Steam credentials MUST be supplied via environment variables (`STEAM_USERNAME`, plus `STEAM_PASSWORD` + `STEAM_SHARED_SECRET` for `totp`, `STEAM_CONFIG_VDF` for `config_vdf`, or `STEAM_USERNAME` **only** for `cached_login`). When `GITHUB_ACTIONS=true`, freshly minted TOTP codes are immediately masked via flushed `::add-mask::<code>` lines on stdout before launching SteamCMD.
+
+```bash
+ets2-realism publish steamcmd-run --steamcmd PATH --vdf PATH --edition {summer,winter} --publishedfileid ID --receipt-out PATH [OPTIONS]
+```
+
+| Option | Type / Choices | Default | Description |
+| --- | --- | --- | --- |
+| `--steamcmd` | `Path` | *(required)* | Path to native `steamcmd` executable (e.g., `steamcmd.sh` or `steamcmd.exe`). |
+| `--vdf` | `Path` | *(required)* | Path to strict 4-key `workshop.vdf` generated by `publish steamcmd-prep`. |
+| `--edition` | `summer` \| `winter` | *(required)* | Seasonal Core edition being uploaded. |
+| `--publishedfileid` | `int` (`> 0`) | *(required)* | Expected target Steam Workshop `PublishedFileID` (verified pre-run, in stdout, and post-run). |
+| `--auth-mode` | `totp` \| `config_vdf` \| `cached_login` | `totp` | Auth mode: `totp` (requires `STEAM_USERNAME`, `STEAM_PASSWORD`, `STEAM_SHARED_SECRET`), `config_vdf` (requires `STEAM_USERNAME`, `STEAM_CONFIG_VDF`), or `cached_login` (local passwordless native SteamCMD cache: reads `STEAM_USERNAME` only, preserves native `HOME`/`XDG_DATA_HOME`, runs with `cwd=<steamcmd-dir>`, and emits `steamcmd.exe +login <user>` refresh guidance on expired cache). |
+| `--layout` | `dir` \| `zip` | `dir` | Staged Workshop payload layout recorded on the receipt. |
+| `--receipt-out` | `Path` | *(required)* | Output path for canonical sanitized `SteamCmdPublishReceipt` JSON (written on both pass and fail). |
+| `--temp-root` | `Path` | `None` (`$RUNNER_TEMP` or OS tempdir) | Optional base directory for ephemeral `0600` runscript and isolated `0700` temp `HOME` files. |
+| `--release-summary` | `Path` | `None` | Optional `PhaseAReleaseSummary` JSON to auto-populate `--payload-sha256` and `--package-version` for `--edition` when omitted. |
+| `--payload-sha256` | `str` | `None` | Optional 64-hex canonical Workshop payload SHA-256 recorded on the receipt. |
+| `--package-version` | `str` | `None` | Optional `package_version` recorded on the receipt. |
+| `--bootstrap-timeout` | `float` | `180.0` | Timeout in seconds for `steamcmd +quit` self-update bootstrap. |
+| `--upload-timeout` | `float` | `300.0` | Timeout in seconds for `steamcmd +runscript` upload. |
+| `--json` | flag | `False` | Print sanitized `SteamCmdPublishReceipt` JSON to stdout. |
+
+**Exit behavior:** Returns `0` strictly when `receipt.ok is True` (`bootstrap_exit_code == 0`, `exit_code == 0`, explicit `Success.`, non-command-echo `publishedfileid` confirmation, and post-run VDF parity); returns `1` on missing required `STEAM_*` environment variables, invalid inputs, or any failed upload (while still persisting `--receipt-out` when SteamCMD was invoked).
+
+**Examples:**
+
+```bash
+# Run SteamCMD upload in TOTP mode binding SHA-256 and version from release_summary.json
+ets2-realism publish steamcmd-run \
+  --steamcmd "$RUNNER_TEMP/steamcmd/steamcmd.sh" \
+  --vdf dist/vdf/summer.vdf \
+  --edition summer \
+  --publishedfileid 3123456789 \
+  --auth-mode totp \
+  --layout dir \
+  --release-summary dist/release_summary.json \
+  --receipt-out dist/receipts/summer-receipt.json
+```
+
+### `publish finalize-ledger`
+
+Selectively advance `state/published.json` (and optionally promote candidate `CHANGELOG_{SUMMER,WINTER}.md` files) strictly for editions whose `--receipt` JSON has confirmed `ok == True` with matching `payload_sha256`/`package_version` (enabling idempotent partial-publish recovery when one seasonal edition fails), or promote verified Phase A candidate editions directly when `--phase-a-handoff` is enabled without receipts.
+
+```bash
+ets2-realism publish finalize-ledger [OPTIONS]
+```
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--state` | `Path` | `state/published.json` | CWD-relative path to the v1 published release ledger. |
+| `--release-summary` | `Path` | `dist/release_summary.json` | CWD-relative path to `PhaseAReleaseSummary` JSON (carrying per-edition `candidate_state`). |
+| `--receipt` | `Path` (repeatable) | `None` | Repeatable path to per-edition `SteamCmdPublishReceipt` JSON files (omitting all receipts runs a safe no-op check unless `--phase-a-handoff` is set). |
+| `--write-state` | flag | `False` | Atomically update `--state` when `ledger_changed is True`. |
+| `--phase-a-handoff` | flag | `False` | Promote candidate Phase A changed editions and symlink-safe changelogs directly without SteamCMD receipts (opt-in-off Cloud Phase B mode). **Mutually exclusive with `--receipt` (fails fast with exit `1` if any `--receipt` is supplied).** |
+| `--changelogs-in-dir` | `Path` | `None` | Optional source directory containing candidate `CHANGELOG_{SUMMER,WINTER}.md` files. **Must be paired with `--changelogs-out-dir`.** |
+| `--changelogs-out-dir` | `Path` | `None` | Optional destination directory for selectively promoted `CHANGELOG_{EDITION}.md` files. **Must be paired with `--changelogs-in-dir`.** |
+| `--out` | `Path` | `None` *(stdout)* | Optional atomic output file path for text summary or `--json` payload. |
+| `--json` | flag | `False` | Emit `LedgerFinalizationResult` as deterministic sorted JSON. |
+
+**Exit behavior:** Returns `0` on successful selective finalization or clean no-op; returns `1` on duplicate edition receipts, combining `--phase-a-handoff` with `--receipt`, stale/mismatched `payload_sha256` or `package_version`, missing `candidate_state`, half-specified changelog directory flags, missing/symlinked source changelogs, or I/O/schema errors (leaving `--state` untouched).
+
+**Examples:**
+
+```bash
+# Advance ledger and promote changelogs strictly for confirmed ok=True editions
+ets2-realism publish finalize-ledger \
+  --state state/published.json \
+  --release-summary dist/release_summary.json \
+  --receipt dist/receipts/summer.json \
+  --receipt dist/receipts/winter.json \
+  --write-state \
+  --changelogs-in-dir dist/changelogs \
+  --changelogs-out-dir . \
+  --json
+
+# Promote verified Phase A candidates when Cloud Phase B is disabled
+ets2-realism publish finalize-ledger \
+  --state state/published.json \
+  --release-summary dist/release_summary.json \
+  --phase-a-handoff \
+  --write-state \
+  --changelogs-in-dir dist/changelogs \
+  --changelogs-out-dir . \
+  --json
+```
+
+### `publish local-sync`
+
+Zero-cloud-secret 1-command local SteamCMD Workshop updater (`src/ets2_realism/publish/local_sync.py`): downloads the latest green `phase-a-release-bundle` via `gh` CLI (or reads a local `--bundle-dir`), runs fresh local Offline SCS Workshop validation and the Core-vs-Extended anomaly gate, skips already-synced editions idempotently against local `state/published.json` (unless `--force` is passed), uploads targeted changed editions sequentially (`summer` then `winter`) using passwordless native `cached_login`, selectively updates `state/published.json`, `state/prices.lock.json`, and `CHANGELOG_{EDITION}.md`, and optionally stages/commits/pushes allowlisted release files only when `--git-commit` / `--git-push` are explicitly passed.
+
+```bash
+ets2-realism publish local-sync [OPTIONS]
+```
+
+| Option | Type / Choices | Default | Description |
+| --- | --- | --- | --- |
+| `--bundle-dir` | `Path` | `None` | Optional local directory containing an extracted `phase-a-release-bundle` (supports both Phase 14 `dist/` and legacy root layouts). Downloads the latest green workflow artifact via `gh` CLI when omitted. |
+| `--branch` | `str` | `master` | Git branch filter passed to `gh run list --branch` when downloading the latest green workflow artifact (prevents non-`master` feature-branch `dry_run` artifacts from being downloaded). |
+| `--steamcmd` | `Path` | `None` | Path to native local `steamcmd` executable (e.g., `C:\steamcmd\steamcmd.exe`). Required unless `--dry-run` is set or no editions need upload. |
+| `--steam-username` | `str` | `None` | Steam account username for passwordless `cached_login` (falls back to `STEAM_USERNAME` env var). Zero passwords, TOTP secrets, or `config.vdf` blobs are ever read or stored. |
+| `--summer-item-id` | `int` (`> 0`) | `None` | Live Summer Workshop `PublishedFileID` (falls back to `STEAM_SUMMER_ITEM_ID` env var). |
+| `--winter-item-id` | `int` (`> 0`) | `None` | Live Winter Workshop `PublishedFileID` (falls back to `STEAM_WINTER_ITEM_ID` env var). |
+| `--target-edition` | `all` \| `summer` \| `winter` | `all` | Seasonal edition(s) to sync (`all` processes `summer` then `winter` sequentially, continuing to `winter` even if `summer` fails). |
+| `--layout` | `dir` \| `zip` | `dir` | Staged Workshop payload layout: `dir` (`versions.sii` + `universal/`, matching `SCS Workshop Uploader` `421800`) or `zip` (`versions.sii` + deterministic `universal.zip`). |
+| `--state` | `Path` | `state/published.json` | Local v1 published release ledger path updated selectively for confirmed `ok == True` editions. |
+| `--prices-lock` | `Path` | `state/prices.lock.json` | Local destination path atomically updated from bundle `prices.lock.json` (skipped in `--dry-run`). |
+| `--changelogs-out-dir` | `Path` | `.` | Destination directory for selectively promoted `CHANGELOG_SUMMER.md` / `CHANGELOG_WINTER.md`. |
+| `--receipts-dir` | `Path` | `None` | Optional directory to write sanitized `{summer,winter}-receipt.json` files. |
+| `--baseline-dir` | `Path` | `None` *(bundled `data/baselines/ets2_1.62_def`)* | Directory containing clean-room ETS2 baseline JSON files for fresh local Offline SCS Validation. |
+| `--allow-core-anomalies` | flag | `False` | Override Core fetch/price anomaly gate blocks **ONLY** (never bypasses Offline SCS Workshop Validator errors/warnings or `ETS2R-INV-LICENSE-TAINT`). |
+| `--force` | flag | `False` | Upload targeted editions even when local `state/published.json` canonical SHA-256 already matches. |
+| `--dry-run` | flag | `False` | Run fresh local Offline SCS Validation, anomaly gate, and (when item IDs are supplied) `steamcmd-prep` staging preview without invoking SteamCMD upload, writing local state/changelogs, or running git commands. |
+| `--git-commit` | flag | `False` | Opt-in: stage strictly allowlisted release files (`state/published.json`, `state/prices.lock.json`, `CHANGELOG_SUMMER.md`, `CHANGELOG_WINTER.md`) and create a local git commit. |
+| `--git-push` | flag | `False` | Opt-in: run plain `git push` (never `--force`) after `--git-commit`. **Requires `--git-commit`.** |
+| `--out` | `Path` | `None` *(stdout)* | Optional atomic output file path for text summary or `--json` payload. |
+| `--json` | flag | `False` | Emit `LocalSyncSummary` as deterministic sorted JSON. |
+
+**Exit behavior:** Returns `0` when all targeted editions succeed, skip idempotently, or pass `--dry-run`; returns `2` when paused by `publish gate` (zero uploads and zero state mutations); returns `1` on `gh` auth/download failures, missing credentials/IDs, invalid flag combinations (`--git-push` without `--git-commit`), SteamCMD auth/upload failure, or git failure.
+
+**Examples:**
+
+```bash
+# Dry-run preview against the latest green Friday GitHub Actions bundle
+ets2-realism publish local-sync --dry-run
+
+# Sync both Summer and Winter from an already-downloaded bundle using cached_login
+ets2-realism publish local-sync \
+  --bundle-dir release-bundle \
+  --steamcmd "C:\steamcmd\steamcmd.exe" \
+  --steam-username "<steam_account>" \
+  --summer-item-id 3123456789 \
+  --winter-item-id 3123456790 \
+  --receipts-dir dist/receipts \
+  --json
 ```
 
 ---
@@ -830,3 +1144,17 @@ All three variables follow the canonical `src/ets2_realism/paths.py` precedence:
 | `ETS2_GAME_DIR` | `--game-dir` | Discovers Steam roots (Windows `winreg` + `Program Files`; Linux `$XDG_DATA_HOME`, `~/.local/share/Steam`, `~/.steam/{steam,root}`, Flatpak, Snap; macOS `~/Library/Application Support/Steam`) and parses `libraryfolders.vdf` (bounded `1 MiB`, UNC-rejecting, AppID `227300` priority) for `steamapps/common/Euro Truck Simulator 2` containing `def.scs`, falling back to canonical Steam root. | `src/ets2_realism/paths.py` (`resolve_game_dir`) |
 | `ETS2_MOD_DIR` | `--mod-dir` | Windows: `SHGetKnownFolderPath(FOLDERID_Documents)` -> `<Documents>\Euro Truck Simulator 2\mod`. Linux: `$XDG_DATA_HOME/Euro Truck Simulator 2/mod` (or `~/.local/share/...`), then Proton `compatdata/227300/.../Documents/Euro Truck Simulator 2/mod` across discovered Steam libraries. macOS: `~/Library/Application Support/Euro Truck Simulator 2/mod`. | `src/ets2_realism/paths.py` (`resolve_mod_dir`) |
 | `ETS2_WORKSHOP_DIR` | `--workshop-dir` | Checks sibling `../../workshop/content/227300` next to `--game-dir`, then probes Steam libraries discovered via `libraryfolders.vdf` (AppID `227300` priority), falling back to canonical Steam root `steamapps/workshop/content/227300`. | `src/ets2_realism/paths.py` (`resolve_workshop_dir`) |
+
+### Steam Workshop Publishing Credentials & Local Sync (`ets2-realism publish steamcmd-run`, `publish local-sync`)
+
+`ets2-realism publish steamcmd-run` intentionally accepts **zero credential CLI argv flags** — all Steam credentials are read strictly from environment variables so secrets never appear in process argument lists (`ps`/`/proc`), shell histories, or CLI logs. In `cached_login` mode (`publish steamcmd-run --auth-mode cached_login` and `publish local-sync`), only `STEAM_USERNAME` is needed because authentication reuses the local PC's native SteamCMD cache with zero passwords, TOTP shared secrets, or `config.vdf` blobs.
+
+| Variable | Command / Auth Mode | When Unset | Source Module |
+| --- | --- | --- | --- |
+| `STEAM_USERNAME` | `steamcmd-run` (`totp`, `config_vdf`, `cached_login`), `local-sync` | Fails fast with exit `1` before invoking SteamCMD (or falls back to `--steam-username` / `scripts/local_workshop_sync.local.json` in `local-sync`). | `src/ets2_realism/cli/publish_cmd.py` |
+| `STEAM_PASSWORD` | `steamcmd-run` (`totp`) | Fails fast with exit `1` before invoking SteamCMD (unused in `config_vdf` and `cached_login` modes). | `src/ets2_realism/cli/publish_cmd.py` |
+| `STEAM_SHARED_SECRET` | `steamcmd-run` (`totp`) | Fails fast with exit `1` before invoking SteamCMD (base64 Steam Guard TOTP shared secret; minted post-bootstrap). | `src/ets2_realism/cli/publish_cmd.py` |
+| `STEAM_CONFIG_VDF` | `steamcmd-run` (`config_vdf`) | Fails fast with exit `1` before invoking SteamCMD (base64 cached `config.vdf` written to isolated `0700` temp `HOME` and shredded in `finally:`). | `src/ets2_realism/cli/publish_cmd.py` |
+| `STEAM_SUMMER_ITEM_ID` | `local-sync`, `scripts/local_workshop_sync.ps1` | Falls back to `--summer-item-id` or `summer_item_id` in gitignored `scripts/local_workshop_sync.local.json`. | `src/ets2_realism/cli/publish_cmd.py` |
+| `STEAM_WINTER_ITEM_ID` | `local-sync`, `scripts/local_workshop_sync.ps1` | Falls back to `--winter-item-id` or `winter_item_id` in gitignored `scripts/local_workshop_sync.local.json`. | `src/ets2_realism/cli/publish_cmd.py` |
+| `ETS2R_STEAMCMD` | `scripts/local_workshop_sync.ps1` | Falls back to `-SteamCmd` parameter or `steamcmd` key in gitignored `scripts/local_workshop_sync.local.json`. | `scripts/local_workshop_sync.ps1` |

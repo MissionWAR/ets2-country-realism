@@ -92,6 +92,7 @@ class OverpassSpotCheck(BaseModel):
     top_maxspeed_by_highway: dict[str, list[OverpassTagCount]] = Field(default_factory=dict)
     top_maxspeed_hgv_by_highway: dict[str, list[OverpassTagCount]] = Field(default_factory=dict)
     top_maxspeed_bus_by_highway: dict[str, list[OverpassTagCount]] = Field(default_factory=dict)
+    top_maxspeed_coach_by_highway: dict[str, list[OverpassTagCount]] = Field(default_factory=dict)
     error: str | None = None
 
 

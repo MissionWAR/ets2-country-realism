@@ -1,4 +1,4 @@
-"""ETS2 1.62 core realism invariant auditor guarding against reference-mod regressions."""
+"""ETS2 core realism invariant auditor guarding against reference-mod regressions."""
 
 from __future__ import annotations
 
@@ -98,6 +98,13 @@ def _areas_close(
     return all(_tuple_close(x, y) for x, y in zip(a, b, strict=True))
 
 
+def _violates_iceland_axle_floor(axles: Sequence[int]) -> bool:
+    """Return True if ``axles`` falls below Iceland's 5-axle 60t non-downgrade floor."""
+    return len(axles) < len(_ICELAND_AXLES) or any(
+        axles[idx] < floor for idx, floor in enumerate(_ICELAND_AXLES)
+    )
+
+
 def _check_country_identity_and_laws(
     slug: str,
     candidate: CountryDataModel,
@@ -168,10 +175,7 @@ def _check_country_identity_and_laws(
             f"expected {baseline.trailer_standalone!r}",
         )
 
-    expected_imperial = slug == "uk"
-    if candidate.imperial_units != baseline.imperial_units or (
-        bool(candidate.imperial_units) != expected_imperial
-    ):
+    if candidate.imperial_units != baseline.imperial_units:
         collector.error(
             "ETS2R-INV-IDENTITY",
             sui_path,
@@ -179,11 +183,8 @@ def _check_country_identity_and_laws(
             f"expected {baseline.imperial_units!r}",
         )
 
-    # leftside_traffic must match baseline strictly (true ONLY for uk among the 36 countries)
-    expected_leftside = slug == "uk"
-    if candidate.leftside_traffic != baseline.leftside_traffic or (
-        bool(candidate.leftside_traffic) != expected_leftside
-    ):
+    # leftside_traffic must match baseline metadata strictly (supports UK, Ireland, etc.)
+    if candidate.leftside_traffic != baseline.leftside_traffic:
         collector.error(
             "ETS2R-INV-LEFTSIDE",
             sui_path,
@@ -199,7 +200,7 @@ def _check_country_identity_and_laws(
         collector.error(
             "ETS2R-INV-REGIONS",
             sui_path,
-            f"regions[]/region_areas[] drifted from 1.62 baseline for {slug!r} "
+            f"regions[]/region_areas[] drifted from baseline for {slug!r} "
             f"(got {len(candidate.regions)} regions/{len(candidate.region_areas)} areas, "
             f"expected {len(baseline.regions)}/{len(baseline.region_areas)})",
         )
@@ -213,10 +214,10 @@ def _check_country_identity_and_laws(
         collector.error(
             "ETS2R-INV-SECONDARY-TZ",
             sui_path,
-            f"secondary_time_zone* drifted from 1.62 baseline for {slug!r}",
+            f"secondary_time_zone* drifted from baseline for {slug!r}",
         )
 
-    # Zero axle truncations or downgrades vs 1.62 baseline
+    # Zero axle truncations or downgrades vs baseline
     cand_axles = candidate.mass_limit_per_axle_count
     base_axles = baseline.mass_limit_per_axle_count
     if len(cand_axles) < len(base_axles):
@@ -242,15 +243,16 @@ def _check_country_identity_and_laws(
             f"mass_limit_per_axle_count[] is not non-decreasing for {slug!r}: {cand_axles}",
         )
 
-    # Iceland 5-element 60t axle ceiling invariant
-    if slug == "iceland" and cand_axles != _ICELAND_AXLES:
+    # Iceland 5-element 60t non-downgrade axle floor invariant
+    if slug == "iceland" and _violates_iceland_axle_floor(cand_axles):
         collector.error(
             "ETS2R-INV-ICELAND",
             sui_path,
-            f"Iceland mass_limit_per_axle_count[] must be {_ICELAND_AXLES}, got {cand_axles}",
+            f"Iceland mass_limit_per_axle_count[] must meet or exceed 5-axle 60t floor "
+            f"{_ICELAND_AXLES}, got {cand_axles}",
         )
 
-    # @@tz_*@@ 12-key whitelist compliance (no @@tz_cet@@ / @@tz_wet@@ / raw numeric "+03")
+    # @@tz_*@@ whitelist compliance (no @@tz_cet@@ / @@tz_wet@@ / raw numeric "+03")
     tz_values: list[str] = []
     if candidate.time_zone_name is not None:
         tz_values.append(candidate.time_zone_name)
@@ -270,7 +272,7 @@ def _check_country_identity_and_laws(
                     "ETS2R-INV-TZ-TOKEN",
                     sui_path,
                     f"Unsupported localization token '@@{token_key}@@' in time_zone_name "
-                    f"{tz_val!r} for {slug!r} (not in 1.62 12-key locales.json whitelist)",
+                    f"{tz_val!r} for {slug!r} (not in baseline locales.json whitelist)",
                 )
 
 
@@ -383,7 +385,7 @@ def validate_core_realism_invariants(
     *,
     path_prefix: str = "",
 ) -> None:
-    """Audit parsed Core country and speed-limit models against ETS2 1.62 realism invariants."""
+    """Audit parsed Core country and speed-limit models against ETS2 realism invariants."""
     rel_prefix = f"{path_prefix}/" if path_prefix else ""
     base_countries_by_slug = {c.slug: c for c in baseline_countries.countries}
     base_speeds_by_slug = {s.slug: s for s in baseline_speed_limits.speed_limits}
@@ -836,7 +838,7 @@ def _check_tz_tokens_and_monotonic_axles(
             f"mass_limit_per_axle_count[] is not non-decreasing for {slug!r}: {cand_axles}",
         )
 
-    # Validate primary time_zone_name against Vanilla 1.62 12-key whitelist; map-owned
+    # Validate primary time_zone_name against baseline locales.json whitelist; map-owned
     # secondary_time_zone_name[] entries (e.g. ProMods TGS @@tz_samt@@/@@tz_yekt@@/@@tz_omst@@)
     # are backed by the map mod's own localization modules and preserved verbatim (D-15).
     if model.time_zone_name is not None:
@@ -855,7 +857,7 @@ def _check_tz_tokens_and_monotonic_axles(
                         "ETS2R-INV-TZ-TOKEN",
                         country_path,
                         f"Unsupported localization token '@@{token_key}@@' in time_zone_name "
-                        f"{tz_val!r} for {slug!r} (not in 1.62 12-key locales.json whitelist)",
+                        f"{tz_val!r} for {slug!r} (not in baseline locales.json whitelist)",
                     )
 
 
@@ -1082,14 +1084,11 @@ def validate_promods_realism_invariants(
                             f"got {cand_axles[idx]}, baseline requires >= {base_limit}",
                         )
 
-        if slug == "iceland" and (
-            len(model.mass_limit_per_axle_count) < len(_ICELAND_AXLES)
-            or model.mass_limit_per_axle_count[: len(_ICELAND_AXLES)] != _ICELAND_AXLES
-        ):
+        if slug == "iceland" and _violates_iceland_axle_floor(model.mass_limit_per_axle_count):
             collector.error(
                 "ETS2R-INV-ICELAND",
                 sui_path,
-                f"Iceland mass_limit_per_axle_count[] must include 5-axle 60t "
+                f"Iceland mass_limit_per_axle_count[] must meet or exceed 5-axle 60t floor "
                 f"{_ICELAND_AXLES}, got {model.mass_limit_per_axle_count}",
             )
 

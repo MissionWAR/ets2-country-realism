@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import importlib.resources
 import json
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from pathlib import Path
+from typing import Final, cast
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 from ets2_realism.baseline.models import (
     BaselineBundle,
@@ -39,6 +41,9 @@ from ets2_realism.sii import (
 from ets2_realism.sii.lexer import unquote_sii_string
 from ets2_realism.vfs import (
     HashFsV2Archive,
+    ProtectedArchiveStub,
+    ProtectedPayloadError,
+    UnsupportedCompressionError,
     VfsArchive,
     VfsLayer,
     VfsStack,
@@ -47,15 +52,37 @@ from ets2_realism.vfs import (
 )
 from ets2_realism.vfs.hashfs import DEFAULT_SEEDED_PREFIXES
 
+DLC_PROBE_SEEDED_PREFIXES: Final[tuple[str, ...]] = (
+    "def",
+    "base/def",
+    "def/country",
+    "base/def/country",
+    "def/sign/board",
+    "base/def/sign/board",
+    "locale",
+    "base/locale",
+)
 EXTRACTOR_SCHEMA_VERSION = 1
 
 __all__ = [
+    "DLC_PROBE_SEEDED_PREFIXES",
     "EXTRACTOR_SCHEMA_VERSION",
+    "DlcArchiveProbe",
+    "assert_safe_baseline_out_dir",
     "extract_baseline",
+    "probe_dlc_archives",
     "resolve_game_dir",
     "verify_baseline_bundle",
     "write_baseline_bundle",
 ]
+
+_FORBIDDEN_OUT_DIR_SEGMENTS: Final[frozenset[str]] = frozenset(
+    {
+        "_ets2_realism_data",
+        "site-packages",
+        "dist-packages",
+    }
+)
 
 _FUEL_BOARD_PREFIXES: tuple[str, ...] = (
     "gas_",
@@ -139,13 +166,68 @@ def _open_archive_ctx(
     return contextlib.closing(open_archive(path, seeded_prefixes=seeded_prefixes))
 
 
-def _audit_dlc_archives(game_dir: Path) -> dict[str, int]:
-    audit: dict[str, int] = {}
-    for dlc_path in sorted(game_dir.glob("dlc_*.scs"), key=lambda p: p.name):
+class DlcArchiveProbe(BaseModel):
+    """Structured stripped-root HashFS v2 payload probe for one ``dlc_*.scs`` archive."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
+
+    archive_name: str
+    country_paths: list[str] = Field(default_factory=list)
+    speed_limit_paths: list[str] = Field(default_factory=list)
+    fuel_board_paths: list[str] = Field(default_factory=list)
+    locale_paths: list[str] = Field(default_factory=list)
+    traffic_paths: list[str] = Field(default_factory=list)
+    legacy_country_audit_count: int = 0
+
+    @property
+    def has_pipeline_payload(self) -> bool:
+        """Return True iff the DLC ships country, speed-limit, fuel-board, or locale payloads."""
+        return bool(
+            self.country_paths
+            or self.speed_limit_paths
+            or self.fuel_board_paths
+            or self.locale_paths
+        )
+
+
+def _assert_readable_dlc_archive(archive_name: str, dlc_arc: VfsArchive) -> None:
+    if isinstance(dlc_arc, ProtectedArchiveStub):
+        first = dlc_arc.diagnostics[0]
+        raise ProtectedPayloadError(
+            f"Protected or unreadable DLC archive {archive_name}: {first.kind}: {first.detail}"
+        )
+    for diag in dlc_arc.diagnostics:
+        if diag.kind == "unsupported_compression":
+            raise UnsupportedCompressionError(
+                f"Unsupported compression in DLC archive {archive_name} "
+                f"({diag.entry_path}): {diag.detail}"
+            )
+        if diag.kind in {"aem_protected", "encrypted_zip", "three_nk_obfuscated"}:
+            raise ProtectedPayloadError(
+                f"Protected payload in DLC archive {archive_name} "
+                f"({diag.kind}, {diag.entry_path}): {diag.detail}"
+            )
+        if diag.kind == "corrupt_archive":
+            raise ValueError(
+                f"Corrupt DLC archive {archive_name} ({diag.entry_path}): {diag.detail}"
+            )
+
+
+def probe_dlc_archives(game_dir: Path | str | None = None) -> list[DlcArchiveProbe]:
+    """Probe every ``dlc_*.scs`` in ``game_dir`` for stripped-root pipeline payloads."""
+    resolved_game_dir = resolve_game_dir(game_dir)
+    if not resolved_game_dir.is_dir():
+        raise FileNotFoundError(format_missing_dir_hint("game", resolved_game_dir))
+
+    probes: list[DlcArchiveProbe] = []
+    for dlc_path in sorted(resolved_game_dir.glob("dlc_*.scs"), key=lambda p: p.name):
         dlc_stem = dlc_path.stem
         short_stem = dlc_stem.removeprefix("dlc_")
-        with _open_archive_ctx(dlc_path) as dlc_arc:
-            paths = set(dlc_arc.list_paths(["def", "base/def", "def/country", "base/def/country"]))
+        with _open_archive_ctx(dlc_path, seeded_prefixes=DLC_PROBE_SEEDED_PREFIXES) as dlc_arc:
+            _assert_readable_dlc_archive(dlc_path.name, dlc_arc)
+            paths = set(dlc_arc.list_paths(DLC_PROBE_SEEDED_PREFIXES))
+            _assert_readable_dlc_archive(dlc_path.name, dlc_arc)
+
             candidates = {
                 "def/country.sii",
                 "base/def/country.sii",
@@ -157,9 +239,76 @@ def _audit_dlc_archives(game_dir: Path) -> dict[str, int]:
             for candidate in sorted(candidates):
                 if dlc_arc.exists(candidate):
                     paths.add(candidate)
-            count = sum(1 for p in paths if _is_dlc_country_path(p))
-        audit[dlc_path.name] = count
-    return audit
+
+            legacy_country_audit_count = sum(1 for p in paths if _is_dlc_country_path(p))
+
+            country_paths: set[str] = set()
+            speed_limit_paths: set[str] = set()
+            fuel_board_paths: set[str] = set()
+            locale_paths: set[str] = set()
+            traffic_paths: set[str] = set()
+
+            for vfs_path in sorted(paths):
+                norm = normalize_vfs_path(vfs_path)
+                stripped = norm.removeprefix("base/")
+                parts = stripped.split("/")
+
+                if (
+                    len(parts) == 4
+                    and parts[0] == "def"
+                    and parts[1] == "country"
+                    and parts[3].startswith("traffic")
+                    and parts[3].endswith(".sii")
+                ):
+                    traffic_paths.add(stripped)
+                elif (
+                    len(parts) == 4
+                    and parts[0] == "def"
+                    and parts[1] == "country"
+                    and parts[3] == "speed_limits.sii"
+                ):
+                    speed_limit_paths.add(stripped)
+                elif (
+                    stripped == "def/country.sii"
+                    or stripped.startswith("def/country.")
+                    or (
+                        len(parts) == 3
+                        and parts[0] == "def"
+                        and parts[1] == "country"
+                        and parts[2].endswith((".sui", ".sii"))
+                    )
+                ):
+                    country_paths.add(stripped)
+                elif stripped.startswith("def/sign/board/") and stripped.endswith(".sii"):
+                    raw_board = dlc_arc.read_bytes(vfs_path)
+                    _assert_readable_dlc_archive(dlc_path.name, dlc_arc)
+                    if (
+                        Path(stripped).stem.startswith(_FUEL_BOARD_PREFIXES)
+                        or b"@@fp_" in raw_board
+                    ):
+                        fuel_board_paths.add(stripped)
+                elif stripped.startswith("locale/") and stripped.endswith((".sii", ".sui")):
+                    locale_paths.add(stripped)
+
+        probes.append(
+            DlcArchiveProbe(
+                archive_name=dlc_path.name,
+                country_paths=sorted(country_paths),
+                speed_limit_paths=sorted(speed_limit_paths),
+                fuel_board_paths=sorted(fuel_board_paths),
+                locale_paths=sorted(locale_paths),
+                traffic_paths=sorted(traffic_paths),
+                legacy_country_audit_count=legacy_country_audit_count,
+            )
+        )
+    return probes
+
+
+def _audit_dlc_archives(game_dir: Path) -> dict[str, int]:
+    return {
+        probe.archive_name: probe.legacy_country_audit_count
+        for probe in probe_dlc_archives(game_dir)
+    }
 
 
 def _serialize_model_bytes(model: BaseModel) -> bytes:
@@ -215,12 +364,13 @@ def extract_baseline(
 
     cache_root: Path | None = Path(raw_cache_dir) if raw_cache_dir is not None else None
     if cache_root is not None:
-        repo_root = find_repo_root()
-        if repo_root is not None:
-            repo_data_dir = (repo_root / "data").resolve()
-            if cache_root.resolve().is_relative_to(repo_data_dir):
+        resolved_cache = cache_root.resolve()
+        for candidate_root in (find_repo_root(), find_repo_root(resolved_cache)):
+            if candidate_root is not None and resolved_cache.is_relative_to(
+                candidate_root.resolve()
+            ):
                 raise ValueError(
-                    f"raw_cache_dir must not be inside repo data directory: {cache_root}"
+                    f"raw_cache_dir must not be inside repository checkout: {cache_root}"
                 )
 
     with (
@@ -467,9 +617,55 @@ def extract_baseline(
     )
 
 
+def assert_safe_baseline_out_dir(out_dir: Path | str) -> Path:
+    """Validate that ``out_dir`` never targets installed package trees or bundled data dirs."""
+    raw = Path(out_dir)
+    resolved = raw.resolve()
+
+    for candidate in (raw, resolved):
+        for part in candidate.parts:
+            if part.lower() in _FORBIDDEN_OUT_DIR_SEGMENTS:
+                raise ValueError(
+                    f"Refusing to write baseline bundle into protected path segment "
+                    f"{part!r}: {out_dir}"
+                )
+
+    pkg_root = Path(__file__).resolve().parent.parent
+    if resolved.is_relative_to(pkg_root):
+        raise ValueError(
+            f"Refusing to write baseline bundle inside installed ets2_realism package "
+            f"tree ({pkg_root}): {out_dir}"
+        )
+
+    try:
+        data_root = importlib.resources.files("_ets2_realism_data")
+    except ModuleNotFoundError:
+        data_root = None
+
+    data_roots: list[Path] = []
+    if isinstance(data_root, Path):
+        data_roots.append(data_root)
+    elif data_root is not None:
+        raw_paths: object = getattr(data_root, "_paths", ())
+        if isinstance(raw_paths, Iterable) and not isinstance(raw_paths, (str, bytes)):
+            for entry in cast(Iterable[object], raw_paths):
+                if isinstance(entry, Path):
+                    data_roots.append(entry)
+
+    for root_path in data_roots:
+        resolved_data_root = root_path.resolve()
+        if resolved.is_relative_to(resolved_data_root):
+            raise ValueError(
+                f"Refusing to write baseline bundle inside bundled _ets2_realism_data "
+                f"directory ({resolved_data_root}): {out_dir}"
+            )
+
+    return resolved
+
+
 def write_baseline_bundle(bundle: BaselineBundle, out_dir: Path | str) -> dict[str, Path]:
     """Write deterministic clean-room JSON baseline files with UTF-8 no-BOM LF."""
-    target_dir = Path(out_dir)
+    target_dir = assert_safe_baseline_out_dir(out_dir)
     target_dir.mkdir(parents=True, exist_ok=True)
     file_bytes = _bundle_all_file_bytes(bundle)
 

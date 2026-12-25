@@ -23,6 +23,7 @@ from ets2_realism.package.metadata import (
     MANAGED_MANIFEST_MARKER,
     PROMODS_LOCAL_DISPLAY_NAMES,
     WORKSHOP_CATEGORIES,
+    render_combo_description_txt,
     render_description_txt,
     render_manifest_sii,
     render_promods_description_txt,
@@ -33,10 +34,49 @@ from ets2_realism.registry.models import Season
 from ets2_realism.sii.document import SiiDocument
 from ets2_realism.sii.hygiene import validate_sii_hygiene
 from ets2_realism.sii.lexer import parse_sii_bool, unquote_sii_string
+from ets2_realism.validate.invariants import check_license_taint_bytes
+from ets2_realism.validate.models import ValidationCollector
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 ASSETS_ICONS_DIR = REPO_ROOT / "assets" / "icons"
 MAX_SCS_FILE_BYTES = 1_048_576
+
+_D16_REQUIRED_ATTRIBUTIONS: tuple[str, ...] = (
+    "EC Weekly Oil Bulletin CC BY 4.0",
+    "fuel-prices.eu CC BY 4.0",
+    "UK DESNZ OGL v3",
+    "Norway SSB CC BY 4.0",
+    "France Licence Ouverte",
+    "Italy MIMIT IODL 2.0",
+    "Spain MITECO",
+    "Netherlands CBS",
+    "Germany Tankerkönig CC BY 4.0",
+    "Frankfurter v2 MIT",
+    "ECB",
+    "fawazahmed0 CC0",
+)
+
+_COACH_POLICY_REQUIRED_TOKENS: tuple[str, ...] = (
+    "M3 Class III",
+    "Tempo-100",
+    "100 km/h",
+    "2002/85/EC",
+    "60 mph",
+    "Finland",
+    "Estonia",
+)
+
+
+def _assert_coach_policy_and_zero_taint(raw: bytes, label: str) -> None:
+    text = raw.decode("utf-8")
+    for token in _COACH_POLICY_REQUIRED_TOKENS:
+        assert token in text, f"Missing Coach policy token {token!r} in {label}"
+
+    collector = ValidationCollector()
+    check_license_taint_bytes(raw, label, collector)
+    report = collector.build_report(label, "workshop")
+    assert report.ok is True, f"License taint violations in {label}: {report.issues}"
+    assert report.issues == []
 
 
 def _assert_valid_clean_room_jpeg(raw: bytes) -> None:
@@ -186,26 +226,13 @@ def test_render_description_txt_hygiene_attribution_and_no_volatile_tokens(
     assert "43" in text
 
     # D-16 complete open-data source & license attributions
-    required_attributions = (
-        "EC Weekly Oil Bulletin CC BY 4.0",
-        "fuel-prices.eu CC BY 4.0",
-        "UK DESNZ OGL v3",
-        "Norway SSB CC BY 4.0",
-        "France Licence Ouverte",
-        "Italy MIMIT IODL 2.0",
-        "Spain MITECO",
-        "Netherlands CBS",
-        "Germany Tankerkönig CC BY 4.0",
-        "Frankfurter v2 MIT",
-        "ECB",
-        "fawazahmed0 CC0",
-    )
-    for attribution in required_attributions:
+    for attribution in _D16_REQUIRED_ATTRIBUTIONS:
         assert attribution in text, f"Missing D-16 attribution in description.txt: {attribution!r}"
 
     # Must NOT embed volatile ISO dates or ISO-week package_version strings (TRAP 4)
     assert re.search(r"\b20\d{2}-\d{2}-\d{2}\b", text) is None
     assert re.search(r"1\.62-\d{4}\.\d{2}", text) is None
+    _assert_coach_policy_and_zero_taint(raw, f"core-{edition}/description.txt")
 
 
 def test_promods_icons_clean_room_distinct_and_committed(tmp_path: pathlib.Path) -> None:
@@ -261,25 +288,37 @@ def test_manifest_embeds_self_exclusion_comment_and_promods_metadata(edition: Se
 
     # ProMods description.txt includes D-16 attributions and zero volatile dates (TRAP 9)
     pm_desc = render_promods_description_txt(edition)
+    assert 0 < len(pm_desc) < MAX_SCS_FILE_BYTES
     assert not pm_desc.startswith(b"\xef\xbb\xbf")
     assert b"\r" not in pm_desc
+    assert pm_desc == render_promods_description_txt(edition)
     pm_desc_text = pm_desc.decode("utf-8")
     assert "ProMods" in pm_desc_text
     assert "Zero-DDS" in pm_desc_text
-    for attribution in (
-        "EC Weekly Oil Bulletin CC BY 4.0",
-        "fuel-prices.eu CC BY 4.0",
-        "UK DESNZ OGL v3",
-        "Norway SSB CC BY 4.0",
-        "France Licence Ouverte",
-        "Italy MIMIT IODL 2.0",
-        "Spain MITECO",
-        "Netherlands CBS",
-        "Germany Tankerkönig CC BY 4.0",
-        "Frankfurter v2 MIT",
-        "ECB",
-        "fawazahmed0 CC0",
-    ):
+    for attribution in _D16_REQUIRED_ATTRIBUTIONS:
         assert attribution in pm_desc_text
     assert re.search(r"\b20\d{2}-\d{2}-\d{2}\b", pm_desc_text) is None
     assert re.search(r"1\.62-\d{4}\.\d{2}", pm_desc_text) is None
+    _assert_coach_policy_and_zero_taint(pm_desc, f"promods-{edition}/description.txt")
+
+
+@pytest.mark.parametrize("edition", ["summer", "winter"])
+def test_render_combo_description_txt_hygiene_attribution_coach_policy_and_no_taint(
+    edition: Season,
+) -> None:
+    raw = render_combo_description_txt(edition)
+    assert 0 < len(raw) < MAX_SCS_FILE_BYTES
+    assert not raw.startswith(b"\xef\xbb\xbf")
+    assert b"\r" not in raw
+    assert raw == render_combo_description_txt(edition)
+
+    text = raw.decode("utf-8")
+    assert "Combo" in text
+    assert edition.capitalize() in text
+    for attribution in _D16_REQUIRED_ATTRIBUTIONS:
+        assert attribution in text, (
+            f"Missing D-16 attribution in combo description.txt: {attribution!r}"
+        )
+    assert re.search(r"\b20\d{2}-\d{2}-\d{2}\b", text) is None
+    assert re.search(r"1\.62-\d{4}\.\d{2}", text) is None
+    _assert_coach_policy_and_zero_taint(raw, f"combo-{edition}/description.txt")

@@ -2,6 +2,46 @@
 
 *A living document updated after each milestone. Lessons feed forward into future planning.*
 
+## Milestone: v2.0 — Automated Workshop Publishing, Coach Realism & Patch Future-Proofing
+
+**Shipped:** 2026-12-26
+**Phases:** 5 (Phases 11–14.1) | **Plans:** 27 | **Tasks:** 61
+
+### What Was Built
+- **Phase 11 (ETS2 Patch Drift Detector & Atomic Baseline Refresh):** Pure bottom-of-DAG `baseline/{extractor,diff,refresh}.py` + `ets2-realism baseline diff` (`--check-registry`, `--json`, `--fail-on-drift` exit `2`) and guarded sibling-staged atomic `baseline refresh` (`--dry-run`, `--verify-build`, blocking site-packages and `repo_root` raw-cache writes), stripped-root HashFS v2 `dlc_*.scs` probing, baseline-driven `leftside_traffic`/`imperial_units` validation, and synthetic ETS2 `1.63` + Ireland DLC regression tests.
+- **Phase 12 (Summer & Winter Coach `bus` Speed Limits Audit):** Statutory M3 Class III belted touring-coach Summer & Winter speed limits audited across all `36` Vanilla+DLC countries (EU `2002/85/EC` 100 km/h limiter, Tempo-100, `FI`/`EE`/`LV` winter drops, `LT KET 131.3` non-drop, `fi.json` urban motorway inversion fix) and `20` European ProMods territories with 3-class `motorway.urban_limit` parity, protected by `tests/test_coach_speed_limits.py`, `speed_audit_allowlist.json` (`33` clean-room `bus` rationales), quarantined `maxspeed:coach` OSM probing, and synced Workshop/user policy docs.
+- **Phase 13 (Phase B Publishing Primitives & Sandbox Spike Workflow):** Zero-dependency `publish/{totp,vdf,gate,steamcmd,ledger}.py` (`uv.lock` untouched), strict 4-key Steamworks update VDFs outside `contentfolder`, dual-mode headless auth (`totp`/`config_vdf`) with `0600` shredded `+runscript` and 5-part receipt proof, Core-vs-Extended anomaly gate, selective per-edition ledger finalizer, 4 new `publish` CLI subcommands, dormant `.github/workflows/workshop-spike.yml` (`workshop-sandbox`), and local-first `docs/WORKSHOP_PUBLISHING.md`.
+- **Phase 14 (Opt-In 4-Job Cloud Phase B Pipeline & Zero-Cloud-Secret Local Sync):** Refactored `.github/workflows/phase-a-release.yml` into a secret-isolated 4-job opt-in Friday `06:00 UTC` Phase A→B pipeline (`vars.ENABLE_CLOUD_PHASE_B`) with Core-vs-Validator override separation, persistent fallback Release PR + deduplicated `workshop-publish-alert` issue, job-scoped workflow security contract tests, password-free native `cached_login` + 1-command `ets2-realism publish local-sync`, and Windows Task Scheduler launchers (`scripts/local_workshop_sync.{ps1,cmd}`).
+- **Phase 14.1 (v2.0 Tech Debt Closure & Release Hygiene):** Extracted stdlib-only internal leaf `publish/_io.py`, closed all 9 open Phase 13–14 `info` code-review findings (`0` open across 26 findings) plus `WR-01` float-coerced 64-bit TOTP counter guard, added mode-aware `classify_auth_failure()` and bounded `workshop-spike.yml` `curl` retries, stabilized Windows `pwsh` launcher tests via non-interactive temp-file redirection, synchronized `README.md`/`docs/ARCHITECTURE.md`/`CONTRIBUTING.md` + enrolled `docs/WORKSHOP_PUBLISHING.md` in `tests/test_docs_sync.py`, gitignored derived `.planning/state.json`, and reconciled `13-VERIFICATION.md` (`D-12`).
+
+### What Worked
+- **Local-first security pragmatism (`D-12` / `cached_login`):** Pivoting to zero-cloud-secret local Friday uploads (`ets2-realism publish local-sync` + Task Scheduler) while keeping the full 4-job cloud Phase B pipeline opt-in behind `vars.ENABLE_CLOUD_PHASE_B` eliminated account-security risk on the maintainer's primary Steam account (`76561198446171414`) without sacrificing automation or code quality.
+- **Inserted tech-debt closure phase (`Phase 14.1`) before milestone completion:** Addressing all 9 Phase 13–14 `info` review items, Windows `pwsh` test pipe-EOF flakes, and stale v1.1 docs in a focused 5-plan phase brought the final v2.0 audit to a crisp `passed` (`1,053` offline tests, `91.56%` coverage, `0` flakes).
+- **Zero-dependency discipline (`0`-byte `pyproject.toml`/`uv.lock` delta):** Building HMAC-SHA1 Steam Guard TOTP, KeyValues VDF parsing/generation, and SteamCMD orchestration purely on Python stdlib + existing Pydantic v2 kept supply-chain exposure flat across 5 phases.
+- **Consistent immediate Nyquist validation & ASVS L2 threat verification:** Running validation and security verification at the end of every phase prevented any late-stage audit surprises (`5/5` Nyquist compliant, `5/5` ASVS L2 `0` open).
+
+### What Was Inefficient
+- **Windows `pwsh` subprocess pipe-EOF hangs in tests:** Running `pwsh.exe` with `subprocess.run(..., capture_output=True)` occasionally stalled waiting on inherited stdout/stderr handles; fixed systematically in Phase 14.1 (`_run_pwsh_redirected()` using non-interactive `-NoLogo -NonInteractive` + temp-file redirection).
+- **Hardcoded module counts in `docs/ARCHITECTURE.md`:** Numeric module counts drifted immediately after adding `publish/_io.py` and Phase 11–14 modules; replaced with a structural inventory (`12 subpackages + paths.py`) so future refactors don't cause brittle doc churn.
+- **Duplicate low-level I/O helpers across `publish/` modules:** Atomic writes, Windows junction detection, and UTF-8 no-BOM JSON reading were initially duplicated across 5 `publish/` modules before being consolidated into internal leaf `publish/_io.py` in Phase 14.1.
+
+### Patterns Established
+- **Stdlib-only internal leaf modules (`publish/_io.py`, `paths.py`):** Shared low-level helpers with zero internal imports keep the AST DAG acyclic while avoiding monkeypatch friction (`ledger.os.replace` compatibility).
+- **Core-vs-Validator anomaly gate partition (`allow_core_anomalies`):** Operators can explicitly override upstream fuel/FX fetch outages (`force_publish_override`) while Offline SCS Workshop Validator errors/warnings and `ETS2R-INV-LICENSE-TAINT` remain unconditionally non-bypassable.
+- **Job-scoped GitHub Actions contract tests (`_extract_job_block()`):** Asserts per-job secret isolation, 40-char SHA Action pinning, zero inline YAML Python heredocs, and zero `${{ }}` shell interpolation across multi-job workflows.
+- **Non-interactive redirected `pwsh` test helper (`_run_pwsh_redirected()`):** Eliminates Windows PowerShell pipe-inheritance hangs in `pytest`.
+
+### Key Lessons
+1. Extract shared low-level I/O primitives (atomic replace, BOM-checked UTF-8 reads, junction guards) into a stdlib-only `_io.py` leaf early whenever 2+ sibling modules need them.
+2. Never put brittle hardcoded file/module counts into architecture docs; prefer structural inventories backed by automated doc-sync tests (`tests/test_docs_sync.py`).
+3. On Windows, always test PowerShell launchers with `-NoLogo -NonInteractive` and file-backed stdout/stderr redirection rather than `capture_output=True` pipes.
+
+### Cost Observations
+- Execution cadence averaged `~15 min/plan` across 27 plans (`~6.8h` total across Phases 11–14.1), down from `~21 min/plan` in v1.1 (`28%` faster) and `~29 min/plan` in v1.0 (`48%` faster).
+- Strict RED→GREEN TDD + shared `sysmon` coverage kept test runtime fast while raising total coverage from `90.54%` to `91.56%` across `1,053` offline tests.
+
+---
+
 ## Milestone: v1.1 — Standalone Distribution, Live-Feed Reliability, Concurrency & Hardening
 
 **Shipped:** 2026-12-07
@@ -49,6 +89,7 @@
 |-----------|-------|--------|------------|
 | v1.0 | 21 | 5 (1–5) | Established clean-room VFS/SII engine, 3-tier global pipeline, ProMods/combo composer, and Phase A CI |
 | v1.1 | 27 | 5 (6–10) | Added deep code reviews, ASVS L2 security audits, SHA-256 session fixtures, `sysmon` coverage gate, and SHA-pinned CI |
+| v2.0 | 27 | 5 (11–14.1) | Added zero-dep SteamCMD Phase B + local sync, Coach audit, patch drift/refresh CLI, immediate Nyquist/security gates, and pre-ship debt-closure phase |
 
 ### Cumulative Quality
 
@@ -56,8 +97,10 @@
 |-----------|---------------|----------|-------------------|
 | v1.0 | ~640 | Baseline (unmeasured in CI) | 26,090 / 21,978 |
 | v1.1 | 843+ (+30 live canaries) | 90.54% (`sysmon`, `>= 85%` CI floor) | 28,097 / 30,372 |
+| v2.0 | 1,053 (+35 live/local) | 91.56% (`sysmon`, `>= 85%` CI floor) | 39,187 / 50,548 |
 
 ### Top Lessons (Verified Across Milestones)
 
 1. Strict AST quarantine walls + automated contract tests (`test_cli_scaffold.py`, `test_publish_workflow.py`, `test_docs_sync.py`) catch architectural, license, and documentation drift far cheaper than manual review.
-2. Empirical verification against live targets (ETS2 `1.62` archives in v1.0, live `ubuntu-latest` feeds & wheel installs in v1.1) prevents whole classes of post-release failures.
+2. Empirical verification against live targets (ETS2 `1.62` archives in v1.0, live `ubuntu-latest` feeds & wheel installs in v1.1, local Windows `pwsh`/SteamCMD workflows in v2.0) prevents whole classes of post-release failures.
+3. Closing accumulated non-blocking review/doc/test debt in a dedicated pre-ship polish phase (`Phase 14.1`) before milestone completion pays off immediately with zero-flake suites and clean audits.

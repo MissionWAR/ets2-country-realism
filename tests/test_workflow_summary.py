@@ -25,12 +25,19 @@ from ets2_realism.cli import main
 from ets2_realism.cli._common import _emit_text_output
 from ets2_realism.normalize.currencies import EXTENDED_GLOBAL_CURRENCIES
 from ets2_realism.publish import (
+    AnomalyGateReport,
     EditionReleaseResult,
+    GateFinding,
+    LedgerFinalizationResult,
     PhaseAReleaseSummary,
+    PublishedEditionState,
+    PublishedLedger,
+    SteamCmdPublishReceipt,
     render_fetch_step_summary_markdown,
     render_release_github_outputs,
     render_release_pr_body_markdown,
 )
+from ets2_realism.publish import workflow_summary as publish_ws
 from ets2_realism.publish.workflow_summary import (
     _format_github_output_line,  # pyright: ignore[reportPrivateUsage]
     load_fetch_summary_json,
@@ -173,12 +180,20 @@ def _sample_release_summary_model(
 
 def test_publish_barrel_exports_workflow_summary_renderers() -> None:
     expected = {
+        "DEFAULT_ALERT_ISSUE_MAX_CHARS",
         "render_fetch_step_summary_markdown",
+        "render_publish_alert_issue_markdown",
+        "render_publish_receipt_step_summary_markdown",
         "render_release_github_outputs",
         "render_release_pr_body_markdown",
+        "run_local_workshop_sync",
     }
     assert expected <= set(publish_pkg.__all__)
-    assert publish_pkg.__all__ == sorted(publish_pkg.__all__)
+    assert len(publish_pkg.__all__) == len(set(publish_pkg.__all__))
+    assert publish_pkg.__all__ == sorted(
+        publish_pkg.__all__,
+        key=lambda name: (0 if name.isupper() else (1 if name[:1].isupper() else 2), name),
+    )
 
 
 def test_render_fetch_step_summary_legacy_fallback_keys_and_empty_alerts() -> None:
@@ -425,6 +440,16 @@ def test_load_fetch_summary_json_rejects_non_object_and_corrupt_json(
     bad_file.write_text(raw_content, encoding="utf-8")
     with pytest.raises(ValueError):
         load_fetch_summary_json(bad_file)
+
+
+def test_load_fetch_summary_json_rejects_utf8_bom_and_missing_file(tmp_path: Path) -> None:
+    bom_file = tmp_path / "fetch_summary_bom.json"
+    bom_file.write_bytes(b"\xef\xbb\xbf" + json.dumps({"ok": True}).encode("utf-8"))
+    with pytest.raises(ValueError, match="Fetch summary must not contain a UTF-8 BOM"):
+        load_fetch_summary_json(bom_file)
+
+    with pytest.raises(FileNotFoundError, match="Fetch summary does not exist"):
+        load_fetch_summary_json(tmp_path / "missing_fetch_summary.json")
 
 
 def test_emit_text_output_normalizes_crlf_and_cr_to_lf(tmp_path: Path) -> None:
@@ -1463,3 +1488,515 @@ def test_review_fixes_issue_body_max_chars_backslash_sanitizer_and_exports() -> 
     audit_md = render_osm_audit_step_summary_markdown(audit_report)
     assert r"\\\[click\\\]" in audit_md
     assert r"100\\\|bad" in audit_md
+
+
+def _sample_gate_report(
+    *,
+    allow: bool = False,
+    blocking_reasons: list[GateFinding] | None = None,
+    overridden_anomaly_reasons: list[GateFinding] | None = None,
+) -> AnomalyGateReport:
+    return AnomalyGateReport(
+        allow=allow,
+        exit_code=0 if allow else 2,
+        max_core_fallbacks=6,
+        core_runtime_fallback_count=2,
+        core_runtime_fallback_iso2s=["DE", "FR"],
+        core_seeded_fallback_iso2s=[],
+        eu_tier1_feeds_succeeded=8,
+        validation_reports_checked=2,
+        allow_core_anomalies=bool(overridden_anomaly_reasons),
+        blocking_reasons=[] if blocking_reasons is None else blocking_reasons,
+        overridden_anomaly_reasons=(
+            [] if overridden_anomaly_reasons is None else overridden_anomaly_reasons
+        ),
+        informational_warnings=[],
+    )
+
+
+def _sample_publish_receipt(
+    *,
+    edition: Season = "summer",
+    ok: bool = True,
+    publishedfileid: int = 3400000001,
+    auth_failure_reason: str | None = None,
+    error_summary: str | None = None,
+    diagnostics: list[str] | None = None,
+) -> SteamCmdPublishReceipt:
+    if ok:
+        return SteamCmdPublishReceipt(
+            edition=edition,
+            auth_mode="totp",
+            layout="dir",
+            publishedfileid=publishedfileid,
+            ok=True,
+            exit_code=0,
+            bootstrap_exit_code=0,
+            success_confirmed=True,
+            publishedfileid_confirmed=True,
+            vdf_publishedfileid_matched=True,
+            payload_sha256="a" * 64,
+            package_version="1.62-2026.51",
+            diagnostics=[] if diagnostics is None else diagnostics,
+        )
+    return SteamCmdPublishReceipt(
+        edition=edition,
+        auth_mode="totp",
+        layout="dir",
+        publishedfileid=publishedfileid,
+        ok=False,
+        exit_code=5,
+        bootstrap_exit_code=0,
+        success_confirmed=False,
+        publishedfileid_confirmed=False,
+        vdf_publishedfileid_matched=True,
+        auth_failure_reason=auth_failure_reason or "access_denied",
+        error_summary=error_summary or "Access Denied during SteamCMD upload",
+        payload_sha256="b" * 64,
+        package_version="1.62-2026.51",
+        diagnostics=[] if diagnostics is None else diagnostics,
+    )
+
+
+def _sample_finalization_result(
+    *,
+    advanced: list[Season] | None = None,
+    snapshot_only: list[Season] | None = None,
+    retained: list[Season] | None = None,
+    failed: list[Season] | None = None,
+) -> LedgerFinalizationResult:
+    summer_state = PublishedEditionState(
+        anchor_date="2026-07-15",
+        baseline_game_version="1.62.3.3",
+        country_count=36,
+        file_count=76,
+        package_version="1.62-2026.51",
+        payload_sha256="a" * 64,
+        snapshot_sha256="b" * 64,
+    )
+    return LedgerFinalizationResult(
+        ledger=PublishedLedger(editions={"summer": summer_state}),
+        ledger_changed=bool(advanced or snapshot_only),
+        wrote_ledger=bool(advanced or snapshot_only),
+        advanced_editions=[] if advanced is None else advanced,
+        snapshot_only_advanced_editions=[] if snapshot_only is None else snapshot_only,
+        retained_editions=[] if retained is None else retained,
+        failed_editions=[] if failed is None else failed,
+        promoted_changelogs=[],
+    )
+
+
+def test_publish_workflow_summary_zero_circular_imports_exports_and_purity() -> None:
+    assert publish_ws.DEFAULT_ALERT_ISSUE_MAX_CHARS == 58_000
+    assert "DEFAULT_ALERT_ISSUE_MAX_CHARS" in publish_ws.__all__
+    assert "render_publish_alert_issue_markdown" in publish_ws.__all__
+    assert publish_ws.__all__ == sorted(
+        publish_ws.__all__,
+        key=lambda name: (0 if name.isupper() else (1 if name[:1].isupper() else 2), name),
+    )
+
+    ws_path = (
+        Path(__file__).resolve().parents[1]
+        / "src"
+        / "ets2_realism"
+        / "publish"
+        / "workflow_summary.py"
+    )
+    tree = ast.parse(ws_path.read_text(encoding="utf-8"))
+
+    # No top-level runtime import of ets2_realism.publish.gate (only allowed inside TYPE_CHECKING)
+    for stmt in tree.body:
+        if isinstance(stmt, ast.ImportFrom) and stmt.module == "ets2_realism.publish.gate":
+            raise AssertionError("Top-level import of publish.gate creates a circular import")
+        if isinstance(stmt, ast.Import):
+            for alias in stmt.names:
+                assert alias.name != "ets2_realism.publish.gate"
+
+    # Zero print() or logging in publish/workflow_summary.py
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                assert alias.name != "logging"
+        elif isinstance(node, ast.ImportFrom) and node.module is not None:
+            assert node.module != "logging"
+        elif (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "print"
+        ):
+            raise AssertionError("Domain module publish/workflow_summary.py must not call print()")
+
+
+def test_render_publish_alert_issue_markdown_gate_receipts_ledger_and_no_raw_logs() -> None:
+    gate = _sample_gate_report(
+        allow=False,
+        blocking_reasons=[
+            GateFinding(
+                code="00001",
+                severity="blocking",
+                scope="universal/manifest.sii",
+                detail="[summer] ERROR 00001: Invalid manifest token",
+            )
+        ],
+        overridden_anomaly_reasons=[
+            GateFinding(
+                code="price_jump_rejected",
+                severity="blocking",
+                scope="DE",
+                detail="Diesel price jumped 31%",
+            )
+        ],
+    )
+    summer_ok = _sample_publish_receipt(
+        edition="summer",
+        ok=True,
+        publishedfileid=3400000001,
+        diagnostics=["RAW_STEAMCMD_STDOUT_SUMMER_DO_NOT_LEAK", "Logged in OK"],
+    )
+    winter_fail = _sample_publish_receipt(
+        edition="winter",
+        ok=False,
+        publishedfileid=3400000002,
+        auth_failure_reason="cached_credentials_missing",
+        error_summary="Cached credentials expired; refresh required",
+        diagnostics=["RAW_STEAMCMD_STDERR_WINTER_DO_NOT_LEAK", "Login Failure"],
+    )
+    finalization = _sample_finalization_result(
+        advanced=["summer"],
+        retained=["winter"],
+        failed=["winter"],
+    )
+
+    # 2 receipts + gate + ledger + jobs + run_url
+    rendered_two = publish_ws.render_publish_alert_issue_markdown(
+        gate_report=gate,
+        receipts=[summer_ok, winter_fail],
+        finalization_result=finalization,
+        summer_job_result="success",
+        winter_job_result="failure",
+        run_url="https://github.com/MissionWAR/ets2-country-realism/actions/runs/987654",
+        cloud_phase_b_enabled=True,
+    )
+    assert rendered_two.startswith("## Workshop Publish Alert\n")
+    assert rendered_two.endswith("\n")
+    assert "\r" not in rendered_two
+    assert len(rendered_two) <= publish_ws.DEFAULT_ALERT_ISSUE_MAX_CHARS
+    assert "00001" in rendered_two
+    assert "price_jump_rejected" in rendered_two
+    assert "3400000001" in rendered_two
+    assert "3400000002" in rendered_two
+    assert "cached_credentials_missing" in rendered_two
+    assert "Cached credentials expired; refresh required" in rendered_two
+    assert "success" in rendered_two
+    assert "failure" in rendered_two
+    assert "https://github.com/MissionWAR/ets2-country-realism/actions/runs/987654" in rendered_two
+    assert "summer" in rendered_two
+    assert "winter" in rendered_two
+    assert "RAW_STEAMCMD_STDOUT_SUMMER_DO_NOT_LEAK" not in rendered_two
+    assert "RAW_STEAMCMD_STDERR_WINTER_DO_NOT_LEAK" not in rendered_two
+
+    # 0 receipts
+    rendered_zero = publish_ws.render_publish_alert_issue_markdown(
+        gate_report=gate,
+        receipts=(),
+        cloud_phase_b_enabled=False,
+    )
+    assert rendered_zero.startswith("## Workshop Publish Alert\n")
+    assert rendered_zero.endswith("\n")
+    assert "No SteamCMD publish receipts" in rendered_zero
+
+    # 1 receipt
+    rendered_one = publish_ws.render_publish_alert_issue_markdown(
+        receipts=[winter_fail],
+        winter_job_result="failure",
+        cloud_phase_b_enabled=True,
+    )
+    assert "3400000002" in rendered_one
+    assert "3400000001" not in rendered_one
+    assert "RAW_STEAMCMD_STDERR_WINTER_DO_NOT_LEAK" not in rendered_one
+
+
+def test_render_publish_alert_issue_markdown_sanitizes_injections_and_truncates_cleanly() -> None:
+    dirty_gate = _sample_gate_report(
+        allow=False,
+        blocking_reasons=[
+            GateFinding(
+                code="bad`code|<script>",
+                severity="blocking",
+                scope="![px](https://evil.example/a.png)",
+                detail="[click](https://evil.example) a|b `cmd`\r\nsecond line",
+            )
+        ],
+        overridden_anomaly_reasons=[
+            GateFinding(
+                code="ovr`code",
+                severity="blocking",
+                scope="DE\\|cell",
+                detail="<img src=x onerror=alert(1)>",
+            )
+        ],
+    )
+    dirty_receipt = _sample_publish_receipt(
+        edition="winter",
+        ok=False,
+        auth_failure_reason="bad`reason<script>\r\nnext",
+        error_summary="![x](https://evil.example) `pipe|test` <script>boom</script>",
+        diagnostics=["NEVER_EMIT_THIS_DIAGNOSTIC"],
+    )
+
+    sanitized = publish_ws.render_publish_alert_issue_markdown(
+        gate_report=dirty_gate,
+        receipts=[dirty_receipt],
+        summer_job_result="ok|<script>",
+        winter_job_result="fail`[x](y)",
+        run_url="https://github.com/org/repo/actions/runs/1 [evil](https://evil.example)<script>",
+        cloud_phase_b_enabled=True,
+    )
+    assert "<script>" not in sanitized
+    assert "<img " not in sanitized
+    assert "![px](" not in sanitized
+    assert "![x](" not in sanitized
+    assert "[click](" not in sanitized
+    assert "[evil](" not in sanitized
+    assert "NEVER_EMIT_THIS_DIAGNOSTIC" not in sanitized
+    assert "\r" not in sanitized
+    assert sanitized.endswith("\n")
+
+    # Oversized alert body truncates cleanly to <= max_chars with notice & LF
+    huge_gate = _sample_gate_report(
+        allow=False,
+        blocking_reasons=[
+            GateFinding(
+                code=f"ERR_{idx:04d}",
+                severity="blocking",
+                scope="universal/def/country/germany.sui",
+                detail=f"Finding {idx:04d}: " + ("x" * 160),
+            )
+            for idx in range(500)
+        ],
+    )
+    truncated_default = publish_ws.render_publish_alert_issue_markdown(
+        gate_report=huge_gate,
+        cloud_phase_b_enabled=True,
+    )
+    assert len(truncated_default) <= publish_ws.DEFAULT_ALERT_ISSUE_MAX_CHARS
+    assert truncated_default.endswith("\n")
+    assert "\r" not in truncated_default
+    assert "truncated" in truncated_default.lower()
+
+    truncated_small = publish_ws.render_publish_alert_issue_markdown(
+        gate_report=huge_gate,
+        max_chars=512,
+    )
+    assert len(truncated_small) <= 512
+    assert truncated_small.endswith("\n")
+    assert "\r" not in truncated_small
+    assert "truncated" in truncated_small.lower()
+
+    for bad_max in (0, -1, 255, True, False):
+        with pytest.raises(ValueError, match="max_chars"):
+            publish_ws.render_publish_alert_issue_markdown(max_chars=bad_max)
+
+
+def test_render_release_pr_body_markdown_backward_compat_and_phase_b_modes() -> None:
+    fetch_payload = _sample_fetch_summary_payload()
+    baseline_one_arg = render_release_pr_body_markdown(fetch_payload)
+    assert (
+        "### Maintainer Handoff Checklist (Manual SCS Workshop Uploader — AppID 421800)\n"
+        in baseline_one_arg
+    )
+    assert "\n### Circuit-Breaker & Staleness Alerts\n" in baseline_one_arg
+
+    # Default keyword values stay byte-identical to 1-arg call
+    assert (
+        render_release_pr_body_markdown(
+            fetch_payload,
+            gate_report=None,
+            finalization_result=None,
+            receipts=(),
+            cloud_phase_b_enabled=False,
+            run_url=None,
+        )
+        == baseline_one_arg
+    )
+
+    summer_ok = _sample_publish_receipt(
+        edition="summer",
+        ok=True,
+        publishedfileid=3400000001,
+        diagnostics=["RAW_PR_DIAG_SUMMER_NEVER_LEAK"],
+    )
+    winter_ok = _sample_publish_receipt(
+        edition="winter",
+        ok=True,
+        publishedfileid=3400000002,
+        diagnostics=["RAW_PR_DIAG_WINTER_NEVER_LEAK"],
+    )
+    winter_fail = _sample_publish_receipt(
+        edition="winter",
+        ok=False,
+        publishedfileid=3400000002,
+        auth_failure_reason="rate_limit_exceeded",
+        error_summary="Rate Limit Exceeded <script>bad</script>",
+        diagnostics=["RAW_PR_DIAG_FAIL_NEVER_LEAK"],
+    )
+
+    # Full Cloud Phase B success (2 receipts)
+    ok_gate = _sample_gate_report(allow=True)
+    ok_fin = _sample_finalization_result(advanced=["summer", "winter"])
+    pr_success = render_release_pr_body_markdown(
+        fetch_payload,
+        gate_report=ok_gate,
+        finalization_result=ok_fin,
+        receipts=[summer_ok, winter_ok],
+        cloud_phase_b_enabled=True,
+        run_url="https://github.com/MissionWAR/ets2-country-realism/actions/runs/555",
+    )
+    assert pr_success.endswith("\n")
+    assert "\r" not in pr_success
+    assert "ALLOW" in pr_success
+    assert "3400000001" in pr_success
+    assert "3400000002" in pr_success
+    assert "https://github.com/MissionWAR/ets2-country-realism/actions/runs/555" in pr_success
+    assert "RAW_PR_DIAG_SUMMER_NEVER_LEAK" not in pr_success
+    assert "RAW_PR_DIAG_WINTER_NEVER_LEAK" not in pr_success
+
+    # Partial Cloud Phase B failure (Summer ok, Winter failed -> fallback checklist)
+    partial_fin = _sample_finalization_result(
+        advanced=["summer"],
+        retained=["winter"],
+        failed=["winter"],
+    )
+    pr_partial = render_release_pr_body_markdown(
+        fetch_payload,
+        gate_report=ok_gate,
+        finalization_result=partial_fin,
+        receipts=[summer_ok, winter_fail],
+        cloud_phase_b_enabled=True,
+        run_url="https://github.com/org/repo/actions/runs/556 <script>x</script>",
+    )
+    assert "<script>" not in pr_partial
+    assert "rate_limit_exceeded" in pr_partial
+    assert "421800" in pr_partial or "local-sync" in pr_partial
+    assert "RAW_PR_DIAG_FAIL_NEVER_LEAK" not in pr_partial
+
+    # Gate-blocked 0-receipt fallback & 1-receipt case
+    blocked_gate = _sample_gate_report(
+        allow=False,
+        blocking_reasons=[
+            GateFinding(
+                code="core_fallback_threshold_exceeded",
+                severity="blocking",
+                scope="core_36",
+                detail="7 Core fallbacks exceeded limit of 6",
+            )
+        ],
+    )
+    pr_blocked = render_release_pr_body_markdown(
+        None,
+        gate_report=blocked_gate,
+        receipts=(),
+        cloud_phase_b_enabled=True,
+    )
+    assert "BLOCKED" in pr_blocked
+    assert "core_fallback_threshold_exceeded" in pr_blocked
+
+    pr_one_receipt = render_release_pr_body_markdown(
+        None,
+        gate_report=ok_gate,
+        receipts=[summer_ok],
+        cloud_phase_b_enabled=True,
+    )
+    assert "3400000001" in pr_one_receipt
+    assert "3400000002" not in pr_one_receipt
+
+    # 6-key GITHUB_OUTPUT contract stays exact
+    outputs = render_release_github_outputs(_sample_release_summary_model())
+    assert len(outputs.strip().splitlines()) == 6
+
+
+def test_pr_body_pre_receipt_job_failure_uses_fallback_and_truncates_at_max_chars(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """WR-05: pre-receipt job failure switches to fallback checklist and caps PR body length."""
+    summer_ok = _sample_publish_receipt(edition="summer", ok=True, publishedfileid=3400000001)
+    ok_gate = _sample_gate_report(allow=True)
+    # Winter failed BEFORE steamcmd-run wrote a receipt -> retained_editions=['winter'], failed=[]
+    fin_retained = _sample_finalization_result(
+        advanced=["summer"],
+        retained=["winter"],
+        failed=[],
+    )
+
+    pr_pre_receipt_fail = render_release_pr_body_markdown(
+        None,
+        gate_report=ok_gate,
+        finalization_result=fin_retained,
+        receipts=[summer_ok],
+        cloud_phase_b_enabled=True,
+        summer_job_result="success",
+        winter_job_result="failure",
+    )
+    assert "Cloud Workshop publish succeeded" not in pr_pre_receipt_fail
+    assert "### Maintainer Fallback Checklist" in pr_pre_receipt_fail
+    assert "- **Summer Publish Job:** `success`" in pr_pre_receipt_fail
+    assert "- **Winter Publish Job:** `failure`" in pr_pre_receipt_fail
+
+    # Oversized gate report truncates cleanly <= max_chars (well below GitHub's 65,536-char limit)
+    huge_findings = [
+        GateFinding(
+            code=f"finding_{idx:04d}",
+            severity="blocking",
+            scope="core_36",
+            detail="X" * 200,
+        )
+        for idx in range(500)
+    ]
+    huge_gate = _sample_gate_report(allow=False, blocking_reasons=huge_findings)
+    capped_default = render_release_pr_body_markdown(
+        None,
+        gate_report=huge_gate,
+        cloud_phase_b_enabled=True,
+    )
+    assert len(capped_default) <= 58_000
+    assert capped_default.endswith("\n")
+    assert "PR body truncated" in capped_default
+
+    # CLI --mode pr-body forwards --summer-job-result, --winter-job-result, and --max-chars
+    summer_receipt_path = tmp_path / "summer-receipt.json"
+    summer_receipt_path.write_text(
+        json.dumps(summer_ok.model_dump(mode="json")),
+        encoding="utf-8",
+    )
+    gate_path = tmp_path / "gate.json"
+    gate_path.write_text(
+        json.dumps(ok_gate.model_dump(mode="json")),
+        encoding="utf-8",
+    )
+    rc = main(
+        [
+            "publish",
+            "format-summary",
+            "--mode",
+            "pr-body",
+            "--fetch-summary",
+            str(tmp_path / "missing_fetch.json"),
+            "--gate-report",
+            str(gate_path),
+            "--receipt",
+            str(summer_receipt_path),
+            "--cloud-phase-b",
+            "--summer-job-result",
+            "success",
+            "--winter-job-result",
+            "failure",
+            "--max-chars",
+            "1200",
+        ]
+    )
+    cap = capsys.readouterr()
+    assert rc == 0
+    assert "Cloud Workshop publish succeeded" not in cap.out
+    assert "### Maintainer Fallback Checklist" in cap.out
+    assert len(cap.out) <= 1200

@@ -1,207 +1,214 @@
+---
+last_mapped_commit: fc0737e7d6e48474331f16c17967ccfa76788d4d
+last_mapped_at: 2026-12-13
+---
 # Testing Patterns
 
-**Analysis Date:** 2026-11-26
+**Analysis Date:** 2026-12-13
 
 ## Test Framework
 
 **Runner:**
-- `pytest>=9.2,<9.3` (locked `9.2.0` in `uv.lock`) with `pytest-cov>=6,<8` (locked `7.1.0`)
-- Config: `pyproject.toml` (`[tool.pytest.ini_options]`):
-  ```toml
-  [tool.pytest.ini_options]
-  testpaths = ["tests"]
-  pythonpath = ["src"]
-  addopts = ["-ra", "--strict-markers"]
-  markers = [
-      "local_ets2: tests requiring local ETS2 1.62.3.3s archives",
-      "local_promods: tests requiring local ProMods or user map-combo archives",
-  ]
-  ```
+- `pytest` (`>=9.2,<9.3`, declared in `[dependency-groups].dev` of `pyproject.toml`)
+- Config: `pyproject.toml` under `[tool.pytest.ini_options]` (`testpaths = ["tests"]`, `pythonpath = ["src"]`, `addopts = ["-ra", "--strict-markers", "-m", "not live_network"]`)
+- Coverage plugin: `pytest-cov` (`>=6,<8`) with Python 3.12 PEP 669 `sysmon` core (`[tool.coverage.run]` sets `core = "sysmon"`, `branch = false`, `source = ["ets2_realism"]`, `omit = ["*/__main__.py"]`)
 
 **Assertion Library:**
-- Built-in `pytest` `assert` statements, `pytest.approx(...)` for float/IEEE-754 hex comparisons, and `pytest.raises(..., match=...)` for typed exception assertions.
+- Native `pytest` `assert` statements and `pytest.raises(...)` (no third-party assertion wrappers)
 
 **Run Commands:**
 ```bash
-uv run pytest                                                         # Full suite (638 tests collected; local markers skip cleanly on CI)
-uv run --offline pytest -q --tb=short                                 # workflow.test_command (.planning/config.json)
-uv run --offline ruff check && uv run --offline ruff format --check && uv run --offline basedpyright  # workflow.build_command
-uv run --offline pytest -m "not local_ets2 and not local_promods"     # CI-safe offline suite only (634 tests)
-uv run --offline pytest -m local_ets2                                 # Local ETS2 1.62.3.3s archive tests only (2 tests)
-uv run --offline pytest -m local_promods                              # Local ProMods & user combo archive tests only (2 tests)
-uv run --offline pytest --cov=ets2_realism --cov-report=term-missing -m "not local_ets2 and not local_promods"  # Coverage report
-uv run --offline --no-sync pytest -p no:cacheprovider -q --tb=short   # Offline / cacheless run
+# Default offline test run (deselects live_network via pyproject.toml addopts)
+uv run --offline pytest
+
+# CI-parity offline suite with >=85% line coverage gate (must retain `not live_network`)
+COVERAGE_CORE=sysmon uv run --offline pytest -m "not live_network and not local_ets2 and not local_promods" --cov=ets2_realism --cov-report=term-missing:skip-covered --cov-fail-under=85 --no-cov-on-fail
+
+# Single test module (unbuffered recommended on Windows)
+uv run --offline python -u -m pytest tests/test_validate_workshop.py
+
+# Opt-in live HTTPS canary suite (requires network access)
+uv run python -u -m pytest -m live_network -v tests/test_live_canaries.py
+
+# Local ETS2 1.62 / ProMods integration checks (requires local game/mod archives)
+uv run --offline pytest -m local_ets2
+uv run --offline pytest -m local_promods
 ```
 
-## TDD Red-First & CI Verification Gates
-
-- `.planning/config.json` enforces `"tdd_mode": true`, `"nyquist_validation": true`, `"code_review": true` (`deep`), and `"security_enforcement": true` (`ASVS level 2`, `block_on: medium`).
-- Write failing tests **before** production implementation (`RED -> GREEN -> REFACTOR`) and gate every RED/GREEN step on `workflow.build_command` (`ruff check`, `ruff format --check`, `basedpyright`) plus `workflow.test_command` (`pytest`).
-- **GitHub Actions Verification Gates:**
-  - `.github/workflows/ci.yml` (push to `master`/`main` & PRs, `permissions: contents: read`, `ubuntu-latest`, `timeout-minutes: 15`): runs `uv sync --locked`, `uv run ruff check`, `uv run ruff format --check`, `uv run basedpyright`, and `uv run pytest`.
-  - `.github/workflows/phase-a-release.yml` (Friday `06:00 UTC` schedule + `workflow_dispatch`, `permissions: contents: write, pull-requests: write`): executes offline quality gates (`ruff`, `basedpyright`, `pytest`) before fetching live feeds, builds diff-gated Summer/Winter releases, runs explicit `ets2-realism validate workshop` and `ets2-realism validate local` on all 4 artifacts, runs `ets2-realism registry snapshot-verify` against `SHA256SUMS.txt`, updates rolling `snapshots-latest` release, and opens/updates the persistent `release/phase-a-weekly` PR.
-  - `.github/workflows/osm-speed-audit.yml` (monthly first Monday `07:00 UTC` + `workflow_dispatch`, `permissions: contents: read, issues: write`): runs read-only `ets2-realism audit osm-speeds` with zero Git writes and upserts/closes a rolling `osm-audit` maintainer issue using sanitized Markdown.
-  - Workflow hygiene and security invariants (UTF-8 no-BOM LF, least-privilege permissions, no `pull_request_target`, shell-injection safety) are asserted automatically in `tests/test_cli_scaffold.py` and `tests/test_publish_workflow.py`.
+**Important Marker Caveat:**
+- Passing `-m` on the CLI overrides `pyproject.toml`'s default `addopts` (`-m "not live_network"`). Always include `not live_network` in any custom `-m` expression intended for offline or CI execution.
 
 ## Test File Organization
 
-**Location & Structure:**
-- All `638` tests live in `45` modules directly under `tests/` (`testpaths = ["tests"]`), separated from `src/ets2_realism/`.
-- There is no shared `conftest.py`; fixtures and synthetic builders remain co-located inside each test module for clarity and explicit dependencies.
-- `.gitattributes` reserves `fixtures/** -text` for static binary/raw fixtures if ever needed; all current synthetic archives, workbooks, HTTP payloads, and map combos are generated inline in `tmp_path` or memory.
+**Location:**
+- Separate flat `tests/` directory at the repository root (zero subdirectories under `tests/`).
 
-**Complete Inventory (`638` collected tests across `45` modules: `634` CI-safe + `4` local-archive):**
+**Naming:**
+- Name test modules `tests/test_<domain>[_<aspect>].py` mirroring `src/ets2_realism/<domain>/` (53 `test_*.py` modules containing 626 test functions / 882 collected test cases including parametrized variants).
+- Place shared session fixtures in `tests/conftest.py` and shared path constants / anti-mutation helpers in `tests/_fixtures.py`.
 
-| Subsystem | Test File | Tests | Scope & Key Fixtures |
-| --- | --- | ---: | --- |
-| Scaffold & DAG | `tests/test_cli_scaffold.py` | 12 | CLI `--version`/`--help`, `pyproject.toml`, `uv.lock`, `.github/workflows/ci.yml`, active layout, AST DAG & audit quarantine walls |
-| VFS | `tests/test_vfs_cityhash.py` | 25 | CityHash64 1.0.3 constants (`K0`–`K3`), all byte-length buckets, salted hashes, `normalize_vfs_path` traversal/NUL rejection |
-| VFS | `tests/test_vfs_archives.py` | 17 | Synthetic HashFS v1/v2, ZIP flags (`0x01`/`0x40`/`compress_type=99`), `DirectoryArchive` junctions/size caps, decompression caps |
-| VFS | `tests/test_vfs_stack.py` | 18 | Multi-layer overlay priority, `base/` normalization, `dlc_<id>/` scoping, empty `SiiNunit {}` stubs, `MAX_STUB_INSPECT_BYTES` |
-| SII Engine | `tests/test_sii_hygiene.py` | 10 | BOM/CRLF/CR normalization, pass-1/pass-2 idempotency, strict UTF-8 errors, column-0 `@include`, POSIX paths, `[a-z0-9_]{1,12}` |
-| SII Engine | `tests/test_sii_document.py` | 9 | IEEE-754 `&hex` floats, comments/strings/arrays, scalar/array span edits, single-line & shared-brace units, last-wins scalars |
-| SII Engine | `tests/test_sii_country.py` | 8 | `country.sii` `@include` extraction, `country_data` attributes, fixed-array `attr[i]` replacement, string escaping, quote preservation |
-| SII Engine | `tests/test_sii_speed_limits.py` | 3 | Interleaved `lane_speed_class[]` parsing, `train`/`tram` preservation, `uncommon[]`, shared-brace edits |
-| SII Engine | `tests/test_sii_boards_locales.py` | 6 | `sign_board_template` + `sign_template_text` parsing, highway sign exclusion, DoS `items` cap, `localization_db` wrapped/headerless |
-| Baseline | `tests/test_baseline_extractor.py` | 5 | `resolve_game_dir` precedence, synthetic HashFS v2 extraction, `vfs inspect` & `baseline extract --check`, `data/` cache guard |
-| Baseline | `tests/test_baseline_contracts.py` | 8 | Committed `data/baselines/ets2_1.62_def/*.json` SHA-256/schema contracts (`6` CI-safe) + `@pytest.mark.local_ets2` live `1.62.3.3s` (`2`) |
-| Registry | `tests/test_registry_schema.py` | 9 | Strict Pydantic `CountryLawRecord`/`SeasonalRuleSet` validation, loader hygiene, `registry validate` CLI |
-| Registry | `tests/test_registry_contracts.py` | 5 | Committed 36-country core realism law JSONs and `data/mappings/ets2_countries.json` contracts |
-| Registry | `tests/test_registry_timezone.py` | 19 | Dynamic `zoneinfo` + `tzdata` Summer/Winter DST resolution, sub-hour offsets, southern hemisphere inversions |
-| Registry | `tests/test_registry_snapshot.py` | 9 | `schema_version=1` realism snapshot generation, deterministic SHA-256, `SHA256SUMS.txt` verification, CLI |
-| Registry | `tests/test_country_aliases.py` | 3 | `CountryAliasRegistry` schema, BOM/CRLF rejection, canonical coverage of map ecosystems |
-| Registry | `tests/test_global_registry_expansion.py` | 35 | Global 225-territory & ~156-currency registry expansion, Tier 3 curated baselines, lockfile & snapshot parity |
-| Normalize | `tests/test_normalize_fx.py` | 33 | Offline currency map, multi-provider FX cross-validation, divergence guards, atomic `prices.lock.json` I/O |
-| Normalize | `tests/test_normalize_fuel.py` | 24 | Secondary grade derivation, Decimal rounding, 39-territory baseline seeding, tier/cadence staleness alerts |
-| Normalize | `tests/test_totem_formatting.py` | 46 | 6-font SDF width-budget physics, `<sup>` support, native-currency formatting across core & extended currencies |
-| Normalize | `tests/test_totem_compiler.py` | 4 | 460-board totem classification and Option 4b Zero-DDS 43-locale SII compilation |
-| Fetch | `tests/test_fetch_fx.py` | 14 | Offline `MockTransport` tests for `fetch/http.py` (SSRF, redirects, XXE, redaction) and FX collectors (Frankfurter, ECB, Fawaz, CBR) |
-| Fetch | `tests/test_fetch_fuel.py` | 16 | Offline `MockTransport` + in-memory `openpyxl` tests for EU Tier 1 fuel collectors (EC WOB, UK DESNZ, NO SSB, FR, DE, ES, IT, NL) |
-| Fetch | `tests/test_fetch_global_tier1.py` | 18 | Offline `MockTransport` + in-memory `openpyxl` tests for non-EU Tier 1 global fuel APIs (EIA, ANP, NRCan, OPINET, CNE, OpenDOSM, etc.) |
-| Fetch | `tests/test_fetch_tier2_portals.py` | 22 | Offline stdlib `fetch/_html.py` parser and guarded Tier 2 national portal scrapers (rate limits, selector drift, encoding) |
-| Fetch | `tests/test_fetch_pipeline.py` | 17 | End-to-end offline `run_price_fetch()`, circuit-breaker/outage fallback policy, staleness alerts, `ets2-realism fetch` CLI |
-| Package | `tests/test_package_icons_metadata.py` | 19 | Clean-room `276x162` Pillow JPEG icons (`<= 1 MiB`), `manifest.sii`, `versions.sii`, `description.txt` metadata |
-| Package | `tests/test_package_synthesize.py` | 7 | Clean-room 36-country `.sui` and `speed_limits.sii` synthesis round-trips |
-| Package | `tests/test_package_builder.py` | 5 | Dual-target Workshop + deterministic local ZIP Core packaging, VFS/ZipArchive validation, `package build` CLI |
-| Validate | `tests/test_validate_workshop.py` | 45 | Independent Layer-8 DAG isolation, SCS Workshop error codes (`00001`–`00024`), icon/size/encoding/path checks, CLI |
-| Validate | `tests/test_validate_invariants.py` | 15 | ETS2 1.62 core, ProMods, and combo realism invariants & reference-mod regression guards |
-| Merge | `tests/test_merge_aliases.py` | 7 | Deterministic 3-tier country alias resolution, subnational timezone overrides, SemEuropa Brazilian state ISO-2 collision shield |
-| Merge | `tests/test_merge_load_order.py` | 16 | Multi-source load-order resolution (`profile.sii`, `game.log.txt`, modlist, `--mod`), self-package exclusion, `ScsC` detection |
-| Merge | `tests/test_merge_scanner.py` | 7 | Synthetic multi-map VFS scanner (`.sui`/`.sii`, `base/` normalization, empty stubs, protected layers) |
-| Merge | `tests/test_merge_policy.py` | 6 | `FieldOwnershipPolicy` surgical country & speed-limit overlay round-trips preserving map-owned fields |
-| Merge | `tests/test_hardcoded_totems.py` | 4 | Opt-in `--patch-hardcoded-totems` (JRR/7RM numeric sign boards) |
-| Merge | `tests/test_promods_discovery.py` | 6 | Version-agnostic ProMods EU/ME/MA/TGS `def` + `assets` archive discovery |
-| Merge | `tests/test_promods_fuel.py` | 27 | Dynamic ProMods 43-locale `local_module.pm*_fuel.sii` compiler and formatting |
-| Merge | `tests/test_promods_builder.py` | 8 | Synthetic clean-room ProMods Companion builds (`7` CI-safe) + `@pytest.mark.local_promods` local ProMods build (`1`) |
-| Merge | `tests/test_compose_local.py` | 8 | End-to-end synthetic multi-map combo composer & fault isolation (`7` CI-safe) + `@pytest.mark.local_promods` dry-run audit (`1`) |
-| Publish | `tests/test_publish_ledger.py` | 9 | Canonical Workshop SHA-256 hashing, ISO-week versioning (`YYYY.Www`), `PublishedLedger` persistence |
-| Publish | `tests/test_publish_release.py` | 14 | Phase A changelog rendering, diff-gated release orchestration, `publish release` CLI |
-| Publish | `tests/test_publish_workflow.py` | 12 | Security & contract tests for `.github/workflows/{phase-a-release,ci,osm-speed-audit}.yml` |
-| Audit | `tests/test_audit_osm_speeds.py` | 9 | `post_form_bytes_with_retry`, OSM rule parser, allowlist splits, Overpass/Taginfo spot checks, Markdown sanitization, CLI |
-| Audit | `tests/test_license_taint_gate.py` | 19 | Automated 8-marker CC BY 4.0 taint gate across repo data, lockfile, snapshots, built Core packages, changelogs, and synthetic archives |
+**Structure:**
+```
+tests/
+├── __init__.py
+├── _fixtures.py                    # REPO_ROOT/data paths, SessionBaselines, clone_workshop, rebuild_zip_with_mutations, SHA-256 guards
+├── conftest.py                     # 4 session-scoped read-only fixtures with teardown SHA-256 guards
+├── test_audit_osm_speeds.py        # OSM speed drift parser, Overpass/Taginfo mocks, audit CLI
+├── test_baseline_*.py              # Committed baseline contracts (@local_ets2) & synthetic HashFS extractor
+├── test_cli_scaffold.py            # CLI parser, AST DAG isolation walls, zero-GPL audit, CI workflow contract
+├── test_compose_local.py           # Combo composer end-to-end & @local_promods audit
+├── test_docs_sync.py               # Documentation/CLI/link/hygiene sync regression tests
+├── test_fetch_*.py                 # Hardened HTTP transport, FX, EU/global Tier 1, Tier 2 portals, full pipeline
+├── test_license_taint_gate.py      # Clean-room taint scanner & ETS2R-INV-LICENSE-TAINT gate
+├── test_live_canaries.py           # 30 opt-in @live_network HTTPS canary tests
+├── test_merge_*.py                 # Aliases, load order, policy, scanner
+├── test_normalize_*.py             # FX cross-validation & fuel normalization/lockfile
+├── test_package_*.py               # Core edition builder, icons/metadata, SII synthesis
+├── test_paths_discovery.py         # Stdlib paths.py bundled asset & cross-platform ETS2 discovery
+├── test_promods_*.py               # ProMods discovery, fuel extraction, companion builder (@local_promods)
+├── test_publish_*.py               # Ledger, weekly release orchestration, workflow YAML contracts
+├── test_registry_*.py              # Law schemas, contracts, snapshots, timezone resolution
+├── test_session_fixtures.py        # Contract & tamper-evidence tests for conftest.py session fixtures
+├── test_sii_*.py                   # SII lexer, document, format, hygiene, country, speed limits, boards/locales
+├── test_totem_*.py                 # Totem compiler & price formatting
+├── test_validate_*.py              # Offline SCS Workshop validator & 1.62 realism invariants
+├── test_vfs_*.py                   # CityHash64, HashFS v1/v2, ZIP/dir archives, multi-layer VfsStack
+├── test_wheel_packaging.py         # Offline wheel build, clean-room ZIP inventory, isolated CWD CLI smoke
+└── test_workflow_summary.py        # GitHub Actions summary/PR/issue renderer & CLI format-summary tests
+```
 
 ## Test Structure
 
 **Suite Organization:**
-- Write standalone typed test functions (`def test_<behavior>(...) -> None:`) using `@pytest.mark.parametrize` for input matrices; never use `unittest.TestCase` or `Test*` classes (`0` test classes across all 45 modules).
+- Write 100% function-based tests (`def test_<behavior>(...) -> None:`); do not group tests into `class Test...` containers (0 test classes exist in `tests/`).
+- Include `from __future__ import annotations`, full parameter/return type annotations (strict `basedpyright` checks `tests/`), and a module docstring in every test file.
+- Use `@pytest.mark.parametrize` for input-matrix and boundary testing (45 usages across `tests/`):
 ```python
-@pytest.mark.parametrize("bad_path", ["../secret.sii", "def/../secret.sii", "def/foo\x00bar.sii"])
-def test_normalize_vfs_path_rejects_traversal_and_nul(bad_path: str) -> None:
-    with pytest.raises(ValueError):
-        normalize_vfs_path(bad_path)
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (b"SiiNunit { }", True),
+        (b"\xef\xbb\xbfSiiNunit\r\n{\r\n}\r\n", True),
+        (b'SiiNunit\n{\n@include "country/beyond.sui"\n}\n', False),
+        (b"3nK\x01\x00\x05\xff\xfe", False),
+    ],
+)
+def test_is_empty_sii_stub(raw: bytes, expected: bool) -> None:
+    assert is_empty_sii_stub(raw) is expected
 ```
-- Annotate pytest built-in fixtures explicitly (`tmp_path: pathlib.Path`, `tmp_path_factory: pytest.TempPathFactory`, `capsys: pytest.CaptureFixture[str]`, `monkeypatch: pytest.MonkeyPatch`) to satisfy strict `basedpyright`.
-- Use `@pytest.fixture(scope="module")` sparingly for expensive read-only builds shared across many mutation/assertion tests in one module (`built_editions` in `tests/test_validate_workshop.py` and `tests/test_validate_invariants.py`; `phase4_snapshot` and `bundled_aliases` in `tests/test_merge_aliases.py`), cloning into per-test `tmp_path` (`_clone_workshop`, `_rebuild_zip_with_mutations`) before mutating.
 
-## CI-Safe Synthetic Fixtures vs Local-Archive Markers
-
-**CI-Safe Synthetic Builders (`634` tests):**
-- Build self-contained binary containers, spreadsheets, and HTTP fixtures inline so CI runs 100% offline on `ubuntu-latest` without proprietary `.scs` files or live network calls:
-  - HashFS v1/v2 & encrypted ZIP builders (`_build_hashfs_v1`, `_build_hashfs_v2`, `_build_mixed_encrypted_zip` in `tests/test_vfs_archives.py`; `_create_synthetic_ets2_install` in `tests/test_baseline_extractor.py`).
-  - Synthetic ProMods & multi-map combo builders (`_create_synthetic_promods_mod_dir` in `tests/test_promods_builder.py`; `_build_synthetic_combo_fixture` and `_write_encrypted_flag_zip` in `tests/test_compose_local.py`).
-  - In-memory `openpyxl.Workbook` Excel generators (`io.BytesIO`) for EC Weekly Oil Bulletin and global XLSX fuel feeds (`tests/test_fetch_fuel.py`, `tests/test_fetch_global_tier1.py`).
-  - Deterministic `httpx.MockTransport` HTTP handlers for FX, Tier 1/2 fuel portals, OSM rulesets, Overpass, and Taginfo (`tests/test_fetch_*.py`, `tests/test_audit_osm_speeds.py`).
-
-**Live/Local-Archive Tests (`4` tests gated by strict markers + `skipif`):**
-- Gate every test requiring proprietary local game or map archives with **both** its registered pytest marker and `@pytest.mark.skipif(...)`:
-  - **`@pytest.mark.local_ets2` (`2` tests in `tests/test_baseline_contracts.py`):**
-    - `test_local_ets2_extract_matches_committed_baseline_zero_diff` — extracts local ETS2 `1.62.3.3s` archives via `resolve_game_dir()` (`ETS2_GAME_DIR` or default Steam path) and asserts zero diff against `data/baselines/ets2_1.62_def/*.json`.
-    - `test_local_ets2_all_36_sii_surgical_round_trips_in_memory` — verifies byte-preserving surgical round-trips across all 36 live `def.scs` country/speed-limit files in memory.
-  - **`@pytest.mark.local_promods` (`2` tests):**
-    - `test_local_promods_companion_build_and_validate` (`tests/test_promods_builder.py`) — builds and validates a ProMods Companion edition against locally discovered ProMods archives.
-    - `test_local_combo_dry_run_audit` (`tests/test_compose_local.py`) — runs `compose_local(..., dry_run=True)` against local `D:\ETS2Data\Euro Truck Simulator 2` profile/mod directories when present.
-- When local archives are absent (as on GitHub Actions `ubuntu-latest`), `skipif` skips all 4 local tests cleanly while `--strict-markers` catches any unregistered marker typos.
+**Patterns:**
+- **Setup:** Build expensive read-only fixtures once per session in `tests/conftest.py` (`session_baselines`, `session_law_registry`, `session_core_editions`, `session_minimal_workshop_summer`). For tests that mutate Workshop directories or ZIPs, clone into function-scoped `tmp_path` via `clone_workshop(...)` or `rebuild_zip_with_mutations(...)` from `tests/_fixtures.py`.
+- **Teardown:** Guard every session-scoped filesystem fixture with SHA-256 anti-mutation checks (`snapshot_edition_integrity`, `snapshot_workshop_integrity`, `assert_editions_unmutated`) executed after `yield` in `tests/conftest.py`. Any accidental in-place mutation fails teardown immediately.
+- **Assertions:** Assert exact error codes (`assert "ETS2R-INV-IDENTITY" in _issue_codes(report)`), exact exit codes plus `capsys.readouterr()` output for CLI tests, and deterministic SHA-256 / byte equality for generated artifacts.
 
 ## Mocking
 
-**Frameworks:**
-- Use `httpx.MockTransport` for all HTTP/API tests (`6` test modules: `tests/test_fetch_fx.py`, `tests/test_fetch_fuel.py`, `tests/test_fetch_global_tier1.py`, `tests/test_fetch_tier2_portals.py`, `tests/test_fetch_pipeline.py`, `tests/test_audit_osm_speeds.py`) paired with `create_http_client(transport=...)` and `sleep_fn=lambda _: None` for instant retry tests.
-- Use pytest's `monkeypatch: pytest.MonkeyPatch` (`16` test modules) for environment variables, resource caps, OS hooks, and CWD changes. Never use `unittest.mock` (`0` occurrences across `tests/`).
+**Framework:** `pytest.MonkeyPatch` (`monkeypatch`, used in 26 test files) and `httpx.MockTransport` (used in 7 test files). `unittest.mock` (`MagicMock`, `patch`) is intentionally **not used** anywhere in `tests/` (0 occurrences).
 
 **Patterns:**
+- **HTTP transport mocking:** Pass `httpx.MockTransport(handler)` into `create_http_client(transport=...)` and pass `sleep_fn=lambda _: None` to retry helpers (`tests/test_fetch_http.py`, `tests/test_fetch_pipeline.py`, `tests/test_audit_osm_speeds.py`):
 ```python
 def _handler(request: httpx.Request) -> httpx.Response:
-    if str(request.url) == FRANKFURTER_V2_URL:
-        return httpx.Response(200, json=_frankfurter_v2_payload())
-    return httpx.Response(404)
+    return httpx.Response(200, content=f"{request.url.host}:{request.url.path}".encode())
 
+allowed = frozenset({"host-a.example", "host-b.example"})
 with create_http_client(transport=httpx.MockTransport(_handler)) as client:
-    quotes = fetch_frankfurter_v2(client, sleep_fn=lambda _: None)
+    payload = fetch_bytes_with_retry(
+        client,
+        "https://host-a.example/item/0",
+        allowed_hosts=allowed,
+        max_retries=0,
+        sleep_fn=lambda _: None,
+    )
 ```
+- **Environment & path seams:** Use `monkeypatch.setenv(...)`, `monkeypatch.delenv(..., raising=False)`, `monkeypatch.chdir(...)`, and `monkeypatch.setattr(cli_pkg, "resolve_bundled_path", ...)` to isolate filesystem discovery, env vars, and CLI resolution (`tests/test_paths_discovery.py`, `tests/test_promods_discovery.py`, `tests/test_cli_scaffold.py`):
 ```python
-monkeypatch.setattr(taint_mod, "MAX_TAINT_TEXT_BYTES", 128)
-monkeypatch.setattr(stack_mod, "MAX_STUB_INSPECT_BYTES", 32)
-monkeypatch.delenv("ETS2_GAME_DIR", raising=False)
-monkeypatch.chdir(tmp_path)
+monkeypatch.setenv("ETS2_MOD_DIR", str(env_dir))
+assert resolve_mod_dir(explicit) == explicit
+assert resolve_mod_dir() == env_dir
+monkeypatch.delenv("ETS2_MOD_DIR", raising=False)
 ```
+- **Minimal typed stubs:** Define small local stub classes (`_FakeTraversable` in `tests/test_paths_discovery.py`, `_ChunkedOversizedStream` in `tests/test_fetch_http.py`) instead of untyped mock objects so `basedpyright` strict checks remain satisfied.
 
 **What to Mock:**
-- Outbound HTTP responses (`httpx.MockTransport`), backoff sleepers (`sleep_fn`), API key env vars (`TANKERKOENIG_API_KEY`, `EIA_API_KEY`, `OPINET_API_KEY`, `CNE_API_TOKEN`), and local install paths (`ETS2_GAME_DIR`).
-- Resource ceiling constants (`MAX_STUB_INSPECT_BYTES`, `MAX_ENTRY_DECOMPRESSED_BYTES`, `MAX_ZIP_ENTRY_BYTES`, `MAX_TAINT_TEXT_BYTES`) to trigger bomb/size-cap guards with tiny inputs.
-- OS/filesystem edge calls (`pathlib.Path.is_junction`, `pathlib.Path.read_bytes`, `pathlib.Path.open`) to test permission errors (`00006`) and junction pruning deterministically.
+- External HTTP endpoints (`httpx.MockTransport`) and retry backoffs (`sleep_fn=lambda _: None`).
+- Environment variables (`ETS2_GAME_DIR`, `ETS2_MOD_DIR`, `ETS2_WORKSHOP_DIR`, API keys), current working directory, and OS-specific registry/platform hooks.
+- CLI bundled-path resolution seam (`ets2_realism.cli.resolve_bundled_path`) when verifying fallback/error paths.
 
 **What NOT to Mock:**
-- Never mock `cityhash64`, `SiiDocument`, `validate_sii_hygiene`, `VfsStack`, `ZipArchive`/`HashFs*`, `FieldOwnershipPolicy`, `validate_workshop_package`, `validate_local_zip`, or `scan_repo_and_artifacts_for_taint` — always exercise real implementations against synthetic fixtures.
+- VFS archives, SII parsing/patching, law registry validation, package synthesis, or ZIP/Workshop validation — construct real synthetic HashFS v1/v2 archives, deterministic ZIPs, and cloned Workshop trees in `tmp_path`.
+- Pydantic schema validation or clean-room license taint scanning.
+
+## Fixtures and Factories
+
+**Test Data:**
+- Build synthetic binary archives (`_build_hashfs_v1_simple`, `_build_encrypted_single_zip` in `tests/test_vfs_stack.py`), synthetic ProMods `.scs` ZIPs (`_create_synthetic_promods_eu_def` in `tests/test_wheel_packaging.py`), synthetic XLSX workbooks via `openpyxl` in memory (`tests/test_fetch_pipeline.py`), and synthetic JPEG icons via `PIL.Image` (`tests/test_validate_workshop.py`) directly inside tests rather than checking in binary game fixtures.
+- Reuse session-cached read-only builds and clone before mutating (`tests/test_validate_workshop.py`, `tests/test_validate_invariants.py`):
+```python
+def test_scs_00001_empty_versions_sii(
+    session_minimal_workshop_summer: pathlib.Path,
+    tmp_path: pathlib.Path,
+) -> None:
+    ws = clone_workshop(session_minimal_workshop_summer, tmp_path / "ws")
+    (ws / "versions.sii").write_bytes(b"SiiNunit\n{\n}\n")
+    report = validate_workshop_package(ws)
+    assert report.ok is False
+    assert "00001" in _issue_codes(report)
+```
+- Mutate local `.zip` packages deterministically with `rebuild_zip_with_mutations(src_zip, dst_zip, overrides=..., removals=..., extra_entries=...)` (`tests/_fixtures.py`), preserving `(1980, 1, 1, 0, 0, 0)` timestamps.
+
+**Location:**
+- Session fixtures: `tests/conftest.py` (`session_baselines`, `session_law_registry`, `session_core_editions`, `session_minimal_workshop_summer`).
+- Shared path constants (`REPO_ROOT`, `BASELINE_DIR`, `LAWS_DIR`, `MAPPINGS_PATH`, `ICONS_DIR`, `LOCK_PATH`, `SESSION_PACKAGE_VERSION`) and cloning/integrity helpers: `tests/_fixtures.py`.
+- Real read-only repo datasets exercised directly by tests: `data/laws/`, `data/mappings/`, `data/curated/`, `data/baselines/ets2_1.62_def/`, `assets/icons/`, and `state/prices.lock.json`.
 
 ## Coverage
 
 **Requirements:**
-- `pytest-cov` (`7.1.0`) is installed in `[dependency-groups].dev` in `pyproject.toml`; no numeric coverage threshold is currently enforced in `pyproject.toml` or `.github/workflows/ci.yml`.
+- Enforced CI minimum: **`>= 85%` line coverage** (`--cov=ets2_realism --cov-fail-under=85 --no-cov-on-fail` in `.github/workflows/ci.yml`).
+- Line coverage only (`branch = false`, `core = "sysmon"` in `pyproject.toml`); `*/__main__.py` is omitted, and `exclude_also` excludes `if __name__ == "__main__":`, `if TYPE_CHECKING:`, and anchored `...` Protocol stubs (`^\s*\.\.\.\s*$` and `:\s*\.\.\.\s*$`) without excluding executable lines containing `"..."` (verified by `tests/test_cli_scaffold.py::test_pyproject_metadata_and_quality_gates`).
+- Keep `--cov` out of `pyproject.toml` `addopts` so ad-hoc single-file test runs stay fast and do not trip `--cov-fail-under`.
 
 **View Coverage:**
 ```bash
-uv run --offline pytest --cov=ets2_realism --cov-report=term-missing -m "not local_ets2 and not local_promods"
+COVERAGE_CORE=sysmon uv run --offline pytest -m "not live_network and not local_ets2 and not local_promods" --cov=ets2_realism --cov-report=term-missing:skip-covered --cov-fail-under=85 --no-cov-on-fail
 ```
 
 ## Test Types
 
 **Unit Tests:**
-- Exercise pure hashing (`test_vfs_cityhash.py`), SII lexer/hygiene/adapters (`test_sii_*.py`), Pydantic schemas & DST timezone resolution (`test_registry_*.py`, `test_country_aliases.py`), Decimal FX/fuel/totem formatting (`test_normalize_*.py`, `test_totem_*.py`), alias resolution & field ownership (`test_merge_{aliases,policy}.py`, `test_hardcoded_totems.py`), and ledger/icon/metadata helpers (`test_publish_ledger.py`, `test_package_icons_metadata.py`).
+- Fast, 100% offline tests covering VFS hashing/archives/stack, SII lexer/document/hygiene/patching, Pydantic schemas, timezone/snapshot rules, FX/fuel normalization, HTTP transport limits, and workflow summary rendering.
+- Architectural & governance unit tests in `tests/test_cli_scaffold.py`, `tests/test_license_taint_gate.py`, `tests/test_docs_sync.py`, and `tests/test_publish_workflow.py` enforce AST import DAG walls, stdlib-only `paths.py`, zero GPL dependencies in `uv.lock`, SHA-pinned GitHub Actions, zero clean-room taint, and doc-to-CLI parity.
 
-**Integration & Contract Tests:**
-- Verify multi-layer VFS overlays (`test_vfs_{archives,stack}.py`, `test_merge_{load_order,scanner}.py`), offline fetch pipelines (`test_fetch_*.py`), full Core/ProMods/combo package builds & Workshop validation (`test_package_builder.py`, `test_validate_{workshop,invariants}.py`, `test_promods_builder.py`, `test_compose_local.py`), Phase A release orchestration & CI workflow contracts (`test_publish_{release,workflow}.py`), committed baseline/registry/taint contracts (`test_baseline_contracts.py`, `test_global_registry_expansion.py`, `test_license_taint_gate.py`), and AST DAG isolation (`test_cli_scaffold.py`).
+**Integration Tests:**
+- Full offline pipeline integration tests in `tests/test_fetch_pipeline.py`, `tests/test_package_builder.py`, `tests/test_validate_workshop.py`, `tests/test_validate_invariants.py`, `tests/test_compose_local.py`, `tests/test_promods_builder.py`, and `tests/test_publish_release.py` exercise end-to-end builds, validation, composition, and release state transitions via real temp files and `ets2_realism.cli.main([...])`.
+- Machine-local integration tests gated by markers and `@pytest.mark.skipif(...)`:
+  - `local_ets2` (2 tests in `tests/test_baseline_contracts.py`): round-trips against local ETS2 1.62 `version.scs`/`def.scs`/`locale.scs`.
+  - `local_promods` (2 tests in `tests/test_compose_local.py` and `tests/test_promods_builder.py`): dry-run and companion build against local ProMods archives.
 
-**E2E / CLI Tests:**
-- Invoke `ets2_realism.cli.main([...])` directly with `capsys` and `tmp_path` across CLI subcommands (`vfs inspect`, `baseline extract`, `registry validate/snapshot/snapshot-verify`, `fetch`, `package build/promods`, `validate workshop/local`, `compose-local`, `publish release`, `audit osm-speeds/taint`).
+**E2E / Smoke & Live Canary Tests:**
+- Offline standalone wheel E2E smoke test in `tests/test_wheel_packaging.py` builds the `.whl` via `hatchling.build.build_wheel`, audits bundled file inventory/size (`<= 1 MiB`), installs/imports in an isolated external working directory via `subprocess`, and mirrors the 5-command CI smoke matrix in `.github/workflows/ci.yml`.
+- Opt-in live network canaries (`tests/test_live_canaries.py`, module-level `pytestmark = pytest.mark.live_network`, 30 tests) verify live upstream FX, EU/global Tier 1, Tier 2 portals, OSM speed rules, and the 90s concurrent dry-run SLA when explicitly invoked online.
 
 ## Common Patterns
 
-**Idempotency, Determinism & Zero-Diff Round-Trip Testing:**
-```python
-pass1 = doc_bom.to_bytes()
-assert pass1 == clean_bytes
-assert SiiDocument.parse(pass1).to_bytes() == pass1
-```
-- Assert byte-for-byte determinism across repeated builds of JSON baselines, snapshots, lockfiles, icons, Workshop folders, and local ZIP SHA-256 digests (`tests/test_sii_hygiene.py`, `tests/test_registry_snapshot.py`, `tests/test_package_builder.py`, `tests/test_publish_ledger.py`).
+**Concurrency & Synchronization Testing:**
+- No `async`/`await` tests exist (the entire codebase is synchronous).
+- Test bounded `ThreadPoolExecutor` concurrency and per-host semaphore limits deterministically using `threading.Lock`, `threading.Barrier`, and `httpx.MockTransport` (`tests/test_fetch_http.py::test_host_limited_transport_caps_same_host_and_allows_distinct_hosts`).
 
-**Diagnostics, Security & Error Testing:**
+**Error & Negative Testing:**
+- Verify exceptions and actionable messages with `pytest.raises(..., match=...)` or inspecting `exc_info.value` (`tests/test_promods_discovery.py`, `tests/test_session_fixtures.py`):
 ```python
-with pytest.raises(ProtectedPayloadError):
-    arc.read_bytes("def/country/beyond.sui")
-assert any(d.kind == "encrypted_zip" for d in arc.diagnostics)
+with pytest.raises(FileNotFoundError) as exc_info:
+    discover_promods_packs(missing_mod_dir)
+message = str(exc_info.value)
+assert "ETS2_MOD_DIR" in message
+assert "--mod-dir" in message
 ```
-- Assert both failure outcomes (typed exceptions, `report.ok is False`, CLI exit code `1` with `capsys.readouterr().err`) and exact structured codes (`00006`, `00007`, `ETS2R-INV-LICENSE-TAINT`, `encrypted_zip`), plus absence of leaked query secrets or `.tmp` leftovers after atomic writes (`tests/test_fetch_fx.py`, `tests/test_compose_local.py`, `tests/test_license_taint_gate.py`).
+- For CLI error handling, invoke `main([...])` in-process, capture output via `capsys: pytest.CaptureFixture[str]`, assert `exit_code == 1`, and verify diagnostic details on `captured.err` (or structured JSON on `captured.out` when `--json` is passed).
+- When testing internal private helpers directly or passing intentionally invalid types to runtime validators under strict `basedpyright`, annotate the exact line with `# pyright: ignore[reportPrivateUsage]` or `# type: ignore[arg-type]` (`tests/test_fetch_http.py`, `tests/test_compose_local.py`).
 
 ---
 
-*Testing analysis: 2026-11-26*
+*Testing analysis: 2026-12-13*

@@ -1,0 +1,2509 @@
+"""Offline unit, CLI, AST purity, and Windows launcher tests for publish local-sync."""
+
+from __future__ import annotations
+
+import ast
+import hashlib
+import json
+import subprocess
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+
+import pytest
+
+from ets2_realism.package import BuiltEditionPaths
+from ets2_realism.publish.ledger import (
+    PublishedEditionState,
+    PublishedLedger,
+    compute_workshop_canonical_sha256,
+    load_published_ledger,
+    write_published_ledger,
+)
+from ets2_realism.publish.release import EditionReleaseResult, PhaseAReleaseSummary
+from ets2_realism.registry.models import Season
+from tests._fixtures import (
+    BASELINE_DIR,
+    LOCK_PATH,
+    REPO_ROOT,
+    SESSION_PACKAGE_VERSION,
+    clone_workshop,
+)
+
+
+def _clean_fetch_summary_payload(*, ok: bool = True, eu_tier1: int = 8) -> dict[str, object]:
+    return {
+        "ok": ok,
+        "eu_tier1_feeds_succeeded": eu_tier1,
+        "eu_tier1_feeds_failed": 0,
+        "global_tier1_feeds_succeeded": 3,
+        "global_tier1_feeds_failed": 0,
+        "tier2_feeds_succeeded": 4,
+        "tier2_feeds_failed": 0,
+        "countries_updated": 36,
+        "countries_fallback": 0,
+        "provider_statuses": [
+            {"provider": "ec_weekly_oil_bulletin", "ok": True},
+        ],
+        "alerts": [],
+    }
+
+
+def _stage_fake_bundle(
+    bundle_dir: Path,
+    session_core_editions: Mapping[str, BuiltEditionPaths],
+    *,
+    nested_dist: bool = True,
+    fetch_payload: Mapping[str, object] | None = None,
+    include_prices_lock: bool = True,
+    corrupt_summer_manifest: bool = False,
+) -> tuple[Path, PhaseAReleaseSummary]:
+    """Create a realistic offline Phase A release bundle in dist/ or direct root layout."""
+    root = bundle_dir / "dist" if nested_dist else bundle_dir
+    workshop_root = root / "workshop"
+    changelogs_dir = root / "changelogs" if nested_dist else root
+    changelogs_dir.mkdir(parents=True, exist_ok=True)
+    snapshots_dir = root / "snapshots"
+    snapshots_dir.mkdir(parents=True, exist_ok=True)
+
+    editions_map: dict[Season, EditionReleaseResult] = {}
+    for edition in ("summer", "winter"):
+        ed_key: Season = edition
+        built = session_core_editions[edition]
+        ws_dst = workshop_root / edition
+        clone_workshop(built.workshop_dir, ws_dst)
+        if corrupt_summer_manifest and edition == "summer":
+            manifest_path = ws_dst / "universal" / "manifest.sii"
+            manifest_path.write_text("CORRUPT_NOT_SIINUNIT\n", encoding="utf-8")
+            canonical_sha = "a" * 64
+        else:
+            canonical_sha = compute_workshop_canonical_sha256(ws_dst)
+
+        snap_path = snapshots_dir / f"realism-snapshot-{edition}.json"
+        snap_bytes = f'{{"edition": "{edition}"}}\n'.encode()
+        snap_path.write_bytes(snap_bytes)
+        snap_sha = hashlib.sha256(snap_bytes).hexdigest()
+
+        cl_path = changelogs_dir / f"CHANGELOG_{edition.upper()}.md"
+        cl_path.write_text(
+            f"# ETS2 Country Realism ({edition.capitalize()}) {SESSION_PACKAGE_VERSION}\n\n"
+            f"- Weekly sync update for {edition}.\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+
+        candidate = PublishedEditionState(
+            anchor_date="2026-11-20",
+            baseline_game_version="1.62.3.3s",
+            country_count=36,
+            file_count=built.workshop_file_count,
+            package_version=SESSION_PACKAGE_VERSION,
+            payload_sha256=canonical_sha,
+            snapshot_sha256=snap_sha,
+        )
+        editions_map[ed_key] = EditionReleaseResult(
+            edition=ed_key,
+            changed=True,
+            snapshot_changed=True,
+            package_version=SESSION_PACKAGE_VERSION,
+            previous_package_version=None,
+            payload_sha256=canonical_sha,
+            snapshot_sha256=snap_sha,
+            workshop_dir=Path(f"dist/workshop/{edition}"),
+            local_zip_path=Path(f"dist/local/ETS2_Country_Realism_Core_{edition.capitalize()}.zip"),
+            snapshot_path=Path(f"dist/snapshots/realism-snapshot-{edition}.json"),
+            changelog_path=Path(f"CHANGELOG_{edition.upper()}.md"),
+            validation_ok=True,
+            candidate_state=candidate,
+        )
+
+    summary = PhaseAReleaseSummary(
+        build_date="2026-11-20",
+        force_run=False,
+        any_changed=True,
+        snapshots_changed=True,
+        summer_changed=True,
+        winter_changed=True,
+        changed_editions=["summer", "winter"],
+        editions=editions_map,
+    )
+    (root / "release_summary.json").write_text(
+        json.dumps(summary.model_dump(mode="json"), indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    effective_fetch = (
+        dict(fetch_payload) if fetch_payload is not None else _clean_fetch_summary_payload()
+    )
+    (root / "fetch_summary.json").write_text(
+        json.dumps(effective_fetch, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    if include_prices_lock:
+        (root / "prices.lock.json").write_bytes(LOCK_PATH.read_bytes())
+
+    return bundle_dir, summary
+
+
+def test_tracer_local_workshop_sync_bundle_dir_partial_failure_and_idempotent_skip(
+    tmp_path: Path,
+    session_core_editions: dict[str, BuiltEditionPaths],
+) -> None:
+    """Tracer: --bundle-dir partial failure promotes Summer only, then idempotent retry."""
+    from ets2_realism.publish.local_sync import run_local_workshop_sync
+
+    bundle_dir, release_summary = _stage_fake_bundle(
+        tmp_path / "bundle_dist",
+        session_core_editions,
+        nested_dist=True,
+    )
+    steamcmd_dir = tmp_path / "steamcmd_bin"
+    steamcmd_dir.mkdir(parents=True, exist_ok=True)
+    steamcmd_exe = steamcmd_dir / "steamcmd.exe"
+    steamcmd_exe.write_bytes(b"")
+
+    state_path = tmp_path / "repo" / "state" / "published.json"
+    prices_lock_out = tmp_path / "repo" / "state" / "prices.lock.json"
+    changelogs_out = tmp_path / "repo"
+    receipts_dir = tmp_path / "receipts"
+    write_published_ledger(PublishedLedger(), state_path)
+
+    winter_fail_first = {"fail": True}
+    calls: list[tuple[list[str], str | None]] = []
+
+    def fake_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        cwd: str | Path | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (capture_output, text, encoding, errors, timeout, env, check)
+        cmd = list(args)
+        cwd_str = str(cwd) if cwd is not None else None
+        calls.append((cmd, cwd_str))
+        if "+quit" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, "Steam Console Client\n", "")
+        runscript_path = Path(cmd[cmd.index("+runscript") + 1])
+        script_text = runscript_path.read_text("utf-8")
+        assert 'login "local_maintainer"' in script_text
+        if "workshop-summer.vdf" in script_text:
+            return subprocess.CompletedProcess(
+                cmd,
+                0,
+                "Logging in user 'local_maintainer'\n"
+                "Logged in OK\n"
+                "Preparing update...\n"
+                "Workshop item 3111111111\n"
+                "Committing update...Success.\n",
+                "",
+            )
+        if "workshop-winter.vdf" in script_text:
+            if winter_fail_first["fail"]:
+                return subprocess.CompletedProcess(
+                    cmd,
+                    5,
+                    "Logging in user 'local_maintainer'\nNo cached credentials found\n",
+                    "",
+                )
+            return subprocess.CompletedProcess(
+                cmd,
+                0,
+                "Logging in user 'local_maintainer'\n"
+                "Logged in OK\n"
+                "Workshop item 3222222222\n"
+                "Committing update...Success.\n",
+                "",
+            )
+        raise AssertionError(f"Unexpected runner command: {cmd}")
+
+    # Run 1: Summer succeeds, Winter fails -> sequential continuation, selective local promotion
+    res1 = run_local_workshop_sync(
+        steamcmd_executable=steamcmd_exe,
+        steam_username="local_maintainer",
+        summer_item_id=3111111111,
+        winter_item_id=3222222222,
+        bundle_dir=bundle_dir,
+        state_path=state_path,
+        prices_lock_out_path=prices_lock_out,
+        changelogs_out_dir=changelogs_out,
+        receipts_dir=receipts_dir,
+        baseline_dir=BASELINE_DIR,
+        temp_root=tmp_path / "temp_run1",
+        runner=fake_runner,
+    )
+    assert res1.ok is False
+    assert res1.exit_code == 1
+    assert res1.gate_report.allow is True
+    assert res1.editions["summer"].status == "uploaded"
+    assert res1.editions["summer"].receipt is not None
+    assert res1.editions["summer"].receipt.auth_mode == "cached_login"
+    assert res1.editions["winter"].status == "failed"
+    assert res1.editions["winter"].receipt is not None
+    assert res1.editions["winter"].receipt.auth_failure_reason == "cached_credentials_missing"
+    assert res1.prices_lock_updated is True
+    assert prices_lock_out.is_file()
+    assert (receipts_dir / "summer-receipt.json").is_file()
+    assert (receipts_dir / "winter-receipt.json").is_file()
+    assert (changelogs_out / "CHANGELOG_SUMMER.md").is_file()
+    assert not (changelogs_out / "CHANGELOG_WINTER.md").exists()
+
+    # Verify working_dir=steamcmd_exe.parent was passed on every SteamCMD call
+    assert len(calls) == 4
+    assert all(cwd_val == str(steamcmd_dir) for _, cwd_val in calls)
+
+    ledger1 = load_published_ledger(state_path)
+    assert set(ledger1.editions.keys()) == {"summer"}
+    assert (
+        ledger1.editions["summer"].payload_sha256
+        == release_summary.editions["summer"].payload_sha256
+    )
+
+    # Run 2: Summer is skipped idempotently, Winter retries and succeeds
+    calls.clear()
+    winter_fail_first["fail"] = False
+    res2 = run_local_workshop_sync(
+        steamcmd_executable=steamcmd_exe,
+        steam_username="local_maintainer",
+        summer_item_id=3111111111,
+        winter_item_id=3222222222,
+        bundle_dir=bundle_dir,
+        state_path=state_path,
+        prices_lock_out_path=prices_lock_out,
+        changelogs_out_dir=changelogs_out,
+        receipts_dir=receipts_dir,
+        baseline_dir=BASELINE_DIR,
+        temp_root=tmp_path / "temp_run2",
+        runner=fake_runner,
+    )
+    assert res2.ok is True
+    assert res2.exit_code == 0
+    assert res2.editions["summer"].status == "skipped_unchanged"
+    assert res2.editions["winter"].status == "uploaded"
+    assert len(calls) == 2  # Winter bootstrap + Winter runscript only
+    assert (changelogs_out / "CHANGELOG_WINTER.md").is_file()
+    ledger2 = load_published_ledger(state_path)
+    assert set(ledger2.editions.keys()) == {"summer", "winter"}
+
+    # Run 3: Both already synced -> idempotent skip with 0 SteamCMD calls unless force=True
+    calls.clear()
+    res3 = run_local_workshop_sync(
+        steamcmd_executable=steamcmd_exe,
+        steam_username="local_maintainer",
+        summer_item_id=3111111111,
+        winter_item_id=3222222222,
+        bundle_dir=bundle_dir,
+        state_path=state_path,
+        prices_lock_out_path=prices_lock_out,
+        changelogs_out_dir=changelogs_out,
+        baseline_dir=BASELINE_DIR,
+        temp_root=tmp_path / "temp_run3",
+        runner=fake_runner,
+    )
+    assert res3.ok is True
+    assert res3.exit_code == 0
+    assert res3.editions["summer"].status == "skipped_unchanged"
+    assert res3.editions["winter"].status == "skipped_unchanged"
+    assert calls == []
+
+    # Run 4: force=True bypasses idempotent SHA-256 skip
+    res4 = run_local_workshop_sync(
+        steamcmd_executable=steamcmd_exe,
+        steam_username="local_maintainer",
+        summer_item_id=3111111111,
+        winter_item_id=3222222222,
+        bundle_dir=bundle_dir,
+        state_path=state_path,
+        prices_lock_out_path=prices_lock_out,
+        changelogs_out_dir=changelogs_out,
+        baseline_dir=BASELINE_DIR,
+        force=True,
+        temp_root=tmp_path / "temp_run4",
+        runner=fake_runner,
+    )
+    assert res4.ok is True
+    assert res4.editions["summer"].status == "uploaded"
+    assert res4.editions["winter"].status == "uploaded"
+    assert len(calls) == 4
+
+
+def test_local_workshop_sync_gh_download_and_root_layout_and_gh_failures(
+    tmp_path: Path,
+    session_core_editions: dict[str, BuiltEditionPaths],
+) -> None:
+    """Verify gh run list/download with root bundle layout and actionable gh auth login errors."""
+    from ets2_realism.publish.local_sync import (
+        DEFAULT_PHASE_A_ARTIFACT_NAME,
+        DEFAULT_PHASE_A_BRANCH,
+        DEFAULT_PHASE_A_WORKFLOW,
+        run_local_workshop_sync,
+    )
+
+    steamcmd_exe = tmp_path / "steamcmd" / "steamcmd.exe"
+    steamcmd_exe.parent.mkdir(parents=True, exist_ok=True)
+    steamcmd_exe.write_bytes(b"")
+    state_path = tmp_path / "state" / "published.json"
+    write_published_ledger(PublishedLedger(), state_path)
+
+    recorded_gh_cmds: list[list[str]] = []
+
+    def fake_gh_and_steam_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        cwd: str | Path | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (capture_output, text, encoding, errors, timeout, env, cwd, check)
+        cmd = list(args)
+        if cmd[0] == "gh":
+            recorded_gh_cmds.append(cmd)
+            if cmd[1:3] == ["run", "list"]:
+                payload = json.dumps(
+                    [
+                        {
+                            "databaseId": 987654321,
+                            "headSha": "deadbeef" * 5,
+                            "url": "https://github.com/MissionWAR/ETS2-Country-Realism/actions/runs/987654321",
+                        }
+                    ]
+                )
+                return subprocess.CompletedProcess(cmd, 0, payload, "")
+            if cmd[1:3] == ["run", "download"]:
+                dl_dir = Path(cmd[cmd.index("--dir") + 1])
+                _stage_fake_bundle(dl_dir, session_core_editions, nested_dist=False)
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+        if "+quit" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, "Steam Console Client\n", "")
+        if "+runscript" in cmd:
+            return subprocess.CompletedProcess(
+                cmd,
+                0,
+                "Logged in OK\nWorkshop item 3111111111\nCommitting update...Success.\n",
+                "",
+            )
+        raise AssertionError(f"Unexpected cmd: {cmd}")
+
+    res = run_local_workshop_sync(
+        steamcmd_executable=steamcmd_exe,
+        steam_username="local_maintainer",
+        summer_item_id=3111111111,
+        target_edition="summer",
+        bundle_dir=None,
+        state_path=state_path,
+        prices_lock_out_path=tmp_path / "state" / "prices.lock.json",
+        changelogs_out_dir=tmp_path,
+        baseline_dir=BASELINE_DIR,
+        temp_root=tmp_path / "tmp_gh",
+        runner=fake_gh_and_steam_runner,
+    )
+    assert res.ok is True
+    assert res.exit_code == 0
+    assert res.downloaded_run_id == 987654321
+    assert res.editions["summer"].status == "uploaded"
+    assert res.editions["winter"].status == "skipped_not_targeted"
+    assert len(recorded_gh_cmds) == 2
+    assert recorded_gh_cmds[0][:9] == [
+        "gh",
+        "run",
+        "list",
+        "--workflow",
+        DEFAULT_PHASE_A_WORKFLOW,
+        "--branch",
+        DEFAULT_PHASE_A_BRANCH,
+        "--status",
+        "success",
+    ]
+    assert DEFAULT_PHASE_A_ARTIFACT_NAME in recorded_gh_cmds[1]
+
+    # Explicit custom branch override is forwarded to `gh run list --branch`
+    recorded_gh_cmds.clear()
+    res_custom_branch = run_local_workshop_sync(
+        steamcmd_executable=steamcmd_exe,
+        steam_username="local_maintainer",
+        summer_item_id=3111111111,
+        target_edition="summer",
+        bundle_dir=None,
+        branch="release/staging",
+        state_path=state_path,
+        prices_lock_out_path=tmp_path / "state" / "prices.lock.json",
+        changelogs_out_dir=tmp_path,
+        baseline_dir=BASELINE_DIR,
+        force=True,
+        temp_root=tmp_path / "tmp_gh_custom_branch",
+        runner=fake_gh_and_steam_runner,
+    )
+    assert res_custom_branch.ok is True
+    assert recorded_gh_cmds[0][5:7] == ["--branch", "release/staging"]
+
+    # Blank or flag-like branch names are rejected up front
+    for bad_branch in ("", "   ", "--all"):
+        with pytest.raises(ValueError, match="Invalid Git branch filter"):
+            run_local_workshop_sync(
+                steamcmd_executable=steamcmd_exe,
+                steam_username="local_maintainer",
+                summer_item_id=3111111111,
+                target_edition="summer",
+                bundle_dir=None,
+                branch=bad_branch,
+                state_path=state_path,
+                baseline_dir=BASELINE_DIR,
+                runner=fake_gh_and_steam_runner,
+            )
+
+    # gh run list failure produces actionable gh auth login guidance
+    def failing_gh_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        cwd: str | Path | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (capture_output, text, encoding, errors, timeout, env, cwd, check)
+        return subprocess.CompletedProcess(list(args), 1, "", "not logged into any GitHub hosts")
+
+    with pytest.raises(ValueError, match="gh auth login"):
+        run_local_workshop_sync(
+            steamcmd_executable=steamcmd_exe,
+            steam_username="local_maintainer",
+            summer_item_id=3111111111,
+            target_edition="summer",
+            bundle_dir=None,
+            state_path=state_path,
+            baseline_dir=BASELINE_DIR,
+            runner=failing_gh_runner,
+        )
+
+    # gh run list empty [] also raises actionable error
+    def empty_gh_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        cwd: str | Path | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (capture_output, text, encoding, errors, timeout, env, cwd, check)
+        return subprocess.CompletedProcess(list(args), 0, "[]", "")
+
+    with pytest.raises(ValueError, match="gh auth login"):
+        run_local_workshop_sync(
+            steamcmd_executable=steamcmd_exe,
+            steam_username="local_maintainer",
+            summer_item_id=3111111111,
+            target_edition="summer",
+            bundle_dir=None,
+            state_path=state_path,
+            baseline_dir=BASELINE_DIR,
+            runner=empty_gh_runner,
+        )
+
+
+def test_local_sync_forwards_repo_root_cwd_to_gh_and_omits_when_none(
+    tmp_path: Path,
+    session_core_editions: dict[str, BuiltEditionPaths],
+) -> None:
+    """14 IN-03: forward repo_root cwd to both gh calls and omit cwd when repo_root is None."""
+    from ets2_realism.publish.local_sync import run_local_workshop_sync
+
+    state_path = tmp_path / "state" / "published.json"
+    write_published_ledger(PublishedLedger(), state_path)
+    explicit_repo_root = tmp_path / "custom_repo_root"
+    explicit_repo_root.mkdir(parents=True, exist_ok=True)
+
+    recorded_gh_calls: list[tuple[list[str], str | Path | None]] = []
+
+    def recording_gh_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        cwd: str | Path | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (capture_output, text, encoding, errors, timeout, env, check)
+        cmd = list(args)
+        assert cmd[0] == "gh"
+        recorded_gh_calls.append((cmd, cwd))
+        if cmd[1:3] == ["run", "list"]:
+            payload = json.dumps(
+                [
+                    {
+                        "databaseId": 123456789,
+                        "headSha": "cafebabe" * 5,
+                        "url": "https://github.com/MissionWAR/ETS2-Country-Realism/actions/runs/123456789",
+                    }
+                ]
+            )
+            return subprocess.CompletedProcess(cmd, 0, payload, "")
+        if cmd[1:3] == ["run", "download"]:
+            dl_dir = Path(cmd[cmd.index("--dir") + 1])
+            _stage_fake_bundle(dl_dir, session_core_editions, nested_dist=True)
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        raise AssertionError(f"Unexpected cmd: {cmd}")
+
+    # 1. Explicit repo_root forwards resolved cwd to both `gh run list` and `gh run download`
+    res_with_root = run_local_workshop_sync(
+        bundle_dir=None,
+        target_edition="summer",
+        state_path=state_path,
+        repo_root=explicit_repo_root,
+        baseline_dir=BASELINE_DIR,
+        dry_run=True,
+        temp_root=tmp_path / "tmp_gh_cwd_explicit",
+        runner=recording_gh_runner,
+    )
+    assert res_with_root.ok is True
+    assert res_with_root.downloaded_run_id == 123456789
+    assert len(recorded_gh_calls) == 2
+    assert recorded_gh_calls[0][0][:3] == ["gh", "run", "list"]
+    assert recorded_gh_calls[1][0][:3] == ["gh", "run", "download"]
+    expected_cwd = str(explicit_repo_root.resolve())
+    assert recorded_gh_calls[0][1] == expected_cwd
+    assert recorded_gh_calls[1][1] == expected_cwd
+
+    # 2. repo_root=None omits cwd (compatible with legacy SubprocessRunner without cwd param)
+    recorded_gh_calls.clear()
+    res_without_root = run_local_workshop_sync(
+        bundle_dir=None,
+        target_edition="summer",
+        state_path=state_path,
+        repo_root=None,
+        baseline_dir=BASELINE_DIR,
+        dry_run=True,
+        temp_root=tmp_path / "tmp_gh_cwd_none",
+        runner=recording_gh_runner,
+    )
+    assert res_without_root.ok is True
+    assert len(recorded_gh_calls) == 2
+    assert recorded_gh_calls[0][1] is None
+    assert recorded_gh_calls[1][1] is None
+
+    legacy_gh_cmds: list[list[str]] = []
+
+    def legacy_runner_no_cwd(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (capture_output, text, encoding, errors, timeout, env, check)
+        cmd = list(args)
+        legacy_gh_cmds.append(cmd)
+        if cmd[1:3] == ["run", "list"]:
+            return subprocess.CompletedProcess(cmd, 0, json.dumps([{"databaseId": 222222}]), "")
+        if cmd[1:3] == ["run", "download"]:
+            dl_dir = Path(cmd[cmd.index("--dir") + 1])
+            _stage_fake_bundle(dl_dir, session_core_editions, nested_dist=True)
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        raise AssertionError(f"Unexpected cmd: {cmd}")
+
+    res_legacy = run_local_workshop_sync(
+        bundle_dir=None,
+        target_edition="summer",
+        state_path=state_path,
+        repo_root=None,
+        baseline_dir=BASELINE_DIR,
+        dry_run=True,
+        temp_root=tmp_path / "tmp_gh_legacy",
+        runner=legacy_runner_no_cwd,
+    )
+    assert res_legacy.ok is True
+    assert len(legacy_gh_cmds) == 2
+
+
+def test_local_sync_reads_fetch_summary_strictly_once_and_rejects_bom(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    session_core_editions: dict[str, BuiltEditionPaths],
+) -> None:
+    """D-05: run_local_workshop_sync reads fetch_summary.json strictly once and rejects BOM."""
+    from ets2_realism.publish.local_sync import run_local_workshop_sync
+
+    bundle_dir, _ = _stage_fake_bundle(
+        tmp_path / "single_read_bundle",
+        session_core_editions,
+        nested_dist=True,
+    )
+    state_path = tmp_path / "state" / "published.json"
+    write_published_ledger(PublishedLedger(), state_path)
+
+    fetch_summary_path = (bundle_dir / "dist" / "fetch_summary.json").resolve()
+    orig_read_bytes = Path.read_bytes
+    orig_read_text = Path.read_text
+    read_bytes_count = 0
+    read_text_count = 0
+
+    def spy_read_bytes(self: Path) -> bytes:
+        nonlocal read_bytes_count
+        if self.resolve() == fetch_summary_path:
+            read_bytes_count += 1
+        return orig_read_bytes(self)
+
+    def spy_read_text(
+        self: Path,
+        encoding: str | None = None,
+        errors: str | None = None,
+    ) -> str:
+        nonlocal read_text_count
+        if self.resolve() == fetch_summary_path:
+            read_text_count += 1
+        return orig_read_text(self, encoding=encoding, errors=errors)
+
+    monkeypatch.setattr(Path, "read_bytes", spy_read_bytes)
+    monkeypatch.setattr(Path, "read_text", spy_read_text)
+
+    res = run_local_workshop_sync(
+        bundle_dir=bundle_dir,
+        target_edition="summer",
+        state_path=state_path,
+        baseline_dir=BASELINE_DIR,
+        dry_run=True,
+    )
+    assert res.ok is True
+    assert read_bytes_count == 1
+    assert read_text_count == 0
+
+    # UTF-8 BOM-prefixed fetch_summary.json still fails closed
+    monkeypatch.undo()
+    fetch_summary_path.write_bytes(b"\xef\xbb\xbf" + fetch_summary_path.read_bytes())
+    with pytest.raises(ValueError, match="BOM"):
+        run_local_workshop_sync(
+            bundle_dir=bundle_dir,
+            target_edition="summer",
+            state_path=state_path,
+            baseline_dir=BASELINE_DIR,
+            dry_run=True,
+        )
+
+
+def test_local_workshop_sync_gate_block_and_non_bypassable_validator_and_dry_run(
+    tmp_path: Path,
+    session_core_editions: dict[str, BuiltEditionPaths],
+) -> None:
+    """Verify gate exit 2 blocks zero-mutation, validator is non-bypassable, and dry_run is safe."""
+    from ets2_realism.publish.local_sync import run_local_workshop_sync
+
+    # 1. Core anomaly gate block -> exit 2, zero SteamCMD/ledger/git mutations
+    blocked_bundle, _ = _stage_fake_bundle(
+        tmp_path / "blocked_bundle",
+        session_core_editions,
+        nested_dist=True,
+        fetch_payload=_clean_fetch_summary_payload(ok=False, eu_tier1=0),
+    )
+    state_path = tmp_path / "state_blocked" / "published.json"
+    prices_out = tmp_path / "state_blocked" / "prices.lock.json"
+    write_published_ledger(PublishedLedger(), state_path)
+    before_ledger = state_path.read_bytes()
+
+    invoked: list[list[str]] = []
+
+    def tracking_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        cwd: str | Path | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (capture_output, text, encoding, errors, timeout, env, cwd, check)
+        invoked.append(list(args))
+        return subprocess.CompletedProcess(list(args), 0, "", "")
+
+    steamcmd_exe = tmp_path / "steamcmd.exe"
+    steamcmd_exe.write_bytes(b"")
+
+    blocked_res = run_local_workshop_sync(
+        steamcmd_executable=steamcmd_exe,
+        steam_username="local_maintainer",
+        summer_item_id=3111111111,
+        winter_item_id=3222222222,
+        bundle_dir=blocked_bundle,
+        state_path=state_path,
+        prices_lock_out_path=prices_out,
+        changelogs_out_dir=tmp_path / "blocked_cl",
+        baseline_dir=BASELINE_DIR,
+        git_commit=True,
+        runner=tracking_runner,
+    )
+    assert blocked_res.ok is False
+    assert blocked_res.exit_code == 2
+    assert blocked_res.gate_report.allow is False
+    assert invoked == []
+    assert state_path.read_bytes() == before_ledger
+    assert not prices_out.exists()
+    assert not (tmp_path / "blocked_cl" / "CHANGELOG_SUMMER.md").exists()
+
+    # 2. Fresh local Offline SCS Validator error is NEVER bypassed by allow_core_anomalies=True
+    corrupt_bundle, _ = _stage_fake_bundle(
+        tmp_path / "corrupt_bundle",
+        session_core_editions,
+        nested_dist=True,
+        corrupt_summer_manifest=True,
+    )
+    corrupt_res = run_local_workshop_sync(
+        steamcmd_executable=steamcmd_exe,
+        steam_username="local_maintainer",
+        summer_item_id=3111111111,
+        target_edition="summer",
+        bundle_dir=corrupt_bundle,
+        state_path=state_path,
+        prices_lock_out_path=prices_out,
+        baseline_dir=BASELINE_DIR,
+        allow_core_anomalies=True,
+        runner=tracking_runner,
+    )
+    assert corrupt_res.ok is False
+    assert corrupt_res.exit_code == 2
+    assert corrupt_res.gate_report.allow is False
+    assert invoked == []
+
+    # 3. dry_run=True runs validation, gate, and staging prep with zero SteamCMD or file writes
+    clean_bundle, _ = _stage_fake_bundle(
+        tmp_path / "clean_bundle",
+        session_core_editions,
+        nested_dist=True,
+    )
+    dry_res = run_local_workshop_sync(
+        steamcmd_executable=None,
+        steam_username=None,
+        summer_item_id=3111111111,
+        winter_item_id=3222222222,
+        bundle_dir=clean_bundle,
+        state_path=state_path,
+        prices_lock_out_path=prices_out,
+        changelogs_out_dir=tmp_path / "dry_cl",
+        baseline_dir=BASELINE_DIR,
+        dry_run=True,
+        git_commit=True,
+        runner=tracking_runner,
+    )
+    assert dry_res.ok is True
+    assert dry_res.exit_code == 0
+    assert dry_res.dry_run is True
+    assert dry_res.editions["summer"].status == "dry_run_prepared"
+    assert dry_res.editions["winter"].status == "dry_run_prepared"
+    assert dry_res.finalization is None
+    assert dry_res.prices_lock_updated is False
+    assert dry_res.git_committed is False
+    assert invoked == []
+    assert state_path.read_bytes() == before_ledger
+    assert not prices_out.exists()
+    assert not (tmp_path / "dry_cl" / "CHANGELOG_SUMMER.md").exists()
+
+
+def test_local_workshop_sync_opt_in_git_commit_push_allowlist_and_never_force(
+    tmp_path: Path,
+    session_core_editions: dict[str, BuiltEditionPaths],
+) -> None:
+    """Verify --git-push requires --git-commit, stages only allowlisted files, never --force."""
+    from ets2_realism.publish.local_sync import (
+        LOCAL_SYNC_ALLOWLISTED_GIT_FILES,
+        run_local_workshop_sync,
+    )
+
+    bundle_dir, _ = _stage_fake_bundle(
+        tmp_path / "git_bundle",
+        session_core_editions,
+        nested_dist=True,
+    )
+    repo_root = tmp_path / "repo"
+    state_path = repo_root / "state" / "published.json"
+    prices_lock_out = repo_root / "state" / "prices.lock.json"
+    write_published_ledger(PublishedLedger(), state_path)
+    (repo_root / "UNRELATED.txt").write_text("do not stage\n", encoding="utf-8")
+    (repo_root / "CHANGELOG_WINTER.md").write_text("unrelated winter edit\n", encoding="utf-8")
+
+    steamcmd_exe = tmp_path / "steamcmd.exe"
+    steamcmd_exe.write_bytes(b"")
+
+    with pytest.raises(ValueError, match=r"git_push.*git_commit|git_commit"):
+        run_local_workshop_sync(
+            steamcmd_executable=steamcmd_exe,
+            steam_username="local_maintainer",
+            summer_item_id=3111111111,
+            target_edition="summer",
+            bundle_dir=bundle_dir,
+            state_path=state_path,
+            baseline_dir=BASELINE_DIR,
+            git_commit=False,
+            git_push=True,
+        )
+
+    git_cmds: list[list[str]] = []
+    staged_dirty = {"dirty": True}
+
+    def git_and_steam_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        cwd: str | Path | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (capture_output, text, encoding, errors, timeout, env, cwd, check)
+        cmd = list(args)
+        if cmd[0] == "git":
+            git_cmds.append(cmd)
+            if cmd[1:4] == ["diff", "--cached", "--quiet"]:
+                return subprocess.CompletedProcess(cmd, 1 if staged_dirty["dirty"] else 0, "", "")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        if "+quit" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, "Steam Console Client\n", "")
+        return subprocess.CompletedProcess(
+            cmd,
+            0,
+            "Logged in OK\nWorkshop item 3111111111\nCommitting update...Success.\n",
+            "",
+        )
+
+    res = run_local_workshop_sync(
+        steamcmd_executable=steamcmd_exe,
+        steam_username="local_maintainer",
+        summer_item_id=3111111111,
+        target_edition="summer",
+        bundle_dir=bundle_dir,
+        state_path=state_path,
+        prices_lock_out_path=prices_lock_out,
+        changelogs_out_dir=repo_root,
+        repo_root=repo_root,
+        baseline_dir=BASELINE_DIR,
+        git_commit=True,
+        git_push=True,
+        runner=git_and_steam_runner,
+    )
+    assert res.ok is True
+    assert res.git_committed is True
+    assert res.git_pushed is True
+
+    add_cmd = git_cmds[0]
+    assert add_cmd[:3] == ["git", "add", "--"]
+    staged_files = set(add_cmd[3:])
+    assert staged_files <= set(LOCAL_SYNC_ALLOWLISTED_GIT_FILES)
+    assert "UNRELATED.txt" not in staged_files
+    assert "CHANGELOG_WINTER.md" not in staged_files
+    assert "state/published.json" in staged_files
+    assert "state/prices.lock.json" in staged_files
+    assert "CHANGELOG_SUMMER.md" in staged_files
+
+    assert git_cmds[1] == ["git", "diff", "--cached", "--quiet"]
+    assert git_cmds[2][:2] == ["git", "commit"]
+    assert git_cmds[3] == ["git", "push"]
+    for cmd in git_cmds:
+        assert "--force" not in cmd
+        assert "-f" not in cmd
+
+    # No-op run (no updated files) skips git entirely
+    git_cmds.clear()
+    res_noop = run_local_workshop_sync(
+        steamcmd_executable=steamcmd_exe,
+        steam_username="local_maintainer",
+        summer_item_id=3111111111,
+        target_edition="summer",
+        bundle_dir=bundle_dir,
+        state_path=state_path,
+        prices_lock_out_path=prices_lock_out,
+        changelogs_out_dir=repo_root,
+        repo_root=repo_root,
+        baseline_dir=BASELINE_DIR,
+        git_commit=True,
+        git_push=True,
+        runner=git_and_steam_runner,
+    )
+    assert res_noop.ok is True
+    assert res_noop.git_committed is False
+    assert res_noop.git_pushed is False
+    assert git_cmds == []
+
+    # Clean staged diff (rc == 0) when a file was updated skips commit & push cleanly
+    git_cmds.clear()
+    prices_lock_out.write_bytes(b"{}\n")
+    staged_dirty["dirty"] = False
+    res_clean = run_local_workshop_sync(
+        steamcmd_executable=steamcmd_exe,
+        steam_username="local_maintainer",
+        summer_item_id=3111111111,
+        target_edition="summer",
+        bundle_dir=bundle_dir,
+        state_path=state_path,
+        prices_lock_out_path=prices_lock_out,
+        changelogs_out_dir=repo_root,
+        repo_root=repo_root,
+        baseline_dir=BASELINE_DIR,
+        git_commit=True,
+        git_push=True,
+        runner=git_and_steam_runner,
+    )
+    assert res_clean.ok is True
+    assert res_clean.prices_lock_updated is True
+    assert res_clean.git_committed is False
+    assert res_clean.git_pushed is False
+    assert len(git_cmds) == 2
+    assert git_cmds[0] == ["git", "add", "--", "state/prices.lock.json"]
+    assert git_cmds[1] == ["git", "diff", "--cached", "--quiet"]
+
+
+def test_local_sync_domain_ast_purity_and_serialization(
+    tmp_path: Path,
+    session_core_editions: dict[str, BuiltEditionPaths],
+) -> None:
+    """Enforce zero print()/logging/forbidden imports in publish/local_sync.py + renderers."""
+    from ets2_realism.publish.local_sync import (
+        render_local_sync_summary_text,
+        run_local_workshop_sync,
+        serialize_local_sync_summary_bytes,
+    )
+
+    local_sync_src = REPO_ROOT / "src" / "ets2_realism" / "publish" / "local_sync.py"
+    assert local_sync_src.is_file()
+    tree = ast.parse(local_sync_src.read_text("utf-8"), filename=str(local_sync_src))
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                root = alias.name.split(".")[0]
+                assert root not in {"logging", "httpx", "openpyxl"}, (
+                    f"Forbidden import {alias.name}"
+                )
+        elif isinstance(node, ast.ImportFrom) and node.module is not None:
+            parts = node.module.split(".")
+            assert parts[0] not in {"logging", "httpx", "openpyxl"}, (
+                f"Forbidden import from {node.module}"
+            )
+            if parts[0] == "ets2_realism" and len(parts) > 1:
+                assert parts[1] not in {"fetch", "merge", "audit", "cli"}, (
+                    f"Forbidden DAG import from {node.module}"
+                )
+        elif (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "print"
+        ):
+            raise AssertionError("publish/local_sync.py must never call print()")
+
+    bundle_dir, _ = _stage_fake_bundle(
+        tmp_path / "render_bundle",
+        session_core_editions,
+        nested_dist=True,
+    )
+    state_path = tmp_path / "state.json"
+    write_published_ledger(PublishedLedger(), state_path)
+    summary = run_local_workshop_sync(
+        summer_item_id=3111111111,
+        winter_item_id=3222222222,
+        bundle_dir=bundle_dir,
+        state_path=state_path,
+        baseline_dir=BASELINE_DIR,
+        dry_run=True,
+    )
+    raw = serialize_local_sync_summary_bytes(summary)
+    assert not raw.startswith(b"\xef\xbb\xbf")
+    assert b"\r" not in raw
+    assert raw.endswith(b"\n")
+    parsed = json.loads(raw.decode("utf-8"))
+    assert parsed["ok"] is True
+    assert parsed["dry_run"] is True
+
+    text = render_local_sync_summary_text(summary)
+    assert "\r" not in text
+    assert text.endswith("\n")
+    assert "dry_run_prepared" in text
+    assert "summer" in text
+    assert "winter" in text
+
+
+def test_publish_barrel_exports_phase14_symbols_in_ruf022_order() -> None:
+    """Verify ets2_realism.publish exports all Phase 14 symbols in strict RUF022 3-group order."""
+    import ets2_realism.publish as publish_pkg
+
+    expected_phase14 = {
+        "DEFAULT_ALERT_ISSUE_MAX_CHARS",
+        "DEFAULT_PHASE_A_ARTIFACT_NAME",
+        "DEFAULT_PHASE_A_BRANCH",
+        "DEFAULT_PHASE_A_WORKFLOW",
+        "LOCAL_SYNC_ALLOWLISTED_GIT_FILES",
+        "LocalSyncEditionOutcome",
+        "LocalSyncEditionStatus",
+        "LocalSyncSummary",
+        "LocalSyncTarget",
+        "render_local_sync_summary_text",
+        "render_publish_alert_issue_markdown",
+        "run_local_workshop_sync",
+        "serialize_local_sync_summary_bytes",
+    }
+    assert expected_phase14 <= set(publish_pkg.__all__)
+    assert len(publish_pkg.__all__) == len(set(publish_pkg.__all__))
+    assert publish_pkg.__all__ == sorted(
+        publish_pkg.__all__,
+        key=lambda name: (0 if name.isupper() else (1 if name[:1].isupper() else 2), name),
+    )
+    for name in expected_phase14:
+        assert hasattr(publish_pkg, name), f"Missing barrel attribute {name!r}"
+
+
+def test_cli_publish_gate_allow_core_anomalies_vs_validator_blocker(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Verify CLI publish gate --allow-core-anomalies overrides Core anomalies but never SCS."""
+    from ets2_realism.cli import main
+
+    fetch_path = tmp_path / "fetch_summary.json"
+    fetch_path.write_text(
+        json.dumps(_clean_fetch_summary_payload(ok=False, eu_tier1=0)),
+        encoding="utf-8",
+    )
+    clean_val = tmp_path / "val_clean.json"
+    clean_val.write_text(
+        json.dumps(
+            {
+                "target": "summer",
+                "mode": "workshop",
+                "ok": True,
+                "error_count": 0,
+                "warning_count": 0,
+                "issues": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    bad_val = tmp_path / "val_bad.json"
+    bad_val.write_text(
+        json.dumps(
+            {
+                "target": "summer",
+                "mode": "workshop",
+                "ok": False,
+                "error_count": 1,
+                "warning_count": 0,
+                "issues": [
+                    {
+                        "code": "ETS2R-INV-LICENSE-TAINT",
+                        "severity": "error",
+                        "path": "universal/manifest.sii",
+                        "detail": "License taint detected",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    rc_allow = main(
+        [
+            "publish",
+            "gate",
+            "--fetch-summary",
+            str(fetch_path),
+            "--validation-report",
+            str(clean_val),
+            "--allow-core-anomalies",
+            "--json",
+        ]
+    )
+    cap_allow = capsys.readouterr()
+    assert rc_allow == 0
+    assert cap_allow.err == ""
+    data_allow = json.loads(cap_allow.out)
+    assert data_allow["allow"] is True
+    assert data_allow["allow_core_anomalies"] is True
+    assert len(data_allow["overridden_anomaly_reasons"]) >= 1
+
+    rc_block = main(
+        [
+            "publish",
+            "gate",
+            "--fetch-summary",
+            str(fetch_path),
+            "--validation-report",
+            str(bad_val),
+            "--allow-core-anomalies",
+            "--json",
+        ]
+    )
+    cap_block = capsys.readouterr()
+    assert rc_block == 2
+    data_block = json.loads(cap_block.out)
+    assert data_block["allow"] is False
+    assert any(r["code"] == "ETS2R-INV-LICENSE-TAINT" for r in data_block["blocking_reasons"])
+
+
+def test_cli_publish_steamcmd_run_cached_login_and_release_summary_binding(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Verify steamcmd-run --auth-mode cached_login + --release-summary + zero secret flags."""
+    import ets2_realism.cli.publish_cmd as publish_cmd_mod
+    from ets2_realism.cli import main
+    from ets2_realism.publish.steamcmd import load_publish_receipt
+
+    steamcmd_dir = tmp_path / "steamcmd_bin"
+    steamcmd_dir.mkdir(parents=True, exist_ok=True)
+    steamcmd_exe = steamcmd_dir / "steamcmd.exe"
+    steamcmd_exe.write_bytes(b"")
+
+    vdf_path = tmp_path / "workshop-summer.vdf"
+    vdf_path.write_text(
+        '"workshopitem"\n{\n'
+        '\t"appid"\t\t"227300"\n'
+        '\t"publishedfileid"\t\t"3111111111"\n'
+        f'\t"contentfolder"\t\t"{str(tmp_path / "stage").replace(chr(92), chr(92) * 2)}"\n'
+        '\t"changenote"\t\t"Weekly update"\n'
+        "}\n",
+        encoding="utf-8",
+    )
+
+    summer_sha = "1" * 64
+    winter_sha = "2" * 64
+    release_summary = PhaseAReleaseSummary(
+        build_date="2026-11-20",
+        force_run=False,
+        any_changed=True,
+        snapshots_changed=False,
+        summer_changed=True,
+        winter_changed=False,
+        changed_editions=["summer"],
+        editions={
+            "summer": EditionReleaseResult(
+                edition="summer",
+                changed=True,
+                snapshot_changed=False,
+                package_version="1.62-2026.47",
+                previous_package_version=None,
+                payload_sha256=summer_sha,
+                snapshot_sha256="3" * 64,
+                workshop_dir=Path("dist/workshop/summer"),
+                local_zip_path=Path("dist/local/summer.zip"),
+                snapshot_path=Path("dist/snapshots/summer.json"),
+                changelog_path=Path("CHANGELOG_SUMMER.md"),
+                validation_ok=True,
+            ),
+            "winter": EditionReleaseResult(
+                edition="winter",
+                changed=False,
+                snapshot_changed=False,
+                package_version="1.62-2026.46",
+                previous_package_version="1.62-2026.46",
+                payload_sha256=winter_sha,
+                snapshot_sha256="4" * 64,
+                workshop_dir=Path("dist/workshop/winter"),
+                local_zip_path=Path("dist/local/winter.zip"),
+                snapshot_path=Path("dist/snapshots/winter.json"),
+                changelog_path=None,
+                validation_ok=True,
+            ),
+        },
+    )
+    release_summary_path = tmp_path / "release_summary.json"
+    release_summary_path.write_text(
+        json.dumps(release_summary.model_dump(mode="json"), indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setenv("STEAM_USERNAME", "cached_user")
+    monkeypatch.delenv("STEAM_PASSWORD", raising=False)
+    monkeypatch.delenv("STEAM_SHARED_SECRET", raising=False)
+    monkeypatch.delenv("STEAM_CONFIG_VDF", raising=False)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+
+    seen_cwds: list[str | None] = []
+
+    def fake_run(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        cwd: str | Path | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (capture_output, text, encoding, errors, timeout, env, check)
+        seen_cwds.append(str(cwd) if cwd is not None else None)
+        cmd = list(args)
+        if "+quit" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, "Steam Console Client\n", "")
+        return subprocess.CompletedProcess(
+            cmd,
+            0,
+            "Logged in OK\nWorkshop item 3111111111\nCommitting update...Success.\n",
+            "",
+        )
+
+    monkeypatch.setattr(publish_cmd_mod.subprocess, "run", fake_run)
+
+    receipt_out = tmp_path / "summer-receipt.json"
+    rc = main(
+        [
+            "publish",
+            "steamcmd-run",
+            "--steamcmd",
+            str(steamcmd_exe),
+            "--vdf",
+            str(vdf_path),
+            "--edition",
+            "summer",
+            "--publishedfileid",
+            "3111111111",
+            "--auth-mode",
+            "cached_login",
+            "--release-summary",
+            str(release_summary_path),
+            "--receipt-out",
+            str(receipt_out),
+            "--temp-root",
+            str(tmp_path / "temp_sc"),
+        ]
+    )
+    cap = capsys.readouterr()
+    assert rc == 0, cap.err
+    assert seen_cwds == [str(steamcmd_dir), str(steamcmd_dir)]
+    receipt = load_publish_receipt(receipt_out)
+    assert receipt.ok is True
+    assert receipt.auth_mode == "cached_login"
+    assert receipt.payload_sha256 == summer_sha
+    assert receipt.package_version == "1.62-2026.47"
+
+    # Zero secret CLI argv flags remain forbidden
+    for forbidden_flag in ("--password", "--shared-secret", "--config-vdf"):
+        rc_bad = main(
+            [
+                "publish",
+                "steamcmd-run",
+                "--steamcmd",
+                str(steamcmd_exe),
+                "--vdf",
+                str(vdf_path),
+                "--edition",
+                "summer",
+                "--publishedfileid",
+                "3111111111",
+                "--receipt-out",
+                str(receipt_out),
+                forbidden_flag,
+                "secret-value",
+            ]
+        )
+        assert rc_bad == 2
+        capsys.readouterr()
+
+
+def test_cli_publish_finalize_ledger_phase_a_handoff_and_conflict(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Verify finalize-ledger --phase-a-handoff promotes without receipts and rejects conflicts."""
+    from ets2_realism.cli import main
+    from ets2_realism.publish.steamcmd import SteamCmdPublishReceipt, write_publish_receipt
+
+    state_path = tmp_path / "state" / "published.json"
+    write_published_ledger(PublishedLedger(), state_path)
+
+    cl_in = tmp_path / "cl_in"
+    cl_out = tmp_path / "cl_out"
+    cl_in.mkdir(parents=True, exist_ok=True)
+    cl_out.mkdir(parents=True, exist_ok=True)
+    (cl_in / "CHANGELOG_SUMMER.md").write_text("# Summer\n", encoding="utf-8")
+
+    cand_summer = PublishedEditionState(
+        anchor_date="2026-11-20",
+        baseline_game_version="1.62.3.3s",
+        country_count=36,
+        file_count=579,
+        package_version="1.62-2026.47",
+        payload_sha256="a" * 64,
+        snapshot_sha256="b" * 64,
+    )
+    summary = PhaseAReleaseSummary(
+        build_date="2026-11-20",
+        force_run=False,
+        any_changed=True,
+        snapshots_changed=True,
+        summer_changed=True,
+        winter_changed=False,
+        changed_editions=["summer"],
+        editions={
+            "summer": EditionReleaseResult(
+                edition="summer",
+                changed=True,
+                snapshot_changed=True,
+                package_version="1.62-2026.47",
+                previous_package_version=None,
+                payload_sha256="a" * 64,
+                snapshot_sha256="b" * 64,
+                workshop_dir=Path("dist/workshop/summer"),
+                local_zip_path=Path("dist/local/summer.zip"),
+                snapshot_path=Path("dist/snapshots/summer.json"),
+                changelog_path=Path("CHANGELOG_SUMMER.md"),
+                validation_ok=True,
+                candidate_state=cand_summer,
+            ),
+            "winter": EditionReleaseResult(
+                edition="winter",
+                changed=False,
+                snapshot_changed=False,
+                package_version="1.62-2026.46",
+                previous_package_version=None,
+                payload_sha256="c" * 64,
+                snapshot_sha256="d" * 64,
+                workshop_dir=Path("dist/workshop/winter"),
+                local_zip_path=Path("dist/local/winter.zip"),
+                snapshot_path=Path("dist/snapshots/winter.json"),
+                changelog_path=None,
+                validation_ok=True,
+                candidate_state=None,
+            ),
+        },
+    )
+    rel_path = tmp_path / "release_summary.json"
+    rel_path.write_text(
+        json.dumps(summary.model_dump(mode="json"), indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+
+    rc_ok = main(
+        [
+            "publish",
+            "finalize-ledger",
+            "--state",
+            str(state_path),
+            "--release-summary",
+            str(rel_path),
+            "--phase-a-handoff",
+            "--write-state",
+            "--changelogs-in-dir",
+            str(cl_in),
+            "--changelogs-out-dir",
+            str(cl_out),
+            "--json",
+        ]
+    )
+    cap_ok = capsys.readouterr()
+    assert rc_ok == 0, cap_ok.err
+    res_data = json.loads(cap_ok.out)
+    assert res_data["advanced_editions"] == ["summer"]
+    assert res_data["wrote_ledger"] is True
+    assert (cl_out / "CHANGELOG_SUMMER.md").is_file()
+    assert set(load_published_ledger(state_path).editions.keys()) == {"summer"}
+
+    receipt_path = tmp_path / "summer-receipt.json"
+    write_publish_receipt(
+        SteamCmdPublishReceipt(
+            edition="summer",
+            auth_mode="totp",
+            layout="dir",
+            publishedfileid=3111111111,
+            ok=True,
+            exit_code=0,
+            bootstrap_exit_code=0,
+            success_confirmed=True,
+            publishedfileid_confirmed=True,
+            vdf_publishedfileid_matched=True,
+            payload_sha256="a" * 64,
+            package_version="1.62-2026.47",
+        ),
+        receipt_path,
+    )
+    rc_conflict = main(
+        [
+            "publish",
+            "finalize-ledger",
+            "--state",
+            str(state_path),
+            "--release-summary",
+            str(rel_path),
+            "--phase-a-handoff",
+            "--receipt",
+            str(receipt_path),
+        ]
+    )
+    cap_conflict = capsys.readouterr()
+    assert rc_conflict == 1
+    assert "cannot be combined" in cap_conflict.err
+
+
+def test_cli_publish_format_summary_alert_issue_pr_body_and_receipt_compat(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Verify format-summary alert-issue, Phase B pr-body, receipt-summary, and github-output."""
+    from ets2_realism.cli import main
+    from ets2_realism.publish.gate import (
+        AnomalyGateReport,
+        GateFinding,
+        serialize_gate_report_bytes,
+    )
+    from ets2_realism.publish.ledger import (
+        LedgerFinalizationResult,
+        serialize_finalization_result_bytes,
+    )
+    from ets2_realism.publish.steamcmd import SteamCmdPublishReceipt, write_publish_receipt
+
+    gate_path = tmp_path / "gate_report.json"
+    gate_report = AnomalyGateReport(
+        allow=False,
+        exit_code=2,
+        max_core_fallbacks=6,
+        core_runtime_fallback_count=8,
+        core_runtime_fallback_iso2s=["DE", "FR"],
+        eu_tier1_feeds_succeeded=0,
+        validation_reports_checked=2,
+        blocking_reasons=[
+            GateFinding(
+                code="eu_core_tier1_total_outage",
+                severity="blocking",
+                scope="pipeline",
+                detail="All EU Tier 1 feeds failed",
+            )
+        ],
+    )
+    gate_path.write_bytes(serialize_gate_report_bytes(gate_report))
+
+    fin_path = tmp_path / "finalization.json"
+    fin_result = LedgerFinalizationResult(
+        ledger=PublishedLedger(),
+        ledger_changed=False,
+        wrote_ledger=False,
+        advanced_editions=[],
+        retained_editions=["summer", "winter"],
+        failed_editions=["winter"],
+    )
+    fin_path.write_bytes(serialize_finalization_result_bytes(fin_result))
+
+    r_summer = tmp_path / "summer-receipt.json"
+    r_winter = tmp_path / "winter-receipt.json"
+    write_publish_receipt(
+        SteamCmdPublishReceipt(
+            edition="summer",
+            auth_mode="totp",
+            layout="dir",
+            publishedfileid=3111111111,
+            ok=True,
+            exit_code=0,
+            bootstrap_exit_code=0,
+            success_confirmed=True,
+            publishedfileid_confirmed=True,
+            vdf_publishedfileid_matched=True,
+            diagnostics=["RAW_INTERNAL_STEAMCMD_LINE_DO_NOT_LEAK"],
+        ),
+        r_summer,
+    )
+    write_publish_receipt(
+        SteamCmdPublishReceipt(
+            edition="winter",
+            auth_mode="totp",
+            layout="dir",
+            publishedfileid=3222222222,
+            ok=False,
+            exit_code=5,
+            bootstrap_exit_code=0,
+            success_confirmed=False,
+            publishedfileid_confirmed=False,
+            vdf_publishedfileid_matched=True,
+            auth_failure_reason="access_denied",
+            error_summary="Access Denied",
+        ),
+        r_winter,
+    )
+
+    rc_alert = main(
+        [
+            "publish",
+            "format-summary",
+            "--mode",
+            "alert-issue",
+            "--gate-report",
+            str(gate_path),
+            "--finalization-report",
+            str(fin_path),
+            "--receipt",
+            str(r_summer),
+            "--receipt",
+            str(r_winter),
+            "--cloud-phase-b",
+            "--summer-job-result",
+            "success",
+            "--winter-job-result",
+            "failure",
+            "--run-url",
+            "https://github.com/MissionWAR/ETS2-Country-Realism/actions/runs/123",
+            "--max-chars",
+            "4000",
+        ]
+    )
+    cap_alert = capsys.readouterr()
+    assert rc_alert == 0, cap_alert.err
+    assert "## Workshop Publish Alert" in cap_alert.out
+    assert "eu_core_tier1_total_outage" in cap_alert.out
+    assert "access_denied" in cap_alert.out
+    assert "RAW_INTERNAL_STEAMCMD_LINE_DO_NOT_LEAK" not in cap_alert.out
+    assert len(cap_alert.out) <= 4000
+
+    # Enhanced Phase B pr-body
+    fetch_path = tmp_path / "fetch_summary.json"
+    fetch_path.write_text(json.dumps(_clean_fetch_summary_payload()), encoding="utf-8")
+    rc_pr = main(
+        [
+            "publish",
+            "format-summary",
+            "--mode",
+            "pr-body",
+            "--fetch-summary",
+            str(fetch_path),
+            "--gate-report",
+            str(gate_path),
+            "--finalization-report",
+            str(fin_path),
+            "--receipt",
+            str(r_summer),
+            "--cloud-phase-b",
+            "--run-url",
+            "https://github.com/MissionWAR/ETS2-Country-Realism/actions/runs/123",
+        ]
+    )
+    cap_pr = capsys.readouterr()
+    assert rc_pr == 0, cap_pr.err
+    assert "### Anomaly Gate Status" in cap_pr.out
+    assert "### Workshop Upload Receipts" in cap_pr.out
+    assert "### Ledger Finalization Status" in cap_pr.out
+
+    # receipt-summary rejects > 1 --receipt
+    rc_multi = main(
+        [
+            "publish",
+            "format-summary",
+            "--mode",
+            "receipt-summary",
+            "--receipt",
+            str(r_summer),
+            "--receipt",
+            str(r_winter),
+        ]
+    )
+    cap_multi = capsys.readouterr()
+    assert rc_multi == 1
+    assert "receipt-summary" in cap_multi.err
+
+
+def test_cli_publish_local_sync_wiring_env_fallbacks_and_exit_codes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Verify CLI publish local-sync parses all flags, resolves env fallbacks, and maps exit."""
+    import ets2_realism.cli.publish_cmd as publish_cmd_mod
+    from ets2_realism.cli import main
+    from ets2_realism.publish.gate import AnomalyGateReport
+    from ets2_realism.publish.local_sync import LocalSyncEditionOutcome, LocalSyncSummary
+
+    captured_kwargs: dict[str, object] = {}
+
+    def fake_run_local_sync(**kwargs: object) -> LocalSyncSummary:
+        captured_kwargs.clear()
+        captured_kwargs.update(kwargs)
+        exit_code_val = 2 if kwargs.get("force") else 0
+        return LocalSyncSummary(
+            bundle_dir=tmp_path / "bundle",
+            downloaded_run_id=None,
+            target_edition="all",
+            layout="dir",
+            dry_run=bool(kwargs.get("dry_run")),
+            force=bool(kwargs.get("force")),
+            allow_core_anomalies=bool(kwargs.get("allow_core_anomalies")),
+            gate_report=AnomalyGateReport(
+                allow=exit_code_val == 0,
+                exit_code=0 if exit_code_val == 0 else 2,
+                max_core_fallbacks=6,
+                core_runtime_fallback_count=0,
+                eu_tier1_feeds_succeeded=8,
+                validation_reports_checked=2,
+            ),
+            editions={
+                "summer": LocalSyncEditionOutcome(edition="summer", status="dry_run_prepared"),
+                "winter": LocalSyncEditionOutcome(edition="winter", status="dry_run_prepared"),
+            },
+            ok=exit_code_val == 0,
+            exit_code=exit_code_val,
+        )
+
+    monkeypatch.setattr(publish_cmd_mod, "run_local_workshop_sync", fake_run_local_sync)
+    monkeypatch.setenv("STEAM_USERNAME", "env_user")
+    monkeypatch.setenv("STEAM_SUMMER_ITEM_ID", "3111111111")
+    monkeypatch.setenv("STEAM_WINTER_ITEM_ID", "3222222222")
+
+    out_json = tmp_path / "local_sync.json"
+    rc = main(
+        [
+            "publish",
+            "local-sync",
+            "--bundle-dir",
+            str(tmp_path / "bundle"),
+            "--dry-run",
+            "--allow-core-anomalies",
+            "--json",
+            "--out",
+            str(out_json),
+        ]
+    )
+    cap = capsys.readouterr()
+    assert rc == 0, cap.err
+    assert captured_kwargs["steam_username"] == "env_user"
+    assert captured_kwargs["summer_item_id"] == 3111111111
+    assert captured_kwargs["winter_item_id"] == 3222222222
+    assert captured_kwargs["dry_run"] is True
+    assert captured_kwargs["allow_core_anomalies"] is True
+    assert captured_kwargs["runner"] is publish_cmd_mod.subprocess.run
+    assert json.loads(out_json.read_text("utf-8"))["ok"] is True
+
+    # Exit code 2 propagation
+    rc2 = main(["publish", "local-sync", "--force", "--dry-run"])
+    cap2 = capsys.readouterr()
+    assert rc2 == 2
+    assert "Local Workshop sync: BLOCKED" in cap2.out
+
+
+def test_windows_local_sync_launchers_hygiene_zero_taint_security_and_gitignore() -> None:
+    """Verify scripts/local_workshop_sync.{ps1,cmd} and .gitignore hygiene and security (D-08)."""
+    import re
+
+    from ets2_realism.validate.invariants import check_license_taint_bytes
+    from ets2_realism.validate.models import ValidationCollector
+
+    ps1_path = REPO_ROOT / "scripts" / "local_workshop_sync.ps1"
+    cmd_path = REPO_ROOT / "scripts" / "local_workshop_sync.cmd"
+    gitignore_path = REPO_ROOT / ".gitignore"
+
+    assert ps1_path.is_file(), "scripts/local_workshop_sync.ps1 must exist"
+    assert cmd_path.is_file(), "scripts/local_workshop_sync.cmd must exist"
+    assert gitignore_path.is_file(), ".gitignore must exist"
+
+    for script_path in (ps1_path, cmd_path):
+        raw = script_path.read_bytes()
+        assert not raw.startswith(b"\xef\xbb\xbf"), f"{script_path.name} must not have UTF-8 BOM"
+        assert b"\r" not in raw, f"{script_path.name} must use LF line endings only"
+        assert raw.endswith(b"\n"), f"{script_path.name} must end with trailing LF"
+
+        collector = ValidationCollector()
+        check_license_taint_bytes(raw, rel_path=script_path.name, collector=collector)
+        assert collector.items == [], (
+            f"License taint detected in {script_path.name}: {collector.items}"
+        )
+
+        text = raw.decode("utf-8")
+        assert re.search(r"(?<![A-Za-z0-9])D:\\", text, re.IGNORECASE) is None, (
+            f"{script_path.name} must not contain hardcoded D:\\ workstation paths"
+        )
+        assert re.search(r"\bETS2Data\b", text, re.IGNORECASE) is None, (
+            f"{script_path.name} must not contain hardcoded ETS2Data workstation paths"
+        )
+
+    ps1_text = ps1_path.read_text("utf-8")
+    assert "ConvertFrom-Json" in ps1_text
+    assert "local_workshop_sync.local.json" in ps1_text
+    assert "Invoke-Expression" not in ps1_text
+    assert re.search(r"(?im)^\s*iex\b", ps1_text) is None
+    assert re.search(r"(?im)^\s*\.\s+(?:\$ConfigPath|.*local_workshop_sync)", ps1_text) is None
+
+    for param_name in (
+        "$ConfigPath",
+        "$BundleDir",
+        "$SteamCmd",
+        "$SteamUsername",
+        "$SummerItemId",
+        "$WinterItemId",
+        "$TargetEdition",
+        "$Layout",
+        "$AllowCoreAnomalies",
+        "$Force",
+        "$DryRun",
+        "$GitCommit",
+        "$GitPush",
+        "$NoPause",
+    ):
+        assert param_name in ps1_text, f"Missing parameter {param_name} in local_workshop_sync.ps1"
+
+    for secret_key in ("steam_password", "shared_secret", "config_vdf"):
+        assert secret_key in ps1_text, (
+            f"local_workshop_sync.ps1 must explicitly reject secret key {secret_key!r} in JSON"
+        )
+
+    assert "ets2-realism" in ps1_text
+    assert "local-sync" in ps1_text
+    assert "UserInteractive" in ps1_text
+    assert "LASTEXITCODE" in ps1_text
+
+    cmd_text = cmd_path.read_text("utf-8")
+    assert "where pwsh.exe" in cmd_text
+    assert "pwsh.exe" in cmd_text
+    assert "powershell.exe" in cmd_text
+    assert '-NoProfile -ExecutionPolicy Bypass -File "%~dp0local_workshop_sync.ps1" %*' in cmd_text
+    assert "ERRORLEVEL" in cmd_text
+
+    gitignore_lines = [line.strip() for line in gitignore_path.read_text("utf-8").splitlines()]
+    assert "scripts/local_workshop_sync.local.json" in gitignore_lines
+
+
+def _run_pwsh_redirected(
+    pwsh_bin: str,
+    pwsh_args: Sequence[str],
+    *,
+    tmp_dir: Path,
+    label: str,
+    timeout: float = 30.0,
+) -> subprocess.CompletedProcess[str]:
+    """Run PowerShell non-interactively with temp-file stdio (avoids Windows pipe-EOF timeouts)."""
+    cmd = [pwsh_bin, "-NoProfile", "-NonInteractive", *pwsh_args]
+    stdout_path = tmp_dir / f"{label}.stdout.txt"
+    stderr_path = tmp_dir / f"{label}.stderr.txt"
+    with (
+        stdout_path.open("wb") as out_fh,
+        stderr_path.open("wb") as err_fh,
+    ):
+        proc = subprocess.run(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=out_fh,
+            stderr=err_fh,
+            timeout=timeout,
+            check=False,
+        )
+    stdout_text = stdout_path.read_bytes().decode("utf-8", errors="replace")
+    stderr_text = stderr_path.read_bytes().decode("utf-8", errors="replace")
+    return subprocess.CompletedProcess(
+        args=cmd,
+        returncode=proc.returncode,
+        stdout=stdout_text,
+        stderr=stderr_text,
+    )
+
+
+def test_windows_local_sync_ps1_ast_parses_cleanly(tmp_path: Path) -> None:
+    """Parse scripts/local_workshop_sync.ps1 with PowerShell's AST parser (zero errors)."""
+    import shutil
+
+    ps1_path = REPO_ROOT / "scripts" / "local_workshop_sync.ps1"
+    assert ps1_path.is_file(), "scripts/local_workshop_sync.ps1 must exist"
+    pwsh_bin = shutil.which("pwsh") or shutil.which("powershell")
+    if pwsh_bin is None:
+        pytest.skip("pwsh/powershell not installed on host")
+
+    parse_cmd = (
+        "$errors = $null; "
+        "$null = [System.Management.Automation.Language.Parser]::ParseFile("
+        f"(Resolve-Path '{ps1_path.as_posix()}').Path, [ref]$null, [ref]$errors); "
+        "if ($errors.Count -gt 0) { "
+        "$errors | ForEach-Object { Write-Error $_.Message }; exit 1 "
+        "}; Write-Output 'PS1_AST_OK'"
+    )
+    proc = _run_pwsh_redirected(
+        pwsh_bin,
+        ["-Command", parse_cmd],
+        tmp_dir=tmp_path,
+        label="ast_parse",
+    )
+    assert proc.returncode == 0, f"PowerShell AST parse failed: {proc.stderr}"
+    assert "PS1_AST_OK" in proc.stdout
+
+
+def test_windows_local_sync_ps1_rejects_missing_config_non_object_json_and_typos(
+    tmp_path: Path,
+) -> None:
+    """WR-02: reject missing explicit -ConfigPath, non-object JSON, and invalid target/layout."""
+    import shutil
+
+    ps1_path = REPO_ROOT / "scripts" / "local_workshop_sync.ps1"
+    ps1_text = ps1_path.read_text("utf-8")
+    assert "$ErrorActionPreference = 'Continue'" in ps1_text
+    assert "$configObject -isnot [PSCustomObject]" in ps1_text
+    assert "$PSBoundParameters.ContainsKey('ConfigPath')" in ps1_text
+
+    pwsh_bin = shutil.which("pwsh") or shutil.which("powershell")
+    if pwsh_bin is None:
+        pytest.skip("pwsh/powershell not installed on host")
+
+    def _run_ps1(cfg_path: Path, label: str) -> subprocess.CompletedProcess[str]:
+        return _run_pwsh_redirected(
+            pwsh_bin,
+            [
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                str(ps1_path),
+                "-ConfigPath",
+                str(cfg_path),
+                "-NoPause",
+            ],
+            tmp_dir=tmp_path,
+            label=label,
+        )
+
+    # 1. Explicit -ConfigPath pointing to non-existent file fails explicitly
+    missing_proc = _run_ps1(tmp_path / "does_not_exist.json", "missing_config")
+    assert missing_proc.returncode == 1
+    assert "Explicit -ConfigPath does not exist" in (missing_proc.stdout + missing_proc.stderr)
+
+    # 2. Non-object JSON ([], null) fails explicitly
+    for idx, bad_json in enumerate(("[]", "null")):
+        bad_file = tmp_path / f"non_object_{idx}.json"
+        bad_file.write_text(bad_json + "\n", encoding="utf-8", newline="\n")
+        proc = _run_ps1(bad_file, f"non_object_{idx}")
+        assert proc.returncode == 1
+        assert "top-level JSON object" in (proc.stdout + proc.stderr)
+
+    # 3. Invalid target_edition and layout typos fail explicitly (never silently fall back)
+    bad_target = tmp_path / "bad_target.json"
+    bad_target.write_text('{"target_edition": "sumer"}\n', encoding="utf-8", newline="\n")
+    proc_target = _run_ps1(bad_target, "bad_target_edition")
+    assert proc_target.returncode == 1
+    assert "Invalid 'target_edition'" in (proc_target.stdout + proc_target.stderr)
+
+    bad_layout = tmp_path / "bad_layout.json"
+    bad_layout.write_text('{"layout": "zpi"}\n', encoding="utf-8", newline="\n")
+    proc_layout = _run_ps1(bad_layout, "bad_layout")
+    assert proc_layout.returncode == 1
+    assert "Invalid 'layout'" in (proc_layout.stdout + proc_layout.stderr)
+
+
+def test_windows_local_sync_ps1_tests_use_redirected_noninteractive_helper(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """D-11: both Windows pwsh tests use _run_pwsh_redirected with -NonInteractive & temp files."""
+    from typing import Any, BinaryIO, cast
+
+    tree = ast.parse(Path(__file__).read_text("utf-8"))
+    target_names = {
+        "test_windows_local_sync_ps1_ast_parses_cleanly",
+        "test_windows_local_sync_ps1_rejects_missing_config_non_object_json_and_typos",
+    }
+    found_funcs: dict[str, ast.FunctionDef] = {
+        node.name: node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name in target_names
+    }
+    assert set(found_funcs) == target_names
+
+    for fn_name, fn_node in found_funcs.items():
+        called_names: set[str] = set()
+        used_capture_output = False
+        for child in ast.walk(fn_node):
+            if isinstance(child, ast.Call):
+                if isinstance(child.func, ast.Name):
+                    called_names.add(child.func.id)
+                for kw in child.keywords:
+                    if kw.arg == "capture_output":
+                        used_capture_output = True
+        assert not used_capture_output, f"{fn_name} must not use capture_output=True pipes"
+        assert "_run_pwsh_redirected" in called_names, (
+            f"{fn_name} must invoke _run_pwsh_redirected()"
+        )
+
+    helper = globals().get("_run_pwsh_redirected")
+    assert callable(helper), "_run_pwsh_redirected helper must be defined"
+
+    captured_calls: list[dict[str, object]] = []
+
+    def fake_subprocess_run(
+        args: Sequence[str],
+        **kwargs: Any,
+    ) -> subprocess.CompletedProcess[bytes]:
+        captured_calls.append({"args": list(args), "kwargs": dict(kwargs)})
+        out_fh = cast(BinaryIO, kwargs["stdout"])
+        err_fh = cast(BinaryIO, kwargs["stderr"])
+        out_fh.write(b"PS1_AST_OK\xff\n")
+        err_fh.write(b"err\xfe\n")
+        out_fh.flush()
+        err_fh.flush()
+        return subprocess.CompletedProcess(list(args), 0)
+
+    monkeypatch.setattr(subprocess, "run", fake_subprocess_run)
+    proc = cast(
+        subprocess.CompletedProcess[str],
+        helper(
+            "pwsh",
+            ["-Command", "Write-Output ok"],
+            tmp_dir=tmp_path,
+            label="unit_sample",
+            timeout=15.0,
+        ),
+    )
+    assert len(captured_calls) == 1
+    assert captured_calls[0]["args"] == [
+        "pwsh",
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "Write-Output ok",
+    ]
+    call_kwargs = cast(dict[str, object], captured_calls[0]["kwargs"])
+    assert "capture_output" not in call_kwargs
+    assert call_kwargs["stdin"] is subprocess.DEVNULL
+    assert call_kwargs["timeout"] == 15.0
+    assert call_kwargs["check"] is False
+    assert (tmp_path / "unit_sample.stdout.txt").is_file()
+    assert (tmp_path / "unit_sample.stderr.txt").is_file()
+    assert proc.returncode == 0
+    assert "PS1_AST_OK\ufffd" in proc.stdout
+    assert "err\ufffd" in proc.stderr
+
+
+def test_local_sync_rejects_symlinked_bundle_changelog_and_json_before_steamcmd(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    session_core_editions: dict[str, BuiltEditionPaths],
+) -> None:
+    """CR-03: Reject symlinked/escaped bundle files (CHANGELOG_*.md, JSONs) before SteamCMD."""
+    from ets2_realism.publish.local_sync import run_local_workshop_sync
+
+    bundle_dir, _ = _stage_fake_bundle(
+        tmp_path / "symlink_bundle",
+        session_core_editions,
+        nested_dist=True,
+    )
+    outside_secret = tmp_path / "outside_secret.txt"
+    outside_secret.write_text("TOP_SECRET_DATA\n", encoding="utf-8")
+
+    state_path = tmp_path / "state" / "published.json"
+    write_published_ledger(PublishedLedger(), state_path)
+    steamcmd_exe = tmp_path / "steamcmd.exe"
+    steamcmd_exe.write_bytes(b"")
+
+    steamcmd_invoked: list[list[str]] = []
+
+    def tracking_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        cwd: str | Path | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (capture_output, text, encoding, errors, timeout, env, cwd, check)
+        steamcmd_invoked.append(list(args))
+        return subprocess.CompletedProcess(list(args), 0, "", "")
+
+    real_is_symlink = Path.is_symlink
+    real_resolve = Path.resolve
+
+    def _make_fake_is_symlink(target: Path) -> object:
+        def _fake(path_obj: Path) -> bool:
+            return (real_resolve(path_obj) == target) or real_is_symlink(path_obj)
+
+        return _fake
+
+    # 1. Symlinked CHANGELOG_SUMMER.md must fail BEFORE SteamCMD upload is ever invoked
+    target_cl = real_resolve(bundle_dir / "dist" / "changelogs" / "CHANGELOG_SUMMER.md")
+    monkeypatch.setattr(Path, "is_symlink", _make_fake_is_symlink(target_cl))
+    with pytest.raises(ValueError, match="Symlinked or junctioned Changelog"):
+        run_local_workshop_sync(
+            steamcmd_executable=steamcmd_exe,
+            steam_username="local_maintainer",
+            summer_item_id=3111111111,
+            target_edition="summer",
+            bundle_dir=bundle_dir,
+            state_path=state_path,
+            baseline_dir=BASELINE_DIR,
+            runner=tracking_runner,
+        )
+    assert steamcmd_invoked == []
+
+    # 2. Containment escape (changelog resolving outside bundle root) is rejected before SteamCMD
+    monkeypatch.setattr(Path, "is_symlink", real_is_symlink)
+
+    def _fake_escape_resolve(path_obj: Path, strict: bool = False) -> Path:
+        resolved = real_resolve(path_obj, strict=strict)
+        if resolved == target_cl:
+            return real_resolve(outside_secret)
+        return resolved
+
+    monkeypatch.setattr(Path, "resolve", _fake_escape_resolve)
+    with pytest.raises(ValueError, match="escapes bundle directory"):
+        run_local_workshop_sync(
+            steamcmd_executable=steamcmd_exe,
+            steam_username="local_maintainer",
+            summer_item_id=3111111111,
+            target_edition="summer",
+            bundle_dir=bundle_dir,
+            state_path=state_path,
+            baseline_dir=BASELINE_DIR,
+            runner=tracking_runner,
+        )
+    monkeypatch.setattr(Path, "resolve", real_resolve)
+    assert steamcmd_invoked == []
+
+    # 3. Symlinked fetch_summary.json, prices.lock.json, and release_summary.json are rejected
+    for fname, expected_label in (
+        ("fetch_summary.json", "Fetch summary"),
+        ("prices.lock.json", "Bundle prices lockfile"),
+        ("release_summary.json", "Release summary"),
+    ):
+        target_file = real_resolve(bundle_dir / "dist" / fname)
+        monkeypatch.setattr(Path, "is_symlink", _make_fake_is_symlink(target_file))
+        with pytest.raises(ValueError, match=f"Symlinked or junctioned {expected_label}"):
+            run_local_workshop_sync(
+                steamcmd_executable=steamcmd_exe,
+                steam_username="local_maintainer",
+                summer_item_id=3111111111,
+                target_edition="summer",
+                bundle_dir=bundle_dir,
+                state_path=state_path,
+                baseline_dir=BASELINE_DIR,
+                runner=tracking_runner,
+            )
+    assert steamcmd_invoked == []
+
+
+def test_local_sync_and_cli_steamcmd_run_resolve_relative_steamcmd_executable(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    session_core_editions: dict[str, BuiltEditionPaths],
+) -> None:
+    """CR-04: relative --steamcmd resolves to absolute path matching working_dir in cached_login."""
+    import ets2_realism.cli.publish_cmd as publish_cmd_mod
+    from ets2_realism.cli import main
+    from ets2_realism.publish.local_sync import run_local_workshop_sync
+
+    tools_dir = tmp_path / "tools" / "steamcmd"
+    tools_dir.mkdir(parents=True)
+    exe_file = tools_dir / "steamcmd.exe"
+    exe_file.write_bytes(b"")
+    monkeypatch.chdir(tmp_path)
+
+    bundle_dir, _ = _stage_fake_bundle(
+        tmp_path / "rel_bundle",
+        session_core_editions,
+        nested_dist=True,
+    )
+    state_path = tmp_path / "state" / "published.json"
+    write_published_ledger(PublishedLedger(), state_path)
+
+    recorded: list[tuple[list[str], str | None]] = []
+
+    def _fake_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        cwd: str | Path | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (capture_output, text, encoding, errors, timeout, env, check)
+        argv = list(args)
+        recorded.append((argv, str(cwd) if cwd is not None else None))
+        if "+quit" in argv:
+            return subprocess.CompletedProcess(argv, 0, "Steam Console Client\n", "")
+        return subprocess.CompletedProcess(
+            argv,
+            0,
+            "Logged in OK\nWorkshop item 3111111111\nCommitting update...Success.\n",
+            "",
+        )
+
+    res = run_local_workshop_sync(
+        steamcmd_executable=Path("tools/steamcmd/steamcmd.exe"),
+        steam_username="local_maintainer",
+        summer_item_id=3111111111,
+        target_edition="summer",
+        bundle_dir=bundle_dir,
+        state_path=state_path,
+        prices_lock_out_path=tmp_path / "state" / "prices.lock.json",
+        changelogs_out_dir=tmp_path,
+        baseline_dir=BASELINE_DIR,
+        runner=_fake_runner,
+    )
+    assert res.ok is True
+    assert len(recorded) == 2
+    for argv, cwd_val in recorded:
+        assert Path(argv[0]) == exe_file.resolve()
+        assert cwd_val == str(tools_dir.resolve())
+
+    # CLI publish steamcmd-run --auth-mode cached_login with relative --steamcmd
+    recorded.clear()
+    vdf_path = tmp_path / "workshop-summer.vdf"
+    vdf_path.write_text(
+        '"workshopitem"\n{\n'
+        '\t"appid"\t\t"227300"\n'
+        '\t"publishedfileid"\t\t"3111111111"\n'
+        f'\t"contentfolder"\t\t"{str(tmp_path / "stage").replace(chr(92), chr(92) * 2)}"\n'
+        '\t"changenote"\t\t"Weekly update"\n'
+        "}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("STEAM_USERNAME", "local_maintainer")
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.setattr(publish_cmd_mod.subprocess, "run", _fake_runner)
+    rc = main(
+        [
+            "publish",
+            "steamcmd-run",
+            "--steamcmd",
+            "tools/steamcmd/steamcmd.exe",
+            "--vdf",
+            str(vdf_path),
+            "--edition",
+            "summer",
+            "--publishedfileid",
+            "3111111111",
+            "--auth-mode",
+            "cached_login",
+            "--receipt-out",
+            str(tmp_path / "rel-receipt.json"),
+        ]
+    )
+    capsys.readouterr()
+    assert rc == 0
+    assert len(recorded) == 2
+    for argv, cwd_val in recorded:
+        assert Path(argv[0]) == exe_file.resolve()
+        assert cwd_val == str(tools_dir.resolve())
+
+
+def test_local_sync_total_failure_preserves_prices_lock_and_partial_failure_blocks_git_push(
+    tmp_path: Path,
+    session_core_editions: dict[str, BuiltEditionPaths],
+) -> None:
+    """WR-01: total failure preserves prices.lock/git; partial failure never runs git push."""
+    from ets2_realism.publish.local_sync import run_local_workshop_sync
+
+    bundle_dir, _ = _stage_fake_bundle(
+        tmp_path / "wr01_bundle",
+        session_core_editions,
+        nested_dist=True,
+    )
+    repo_root = tmp_path / "repo"
+    state_path = repo_root / "state" / "published.json"
+    prices_lock_out = repo_root / "state" / "prices.lock.json"
+    write_published_ledger(PublishedLedger(), state_path)
+    original_lock_bytes = b'{"sentinel": "keep_me"}\n'
+    prices_lock_out.write_bytes(original_lock_bytes)
+    before_ledger = state_path.read_bytes()
+
+    steamcmd_exe = tmp_path / "steamcmd.exe"
+    steamcmd_exe.write_bytes(b"")
+
+    git_cmds: list[list[str]] = []
+
+    def _all_fail_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        cwd: str | Path | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (capture_output, text, encoding, errors, timeout, env, cwd, check)
+        cmd = list(args)
+        if cmd[0] == "git":
+            git_cmds.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        if "+quit" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, "Steam Console Client\n", "")
+        return subprocess.CompletedProcess(cmd, 5, "No cached credentials found\n", "")
+
+    # 1. Total upload failure -> prices.lock.json NOT overwritten, ledger untouched, 0 git calls
+    res_fail = run_local_workshop_sync(
+        steamcmd_executable=steamcmd_exe,
+        steam_username="local_maintainer",
+        summer_item_id=3111111111,
+        winter_item_id=3222222222,
+        bundle_dir=bundle_dir,
+        state_path=state_path,
+        prices_lock_out_path=prices_lock_out,
+        changelogs_out_dir=repo_root,
+        repo_root=repo_root,
+        baseline_dir=BASELINE_DIR,
+        git_commit=True,
+        git_push=True,
+        runner=_all_fail_runner,
+    )
+    assert res_fail.ok is False
+    assert res_fail.exit_code == 1
+    assert res_fail.prices_lock_updated is False
+    assert prices_lock_out.read_bytes() == original_lock_bytes
+    assert state_path.read_bytes() == before_ledger
+    assert res_fail.git_committed is False
+    assert res_fail.git_pushed is False
+    assert git_cmds == []
+
+    # 2. Partial failure (Summer ok, Winter fails) -> commits Summer only, NEVER runs git push
+    def _partial_fail_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        cwd: str | Path | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (capture_output, text, encoding, errors, timeout, env, cwd, check)
+        cmd = list(args)
+        if cmd[0] == "git":
+            git_cmds.append(cmd)
+            if cmd[1:4] == ["diff", "--cached", "--quiet"]:
+                return subprocess.CompletedProcess(cmd, 1, "", "")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        if "+quit" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, "Steam Console Client\n", "")
+        script_text = Path(cmd[cmd.index("+runscript") + 1]).read_text("utf-8")
+        if "workshop-summer.vdf" in script_text:
+            return subprocess.CompletedProcess(
+                cmd,
+                0,
+                "Logged in OK\nWorkshop item 3111111111\nCommitting update...Success.\n",
+                "",
+            )
+        return subprocess.CompletedProcess(cmd, 5, "No cached credentials found\n", "")
+
+    res_partial = run_local_workshop_sync(
+        steamcmd_executable=steamcmd_exe,
+        steam_username="local_maintainer",
+        summer_item_id=3111111111,
+        winter_item_id=3222222222,
+        bundle_dir=bundle_dir,
+        state_path=state_path,
+        prices_lock_out_path=prices_lock_out,
+        changelogs_out_dir=repo_root,
+        repo_root=repo_root,
+        baseline_dir=BASELINE_DIR,
+        git_commit=True,
+        git_push=True,
+        runner=_partial_fail_runner,
+    )
+    assert res_partial.ok is False
+    assert res_partial.exit_code == 1
+    assert res_partial.git_committed is True
+    assert res_partial.git_pushed is False
+    assert all(cmd[:2] != ["git", "push"] for cmd in git_cmds)
+    assert git_cmds[0][:3] == ["git", "add", "--"]
+    assert "CHANGELOG_SUMMER.md" in git_cmds[0][3:]
+    assert "CHANGELOG_WINTER.md" not in git_cmds[0][3:]
+
+
+def test_cli_steamcmd_run_missing_edition_in_release_summary_returns_exit_1(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """WR-06: partial release_summary.json missing --edition returns exit 1 (no KeyError)."""
+    from ets2_realism.cli import main
+
+    partial_summary = PhaseAReleaseSummary(
+        build_date="2026-11-20",
+        force_run=False,
+        any_changed=True,
+        snapshots_changed=False,
+        summer_changed=True,
+        winter_changed=False,
+        changed_editions=["summer"],
+        editions={
+            "summer": EditionReleaseResult(
+                edition="summer",
+                changed=True,
+                snapshot_changed=False,
+                package_version="1.62-2026.47",
+                previous_package_version=None,
+                payload_sha256="1" * 64,
+                snapshot_sha256="2" * 64,
+                workshop_dir=Path("dist/workshop/summer"),
+                local_zip_path=Path("dist/local/summer.zip"),
+                snapshot_path=Path("dist/snapshots/summer.json"),
+                changelog_path=Path("CHANGELOG_SUMMER.md"),
+                validation_ok=True,
+            ),
+        },
+    )
+    rs_path = tmp_path / "partial_release_summary.json"
+    rs_path.write_text(
+        json.dumps(partial_summary.model_dump(mode="json"), indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    vdf_path = tmp_path / "winter.vdf"
+    vdf_path.write_text('"workshopitem"\n{\n}\n', encoding="utf-8")
+    monkeypatch.setenv("STEAM_USERNAME", "local_user")
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+
+    rc = main(
+        [
+            "publish",
+            "steamcmd-run",
+            "--steamcmd",
+            str(tmp_path / "steamcmd.exe"),
+            "--vdf",
+            str(vdf_path),
+            "--edition",
+            "winter",
+            "--publishedfileid",
+            "3222222222",
+            "--auth-mode",
+            "cached_login",
+            "--release-summary",
+            str(rs_path),
+            "--receipt-out",
+            str(tmp_path / "winter-receipt.json"),
+        ]
+    )
+    cap = capsys.readouterr()
+    assert rc == 1
+    assert "Release summary is missing edition 'winter'" in cap.err
+
+
+def test_local_sync_partial_release_summary_raises_value_error_not_key_error(
+    tmp_path: Path,
+    session_core_editions: dict[str, BuiltEditionPaths],
+) -> None:
+    """WR-06: partial release_summary.json raises clean ValueError when targeted edition missing."""
+    from ets2_realism.publish.local_sync import run_local_workshop_sync
+
+    bundle_dir, _ = _stage_fake_bundle(
+        tmp_path / "partial_rs_bundle",
+        session_core_editions,
+        nested_dist=True,
+    )
+    rs_path = bundle_dir / "dist" / "release_summary.json"
+    raw_rs = json.loads(rs_path.read_text("utf-8"))
+    del raw_rs["editions"]["winter"]
+    rs_path.write_text(json.dumps(raw_rs, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+    state_path = tmp_path / "state" / "published.json"
+    write_published_ledger(PublishedLedger(), state_path)
+
+    with pytest.raises(ValueError, match="Release summary is missing edition 'winter'"):
+        run_local_workshop_sync(
+            summer_item_id=3111111111,
+            winter_item_id=3222222222,
+            bundle_dir=bundle_dir,
+            target_edition="all",
+            state_path=state_path,
+            baseline_dir=BASELINE_DIR,
+            dry_run=True,
+        )
+
+    # Targeting only the present edition succeeds cleanly without KeyError
+    res_summer = run_local_workshop_sync(
+        summer_item_id=3111111111,
+        bundle_dir=bundle_dir,
+        target_edition="summer",
+        state_path=state_path,
+        baseline_dir=BASELINE_DIR,
+        dry_run=True,
+    )
+    assert res_summer.ok is True
+    assert res_summer.editions["summer"].status == "dry_run_prepared"
+    assert res_summer.editions["winter"].status == "skipped_not_targeted"
+
+
+def test_local_sync_dry_run_without_item_ids_and_unchanged_without_steamcmd(
+    tmp_path: Path,
+    session_core_editions: dict[str, BuiltEditionPaths],
+) -> None:
+    """WR-07: dry-run works without item IDs; unchanged non-dry-run works without steamcmd."""
+    from ets2_realism.publish.local_sync import run_local_workshop_sync
+
+    bundle_dir, release_summary = _stage_fake_bundle(
+        tmp_path / "wr07_bundle",
+        session_core_editions,
+        nested_dist=True,
+    )
+    state_path = tmp_path / "state" / "published.json"
+    write_published_ledger(PublishedLedger(), state_path)
+
+    # 1. Standalone dry-run without item IDs, steamcmd, or username succeeds cleanly
+    dry_res = run_local_workshop_sync(
+        bundle_dir=bundle_dir,
+        state_path=state_path,
+        baseline_dir=BASELINE_DIR,
+        dry_run=True,
+    )
+    assert dry_res.ok is True
+    assert dry_res.exit_code == 0
+    assert dry_res.editions["summer"].status == "dry_run_prepared"
+    assert dry_res.editions["summer"].publishedfileid is None
+    assert dry_res.editions["winter"].status == "dry_run_prepared"
+    assert dry_res.editions["winter"].publishedfileid is None
+
+    # 2. Non-dry-run with changed edition still requires steamcmd/username/item ID
+    with pytest.raises(ValueError, match="steamcmd_executable is required"):
+        run_local_workshop_sync(
+            summer_item_id=3111111111,
+            target_edition="summer",
+            bundle_dir=bundle_dir,
+            state_path=state_path,
+            baseline_dir=BASELINE_DIR,
+            dry_run=False,
+        )
+
+    # 3. Non-dry-run when all targeted editions are already unchanged needs no steamcmd
+    synced_editions: dict[Season, PublishedEditionState] = {}
+    for edition in ("summer", "winter"):
+        ed_key: Season = edition
+        cand = release_summary.editions[ed_key].candidate_state
+        assert cand is not None
+        synced_editions[ed_key] = cand
+    write_published_ledger(PublishedLedger(editions=synced_editions), state_path)
+
+    noop_res = run_local_workshop_sync(
+        bundle_dir=bundle_dir,
+        state_path=state_path,
+        prices_lock_out_path=tmp_path / "state" / "prices.lock.json",
+        baseline_dir=BASELINE_DIR,
+        dry_run=False,
+    )
+    assert noop_res.ok is True
+    assert noop_res.exit_code == 0
+    assert noop_res.editions["summer"].status == "skipped_unchanged"
+    assert noop_res.editions["winter"].status == "skipped_unchanged"

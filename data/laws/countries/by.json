@@ -17,7 +17,7 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Belarus Traffic Rules (PDD): 60 km/h urban, 90/100/120 km/h cars, 70/90/90 km/h trucks."
+    "Belarus Traffic Rules (PDD RB p. 89.2): 60 km/h urban, 90/100/120 km/h cars, 70/90/90 km/h trucks, 60/90/100/100 km/h buses/touring coaches; motorway urban_limit aligned to motorway limit (120/90/100 km/h across car/truck/bus)."
   ],
   "summer": {
     "lights_mandatory": false,
@@ -42,7 +42,7 @@
           "limit": 100,
           "max_limit": 100,
           "uncommon": null,
-          "urban_limit": 60
+          "urban_limit": 100
         }
       ],
       "car": [
@@ -65,7 +65,7 @@
           "limit": 120,
           "max_limit": null,
           "uncommon": null,
-          "urban_limit": 60
+          "urban_limit": 120
         }
       ],
       "truck": [
@@ -88,7 +88,7 @@
           "limit": 90,
           "max_limit": 90,
           "uncommon": null,
-          "urban_limit": 60
+          "urban_limit": 90
         }
       ]
     }
@@ -116,7 +116,7 @@
           "limit": 100,
           "max_limit": 100,
           "uncommon": null,
-          "urban_limit": 60
+          "urban_limit": 100
         }
       ],
       "car": [
@@ -139,7 +139,7 @@
           "limit": 120,
           "max_limit": null,
           "uncommon": null,
-          "urban_limit": 60
+          "urban_limit": 120
         }
       ],
       "truck": [
@@ -162,7 +162,7 @@
           "limit": 90,
           "max_limit": 90,
           "uncommon": null,
-          "urban_limit": 60
+          "urban_limit": 90
         }
       ]
     }

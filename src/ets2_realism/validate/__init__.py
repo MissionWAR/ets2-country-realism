@@ -1,4 +1,4 @@
-"""Offline SCS Workshop Validator and ETS2 1.62 realism invariant facade."""
+"""Offline SCS Workshop Validator and ETS2 realism invariant facade."""
 
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ from ets2_realism.validate.models import (
 from ets2_realism.validate.workshop import (
     ALLOWED_MANIFEST_ATTRS,
     ALLOWED_SCS_ASSET_EXTENSIONS,
+    EXPECTED_CORE_COUNTRY_SLUGS,
     FORBIDDEN_EXTENSIONS,
     FORBIDDEN_TOTEM_EXTENSIONS,
     MAX_DESCRIPTION_BYTES,
@@ -36,6 +37,7 @@ from ets2_realism.validate.workshop import (
 __all__ = [
     "ALLOWED_MANIFEST_ATTRS",
     "ALLOWED_SCS_ASSET_EXTENSIONS",
+    "EXPECTED_CORE_COUNTRY_SLUGS",
     "FORBIDDEN_EXTENSIONS",
     "FORBIDDEN_LICENSE_TAINT_PATTERNS",
     "FORBIDDEN_TOTEM_EXTENSIONS",

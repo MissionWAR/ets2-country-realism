@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import math
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final, Literal, cast
@@ -17,6 +17,7 @@ from ets2_realism.audit.models import (
     LaneSpeedClass,
     OsmSpeedAuditReport,
     OverpassSpotCheck,
+    OverpassTagCount,
     SpeedAuditAllowlist,
     SpeedAuditAllowlistEntry,
     SpeedDriftFinding,
@@ -63,7 +64,10 @@ _KMH_SPEED_RE: Final[re.Pattern[str]] = re.compile(
 )
 _CONDITIONAL_NON_GENERAL_RE: Final[re.Pattern[str]] = re.compile(
     r"\b(?:wet|snow|rain|fog|ice|winter|summer|night|dusk|dawn|sunrise|sunset|school|"
-    r"mo|tu|we|th|fr|sa|su)\b|\b\d{1,2}:\d{2}\b",
+    r"mo|tu|we|th|fr|sa|su|"
+    r"jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|"
+    r"january|february|march|april|june|july|august|september|october|november|december)\b"
+    r"|\b\d{1,2}:\d{2}\b",
     re.IGNORECASE,
 )
 _NEGATED_CLAUSE_RE: Final[re.Pattern[str]] = re.compile(
@@ -283,7 +287,7 @@ def _extract_osm_country_speeds(
 ) -> dict[tuple[RoadBucket, VehicleSpeedClass], tuple[int, str]]:
     """Extract normalized OSM speed limits per (road_bucket, vehicle_class) from rule objects."""
     extracted: dict[tuple[RoadBucket, VehicleSpeedClass], tuple[int, str]] = {}
-    extracted_specificity: dict[tuple[RoadBucket, VehicleSpeedClass], int] = {}
+    extracted_priority: dict[tuple[RoadBucket, VehicleSpeedClass], tuple[int, int]] = {}
 
     for rule_obj in rules:
         if not isinstance(rule_obj, dict):
@@ -298,21 +302,27 @@ def _extract_osm_country_speeds(
         tag_candidates: dict[VehicleSpeedClass, tuple[str, ...]] = {
             "car": ("maxspeed",),
             "truck": ("maxspeed:hgv", "maxspeed:hgv:conditional", "maxspeed:goods"),
-            "bus": ("maxspeed:bus", "maxspeed:bus:conditional"),
+            "bus": (
+                "maxspeed:coach",
+                "maxspeed:coach:conditional",
+                "maxspeed:bus",
+                "maxspeed:bus:conditional",
+            ),
         }
 
         for vehicle_cls in _VEHICLE_ORDER:
             key = (bucket, vehicle_cls)
-            prev_spec = extracted_specificity.get(key)
-            if prev_spec is not None and specificity >= prev_spec:
-                continue
-            for tag_key in tag_candidates[vehicle_cls]:
+            prev_priority = extracted_priority.get(key)
+            for tag_rank, tag_key in enumerate(tag_candidates[vehicle_cls]):
                 if tag_key not in tags:
                     continue
+                candidate_priority = (specificity, tag_rank)
+                if prev_priority is not None and candidate_priority >= prev_priority:
+                    break
                 parsed = _parse_osm_speed_value(tags[tag_key], target_unit=target_unit)
                 if parsed is not None:
                     extracted[key] = parsed
-                    extracted_specificity[key] = specificity
+                    extracted_priority[key] = candidate_priority
                     break
 
     return extracted
@@ -573,6 +583,19 @@ def run_osm_speed_audit(
     )
 
 
+def _format_overpass_highway_counts(
+    counts_by_highway: Mapping[str, Sequence[OverpassTagCount]],
+) -> str:
+    """Format sanitized per-highway Overpass tag counts into a semicolon-separated summary."""
+    parts: list[str] = []
+    for hw, counts in sorted(counts_by_highway.items()):
+        vals = ", ".join(
+            f"`{_sanitize_markdown_inline(c.value, max_len=40)}` ({c.count})" for c in counts
+        )
+        parts.append(f"{_sanitize_markdown_inline(hw, max_len=32)}: {vals}")
+    return "; ".join(parts)
+
+
 def render_osm_speed_drift_markdown(report: OsmSpeedAuditReport) -> str:
     """Render a sanitized deterministic UTF-8 LF Markdown report for CI summaries and issues."""
     lines: list[str] = [
@@ -648,15 +671,18 @@ def render_osm_speed_drift_markdown(report: OsmSpeedAuditReport) -> str:
                 err = _sanitize_markdown_inline(spot.error or "unknown error", max_len=180)
                 lines.append(f"- **`{spot.iso2}` (failed):** {err}")
                 continue
-            summary_parts: list[str] = []
-            for hw, counts in sorted(spot.top_maxspeed_by_highway.items()):
-                vals = ", ".join(
-                    f"`{_sanitize_markdown_inline(c.value, max_len=40)}` ({c.count})"
-                    for c in counts
+            joined = (
+                _format_overpass_highway_counts(spot.top_maxspeed_by_highway)
+                or "no maxspeed tags sampled"
+            )
+            if spot.top_maxspeed_coach_by_highway:
+                coach_joined = _format_overpass_highway_counts(spot.top_maxspeed_coach_by_highway)
+                lines.append(
+                    f"- **`{spot.iso2}` ({spot.ways_sampled} ways):** "
+                    f"{joined}; maxspeed:coach: {coach_joined}"
                 )
-                summary_parts.append(f"{_sanitize_markdown_inline(hw, max_len=32)}: {vals}")
-            joined = "; ".join(summary_parts) if summary_parts else "no maxspeed tags sampled"
-            lines.append(f"- **`{spot.iso2}` ({spot.ways_sampled} ways):** {joined}")
+            else:
+                lines.append(f"- **`{spot.iso2}` ({spot.ways_sampled} ways):** {joined}")
 
     if report.taginfo_distributions:
         lines.extend(["", "## Taginfo Global Maxspeed Distributions", ""])

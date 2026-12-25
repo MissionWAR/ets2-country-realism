@@ -17,7 +17,7 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "RGC Art. 48: cars 90/90/120, trucks 80/90/90, buses 90/100/100 km/h year-round (no winter truck drop; fixes V1 100 km/h anomaly).",
+    "RGC Art. 48: cars 90/90/120, trucks 80/90/90, buses 90/90/100 km/h year-round (no winter truck drop; fixes V1 100 km/h anomaly and bus expressway inversion).",
     "No general clear-daytime headlight mandate in Spain; preserves 60t EMS axle mass limit."
   ],
   "summer": {
@@ -33,8 +33,8 @@
         },
         {
           "lane_speed_class": "expressway",
-          "limit": 100,
-          "max_limit": 100,
+          "limit": 90,
+          "max_limit": 90,
           "uncommon": null,
           "urban_limit": 50
         },
@@ -107,8 +107,8 @@
         },
         {
           "lane_speed_class": "expressway",
-          "limit": 100,
-          "max_limit": 100,
+          "limit": 90,
+          "max_limit": 90,
           "uncommon": null,
           "urban_limit": 50
         },

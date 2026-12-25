@@ -1,4 +1,4 @@
-"""Regression tests keeping user and contributor documentation synced with v1.1 code."""
+"""Regression tests keeping user and contributor documentation synced with v2.0 code."""
 
 from __future__ import annotations
 
@@ -11,6 +11,8 @@ import pytest
 
 import ets2_realism
 from ets2_realism.cli import build_parser
+from ets2_realism.validate.invariants import check_license_taint_bytes
+from ets2_realism.validate.models import ValidationCollector
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -20,6 +22,7 @@ USER_DOCS: tuple[pathlib.Path, ...] = (
     REPO_ROOT / "docs" / "USER_GUIDE.md",
     REPO_ROOT / "docs" / "CLI_REFERENCE.md",
     REPO_ROOT / "docs" / "ARCHITECTURE.md",
+    REPO_ROOT / "docs" / "WORKSHOP_PUBLISHING.md",
 )
 
 _STALE_TOKEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -236,7 +239,7 @@ def test_user_docs_contain_zero_stale_tokens_and_workstation_paths(
 
 
 def test_user_docs_relative_markdown_links_and_anchors_resolve_on_disk() -> None:
-    """Verify every relative file link and intra-document #anchor across all 5 docs resolves."""
+    """Verify every relative file link and intra-document #anchor across all 6 docs resolves."""
     checked_file_links = 0
     checked_anchor_links = 0
     broken: list[str] = []
@@ -445,3 +448,144 @@ def test_docs_preserve_clean_room_read_only_osm_audit_boundary() -> None:
         assert boundary_re.search(text) is not None, (
             f"{rel_path} must state that quarantined OSM audit data is never an input to mod builds"
         )
+
+
+def test_docs_document_coach_bus_speed_limit_policy_and_stay_taint_free() -> None:
+    """Verify Coach (bus) policy docs in USER_GUIDE.md and README.md stay concise and taint-free."""
+    user_guide_path = REPO_ROOT / "docs" / "USER_GUIDE.md"
+    readme_path = REPO_ROOT / "README.md"
+    user_guide = user_guide_path.read_text("utf-8")
+    readme = readme_path.read_text("utf-8")
+
+    heading = "## 7. Coach (`bus`) Speed-Limit Policy"
+    assert heading in user_guide, (
+        f"Missing Coach policy section heading {heading!r} in USER_GUIDE.md"
+    )
+    section_tail = user_guide.split(heading, 1)[1]
+    section_body = heading + section_tail.split("\n## ", 1)[0]
+
+    for token in (
+        "M3 Class III",
+        "2002/85/EC",
+        "Tempo-100",
+        "60 mph",
+        "Finland",
+        "Estonia",
+        "Lithuania",
+        "Latvia",
+        "motorway.urban_limit",
+        "data/laws/countries/",
+    ):
+        assert token in section_body, f"Missing Coach policy token {token!r} in USER_GUIDE.md §7"
+
+    table_rows = [line for line in section_body.splitlines() if line.startswith("| ")]
+    assert len(table_rows) <= 15, (
+        f"USER_GUIDE.md §7 must not duplicate a 55/56-row lookup table ({len(table_rows)} rows)"
+    )
+
+    cap_heading = "### Key Technical Capabilities"
+    assert cap_heading in readme
+    cap_block = readme.split(cap_heading, 1)[1].split("\n---", 1)[0]
+    coach_bullets = [
+        line for line in cap_block.splitlines() if line.startswith("- ") and "Coach (`bus`)" in line
+    ]
+    assert len(coach_bullets) == 1, "README.md must include exactly one Coach (`bus`) bullet"
+    coach_bullet = coach_bullets[0]
+    for token in (
+        "M3 Class III",
+        "Tempo-100",
+        "2002/85/EC",
+        "60 mph",
+        "Finland",
+        "Estonia",
+        "docs/USER_GUIDE.md#7-coach-bus-speed-limit-policy",
+    ):
+        assert token in coach_bullet, f"Missing Coach policy token {token!r} in README.md bullet"
+
+    for label, payload in (
+        ("docs/USER_GUIDE.md", user_guide_path.read_bytes()),
+        ("README.md#coach-bullet", coach_bullet.encode("utf-8")),
+    ):
+        collector = ValidationCollector()
+        check_license_taint_bytes(payload, label, collector)
+        report = collector.build_report(label, "workshop")
+        assert report.ok is True, f"License taint detected in {label}: {report.issues}"
+        assert report.issues == []
+
+
+def test_docs_document_v2_0_publishing_baseline_and_structural_architecture() -> None:
+    """Verify v2.0 README/ARCHITECTURE/CONTRIBUTING sync and clean-room WORKSHOP_PUBLISHING.md."""
+    readme = (REPO_ROOT / "README.md").read_text("utf-8")
+    arch = (REPO_ROOT / "docs" / "ARCHITECTURE.md").read_text("utf-8")
+    contributing = (REPO_ROOT / "CONTRIBUTING.md").read_text("utf-8")
+    workshop_pub_path = REPO_ROOT / "docs" / "WORKSHOP_PUBLISHING.md"
+
+    for token in (
+        "docs/WORKSHOP_PUBLISHING.md",
+        "ci.yml",
+        "phase-a-release.yml",
+        "workshop-spike.yml",
+        "osm-speed-audit.yml",
+        "baseline diff",
+        "baseline refresh",
+        "publish local-sync",
+        "scripts/local_workshop_sync.",
+        "vars.ENABLE_CLOUD_PHASE_B",
+    ):
+        assert token in readme, f"README.md missing v2.0 documentation token {token!r}"
+    assert "All three workflows" not in readme, "README.md still mentions 'All three workflows'"
+    assert "v1.1 check suite" not in readme, "README.md still mentions stale 'v1.1 check suite'"
+
+    assert re.search(r"\*\*90\*\*|90 modules", arch) is None, (
+        "docs/ARCHITECTURE.md must not hardcode the stale 90 Python module count"
+    )
+    for token in ("12 subpackages", "paths.py", "baseline/diff.py", "baseline/refresh.py"):
+        assert token in arch, (
+            f"docs/ARCHITECTURE.md missing v2.0 structural/baseline token {token!r}"
+        )
+
+    baseline_rows = [line for line in arch.splitlines() if line.startswith("| `baseline/` |")]
+    assert len(baseline_rows) == 1, "Expected exactly one `baseline/` row in AST DAG wall table"
+    baseline_row = baseline_rows[0]
+    assert "none AST-enforced" not in baseline_row
+    for forbidden_imp in (
+        "httpx",
+        "openpyxl",
+        "normalize",
+        "registry",
+        "fetch",
+        "package",
+        "validate",
+        "merge",
+        "publish",
+        "audit",
+        "cli",
+    ):
+        assert f"`{forbidden_imp}`" in baseline_row, (
+            f"docs/ARCHITECTURE.md baseline/ AST wall row missing `{forbidden_imp}`"
+        )
+
+    for token in (
+        "dry_run",
+        "target_edition",
+        "force_publish_override",
+        "vars.ENABLE_CLOUD_PHASE_B",
+        "publish local-sync",
+        "docs/WORKSHOP_PUBLISHING.md",
+    ):
+        assert token in contributing, (
+            f"CONTRIBUTING.md missing v2.0 maintainer workflow token {token!r}"
+        )
+    assert re.search(r"\bforce_run\b", contributing) is None, (
+        "CONTRIBUTING.md still mentions retired force_run workflow_dispatch input"
+    )
+
+    collector = ValidationCollector()
+    check_license_taint_bytes(
+        workshop_pub_path.read_bytes(), "docs/WORKSHOP_PUBLISHING.md", collector
+    )
+    report = collector.build_report("docs/WORKSHOP_PUBLISHING.md", "workshop")
+    assert report.ok is True, (
+        f"License taint detected in docs/WORKSHOP_PUBLISHING.md: {report.issues}"
+    )
+    assert report.issues == []

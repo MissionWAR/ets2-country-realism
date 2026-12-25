@@ -16,7 +16,7 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Greek Highway Code (KOK) Art. 20: cars 90/110/130 (urban motorway 80), trucks >3.5t with trailer 70/70/80, buses 80/90/100 km/h.",
+    "Greek Highway Code (KOK) Art. 20: cars 90/110/130 (urban motorway 80), trucks >3.5t with trailer 70/70/80, buses 80/90/100 (urban motorway 80) km/h.",
     "No general clear-daytime headlight mandate; preserves 44t 5-axle domestic mass limit (fixing reference-mod 3249064596 40t downgrade)."
   ],
   "summer": {
@@ -42,7 +42,7 @@
           "limit": 100,
           "max_limit": 100,
           "uncommon": null,
-          "urban_limit": 100
+          "urban_limit": 80
         }
       ],
       "car": [
@@ -116,7 +116,7 @@
           "limit": 100,
           "max_limit": 100,
           "uncommon": null,
-          "urban_limit": 100
+          "urban_limit": 80
         }
       ],
       "car": [

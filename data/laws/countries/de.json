@@ -17,7 +17,7 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "StVO §3 & §18: 0 denotes no general statutory car limit on Autobahn/dual-carriageway (advisory 130 km/h); trucks >7.5t 60 rural, 80 Autobahn.",
+    "StVO §3 & §18: 0 denotes no general statutory car limit on Autobahn/dual-carriageway (advisory 130 km/h); trucks >7.5t 60 rural, 80 Autobahn; StVO §18 Abs. 5 Nr. 3 Tempo-100 M3 Class III touring coaches 80/100/100 km/h (rural, dual-carriageway Kraftfahrstraßen, Autobahnen).",
     "No general clear-daytime headlight mandate in Germany."
   ],
   "summer": {
@@ -33,8 +33,8 @@
         },
         {
           "lane_speed_class": "expressway",
-          "limit": 80,
-          "max_limit": 80,
+          "limit": 100,
+          "max_limit": 100,
           "uncommon": null,
           "urban_limit": 50
         },
@@ -107,8 +107,8 @@
         },
         {
           "lane_speed_class": "expressway",
-          "limit": 80,
-          "max_limit": 80,
+          "limit": 100,
+          "max_limit": 100,
           "uncommon": null,
           "urban_limit": 50
         },

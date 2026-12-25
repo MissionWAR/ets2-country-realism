@@ -1,4 +1,4 @@
-"""ETS2 1.62 core realism invariants and reference-mod regression tests."""
+"""ETS2 core realism invariants and reference-mod regression tests."""
 
 from __future__ import annotations
 
@@ -6,6 +6,12 @@ import pathlib
 import shutil
 import zipfile
 
+from ets2_realism.baseline.models import (
+    BaselineCountry,
+    BaselineSpeedLimit,
+    CountriesBaseline,
+    SpeedLimitsBaseline,
+)
 from ets2_realism.package import BuiltEditionPaths
 from ets2_realism.sii.country import CountryDataModel, parse_country_data
 from ets2_realism.sii.document import SiiDocument
@@ -641,3 +647,303 @@ def test_md03_combo_invariants_reject_dangling_board_tokens_without_locales_and_
     assert any(
         i.code == "ETS2R-INV-TOTEM-BOARDS" and "non-<sup>" in i.detail for i in col_sup.items
     )
+
+
+# ---------------------------------------------------------------------------
+# Phase 11 (PATCH-02 / PATCH-04): Baseline-driven parity, version-neutral
+# diagnostics, public EXPECTED_CORE_COUNTRY_SLUGS export, and Iceland floor
+# ---------------------------------------------------------------------------
+
+
+def _country_model_from_baseline(base: BaselineCountry) -> CountryDataModel:
+    return CountryDataModel(
+        unit_name=base.unit_name,
+        country_id=base.country_id,
+        name=base.name,
+        name_localized=base.name_localized,
+        country_code=base.country_code,
+        iso_country_code=base.iso_country_code,
+        iso_country_code_quoted=base.iso_country_code_quoted,
+        pos=base.pos,
+        fuel_price=base.fuel_price,
+        lights_mandatory=base.lights_mandatory,
+        driving_tired_offence=base.driving_tired_offence,
+        imperial_units=base.imperial_units,
+        leftside_traffic=base.leftside_traffic,
+        trailer_standalone=base.trailer_standalone,
+        time_zone=base.time_zone,
+        time_zone_name=base.time_zone_name,
+        secondary_time_zone_area=list(base.secondary_time_zone_area),
+        secondary_time_zone=list(base.secondary_time_zone),
+        secondary_time_zone_name=list(base.secondary_time_zone_name),
+        mass_limit_per_axle_count=list(base.mass_limit_per_axle_count),
+        regions=list(base.regions),
+        region_areas=list(base.region_areas),
+        extra_attributes={k: list(v) for k, v in base.extra_attributes.items()},
+    )
+
+
+def _speed_file_from_baseline(base: BaselineSpeedLimit) -> SpeedLimitsFile:
+    return SpeedLimitsFile(blocks=list(base.blocks))
+
+
+def test_expected_core_country_slugs_public_reexport_and_parity() -> None:
+    """D-06 / PATCH-02: ets2_realism.validate publicly re-exports EXPECTED_CORE_COUNTRY_SLUGS."""
+    import ets2_realism.validate as validate_pkg
+    import ets2_realism.validate.workshop as workshop_mod
+
+    assert "EXPECTED_CORE_COUNTRY_SLUGS" in validate_pkg.__all__
+    exported: object = getattr(validate_pkg, "EXPECTED_CORE_COUNTRY_SLUGS", None)
+    assert exported is workshop_mod.EXPECTED_CORE_COUNTRY_SLUGS
+    assert isinstance(exported, frozenset)
+    assert "uk" in exported
+
+
+def test_baseline_driven_leftside_and_imperial_parity_supports_ireland_and_rejects_mismatches(
+    session_baselines: SessionBaselines,
+) -> None:
+    """D-11 / PATCH-04: leftside_traffic & imperial_units follow BaselineCountry metadata."""
+    by_slug = {c.slug: c for c in session_baselines.countries.countries}
+    spd_by_slug = {s.slug: s for s in session_baselines.speeds.speed_limits}
+
+    uk_base = by_slug["uk"]
+    albania_base = by_slug["albania"]
+    assert uk_base.leftside_traffic is True
+    assert uk_base.imperial_units is True
+    assert albania_base.leftside_traffic is None
+    assert albania_base.imperial_units is None
+
+    ireland_base = BaselineCountry(
+        slug="ireland",
+        vfs_path="def/country/ireland.sui",
+        include_path="country/ireland.sui",
+        unit_name="country.data.ireland",
+        country_id=99,
+        name="Ireland",
+        name_localized="@@ireland@@",
+        country_code="IRL",
+        iso_country_code="irl",
+        iso_country_code_quoted=False,
+        pos=(-46000.0, 0.0, -18000.0),
+        fuel_price=1.75,
+        lights_mandatory=False,
+        driving_tired_offence=True,
+        imperial_units=False,
+        leftside_traffic=True,
+        trailer_standalone=True,
+        time_zone=60,
+        time_zone_name="@@tz_bst@@",
+        mass_limit_per_axle_count=[18000, 26000, 36000, 40000, 46000],
+    )
+    ireland_spd_base = spd_by_slug["uk"].model_copy(
+        update={
+            "slug": "ireland",
+            "vfs_path": "def/country/ireland/speed_limits.sii",
+        }
+    )
+
+    mini_countries_bl = CountriesBaseline(countries=[albania_base, ireland_base, uk_base])
+    mini_speeds_bl = SpeedLimitsBaseline(
+        speed_limits=[spd_by_slug["albania"], ireland_spd_base, spd_by_slug["uk"]]
+    )
+    base_models = {c.slug: _country_model_from_baseline(c) for c in mini_countries_bl.countries}
+    base_speeds = {s.slug: _speed_file_from_baseline(s) for s in mini_speeds_bl.speed_limits}
+
+    # Positive: synthetic Ireland (leftside_traffic=True, imperial_units=False) + UK + Albania pass.
+    ok_col = ValidationCollector()
+    validate_core_realism_invariants(
+        base_models,
+        base_speeds,
+        mini_countries_bl,
+        mini_speeds_bl,
+        session_baselines.locales,
+        ok_col,
+    )
+    assert ok_col.items == [], ok_col.items
+
+    # Negative: every True/False/None parity mismatch must emit its exact invariant code.
+    mutations: tuple[tuple[str, dict[str, bool | None], str], ...] = (
+        ("ireland", {"leftside_traffic": False}, "ETS2R-INV-LEFTSIDE"),
+        ("ireland", {"leftside_traffic": None}, "ETS2R-INV-LEFTSIDE"),
+        ("ireland", {"imperial_units": True}, "ETS2R-INV-IDENTITY"),
+        ("ireland", {"imperial_units": None}, "ETS2R-INV-IDENTITY"),
+        ("albania", {"leftside_traffic": True}, "ETS2R-INV-LEFTSIDE"),
+        ("albania", {"leftside_traffic": False}, "ETS2R-INV-LEFTSIDE"),
+        ("albania", {"imperial_units": False}, "ETS2R-INV-IDENTITY"),
+        ("uk", {"imperial_units": False}, "ETS2R-INV-IDENTITY"),
+        ("uk", {"leftside_traffic": None}, "ETS2R-INV-LEFTSIDE"),
+    )
+    for target_slug, update_fields, expected_code in mutations:
+        mut_models = dict(base_models)
+        mut_models[target_slug] = base_models[target_slug].model_copy(update=update_fields)
+        col = ValidationCollector()
+        validate_core_realism_invariants(
+            mut_models,
+            base_speeds,
+            mini_countries_bl,
+            mini_speeds_bl,
+            session_baselines.locales,
+            col,
+        )
+        codes = {issue.code for issue in col.items}
+        assert expected_code in codes, (
+            f"Expected {expected_code} for {target_slug} {update_fields}, got {col.items}"
+        )
+
+
+def test_version_neutral_invariant_diagnostics_core_and_promods(
+    session_baselines: SessionBaselines,
+) -> None:
+    """D-11 / PATCH-04: invariant diagnostic strings are version-neutral with zero '1.62' copy."""
+    by_slug = {c.slug: c for c in session_baselines.countries.countries}
+    spd_by_slug = {s.slug: s for s in session_baselines.speeds.speed_limits}
+
+    selected = ("germany", "russia", "spain")
+    mini_countries_bl = CountriesBaseline(countries=[by_slug[s] for s in selected])
+    mini_speeds_bl = SpeedLimitsBaseline(speed_limits=[spd_by_slug[s] for s in selected])
+
+    models = {s: _country_model_from_baseline(by_slug[s]) for s in selected}
+    speeds = {s: _speed_file_from_baseline(spd_by_slug[s]) for s in selected}
+
+    # Trigger ETS2R-INV-REGIONS, ETS2R-INV-SECONDARY-TZ, and ETS2R-INV-TZ-TOKEN in Core.
+    models["spain"] = models["spain"].model_copy(update={"regions": [], "region_areas": []})
+    models["russia"] = models["russia"].model_copy(
+        update={
+            "secondary_time_zone": [],
+            "secondary_time_zone_name": [],
+            "secondary_time_zone_area": [],
+        }
+    )
+    models["germany"] = models["germany"].model_copy(update={"time_zone_name": "@@tz_cet@@"})
+
+    core_col = ValidationCollector()
+    validate_core_realism_invariants(
+        models,
+        speeds,
+        mini_countries_bl,
+        mini_speeds_bl,
+        session_baselines.locales,
+        core_col,
+    )
+    by_code = {issue.code: issue.detail for issue in core_col.items}
+    assert "ETS2R-INV-REGIONS" in by_code
+    assert "from baseline" in by_code["ETS2R-INV-REGIONS"]
+    assert "1.62" not in by_code["ETS2R-INV-REGIONS"]
+
+    assert "ETS2R-INV-SECONDARY-TZ" in by_code
+    assert "from baseline" in by_code["ETS2R-INV-SECONDARY-TZ"]
+    assert "1.62" not in by_code["ETS2R-INV-SECONDARY-TZ"]
+
+    assert "ETS2R-INV-TZ-TOKEN" in by_code
+    assert "baseline locales.json whitelist" in by_code["ETS2R-INV-TZ-TOKEN"]
+    assert "1.62" not in by_code["ETS2R-INV-TZ-TOKEN"]
+
+    # Trigger ETS2R-INV-TZ-TOKEN via _check_tz_tokens_and_monotonic_axles() (ProMods/Combo path).
+    combo_col = ValidationCollector()
+    validate_combo_invariants(
+        {"germany": models["germany"]},
+        {"germany": speeds["germany"]},
+        session_baselines.locales,
+        combo_col,
+    )
+    combo_tz = [i for i in combo_col.items if i.code == "ETS2R-INV-TZ-TOKEN"]
+    assert combo_tz, combo_col.items
+    assert "baseline locales.json whitelist" in combo_tz[0].detail
+    assert "1.62" not in combo_tz[0].detail
+
+
+def test_iceland_axle_non_downgrade_floor_core_and_promods(
+    session_baselines: SessionBaselines,
+) -> None:
+    """D-11 / PATCH-04: ETS2R-INV-ICELAND enforces a non-downgrade 5-axle 60t floor."""
+    by_slug = {c.slug: c for c in session_baselines.countries.countries}
+    spd_by_slug = {s.slug: s for s in session_baselines.speeds.speed_limits}
+
+    iceland_base = by_slug["iceland"]
+    uk_base = by_slug["uk"]
+    iceland_spd_base = spd_by_slug["iceland"]
+    uk_spd_base = spd_by_slug["uk"]
+
+    iceland_spd_80 = SpeedLimitsFile(
+        blocks=[
+            block.model_copy(
+                update={
+                    "lanes": [
+                        lane.model_copy(update={"limit": 80, "max_limit": 80})
+                        for lane in block.lanes
+                    ]
+                }
+            )
+            if block.vehicle_speed_class == "truck"
+            else block
+            for block in iceland_spd_base.blocks
+        ]
+    )
+    uk_spd = _speed_file_from_baseline(uk_spd_base)
+    uk_pm_model = _country_model_from_baseline(uk_base).model_copy(
+        update={"regions": ["scotland", "wales"]}
+    )
+
+    def _run_core(cand_axles: list[int], base_axles: list[int]) -> set[str]:
+        bl_is = iceland_base.model_copy(update={"mass_limit_per_axle_count": base_axles})
+        cand_is = _country_model_from_baseline(bl_is).model_copy(
+            update={"mass_limit_per_axle_count": cand_axles}
+        )
+        col = ValidationCollector()
+        validate_core_realism_invariants(
+            {"iceland": cand_is},
+            {"iceland": iceland_spd_80},
+            CountriesBaseline(countries=[bl_is]),
+            SpeedLimitsBaseline(speed_limits=[iceland_spd_base]),
+            session_baselines.locales,
+            col,
+        )
+        return {issue.code for issue in col.items}
+
+    def _run_promods(cand_axles: list[int], base_axles: list[int]) -> set[str]:
+        bl_is = iceland_base.model_copy(update={"mass_limit_per_axle_count": base_axles})
+        cand_is = _country_model_from_baseline(bl_is).model_copy(
+            update={"mass_limit_per_axle_count": cand_axles}
+        )
+        col = ValidationCollector()
+        validate_promods_realism_invariants(
+            {"iceland": cand_is, "uk": uk_pm_model},
+            {"iceland": iceland_spd_80, "uk": uk_spd},
+            CountriesBaseline(countries=[bl_is, uk_base]),
+            SpeedLimitsBaseline(speed_limits=[iceland_spd_base, uk_spd_base]),
+            session_baselines.locales,
+            col,
+        )
+        return {issue.code for issue in col.items}
+
+    floor_60t = [18000, 29000, 38000, 46000, 60000]
+    upgrade_62t = [18000, 29000, 38000, 46000, 62000]
+    upgrade_68t = [18000, 29000, 38000, 46000, 60000, 68000]
+
+    # Positive: exact 60t floor, 5-axle 62t upgrade, and 6-axle 68t upgrade pass in Core & ProMods.
+    for cand_axles, base_axles in (
+        (floor_60t, floor_60t),
+        (upgrade_62t, upgrade_62t),
+        (upgrade_62t, floor_60t),
+        (upgrade_68t, upgrade_68t),
+        (upgrade_68t, floor_60t),
+    ):
+        assert _run_core(cand_axles, base_axles) == set(), (cand_axles, base_axles)
+        assert _run_promods(cand_axles, base_axles) == set(), (cand_axles, base_axles)
+
+    # Negative downgrades: 4-axle 40t, 5-axle 58t, and mid-index downgrade all fail with
+    # ETS2R-INV-ICELAND (and ETS2R-INV-AXLE) in both Core and ProMods.
+    for bad_axles in (
+        [18000, 26000, 36000, 40000],
+        [18000, 29000, 38000, 46000, 58000],
+        [18000, 28000, 38000, 46000, 60000],
+    ):
+        core_codes = _run_core(bad_axles, floor_60t)
+        pm_codes = _run_promods(bad_axles, floor_60t)
+        assert {"ETS2R-INV-ICELAND", "ETS2R-INV-AXLE"} <= core_codes, (bad_axles, core_codes)
+        assert {"ETS2R-INV-ICELAND", "ETS2R-INV-AXLE"} <= pm_codes, (bad_axles, pm_codes)
+
+    # Non-monotonic 6-axle array above the 5-axle floor must still fail ETS2R-INV-AXLE.
+    non_monotonic = [18000, 29000, 38000, 46000, 62000, 60000]
+    assert _run_core(non_monotonic, floor_60t) == {"ETS2R-INV-AXLE"}
+    assert _run_promods(non_monotonic, floor_60t) == {"ETS2R-INV-AXLE"}

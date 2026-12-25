@@ -17,7 +17,7 @@
   ],
   "speed_unit": "mph",
   "statutory_notes": [
-    "Imperial mph units (imperial_units: true): England/Wales Highway Code cars 60/70/70 mph, >7.5t HGV 50/60/60 mph, buses 50/60/70 mph (urban 30 mph).",
+    "Imperial mph units (imperial_units: true): RTRA 1984 Sch. 6 / Highway Code Rule 124 cars 60/70/70 mph, >7.5t HGV 50/60/60 mph, >12m touring coaches 50/60/60 mph (urban 30 mph, 100 km/h ~62 mph mandatory speed limiter).",
     "No general clear-daytime headlight mandate; preserves 44t 6-axle limit."
   ],
   "summer": {
@@ -40,10 +40,10 @@
         },
         {
           "lane_speed_class": "motorway",
-          "limit": 70,
-          "max_limit": 70,
+          "limit": 60,
+          "max_limit": 60,
           "uncommon": null,
-          "urban_limit": 70
+          "urban_limit": 60
         }
       ],
       "car": [
@@ -114,10 +114,10 @@
         },
         {
           "lane_speed_class": "motorway",
-          "limit": 70,
-          "max_limit": 70,
+          "limit": 60,
+          "max_limit": 60,
           "uncommon": null,
-          "urban_limit": 70
+          "urban_limit": 60
         }
       ],
       "car": [

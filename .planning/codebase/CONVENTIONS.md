@@ -1,184 +1,186 @@
+---
+last_mapped_commit: fc0737e7d6e48474331f16c17967ccfa76788d4d
+last_mapped_at: 2026-12-13
+---
 # Coding Conventions
 
-**Analysis Date:** 2026-11-26
+**Analysis Date:** 2026-12-13
 
 ## Naming Patterns
 
-**Files & Packages:**
-- Use lowercase `snake_case.py` module names under `src/ets2_realism/` (`src/ets2_realism/cli.py`, `src/ets2_realism/vfs/dir_archive.py`, `src/ets2_realism/sii/speed_limits.py`, `src/ets2_realism/fetch/ec_bulletin.py`, `src/ets2_realism/merge/promods_builder.py`, `src/ets2_realism/audit/osm_speeds.py`).
-- Prefix internal helper modules with a leading underscore when they are not part of a subpackage's public surface (`src/ets2_realism/fetch/_html.py`, `src/ets2_realism/fetch/_parsing.py`).
-- Keep the PEP 561 `src/ets2_realism/py.typed` marker intact so downstream type checkers recognize package typing.
-- Keep standalone regeneration wrappers minimal under `scripts/` (`scripts/generate_icons.py`).
-- Name test modules `tests/test_<subsystem>_<topic>.py` (`tests/test_vfs_cityhash.py`, `tests/test_fetch_tier2_portals.py`, `tests/test_validate_workshop.py`, `tests/test_audit_osm_speeds.py`).
+**Files:**
+- Use lowercase `snake_case.py` for all modules under `src/ets2_realism/`, `tests/`, and `scripts/`.
+- Prefix internal/helper-only modules with a leading underscore: `src/ets2_realism/cli/_common.py`, `src/ets2_realism/fetch/_html.py`, `src/ets2_realism/fetch/_parsing.py`, `src/ets2_realism/validate/_contents.py`, `src/ets2_realism/validate/_manifest.py`, and `tests/_fixtures.py`.
+- Suffix CLI subcommand modules with `_cmd.py` inside `src/ets2_realism/cli/` (e.g., `audit_cmd.py`, `baseline_cmd.py`, `compose_cmd.py`, `fetch_cmd.py`, `package_cmd.py`, `publish_cmd.py`, `registry_cmd.py`, `validate_cmd.py`, `vfs_cmd.py`).
+- Place Pydantic schema modules in `models.py` within each domain subpackage (`audit/models.py`, `baseline/models.py`, `fetch/models.py`, `normalize/models.py`, `registry/models.py`, `validate/models.py`) or `types.py` (`vfs/types.py`).
+- Name per-country statutory law JSON files with lowercase ISO-3166 alpha-2 codes: `data/laws/countries/<iso2>.json` (e.g., `data/laws/countries/de.json`).
 
-**Functions & Methods:**
-- Use `snake_case` verb-first names for public functions (`open_archive`, `normalize_vfs_path`, `parse_country_data`, `patch_speed_limits`, `extract_baseline`, `load_law_registry`, `build_core_editions`, `validate_workshop_package`, `compose_local`, `run_phase_a_release`, `scan_repo_and_artifacts_for_taint`).
-- Prefix module-private helpers, CLI handlers, and internal methods with a single leading underscore (`_bounded_zlib_decompress`, `_format_sii_string`, `_read_bounded_response`, `_scan_text_bytes`, `_handle_compose_local`).
+**Functions:**
+- Use `snake_case` for all functions and methods.
+- Prefix module-private helpers and CLI handler callbacks with a single leading underscore (e.g., `_handle_validate_workshop`, `_emit_validation_report`, `_write_bytes_atomic`, `_extract_input_hygiene`).
+- Name CLI subcommand registration functions `register_<domain>_parser(subparsers: _SubparsersRegistrar) -> None` (e.g., `register_validate_parser` in `src/ets2_realism/cli/validate_cmd.py`).
+- Name boolean predicates with `is_`, `has_`, `detect_`, or `matches_` prefixes (`is_empty_sii_stub`, `detect_3nk`, `matches_prefixes`, `_has_disallowed_backslash`).
+- Name deterministic serializers `serialize_*_bytes` returning UTF-8 LF no-BOM `bytes` (`serialize_registry_json_bytes`, `serialize_snapshot_bytes`, `serialize_audit_report_bytes`, `serialize_sii_text`).
 
-**Variables & Constants:**
-- Use `snake_case` for local variables, dataclass attributes, and Pydantic model fields.
-- Annotate module constants with `typing.Final[...]` (`424` constants across `src/ets2_realism/`) and use `UPPER_SNAKE_CASE` for exported constants (`DEFAULT_SEEDED_PREFIXES`, `MAX_ENTRY_DECOMPRESSED_BYTES`, `ZIP_FIXED_TIMESTAMP`, `FORBIDDEN_LICENSE_TAINT_PATTERNS`, `DEFAULT_TIMEOUT_SECONDS`, `TIER1_STALE_DAYS`).
-- Prefix private constants and compiled regexes with an underscore (`_MASK64`, `_V1_HEADER_STRUCT`, `_IDENT_RE`, `_SECRET_QUERY_RE`, `_XML_FORBIDDEN_DECL_RE`, `_SCANNABLE_TEXT_SUFFIXES`).
+**Variables:**
+- Use `snake_case` for local variables, parameters, and instance attributes.
+- Use `UPPER_SNAKE_CASE` annotated with `typing.Final[...]` for module constants (e.g., `DEFAULT_TIMEOUT_SECONDS: Final[float] = 20.0`, `DEFAULT_LAWS_REL: Final[str] = "data/laws"`).
+- Prefix module-private constants and compiled regexes with a leading underscore and `_RE` suffix for regexes (e.g., `_ALIAS_SLUG_RE: Final[re.Pattern[str]] = re.compile(...)`, `_RETRYABLE_STATUS_CODES: Final[frozenset[int]] = frozenset(...)`).
+- Prefix unused parameters with `_` (e.g., `def _show_help(_args: argparse.Namespace) -> int:`).
 
-**Types, Classes & Aliases:**
-- Use `PascalCase` for classes, protocols, Pydantic models, dataclasses, exceptions, and `Literal` type aliases (`VfsArchive`, `VfsStack`, `SiiDocument`, `CountryLawRecord`, `PricesLockfile`, `RealismSnapshot`, `ValidationReport`, `FieldOwnershipPolicy`, `Season`, `RoadVehicleClass`, `ValidationSeverity`, `PackageProfile`, `CommandHandler`).
-- Prefix internal-only classes with an underscore (`_BaseHashFsArchive`, `_HashFsRecord`, `_OpenUnit`, `_LaneSpanGroup`, `_TableFrame`, `_FuelCandidate`, `_StagedEdition`).
-
-**SCS Engine Token & Unit Naming:**
-- Enforce `[a-z0-9_]{1,12}` on every dot-separated unit name segment (`validate_unit_name_segments` in `src/ets2_realism/sii/hygiene.py`, verified against `.agents/skills/scs-modding-wiki/docs/engine/units.md` and SCS Workshop error `00007` in `src/ets2_realism/validate/workshop.py`).
-- Prefix file-scoped/anonymous units with `.` (e.g., `.speed_limit.car` in `src/ets2_realism/sii/speed_limits.py`).
-- Name generated fuel-price localization tokens strictly `^fp_[a-z]{2}_[a-z0-9_]+_ets2r$` (`_TOTEM_TOKEN_KEY_RE` in `src/ets2_realism/validate/invariants.py`).
+**Types:**
+- Use `PascalCase` for classes, Pydantic `BaseModel` subclasses, dataclasses, `Protocol` definitions, type aliases, and custom exceptions (`CountryLawRecord`, `ValidationReport`, `VfsArchive`, `SiiDiagnostic`, `HttpFetchError`).
+- Represent closed string enumerations with `typing.Literal[...]` type aliases rather than `enum.Enum` (`Season = Literal["summer", "winter"]`, `RoadVehicleClass = Literal["car", "truck", "bus"]`, `ValidationSeverity = Literal["error", "warning"]`). The codebase uses zero `Enum` classes.
+- Suffix custom exception classes with `Error` and subclass standard built-ins (`ValueError` for invalid format/schema/encoding, `RuntimeError` for transport/archive runtime failures).
+- Use PEP 695 generic syntax (`def run_bounded_tasks[T](...) -> list[T]:` in `src/ets2_realism/fetch/http.py`) and PEP 604 unions (`Path | str`, `int | None`) everywhere.
 
 ## Code Style
 
-**Formatting (`ruff format`):**
-- Enforced in `.github/workflows/ci.yml`, `.github/workflows/phase-a-release.yml`, and `.planning/config.json` (`workflow.build_command`: `uv run --offline ruff check && uv run --offline ruff format --check && uv run --offline basedpyright`).
-- Configure `line-length = 100` in `pyproject.toml` under `[tool.ruff]`, 4-space indentation, double quotes, and LF (`\n`) line endings.
+**Formatting:**
+- Format all Python code with `ruff format` (`ruff>=0.16`, configured in `pyproject.toml`).
+- Target Python `3.12` (`target-version = "py312"`) with `line-length = 100`.
+- Enforce UTF-8 without BOM and LF (`\n`) line endings across all text files (`.gitattributes` sets `* text=auto eol=lf`; SII/JSON serializers and CI workflow tests explicitly fail on BOM or CR/CRLF).
+- Serialize canonical JSON with `json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n"` encoded as UTF-8 (`src/ets2_realism/registry/loader.py`).
 
-**Linting (`ruff check`):**
-- Configured in `pyproject.toml` (`ruff>=0.16`, locked `0.17.5`):
-  ```toml
-  [tool.ruff]
-  target-version = "py312"
-  line-length = 100
-  src = ["src", "tests"]
-  extend-exclude = [".planning", ".agents"]
+**Linting:**
+- Lint with `ruff check` using rule groups `["E", "F", "I", "UP", "B", "SIM", "RUF"]` across `src/` and `tests/` (`extend-exclude = [".planning", ".agents"]` in `pyproject.toml`).
+- Keep zero `# noqa` suppressions across the entire repository; fix lint issues directly instead of suppressing them.
 
-  [tool.ruff.lint]
-  select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
-  ```
-- Maintain zero `# noqa` suppression comments across `src/` and `tests/`.
+**Static Type Checking:**
+- Type-check both `src/` and `tests/` with `basedpyright` in strict mode (`typeCheckingMode = "strict"`, `pythonVersion = "3.12"` in `pyproject.toml`).
+- Ship PEP 561 typing metadata via `src/ets2_realism/py.typed`.
+- Include `from __future__ import annotations` at the top of every Python module (present in 90/90 `src/` modules and 55/56 `tests/` files).
+- Annotate every function parameter and return type, including `-> None` on test functions and CLI registrars.
+- Narrow `argparse.Namespace` attributes explicitly with `typing.cast(...)` at the top of each CLI handler (e.g., `target = cast(Path, args.target)` in `src/ets2_realism/cli/validate_cmd.py`).
+- Restrict `# pyright: ignore[...]` to targeted, justified cases (only 15 occurrences in `src/`, primarily `# pyright: ignore[reportPrivateUsage]` for intra-package helper imports such as `src/ets2_realism/sii/document.py` importing `_extract_input_hygiene` from `ets2_realism.sii.hygiene`).
 
-**Strict Static Typing (`basedpyright`):**
-- Configured in `pyproject.toml` (`basedpyright>=1.40,<2`, locked `1.40.2`, with `types-openpyxl>=3.1`):
-  ```toml
-  [tool.basedpyright]
-  pythonVersion = "3.12"
-  typeCheckingMode = "strict"
-  include = ["src", "tests"]
-  venvPath = "."
-  venv = ".venv"
-  ```
-- Start every module under `src/ets2_realism/` (except minimal `src/ets2_realism/__init__.py`) and `tests/` with `from __future__ import annotations`.
-- Annotate every function, method, fixture, and test signature explicitly, including `-> None` return types and `-> Self` on context manager `__enter__` methods (`src/ets2_realism/vfs/types.py`).
-- Accept `collections.abc` abstract interfaces (`Sequence`, `Iterable`, `Mapping`, `Callable`) for function inputs while returning concrete parameterized containers (`list[str]`, `dict[str, Path]`, `tuple[int, int]`).
-- Narrow `Any` values from `struct.unpack_from`, `tomllib.loads`, `argparse.Namespace`, `openpyxl`, or JSON payloads via explicit `cast(...)` (`src/ets2_realism/cli.py`, `src/ets2_realism/vfs/hashfs.py`) or typed validation helpers (`_as_table`, `_as_str_list` in `tests/test_cli_scaffold.py`).
-- Maintain zero `# type: ignore` or `# pyright: ignore` comments in `src/ets2_realism/`. In `tests/`, avoid suppressions except when wrapping stdlib overloaded methods like `pathlib.Path.open` during monkeypatching (`tests/test_validate_workshop.py:546` is the sole suppression in the repository).
+## Data Modeling Patterns
 
-## Data Models (Pydantic v2 vs Frozen Dataclasses)
+**Pydantic v2 (`BaseModel`):**
+- Use strict, frozen Pydantic v2 models for all public domain schemas, external JSON inputs/outputs, manifests, and reports (34 modules in `src/`):
+```python
+class LaneSpeedOverride(BaseModel):
+    """Statutory lane speed values for one ETS2 road class."""
 
-**Use Strict Frozen Pydantic v2 Models for New Schemas & Domain DTOs:**
-- Define all new JSON-serialized schemas, config registries, snapshots, reports, and boundary DTOs as `pydantic.BaseModel` subclasses with `model_config = ConfigDict(strict=True, frozen=True, extra="forbid")` (`69` models across `audit/`, `fetch/`, `merge/`, `normalize/`, `package/`, `publish/`, `registry/`, `validate/`):
-  ```python
-  class ValidationIssue(BaseModel):
-      """Single SCS Workshop or ETS2 1.62 realism validation finding."""
+    model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
 
-      model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
+    lane_speed_class: LaneClass
+    limit: int = Field(ge=0, le=200)
+    urban_limit: int = Field(ge=0, le=200)
+    max_limit: int | None = Field(default=None, ge=0, le=200)
+    uncommon: bool | None = None
+```
+- Prefer `ConfigDict(strict=True, frozen=True, extra="forbid")` (69 models); use `ConfigDict(frozen=True)` (20 models) only when permissive coercion or internal VFS/diagnostic construction is intentional (e.g., `ArchiveDiagnostic` and `VfsEntryMeta` in `src/ets2_realism/vfs/types.py`).
+- Enforce cross-field invariants using `@field_validator(...)` (`@classmethod`) and `@model_validator(mode="after")`, raising `ValueError` with descriptive messages (`src/ets2_realism/registry/models.py`).
 
-      code: str
-      severity: ValidationSeverity
-      path: str | None = None
-      detail: str
-  ```
-- Legacy Phase 1 models (`20` models in `src/ets2_realism/baseline/models.py`, `src/ets2_realism/sii/{country,localization,sign_board,speed_limits}.py`, and `src/ets2_realism/vfs/types.py`) use `ConfigDict(frozen=True)`; keep them immutable and use `Field(default_factory=...)` for mutable defaults.
-- Enforce domain invariants declaratively with `Field(ge=..., le=..., pattern=..., min_length=...)`, `@field_validator`, and `@model_validator(mode="after")` (`src/ets2_realism/registry/models.py`, `src/ets2_realism/normalize/models.py`, `src/ets2_realism/publish/release.py`).
-- Perform immutable updates via `.model_copy(update=...)`, deserialize via `.model_validate_json(...)`, and serialize via `.model_dump(mode="json")`.
-
-**Use Frozen Dataclasses for High-Volume Internal Value Objects:**
-- Use `@dataclass(frozen=True)` or `@dataclass(frozen=True, slots=True)` for non-JSON structural records where allocation overhead matters: lexer spans (`SiiSpan`, `SiiUnitBlock`, `SiiAttributeSpan`, `SiiIncludeSpan`, `SiiScanResult` in `src/ets2_realism/sii/lexer.py`), hygiene diagnostics (`SiiDiagnostic` in `src/ets2_realism/sii/hygiene.py`), HashFS records (`_HashFsRecord` in `src/ets2_realism/vfs/hashfs.py`), VFS layers (`VfsLayer`, `EffectiveVfsEntry` in `src/ets2_realism/vfs/stack.py`), scanned map countries (`ScannedMapCountry` in `src/ets2_realism/merge/scanner.py`), fuel candidates (`_FuelCandidate` in `src/ets2_realism/fetch/pipeline.py`), and staged release bundles (`_StagedEdition` in `src/ets2_realism/publish/release.py`).
-- Restrict mutable `@dataclass` strictly to private function-local accumulators (`_OpenUnit` in `src/ets2_realism/sii/lexer.py`, `_LaneSpanGroup` in `src/ets2_realism/sii/speed_limits.py`, `_TableFrame` in `src/ets2_realism/fetch/_html.py`) and non-JSON VFS composite containers (`ComboVfsBuildResult` in `src/ets2_realism/merge/load_order.py`, `ComboScanResult` in `src/ets2_realism/merge/scanner.py`).
-
-**Use `decimal.Decimal` for Currency, FX & Fuel Rounding:**
-- Perform exact decimal arithmetic and rounding with `decimal.Decimal` in currency/FX normalization, fuel price calculations, and totem formatting (`src/ets2_realism/normalize/{fuel,fx,totem_format}.py`, `src/ets2_realism/fetch/{global_tier1,pipeline}.py`, `src/ets2_realism/merge/{hardcoded_totems,promods_fuel}.py`) to avoid IEEE-754 float drift across platforms.
+**Dataclasses & Protocols:**
+- Use `@dataclass(frozen=True)` or `@dataclass(frozen=True, slots=True)` for lightweight internal value objects, lexer tokens, and diagnostics where Pydantic overhead is unnecessary (`SiiDiagnostic` in `src/ets2_realism/sii/hygiene.py`, lexer spans in `src/ets2_realism/sii/lexer.py`).
+- Use `typing.Protocol` (with `@runtime_checkable` when runtime checks are needed) for structural abstractions like `VfsArchive` (`src/ets2_realism/vfs/types.py`), `_SubparsersRegistrar` (`src/ets2_realism/cli/_common.py`), and `_ReadableBinaryStream`.
 
 ## Import Organization
 
 **Order (enforced by Ruff `I`):**
-1. `from __future__ import annotations`
-2. Standard library imports (alphabetical)
-3. Third-party imports (`httpx`, `openpyxl`, `PIL`, `pydantic`, `pytest`)
-4. First-party `ets2_realism.*` imports
+1. Module docstring (`"""..."""`)
+2. `from __future__ import annotations`
+3. Python standard library imports (alphabetized; `collections.abc` preferred over `typing` for `Callable`, `Iterable`, `Iterator`, `Mapping`, `Sequence`)
+4. Third-party library imports (`httpx`, `openpyxl`, `PIL`, `pydantic`, `pytest`)
+5. First-party absolute imports (`ets2_realism.*`, `tests._fixtures`)
 
-**Import Rules:**
-- Use absolute imports (`from ets2_realism.vfs.types import normalize_vfs_path`) across all `src/` and `tests/` modules; maintain zero relative imports (`from .foo import bar`).
-- Export public package APIs explicitly via `__all__` in `src/ets2_realism/__init__.py`, all 11 subpackage `__init__.py` files, `src/ets2_realism/sii/document.py`, and all `src/ets2_realism/merge/*.py` modules (`22` modules total).
-- Use explicit re-export syntax (`from ets2_realism.vfs.types import detect_3nk as detect_3nk` in `src/ets2_realism/vfs/hashfs.py`) when re-exporting symbols under strict `basedpyright`.
+**Path Aliases & Import Rules:**
+- Always use absolute imports (`from ets2_realism.vfs.types import ...`); do not use relative imports across subpackages.
+- Respect AST-enforced architectural DAG boundaries verified in `tests/test_cli_scaffold.py::test_phase5_ast_dag_isolation_walls` and `test_paths_module_is_stdlib_only_leaf`:
+  - `src/ets2_realism/paths.py` must import stdlib modules only (`sys.stdlib_module_names | {"__future__"}`) and zero relative imports.
+  - `src/ets2_realism/cli/` sits strictly at the top of the DAG; no domain subpackage or `src/ets2_realism/__init__.py` may import `ets2_realism.cli`.
+  - `src/ets2_realism/cli/audit_cmd.py` is the **sole** module outside `src/ets2_realism/audit/` permitted to import `ets2_realism.audit`.
+  - Offline domain subpackages (`validate/`, `merge/`, `package/`, `publish/`, `normalize/`, `registry/`) must never import `httpx`, `openpyxl`, or forbidden upstream subpackages (e.g., `validate/` never imports `package`, `merge`, `normalize`, `fetch`, `publish`, or `audit`).
+- Inside CLI handlers, resolve bundled resources via a deferred `import ets2_realism.cli as cli_pkg` followed by `cli_pkg.resolve_bundled_path(...)` to preserve the monkeypatch seam tested in `tests/test_cli_scaffold.py::test_cli_resolve_bundled_path_monkeypatch_seam_is_live`.
 
-## File Hygiene, Determinism & SCS SII/SUI Rules
+## Error Handling
 
-**Repository-Wide UTF-8 No-BOM & LF Hygiene:**
-- `.gitattributes` enforces `* text=auto eol=lf` (`fixtures/** -text`; `*.scs`, `*.dds`, `*.jpg`, `*.png` marked `binary`).
-- Commit all Python modules, tests, JSON registries/baselines/lockfiles, Markdown changelogs, and `.github/workflows/*.yml` strictly as UTF-8 without BOM (`\xef\xbb\xbf`) and `\n` (LF) line endings. Loaders (`load_prices_lockfile` in `src/ets2_realism/normalize/lockfile.py`, `load_law_registry` and `load_country_aliases` in `src/ets2_realism/registry/loader.py`) and tests (`tests/test_cli_scaffold.py`, `tests/test_baseline_contracts.py`, `tests/test_publish_workflow.py`, `tests/test_country_aliases.py`) reject BOM and `\r` outright.
-
-**Deterministic Serialization & Atomic File Writes:**
-- Emit canonical JSON via `json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n"` with zero wall-clock timestamps inside canonical hashes (`src/ets2_realism/baseline/extractor.py`, `src/ets2_realism/normalize/lockfile.py`, `src/ets2_realism/registry/snapshot.py`, `src/ets2_realism/publish/ledger.py`).
-- Build reproducible ZIP/`.scs` archives using fixed ZIP metadata constants (`ZIP_FIXED_TIMESTAMP = (1980, 1, 1, 0, 0, 0)`, `ZIP_UNIX_SYSTEM = 3`, `ZIP_FILE_EXTERNAL_ATTR = 0o100644 << 16`, `ZIP_COMPRESS_LEVEL = 6`) and sorted relative paths (`src/ets2_realism/package/builder.py`, `src/ets2_realism/merge/promods_builder.py`, `src/ets2_realism/merge/compose.py`).
-- Write persistent JSON state and generated reports atomically via `tempfile.NamedTemporaryFile(dir=path.parent, delete=False)` + `os.replace(tmp_path, path)` with `contextlib.suppress(OSError)` temp cleanup on `BaseException` (`src/ets2_realism/normalize/lockfile.py`, `src/ets2_realism/merge/compose.py`, `src/ets2_realism/merge/promods_builder.py`, `src/ets2_realism/cli.py`).
-
-**SII/SUI Runtime Normalization & Surgical Editing (`src/ets2_realism/sii/`):**
-- Normalize BOM (`\xef\xbb\xbf` / leading `\ufeff`) and `\r\n`/`\r` to LF on every read and write via `normalize_sii_bytes` and `serialize_sii_text` (`src/ets2_realism/sii/hygiene.py`). Reject invalid UTF-8 bytes or lone surrogates by raising `SiiEncodingError`.
-- Edit `.sii`/`.sui` files exclusively through span-preserving splices in `SiiDocument` (`src/ets2_realism/sii/document.py`), `patch_country_data` (`src/ets2_realism/sii/country.py`), `patch_speed_limits` (`src/ets2_realism/sii/speed_limits.py`), and `FieldOwnershipPolicy` (`src/ets2_realism/merge/policy.py`) — preserving comments (`#`, `//`, `/* */`), original `iso_country_code` quoting (`isl` vs `"bih"`), `regions[]`/`region_areas[]`, `secondary_time_zone*`, and `train`/`tram` blocks verbatim. Never apply global regex replacement to `.sii`/`.sui` payloads.
-- Validate `@include` directives at column `0`, POSIX `/` separators (rejecting `\` and `..`), balanced braces, and `[a-z0-9_]{1,12}` unit segments via `validate_sii_hygiene` (`src/ets2_realism/sii/hygiene.py`).
-- Consult `.agents/skills/scs-modding-wiki/SKILL.md` and `docs/` (`engine/units.md`, `engine/formats.md`, `engine/mod_manager.md`, `tools/scs_workshop_uploader/validation_errors_and_solutions_for_them.md`) before modifying SII unit parsers, `manifest.sii`/`versions.sii` emitters, or Workshop validation rules.
-
-## Error Handling & Security Hardening
-
-**Exception vs Collector/Diagnostic Split:**
-- Raise typed domain exceptions (`8` custom classes) or standard exceptions (`FileNotFoundError`, `ValueError`, `KeyError`) on fatal preconditions, traversal attempts, encoding errors, or transport failures:
-  - VFS: `ProtectedPayloadError`, `UnsupportedCompressionError` (`src/ets2_realism/vfs/types.py`)
-  - SII: `SiiEncodingError` (`src/ets2_realism/sii/hygiene.py`)
-  - Fetch: `HttpFetchError` (`src/ets2_realism/fetch/http.py`), `Tier2EncodingError` (`src/ets2_realism/fetch/_html.py`), `Tier2RateLimitedError`, `Tier2SelectorDriftError` (`src/ets2_realism/fetch/tier2_portals.py`)
-  - Merge: `EncryptedProfileError` (`src/ets2_realism/merge/load_order.py`)
-- Accumulate non-fatal archive, hygiene, validation, and lockfile alerts via structured collectors/lists instead of aborting scans mid-run:
-  - `DiagnosticCollector` -> `ArchiveDiagnostic` (`src/ets2_realism/vfs/types.py`)
-  - `ValidationCollector` -> `ValidationReport` where **any** error OR warning sets `ok=False` (`src/ets2_realism/validate/models.py`)
-  - `SiiDiagnostic` / `SiiLexDiagnostic` (`src/ets2_realism/sii/{hygiene,lexer}.py`)
-  - `LockAlert` (`src/ets2_realism/normalize/models.py`) and `ScanDiagnostic` (`src/ets2_realism/merge/scanner.py`)
-- Catch operational errors (`OSError`, `ValueError`, `ValidationError`, `HttpFetchError`, `ProtectedPayloadError`, `UnsupportedCompressionError`) at the CLI boundary (`src/ets2_realism/cli.py`), redact any URL secrets with `redact_url_secrets`, print `error: ...` to `sys.stderr`, and return POSIX exit status `1`.
-
-**Resource Caps, Path Containment & Network Hardening:**
-- Enforce hard byte ceilings on untrusted inputs: `MAX_V2_TABLE_BYTES = 64 MiB` and `MAX_ENTRY_DECOMPRESSED_BYTES = 128 MiB` (`src/ets2_realism/vfs/hashfs.py`), `MAX_ZIP_ENTRY_BYTES = 128 MiB` (`src/ets2_realism/vfs/zip_archive.py`), `MAX_STUB_INSPECT_BYTES = 1 MiB` (`src/ets2_realism/vfs/stack.py`), `MAX_TAINT_TEXT_BYTES = 64 MiB` (`src/ets2_realism/audit/taint.py`), `DEFAULT_MAX_RESPONSE_BYTES = 30 MiB` and `DEFAULT_MAX_XML_BYTES = 2 MiB` (`src/ets2_realism/fetch/http.py`).
-- Enforce path containment (`validate_rel_path` and `ensure_contained` in `src/ets2_realism/package/builder.py`; `normalize_vfs_path` in `src/ets2_realism/vfs/types.py`; tracked-repo output guards in `src/ets2_realism/baseline/extractor.py`, `src/ets2_realism/merge/promods_builder.py`, and `src/ets2_realism/merge/compose.py`).
-- Route all outbound HTTP requests through `create_http_client`, `fetch_bytes_with_retry`, or `post_form_bytes_with_retry` (`src/ets2_realism/fetch/http.py`): enforce `verify=True`, `follow_redirects=False` with per-hop allowlist re-validation, HTTPS port `443` only, query-secret masking (`redact_url_secrets`), and XXE-safe XML parsing (`parse_xml_safe` rejecting `DOCTYPE`/`ENTITY`).
+**Patterns:**
+- Raise typed domain exceptions or standard built-ins (`ValueError`, `FileNotFoundError`, `RuntimeError`) from library functions; never call `sys.exit()` or print inside domain modules.
+- Chain wrapped exceptions explicitly with `raise ... from exc` (`src/ets2_realism/sii/hygiene.py`, `src/ets2_realism/cli/_common.py`).
+- Domain custom exceptions:
+  - `ValueError` subclasses: `SiiEncodingError` (`src/ets2_realism/sii/hygiene.py`), `EncryptedProfileError` (`src/ets2_realism/merge/load_order.py`), `Tier2EncodingError` (`src/ets2_realism/fetch/_html.py`), `Tier2SelectorDriftError` (`src/ets2_realism/fetch/tier2_portals.py`).
+  - `RuntimeError` subclasses: `ProtectedPayloadError`, `UnsupportedCompressionError` (`src/ets2_realism/vfs/types.py`), `HttpFetchError` (`src/ets2_realism/fetch/http.py`), `Tier2RateLimitedError` (`src/ets2_realism/fetch/tier2_portals.py`).
+- For structured validation and archive inspection, accumulate deduplicated diagnostics via collector objects (`ValidationCollector` in `src/ets2_realism/validate/models.py`, `DiagnosticCollector` in `src/ets2_realism/vfs/types.py`) and return immutable reports rather than aborting on the first issue. Warnings in `ValidationReport` fail hard (`ok = len(issues) == 0`).
+- In CLI handlers (`src/ets2_realism/cli/*_cmd.py`), catch expected operational exceptions `(OSError, ValueError, ValidationError, ...)` at the boundary, redact any URL secrets with `redact_url_secrets(...)` when handling network errors, write `error: <context>: <exc>` to `sys.stderr` (or emit structured JSON when `--json` is passed), and return integer POSIX exit codes (`0` on success, `1` on failure):
+```python
+try:
+    report = validate_local_zip(target, baseline_dir=resolved_baseline_dir, profile=profile)
+except (OSError, ValueError, ValidationError) as exc:
+    print(f"error: local ZIP validation failed: {exc}", file=sys.stderr)
+    return 1
+return _emit_validation_report(report, as_json=as_json)
+```
+- Perform atomic file writes using `tempfile.NamedTemporaryFile(..., delete=False)` in the target parent directory followed by `os.replace(tmp_path, path)` with cleanup on `BaseException` (`_write_bytes_atomic` in `src/ets2_realism/cli/_common.py`).
+- Validate numeric bounds and reject `bool` where `int` is expected (`if isinstance(max_workers, bool) ...`) and non-finite floats (`math.isfinite(timeout)` in `src/ets2_realism/cli/audit_cmd.py`).
 
 ## Logging
 
-- Never import `logging` or call `print()` inside library subpackages (`src/ets2_realism/{vfs,sii,baseline,normalize,registry,fetch,package,validate,merge,publish,audit}/`); return structured Pydantic models or diagnostic collections instead.
-- Route all console output (`--json` or plain-text summaries to `sys.stdout`, `error: ...` to `sys.stderr`) exclusively through the `16` `_handle_*` subcommand functions in `src/ets2_realism/cli.py`.
+**Framework:** None (`logging` module is intentionally unused across `src/`).
+
+**Patterns:**
+- Keep all library/domain modules (`vfs/`, `sii/`, `baseline/`, `registry/`, `normalize/`, `fetch/`, `package/`, `validate/`, `merge/`, `publish/`, `audit/`) completely silent — zero `print()` calls and zero `logging` calls.
+- Emit all user-facing output strictly from `src/ets2_realism/cli/*_cmd.py` using `print(...)` to `stdout`, `print(..., file=sys.stderr)` for errors/issues, or `_emit_text_output(...)` for LF-normalized file/stdout output.
+- Support `--json` on inspection, validation, audit, and build subcommands, emitting sorted, indented JSON (`json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False)`).
+- Always pass error strings from HTTP/network layers through `redact_url_secrets()` (`src/ets2_realism/fetch/http.py`) so query credentials (`apikey`, `api_key`, `token`, `key`, `code`) are masked as `***`.
 
 ## Comments
 
-- Write single-line `"""..."""` docstrings on modules, public classes, methods, and exported functions using double backticks (````symbol````) for code references.
-- Add inline `#` comments only to explain non-obvious invariants, engine quirks, decision IDs (`D-09`, `D-13`, `D-16`), threat IDs (`T-02-13`, `T-03-02`), or DAG boundaries.
+**When to Comment:**
+- Reserve inline comments for non-obvious invariants, protocol constraints, concurrency guarantees, or decision references (e.g., `# 30 MiB`, `# 6 concurrent requests to host-a.example must never exceed 2 in-flight`).
+- Use horizontal section dividers (`# ---------------------------------------------------------------------------`) sparingly to organize long modules or test files by logical subsystem (`src/ets2_realism/paths.py`, `tests/test_validate_workshop.py`).
+- Do not commit `TODO`, `FIXME`, `HACK`, or `XXX` comments (currently 0 across `src/`, `tests/`, and `scripts/`).
+- Avoid `# pragma: no cover` (only 1 exists in the codebase: `src/ets2_realism/__init__.py` for the uninstalled-tree `PackageNotFoundError` version fallback).
+
+**Docstrings:**
+- Write a single-line or concise multi-line Sphinx/reST-style docstring (`"""..."""` with double-backtick inline code like `` ``ets2-realism`` ``) at the top of every module (90/90 `src/` modules have module docstrings).
+- Document public classes (136/148 classes) and public functions (278/376 public functions) with imperative one-line summaries explaining contract, invariants, or raised exceptions.
+- Omit redundant parameter/return boilerplate when strict type annotations already document the contract completely.
 
 ## Function Design
 
-- Validate preconditions early and return immediately on empty inputs.
-- Use keyword-only parameters (`*`) for behavioral flags, optional paths, and injectable dependencies (`laws_dir`, `mappings_path`, `baseline_dir`, `prices_lock_path`, `client`, `sleep_fn`, `dry_run`, `force`, `profile`).
-- Keep functions single-purpose and pure where possible; inject HTTP clients (`httpx.Client`) and clocks/dates (`as_of_date`, `build_date`, `sleep_fn`) rather than reading global wall-clock or network state inside core logic.
+**Size:**
+- Keep CLI handlers and validation steps cohesive by factoring repeated argument registration into `src/ets2_realism/cli/_common.py` (`add_registry_path_args`, `add_baseline_dir_arg`, `add_prices_lock_arg`, `add_author_arg`, `add_json_arg`) and splitting large validators/parsers into focused private helper modules (`validate/_manifest.py`, `validate/_contents.py`, `fetch/_html.py`, `fetch/_parsing.py`).
 
-## Module Design & AST-Enforced Acyclic DAG
+**Parameters:**
+- Accept `Path | str` at public filesystem API boundaries and normalize immediately via `Path(...)` (`load_law_registry(laws_dir: Path | str, mappings_path: Path | str)`).
+- Use keyword-only parameters (`*, ...`) for optional flags, configuration knobs, and dependency-injection seams (`transport`, `sleep_fn`, `allowed_hosts`, `max_retries`, `baseline_dir`, `explicit`, `as_json`):
+```python
+def read_stream_bounded(
+    stream: _ReadableBinaryStream,
+    max_bytes: int,
+    *,
+    chunk_size: int = DEFAULT_STREAM_CHUNK_BYTES,
+    error_message: str | None = None,
+) -> bytes:
+```
+- Inject `httpx.BaseTransport` / `httpx.Client` and `sleep_fn: Callable[[float], None]` as keyword-only parameters in HTTP fetchers so tests remain 100% deterministic and offline without monkeypatching `time.sleep` or sockets.
 
-**Strict Acyclic Package Dependency Hierarchy (`src/ets2_realism/`):**
-- Maintain the 11-subpackage DAG verified automatically by `test_phase5_ast_dag_isolation_walls` (`tests/test_cli_scaffold.py`) and `test_validate_package_has_zero_imports_from_ets2r_package` (`tests/test_validate_workshop.py`):
-  - **Leaf Primitives:** `vfs/` and `sii/` (zero cross-imports between `vfs` and `sii`; `vfs/stack.py` strips SII comments locally).
-  - **Baseline Layer:** `baseline/` -> `vfs`, `sii`.
-  - **Offline Normalization & Registry:** `normalize/` -> `baseline`; `registry/` -> `baseline`, `normalize`.
-  - **Offline Packaging & Independent Validation:** `package/` -> `baseline`, `normalize`, `registry`, `sii`, `vfs`; `validate/` -> `baseline`, `sii`, `vfs` (strictly isolated from `package`, `merge`, `normalize`, `fetch`, `publish`, `audit`).
-  - **Offline Composition & Release Orchestration:** `merge/` -> `baseline`, `normalize`, `package`, `registry`, `sii`, `validate`, `vfs`; `publish/` -> `baseline`, `normalize`, `package`, `registry`, `sii`, `validate`, `vfs`.
-  - **Online Fetch Layer:** `fetch/` -> `baseline`, `normalize` (sole production subpackage using `httpx` and `openpyxl` for live price feeds).
-  - **Quarantined Internal Audit Layer:** `audit/` -> `fetch`, `registry`, `vfs`.
-  - **CLI Orchestrator:** `src/ets2_realism/cli.py` -> wires all 11 subpackages.
-- **Six Offline Isolation Walls:** `validate/`, `merge/`, `package/`, `publish/`, `normalize/`, and `registry/` must never import `httpx`, `openpyxl`, `ets2_realism.fetch`, or `ets2_realism.audit`.
-- **Audit Quarantine Wall (D-16):** Zero of the 10 non-audit subpackages may import `ets2_realism.audit`, and `audit/` must never import `package`, `merge`, `publish`, `validate`, or `openpyxl`.
+**Return Values:**
+- Return immutable models (`BaseModel` with `frozen=True`), frozen dataclasses, or explicit `list[...]` / `tuple[...]` copies (never expose internal mutable lists/sets from collectors — e.g., `return list(self._items)` in `DiagnosticCollector.items` and `ValidationCollector.items`).
+- Return `int` exit codes (`0` or `1`) from `main()` and every CLI handler function (`CommandHandler = Callable[[argparse.Namespace], int]`).
+- Keep execution strictly synchronous across the entire codebase (`async def` is not used); use bounded `ThreadPoolExecutor` via `run_bounded_tasks()` (`src/ets2_realism/fetch/http.py`) with per-host `BoundedSemaphore` capping for concurrent I/O.
 
-## Clean-Room IP & License Hygiene
+## Module Design
 
-- **MIT Clean-Room Provenance:** `pyproject.toml` declares `license = "MIT"` and `uv.lock` contains only permissive dependencies (`MIT`, `BSD`, `Apache-2.0`, `PSF-2.0`). Never add GPL/LGPL/AGPL dependencies or port code from GPL SCS tools (`TruckLib`, `Extractor`, `easy-scsmodmanager`). `src/ets2_realism/vfs/cityhash.py` implements Google CityHash64 1.0.3 (MIT) cleanly in pure Python.
-- **Zero Decryption & Zero Raw Game Assets in Git:** Never decrypt `3nK\x01`, `AEM!`, `ScsC` encrypted profiles, or encrypted ZIP entries (`0x01`/`0x40`) — detect headers and emit diagnostics or raise typed errors (`ProtectedPayloadError`, `EncryptedProfileError`). Never commit raw `.scs` archives, ProMods `def` dumps, or extracted `.sii`/`.sui` files under `data/`.
-- **Automated CC BY 4.0 License-Taint Gate (D-16 / GLB-04):** Keep all committed registries (`data/laws/`, `data/curated/`, `data/mappings/`), `state/prices.lock.json`, `CHANGELOG_*.md`, generated snapshots, and built `.scs`/`.zip`/Workshop packages free of the 8 forbidden license/source markers (`CC BY-SA`, `ODbL`, `OpenStreetMap`, `osm-legal-default-speeds`, `GlobalPetrolPrices`, `CC BY-NC-ND`, `MyLPG`, `IEA`). Both `src/ets2_realism/audit/taint.py` and `src/ets2_realism/validate/invariants.py` maintain synchronized independent copies of `FORBIDDEN_LICENSE_TAINT_PATTERNS` (preserving the DAG wall between `validate/` and `audit/`), verified by `tests/test_license_taint_gate.py`.
-- **Internal-Only OSM Advisory Quarantine:** `src/ets2_realism/audit/osm_speeds.py` and `.github/workflows/osm-speed-audit.yml` are strictly read-only maintainer advisory tools; never auto-apply OSM values into `data/laws/` or release artifacts.
+**Exports:**
+- Define an explicit, sorted `__all__` in every subpackage `__init__.py` (all 13 `__init__.py` files under `src/ets2_realism/` define `__all__`), in `src/ets2_realism/paths.py`, and in every `cli/*_cmd.py` module (exporting only `register_<domain>_parser`).
+- Sort `__all__` entries in Ruff `RUF022` order (constants first, then classes/types, then functions, alphabetically within each group).
+
+**Barrel Files:**
+- Use every subpackage `__init__.py` (`audit/`, `baseline/`, `cli/`, `fetch/`, `merge/`, `normalize/`, `package/`, `publish/`, `registry/`, `sii/`, `validate/`, `vfs/`) as a clean public barrel re-exporting that subpackage's public API.
+- Import across subpackages from the barrel (`from ets2_realism.validate import validate_workshop_package`) or from explicit public schema submodules (`from ets2_realism.baseline.models import CountriesBaseline`), never from private `_*` modules of another subpackage.
+
+## Clean-Room & SCS Modding Conventions
+
+- Never commit raw `.sii`/`.sui` game files under `data/` (enforced by `validate_law_registry` and `tests/test_baseline_contracts.py::test_no_raw_scs_files_committed_under_data`).
+- Never introduce license-taint markers (`CC BY-SA`, `ODbL`, `OpenStreetMap`, `osm-legal-default-speeds`, `GlobalPetrolPrices`, `CC BY-NC-ND`, `MyLPG`, `IEA`) into `data/`, `state/`, changelogs, snapshots, or mod outputs (`ets2-realism audit taint` and `ETS2R-INV-LICENSE-TAINT`).
+- Never introduce GPL/LGPL/AGPL dependencies into `pyproject.toml` or `uv.lock` (audited by `tests/test_cli_scaffold.py::test_zero_gpl_dependencies_in_lockfile_and_metadata`).
+- Enforce SCS SII/SUI formatting rules in generated mod files (`src/ets2_realism/sii/hygiene.py`): UTF-8 without BOM, LF line endings, `@include` strictly at column 0, POSIX `/` path separators with no `..` traversal, and `[a-z0-9_]{1,12}` dot-separated unit name segments.
+- Pin all GitHub Actions `uses:` references to 40-character commit SHAs, avoid `${{ ... }}` interpolation inside `run:` blocks, and keep zero inline Python heredocs or `python -c` scripts in `.github/workflows/*.yml` (enforced by `tests/test_cli_scaffold.py` and `tests/test_publish_workflow.py`).
 
 ---
 
-*Convention analysis: 2026-11-26*
+*Convention analysis: 2026-12-13*

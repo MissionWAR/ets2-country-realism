@@ -20,6 +20,11 @@ _VEHICLE_ORDER: tuple[RoadVehicleClass, ...] = ("car", "truck", "bus")
 _MAX_ALERT_DETAIL_LEN: int = 240
 _EXTENDED_FX_ROLLUP_THRESHOLD: Final[int] = 20
 _EXTENDED_FX_ALERT_ROLLUP_THRESHOLD: Final[int] = 5
+_COACH_POLICY_DIFF_NOTE: Final[str] = (
+    "> **Coach (`bus`) Speed-Limit Policy:** Models M3 Class III belted touring coaches "
+    "(Tempo-100 where statutory, EU Directive 2002/85/EC 100 km/h limiter, "
+    "UK >12m 60 mph motorway, and Finland/Estonia Winter reductions)."
+)
 
 _EU_TIER1_SOURCES: Final[frozenset[str]] = frozenset(
     {
@@ -354,6 +359,7 @@ def _render_snapshot_diff_lines(
 
     lines: list[str] = ["## Changes Since Previous Snapshot", ""]
     has_any = False
+    bus_speed_changed = False
 
     if added:
         has_any = True
@@ -370,11 +376,17 @@ def _render_snapshot_diff_lines(
     for iso2 in common:
         prev_c = previous_snapshot.countries[iso2]
         curr_c = current_snapshot.countries[iso2]
+        if prev_c.speed_limits.get("bus") != curr_c.speed_limits.get("bus"):
+            bus_speed_changed = True
         field_diffs = _diff_country(prev_c, curr_c)
         if field_diffs:
             has_any = True
             joined = "; ".join(field_diffs)
             lines.append(f"- **`{iso2}` (`{curr_c.ets2_slug}`)**: {joined}")
+
+    if bus_speed_changed:
+        lines.insert(2, _COACH_POLICY_DIFF_NOTE)
+        lines.insert(3, "")
 
     if not has_any:
         lines.append(
@@ -415,6 +427,9 @@ def _render_initial_highlights(edition: Season, snapshot: RealismSnapshot) -> li
         "",
         f"- **Seasonal Timezones ({snapshot.anchor_date}):** {dst_summary}",
         f"- **Statutory Speed Limits:** {seasonal_speed_summary}",
+        "- **Touring-Coach (`bus`) Policy:** Models M3 Class III belted touring coaches "
+        "(Tempo-100 where statutory, EU Directive 2002/85/EC 100 km/h limiter, "
+        "UK >12m 60 mph motorway, and Finland/Estonia Winter reductions).",
         f"- **Daytime Running Lights:** {drl_summary}",
         "- **ETS2 1.62 Baseline Integrity:** Preserves all 36 Vanilla+DLC country identities, "
         "`regions[]`/`region_areas[]`, Russia Kaliningrad secondary timezone, Iceland 5-axle 60t "

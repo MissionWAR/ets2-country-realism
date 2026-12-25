@@ -24,6 +24,19 @@ COMBO_LOCAL_DISPLAY_NAMES: Final[dict[Season, str]] = {
     "winter": "ETS2 Country Realism - Winter (Combo Patch)",
 }
 
+_COACH_POLICY_HIGHLIGHT: Final[str] = (
+    "- Touring-coach (bus) policy: models M3 Class III belted coaches with Tempo-100\n"
+    "  recognition where statutory, mandatory EU Directive 2002/85/EC 100 km/h limiter,\n"
+    "  UK >12m 60 mph motorway cap, and seasonal Winter reductions in Finland (100 -> 80\n"
+    "  expressway) and Estonia (100 -> 90 expressway/motorway).\n"
+)
+_PROMODS_COACH_POLICY_HIGHLIGHT: Final[str] = (
+    "- Touring-coach (bus) policy: models M3 Class III belted coaches with Tempo-100\n"
+    "  recognition, EU Directive 2002/85/EC 100 km/h limiter, UK >12m 60 mph motorway,\n"
+    "  seasonal Winter reductions in Finland and Estonia, and European ProMods\n"
+    "  motorway.urban_limit alignment across car, truck, and bus.\n"
+)
+
 
 def _assert_hygiene(raw: bytes, *, label: str) -> None:
     diagnostics = validate_sii_hygiene(raw, require_siinunit=True)
@@ -168,6 +181,7 @@ def render_description_txt(edition: Season) -> bytes:
         "- Dynamic IANA/tzdata timezones honoring ETS2's 12 supported @@tz_*@@ locale keys.\n"
         "- Verified statutory speed limits across car, truck (>3.5t), and bus classes\n"
         "  (UK mph, Iceland 80 km/h truck, Austria 100 km/h expressway, Turkey 130 motorway).\n"
+        f"{_COACH_POLICY_HIGHLIGHT}"
         "- Verified daytime running light (DRL) rules (Switzerland mandatory; Netherlands,\n"
         "  Albania, and Turkey optional in clear daylight).\n"
         "- Preserves ETS2 1.62 country regions[], Kaliningrad secondary timezone, axle\n"
@@ -224,6 +238,7 @@ def render_promods_description_txt(edition: Season) -> bytes:
         "  TGS multi-timezone Russia, custom lane classes, and train/tram rail blocks.\n"
         "- Monotonic carry-forward axle weight upgrades (incl. Iceland 60t 5-axle & heavy\n"
         "  truck 80 km/h) with imperial_units parity protection.\n"
+        f"{_PROMODS_COACH_POLICY_HIGHLIGHT}"
         "- Option 4b Zero-DDS Vanilla sign boards + dynamic 43-locale local_module.ets2r_fuel\n"
         "  and ProMods local_module.{pm_fuel,pm_me_fuel,pm_tgs_fuel}.sii (zero .dds/.tobj).\n"
         "- Convoy multiplayer optional (mp_mod_optional: true).\n\n"
@@ -278,6 +293,7 @@ def render_combo_description_txt(edition: Season) -> bytes:
         "  (TST Russia, UMCF Kazakhstan, EAA Brazil), custom lane classes, and train/tram.\n"
         "- Never downgrades heavy map axle ladders (max_of_map_and_real carry-forward).\n"
         "- Enforces imperial_units parity protection on speed_limits.sii.\n"
+        f"{_COACH_POLICY_HIGHLIGHT}"
         "- Emits zero def/country*.sii registration files and zero .dds/.tobj textures.\n"
         "- Convoy multiplayer optional (mp_mod_optional: true).\n\n"
         "Open-Source Attribution & Licensing:\n"

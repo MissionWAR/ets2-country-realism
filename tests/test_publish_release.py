@@ -29,6 +29,8 @@ from ets2_realism.registry.snapshot import (
     build_realism_snapshot,
     verify_snapshot_file,
 )
+from ets2_realism.validate.invariants import check_license_taint_bytes
+from ets2_realism.validate.models import ValidationCollector
 from tests._fixtures import (
     BASELINE_DIR,
     ICONS_DIR,
@@ -96,6 +98,21 @@ def test_render_edition_changelog_initial_and_diff(
     assert "MIT" in initial_text
     assert "CC BY 4.0" in initial_text
     assert "a" * 64 in initial_text
+    for coach_token in (
+        "- **Touring-Coach (`bus`) Policy:**",
+        "M3 Class III",
+        "Tempo-100",
+        "2002/85/EC",
+        "60 mph",
+        "Finland",
+        "Estonia",
+    ):
+        assert coach_token in initial_text, f"Missing initial-release Coach token {coach_token!r}"
+    initial_collector = ValidationCollector()
+    check_license_taint_bytes(initial_bytes, "CHANGELOG_SUMMER.md", initial_collector)
+    initial_taint_report = initial_collector.build_report("CHANGELOG_SUMMER.md", "workshop")
+    assert initial_taint_report.ok is True
+    assert initial_taint_report.issues == []
 
     # Deterministic repeat rendering
     assert (
@@ -454,6 +471,140 @@ def test_changelog_diff_renders_max_limit_uncommon_currency_and_local_prices(
     assert "[uncommon=true]" in rendered
     assert "[RON]" in rendered and "[EUR]" in rendered
     assert "local_prices(diesel: None -> 7.45)" in rendered
+    assert "Coach (`bus`) Speed-Limit Policy" not in rendered
+
+
+def test_changelog_emits_coach_policy_callout_only_when_bus_speed_limits_change(
+    session_law_registry: LawRegistryBundle,
+    session_baselines: SessionBaselines,
+) -> None:
+    snap_summer = build_realism_snapshot(
+        session_law_registry,
+        session_baselines.countries,
+        session_baselines.locales,
+        "summer",
+    )
+    snap_winter = build_realism_snapshot(
+        session_law_registry,
+        session_baselines.countries,
+        session_baselines.locales,
+        "winter",
+    )
+    marker = "> **Coach (`bus`) Speed-Limit Policy:**"
+
+    def _diff_section(md: str) -> str:
+        heading = "## Changes Since Previous Snapshot"
+        assert heading in md
+        tail = md.split(heading, 1)[1]
+        return heading + tail.split("\n## ", 1)[0]
+
+    # 1. Real Summer -> Winter diff (FI and EE seasonal bus speed drops)
+    diff_bytes = render_edition_changelog(
+        "winter",
+        "1.62-2026.48",
+        "a" * 64,
+        "b" * 64,
+        snap_winter,
+        previous_snapshot=snap_summer,
+    )
+    assert not diff_bytes.startswith(b"\xef\xbb\xbf")
+    assert b"\r" not in diff_bytes
+    diff_text = diff_bytes.decode("utf-8")
+    seasonal_section = _diff_section(diff_text)
+    callout_lines = [line for line in seasonal_section.splitlines() if line.startswith(marker)]
+    assert len(callout_lines) == 1
+    callout = callout_lines[0]
+    for token in ("M3 Class III", "Tempo-100", "2002/85/EC", "60 mph", "Finland", "Estonia"):
+        assert token in callout, f"Missing Coach policy token {token!r} in changelog callout"
+
+    collector = ValidationCollector()
+    check_license_taint_bytes(diff_bytes, "CHANGELOG_WINTER.md", collector)
+    report = collector.build_report("CHANGELOG_WINTER.md", "workshop")
+    assert report.ok is True
+    assert report.issues == []
+
+    # 2. Synthetic single-country bus-only diff (DE bus motorway mutated)
+    bus_snap = snap_summer.model_copy(deep=True)
+    de_bus_lanes = [
+        lane.model_copy(update={"limit": 90, "max_limit": 90})
+        if lane.lane_speed_class == "motorway"
+        else lane
+        for lane in bus_snap.countries["DE"].speed_limits["bus"]
+    ]
+    bus_snap.countries["DE"] = bus_snap.countries["DE"].model_copy(
+        update={"speed_limits": {**bus_snap.countries["DE"].speed_limits, "bus": de_bus_lanes}}
+    )
+    bus_md = render_edition_changelog(
+        "summer",
+        "1.62-2026.48",
+        "c" * 64,
+        "d" * 64,
+        bus_snap,
+        previous_snapshot=snap_summer,
+    ).decode("utf-8")
+    bus_section = _diff_section(bus_md)
+    assert len([line for line in bus_section.splitlines() if line.startswith(marker)]) == 1
+
+    # 3. Fuel-only diff -> zero Coach policy callout
+    fuel_snap = snap_summer.model_copy(deep=True)
+    de_fuel = fuel_snap.countries["DE"].fuel
+    fuel_snap.countries["DE"] = fuel_snap.countries["DE"].model_copy(
+        update={
+            "fuel": de_fuel.model_copy(
+                update={
+                    "eur_per_liter": round(de_fuel.eur_per_liter + 0.05, 3),
+                    "local_prices": {
+                        **de_fuel.local_prices,
+                        "diesel": round(de_fuel.local_prices.get("diesel", 1.50) + 0.05, 3),
+                    },
+                }
+            )
+        }
+    )
+    fuel_md = render_edition_changelog(
+        "summer",
+        "1.62-2026.48",
+        "e" * 64,
+        "f" * 64,
+        fuel_snap,
+        previous_snapshot=snap_summer,
+    ).decode("utf-8")
+    assert "Coach (`bus`) Speed-Limit Policy" not in fuel_md
+    assert "fuel:" in fuel_md
+
+    # 4. Car-only diff -> zero Coach policy callout
+    car_snap = snap_summer.model_copy(deep=True)
+    fr_car_lanes = [
+        lane.model_copy(update={"limit": 120, "max_limit": 120})
+        if lane.lane_speed_class == "motorway"
+        else lane
+        for lane in car_snap.countries["FR"].speed_limits["car"]
+    ]
+    car_snap.countries["FR"] = car_snap.countries["FR"].model_copy(
+        update={"speed_limits": {**car_snap.countries["FR"].speed_limits, "car": fr_car_lanes}}
+    )
+    car_md = render_edition_changelog(
+        "summer",
+        "1.62-2026.48",
+        "1" * 64,
+        "2" * 64,
+        car_snap,
+        previous_snapshot=snap_summer,
+    ).decode("utf-8")
+    assert "Coach (`bus`) Speed-Limit Policy" not in car_md
+    assert "- **`FR`" in car_md and "speed_limits:" in car_md
+
+    # 5. Identical-snapshot diff -> zero Coach policy callout
+    same_md = render_edition_changelog(
+        "summer",
+        "1.62-2026.48",
+        "3" * 64,
+        "4" * 64,
+        snap_summer,
+        previous_snapshot=snap_summer,
+    ).decode("utf-8")
+    assert "Coach (`bus`) Speed-Limit Policy" not in same_md
+    assert "- No country law field changes" in same_md
 
 
 def test_cli_publish_release_previous_snapshots_dir_and_registry_validate_error_guard(
@@ -1092,3 +1243,67 @@ def test_cli_previous_snapshots_dir_uses_bounded_hygiene_loader_and_dynamic_anch
         (out_dir / "snapshots" / "realism-snapshot-summer.json").read_text("utf-8")
     )
     assert summer_snap.anchor_date == "2027-07-15"
+
+
+def test_phase_a_release_populates_candidate_state_for_both_write_state_modes(
+    tmp_path: Path,
+) -> None:
+    from ets2_realism.publish.release import EditionReleaseResult
+
+    state_path = tmp_path / "state" / "published.json"
+    out_dir = tmp_path / "dist"
+    changelogs_dir = tmp_path / "changelogs"
+    initial_state_bytes = write_published_ledger(PublishedLedger(), state_path)
+
+    # 1. write_state=False populates candidate_state and round-trips through release_summary.json
+    # without mutating state/published.json.
+    dry_summary = run_phase_a_release(
+        state_path=state_path,
+        out_dir=out_dir,
+        changelogs_dir=changelogs_dir,
+        laws_dir=LAWS_DIR,
+        mappings_path=MAPPINGS_PATH,
+        baseline_dir=BASELINE_DIR,
+        icons_dir=ICONS_DIR,
+        build_date=date(2026, 11, 20),
+        write_state=False,
+    )
+    assert state_path.read_bytes() == initial_state_bytes
+    roundtripped = PhaseAReleaseSummary.model_validate_json(
+        (out_dir / "release_summary.json").read_text("utf-8")
+    )
+    assert roundtripped == dry_summary
+    for edition in ("summer", "winter"):
+        ed_res = roundtripped.editions[edition]
+        assert ed_res.candidate_state is not None
+        assert ed_res.candidate_state.package_version == ed_res.package_version
+        assert ed_res.candidate_state.payload_sha256 == ed_res.payload_sha256
+        assert ed_res.candidate_state.snapshot_sha256 == ed_res.snapshot_sha256
+        assert ed_res.candidate_state.country_count == 36
+        assert ed_res.candidate_state.file_count > 0
+
+    # 2. write_state=True writes state/published.json identically to candidate_state.
+    written_summary = run_phase_a_release(
+        state_path=state_path,
+        out_dir=out_dir,
+        changelogs_dir=changelogs_dir,
+        laws_dir=LAWS_DIR,
+        mappings_path=MAPPINGS_PATH,
+        baseline_dir=BASELINE_DIR,
+        icons_dir=ICONS_DIR,
+        build_date=date(2026, 11, 20),
+        write_state=True,
+    )
+    loaded_ledger = load_published_ledger(state_path)
+    assert loaded_ledger.editions["summer"] == written_summary.editions["summer"].candidate_state
+    assert loaded_ledger.editions["winter"] == written_summary.editions["winter"].candidate_state
+
+    # 3. Backward compatibility: legacy EditionReleaseResult payload omitting candidate_state
+    # validates cleanly with candidate_state=None.
+    legacy_payload = cast(
+        dict[str, object],
+        written_summary.editions["summer"].model_dump(mode="python"),
+    )
+    del legacy_payload["candidate_state"]
+    legacy_result = EditionReleaseResult.model_validate(legacy_payload)
+    assert legacy_result.candidate_state is None

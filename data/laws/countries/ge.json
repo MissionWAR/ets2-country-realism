@@ -17,7 +17,7 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Georgia Law on Road Traffic: 60 km/h urban, 90/110 km/h cars, 70/80 km/h heavy trucks."
+    "Georgia Law on Road Traffic: 60 km/h urban, 90/90/110 km/h cars, 70/70/80 km/h heavy trucks, 60/80/80/80 km/h buses/touring coaches; motorway urban_limit aligned to motorway limit (110/80/80 km/h across car/truck/bus)."
   ],
   "summer": {
     "lights_mandatory": false,
@@ -42,7 +42,7 @@
           "limit": 80,
           "max_limit": 80,
           "uncommon": null,
-          "urban_limit": 60
+          "urban_limit": 80
         }
       ],
       "car": [
@@ -65,7 +65,7 @@
           "limit": 110,
           "max_limit": null,
           "uncommon": null,
-          "urban_limit": 60
+          "urban_limit": 110
         }
       ],
       "truck": [
@@ -88,7 +88,7 @@
           "limit": 80,
           "max_limit": 80,
           "uncommon": null,
-          "urban_limit": 60
+          "urban_limit": 80
         }
       ]
     }
@@ -116,7 +116,7 @@
           "limit": 80,
           "max_limit": 80,
           "uncommon": null,
-          "urban_limit": 60
+          "urban_limit": 80
         }
       ],
       "car": [
@@ -139,7 +139,7 @@
           "limit": 110,
           "max_limit": null,
           "uncommon": null,
-          "urban_limit": 60
+          "urban_limit": 110
         }
       ],
       "truck": [
@@ -162,7 +162,7 @@
           "limit": 80,
           "max_limit": 80,
           "uncommon": null,
-          "urban_limit": 60
+          "urban_limit": 80
         }
       ]
     }

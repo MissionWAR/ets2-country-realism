@@ -16,7 +16,7 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Ukraine Traffic Rules (PDR): year-round DRL outside built-up areas since Oct 2023; 50 km/h urban, 90/110/130 km/h cars."
+    "Ukraine Traffic Rules (PDR Ukraine p. 12.6(g)): year-round DRL outside built-up areas since Oct 2023; 50 km/h urban, 90/110/130 km/h cars, 70/90/90 km/h trucks, 50/90/90/90 km/h touring coaches; motorway urban_limit aligned to motorway limit (130/90/90 km/h across car/truck/bus)."
   ],
   "summer": {
     "lights_mandatory": true,
@@ -41,7 +41,7 @@
           "limit": 90,
           "max_limit": 90,
           "uncommon": null,
-          "urban_limit": 50
+          "urban_limit": 90
         }
       ],
       "car": [
@@ -64,7 +64,7 @@
           "limit": 130,
           "max_limit": null,
           "uncommon": null,
-          "urban_limit": 50
+          "urban_limit": 130
         }
       ],
       "truck": [
@@ -87,7 +87,7 @@
           "limit": 90,
           "max_limit": 90,
           "uncommon": null,
-          "urban_limit": 50
+          "urban_limit": 90
         }
       ]
     }
@@ -115,7 +115,7 @@
           "limit": 90,
           "max_limit": 90,
           "uncommon": null,
-          "urban_limit": 50
+          "urban_limit": 90
         }
       ],
       "car": [
@@ -138,7 +138,7 @@
           "limit": 130,
           "max_limit": null,
           "uncommon": null,
-          "urban_limit": 50
+          "urban_limit": 130
         }
       ],
       "truck": [
@@ -161,7 +161,7 @@
           "limit": 90,
           "max_limit": 90,
           "uncommon": null,
-          "urban_limit": 50
+          "urban_limit": 90
         }
       ]
     }

@@ -12,11 +12,12 @@
     40000
   ],
   "sources": [
+    "https://www.gov.cy/",
     "https://transport.ec.europa.eu/transport-themes/road-safety/going-abroad_en"
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Cyprus Road Safety regulations: 50 km/h urban, 80/100 km/h cars, 80 km/h trucks."
+    "Cyprus Motor Vehicles and Road Traffic Regulations (gov.cy): 50 km/h urban, 80/80/100 km/h cars, 80/80/80 km/h trucks, 50/80/80/100 km/h standard M3 Class III touring coaches; motorway urban_limit aligned to motorway limit (100/80/100 km/h across car/truck/bus)."
   ],
   "summer": {
     "lights_mandatory": false,
@@ -38,10 +39,10 @@
         },
         {
           "lane_speed_class": "motorway",
-          "limit": 80,
-          "max_limit": 80,
+          "limit": 100,
+          "max_limit": 100,
           "uncommon": null,
-          "urban_limit": 50
+          "urban_limit": 100
         }
       ],
       "car": [
@@ -64,7 +65,7 @@
           "limit": 100,
           "max_limit": null,
           "uncommon": null,
-          "urban_limit": 50
+          "urban_limit": 100
         }
       ],
       "truck": [
@@ -87,7 +88,7 @@
           "limit": 80,
           "max_limit": 80,
           "uncommon": null,
-          "urban_limit": 50
+          "urban_limit": 80
         }
       ]
     }
@@ -112,10 +113,10 @@
         },
         {
           "lane_speed_class": "motorway",
-          "limit": 80,
-          "max_limit": 80,
+          "limit": 100,
+          "max_limit": 100,
           "uncommon": null,
-          "urban_limit": 50
+          "urban_limit": 100
         }
       ],
       "car": [
@@ -138,7 +139,7 @@
           "limit": 100,
           "max_limit": null,
           "uncommon": null,
-          "urban_limit": 50
+          "urban_limit": 100
         }
       ],
       "truck": [
@@ -161,7 +162,7 @@
           "limit": 80,
           "max_limit": 80,
           "uncommon": null,
-          "urban_limit": 50
+          "urban_limit": 80
         }
       ]
     }

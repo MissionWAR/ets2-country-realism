@@ -163,9 +163,9 @@ Report bugs, statutory law updates, or map-mod alias requests on [GitHub Issues]
 - Expected vs. actual behavior (plus relevant `game.log.txt` excerpts or `--json` CLI output, without attaching proprietary `.scs` files).
 - For statutory law reports, a link to the official national statute or government road-safety page.
 
-## Maintainer Operations (Phase A Semi-Auto Weekly Release)
+## Maintainer Operations (Weekly Release & Workshop Publishing)
 
-Weekly Core releases are orchestrated by [`.github/workflows/phase-a-release.yml`](.github/workflows/phase-a-release.yml) (scheduled Fridays at `06:00 UTC` and manually triggerable via `workflow_dispatch` with optional `force_run`). Workflow summaries, PR handoff bodies, and `GITHUB_OUTPUT` lines are rendered via `ets2-realism publish format-summary` (`src/ets2_realism/publish/workflow_summary.py`) with zero inline Python in YAML.
+Weekly Core releases are orchestrated by [`.github/workflows/phase-a-release.yml`](.github/workflows/phase-a-release.yml) as a 4-job opt-in Phase A→B pipeline (scheduled Fridays at `06:00 UTC` and manually triggerable via `workflow_dispatch` with `dry_run`, `target_edition`, and `force_publish_override` inputs). Cloud Phase B publishing jobs remain disabled by default unless repository variable `vars.ENABLE_CLOUD_PHASE_B == 'true'` is configured. Workflow summaries, PR handoff bodies, alert issues, and `GITHUB_OUTPUT` lines are rendered via `ets2-realism publish format-summary` (`src/ets2_realism/publish/workflow_summary.py`) with zero inline Python in YAML. For zero-cloud-secret local uploads (`ets2-realism publish local-sync`, `scripts/local_workshop_sync.{ps1,cmd}`, **SCS Workshop Uploader** `421800`) and optional Cloud Phase B setup, see [docs/WORKSHOP_PUBLISHING.md](docs/WORKSHOP_PUBLISHING.md).
 
 ### Optional GitHub Actions Secrets
 
@@ -186,9 +186,9 @@ Under **Settings → Actions → General → Workflow permissions**, enable **Re
 
 1. **Inspect the workflow run:** Open the latest **Phase A Weekly Release** run, review the `Phase A Fetch Summary` and any `Circuit-Breaker & Staleness Alerts`, and confirm `snapshots-latest` updated if canonical content changed.
 2. **Download the release bundle:** Download the `phase-a-release-bundle` artifact containing `dist/workshop/`, `dist/local/`, `dist/snapshots/`, `dist/fetch_summary.json`, `dist/release_summary.json`, `CHANGELOG_SUMMER.md`, and `CHANGELOG_WINTER.md`.
-3. **Upload Core Summer & Winter via SCS Workshop Uploader (`AppID 421800`):**
-   - Upload `dist/workshop/summer/` and/or `dist/workshop/winter/` for whichever editions changed.
-   - Attach a `640x360` Workshop preview JPG (max 1 MB) in the SCS Workshop Uploader UI (`mod_icon.jpg` inside each bundle is the `276x162` in-game Mod Manager icon).
+3. **Upload Core Summer & Winter locally (zero cloud secrets) via `ets2-realism publish local-sync` or SCS Workshop Uploader (`AppID 421800`):**
+   - Recommended automated local path: run `ets2-realism publish local-sync` (or `scripts/local_workshop_sync.{ps1,cmd}` using passwordless native `cached_login`) as documented in [docs/WORKSHOP_PUBLISHING.md](docs/WORKSHOP_PUBLISHING.md).
+   - Manual GUI path: upload `dist/workshop/summer/` and/or `dist/workshop/winter/` for whichever editions changed via **SCS Workshop Uploader** (`AppID 421800`), attaching a `640x360` Workshop preview JPG (max 1 MB) in the UI (`mod_icon.jpg` inside each bundle is the `276x162` in-game Mod Manager icon).
 4. **Merge the persistent Release PR:** Merge the `release/phase-a-weekly` PR into `master` **only after** Workshop uploads succeed so `state/published.json`, `state/prices.lock.json`, `CHANGELOG_SUMMER.md`, and `CHANGELOG_WINTER.md` advance atomically on `master`.
 5. **Locally compile & upload ProMods Editions from `snapshots-latest`:**
    - Download `realism-snapshot-summer.json`, `realism-snapshot-winter.json`, and `SHA256SUMS.txt` from the rolling `snapshots-latest` GitHub Release (e.g., `gh release download snapshots-latest --dir dist/snapshots --clobber`).

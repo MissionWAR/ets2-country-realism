@@ -1,269 +1,305 @@
+---
+last_mapped_commit: 343157db8c595a0eb34e0e7069bcd7a68e3d090a
+last_mapped_at: 2026-12-25
+---
 # Codebase Structure
 
-**Analysis Date:** 2026-11-26
+**Analysis Date:** 2026-12-25
 
 ## Directory Layout
 
 ```text
-d:\CODE\Ets2 Mod V2\
-├── .agents/                          # Project-local agent skills (vendored SCS Modding Wiki)
-│   └── skills/
-│       └── scs-modding-wiki/         # SKILL.md, index.json, sources.json, 162 mirrored wiki docs
+Ets2 Mod V2/
 ├── .github/
-│   └── workflows/
-│       ├── ci.yml                    # Push/PR quality gates: ruff check/format, basedpyright strict, pytest
-│       ├── osm-speed-audit.yml       # Monthly quarantined OSM speed-limit drift audit -> rolling Issue
-│       └── phase-a-release.yml       # Friday 06:00 UTC fetch, diff-gated Core build, snapshots-latest & Release PR
-├── .planning/                        # GSD planning artifacts, research, phase logs & codebase maps
-│   ├── codebase/                     # ARCHITECTURE.md, STRUCTURE.md, STACK.md, INTEGRATIONS.md, etc.
-│   ├── intel/                        # Cached codebase intel JSONs
-│   └── phases/                       # Completed V1 Phase 1–5 plans, summaries, reviews & verifications
+│   └── workflows/               # SHA-pinned, zero-inline-Python GitHub Actions (ci, phase-a-release, workshop-spike, osm-speed-audit)
 ├── assets/
-│   └── icons/                        # Checked-in clean-room 276x162 JPEG mod icons (4 files)
-│       ├── promods_summer.jpg
-│       ├── promods_winter.jpg
-│       ├── summer.jpg
-│       └── winter.jpg
-├── data/                             # Checked-in clean-room immutable registries & baselines
+│   └── icons/                   # Checked-in clean-room 276x162 RGB JPEG Workshop & ProMods icons (wheel-bundled)
+├── data/                        # Clean-room static registries & extracted baselines (CC BY 4.0; wheel-bundled)
 │   ├── baselines/
-│   │   └── ets2_1.62_def/            # Deterministic ETS2 1.62.3.3s baseline JSONs (5 files)
-│   │       ├── countries.json        # 36 Vanilla+DLC country_data schemas
-│   │       ├── fuel_boards.json      # 461 single-text fuel boards (373 active_fp, 88 placeholder/blank)
-│   │       ├── locales.json          # 43 active locales, 12 @@tz_*@@ keys, 99 @@fp_*@@ keys
-│   │       ├── manifest.json         # Counts, 107-DLC country audit, payload SHA-256 digests
-│   │       └── speed_limits.json     # 36 country speed_limits.sii schemas (incl. train/tram)
-│   ├── curated/
-│   │   └── tier3_fuel_baselines.json # 186 curated CC BY 4.0 Tier 3 global retail fuel baselines
-│   ├── laws/
-│   │   ├── countries/                # 225 canonical per-country law JSONs (<iso2>.json, ad.json..zw.json)
-│   │   └── speed_audit_allowlist.json# 11 clean-room documented statutory speed-limit deviations
-│   └── mappings/
-│       ├── country_aliases.json      # 119 third-party slug aliases (incl. SemEuropa shields & TZ overrides)
-│       ├── currencies.json           # 151 ISO-4217 currencies, sanity bands & 225 territory mappings
-│       └── ets2_countries.json       # 225 country-to-ETS2 slug/ISO mappings (36 vanilla_1_62 + 189 global)
-├── scripts/
-│   └── generate_icons.py             # Thin reproducible wrapper to regenerate assets/icons/*.jpg
+│   │   └── ets2_1.62_def/       # Extracted ETS2 1.62.3.3 JSON baselines (5 JSON files)
+│   ├── curated/                 # Tier 3 curated retail fuel baselines (tier3_fuel_baselines.json, 187 entries)
+│   ├── laws/                    # Statutory traffic laws (225 countries/<iso2>.json + speed_audit_allowlist.json w/ 33 bus entries)
+│   │   └── countries/           # One JSON file per ISO-2 territory (225 files; 55 audited European Coach files)
+│   └── mappings/                # Canonical ETS2 countries (225), ISO-4217 currencies (151), map aliases (119)
+├── dist/                        # Git-ignored local/CI build artifacts (workshop trees, local ZIPs, snapshots, receipts)
+├── docs/                        # Maintainer & user documentation (ARCHITECTURE, CLI_REFERENCE, USER_GUIDE, WORKSHOP_PUBLISHING)
+├── scripts/                     # Standalone maintainer scripts (generate_icons.py, local_workshop_sync.{ps1,cmd})
 ├── src/
-│   └── ets2_realism/                 # Installable Python 3.12+ package (`ets2-country-realism`, 73 files)
-│       ├── __init__.py               # Package docstring & __version__ = "0.1.0"
-│       ├── cli.py                    # Root CLI entrypoint (`ets2-realism`, 9 command groups)
-│       ├── py.typed                  # PEP 561 typed-package marker
-│       ├── audit/                    # Quarantined Layer 7C OSM speed drift & CC BY 4.0 taint scanner (5 files)
-│       ├── baseline/                 # Clean-room ETS2 1.62 metadata schemas & extractor (3 files)
-│       ├── fetch/                    # Online-only hardened HTTP/XML/HTML FX & Tier 1/2 collectors (11 files)
-│       ├── merge/                    # Offline ProMods Companion Builder & compose-local engine (10 files)
-│       ├── normalize/                # Pure offline FX/fuel bounds, lockfile & 460-board totem logic (8 files)
-│       ├── package/                  # Clean-room Core SII synthesizer, Zero-DDS totems, icons & builder (6 files)
-│       ├── publish/                  # Phase A canonical SHA-256 diff-gate, ledger & changelogs (4 files)
-│       ├── registry/                 # 225-country law validator, DST zoneinfo & v1 RealismSnapshot (5 files)
-│       ├── sii/                      # Structural SII/SUI lexer, hygiene, surgical SiiDocument & adapters (8 files)
-│       └── vfs/                      # HashFS v1/v2, ZIP, Dir, VfsStack overlay & MIT CityHash64 (7 files)
-├── state/                            # Versioned operational state updated by Phase A Release PRs
-│   ├── prices.lock.json              # Canonical 151-FX / 225-territory fuel & FX lockfile
-│   └── published.json                # v1 per-edition canonical payload/snapshot SHA-256 release ledger
-├── tests/                            # Pytest suite (45 test modules, 634 CI-safe + 4 local-archive tests)
-├── .gitattributes                    # Enforces LF line endings and binary markers (.scs, .dds, .jpg, .png)
-├── .gitignore                        # Excludes .venv/, build/, dist/, out/, raw/, vendor/, caches, *.tmp
-├── pyproject.toml                    # Hatchling build, dependencies, ets2-realism script, Ruff, Basedpyright, Pytest
-└── uv.lock                           # Locked reproducible uv dependency graph
+│   └── ets2_realism/            # Main Python 3.12+ package (MIT; 97 .py modules across 12 subpackages + paths.py)
+│       ├── __init__.py          # Package version (__version__ from importlib.metadata)
+│       ├── py.typed             # PEP 561 inline typing marker
+│       ├── paths.py             # Stdlib-only leaf: bundled resource resolution & Steam/ETS2 discovery
+│       ├── audit/               # Quarantined read-only OSM/coach speed-drift advisory, taint scanner & workflow summary
+│       ├── baseline/            # Clean-room ETS2 1.62+ baseline extractor, 6-domain diff & atomic refresh engine
+│       ├── cli/                 # Modular top-of-DAG CLI (__init__, __main__, _common, 9 *_cmd.py)
+│       ├── fetch/               # Hardened HTTPS transport & 3-tier concurrent FX/fuel collectors
+│       ├── merge/               # Offline ProMods companion builder & 5-stage local map-combo auto-composer
+│       ├── normalize/           # Pure offline FX cross-validation, fuel bounds, lockfile & totem classification/formatting
+│       ├── package/             # Core Workshop/ZIP packager, Zero-DDS totem compiler, metadata & icons
+│       ├── publish/             # Phase A/B release orchestrator, anomaly gate, VDF/TOTP/SteamCMD, selective ledger & local sync
+│       ├── registry/            # 225-territory law loader, dynamic zoneinfo DST resolver & v1 snapshot contract
+│       ├── sii/                 # Span-preserving SII/SUI lexer, SiiDocument, format.py, typed models & hygiene
+│       ├── validate/            # Independent single-pass Offline SCS Workshop Validator & 13 baseline-driven ETS2R-INV-* rules
+│       └── vfs/                 # Read-only HashFS v1/v2, ZIP, directory readers, CityHash64 & lazy VfsStack
+├── state/                       # Versioned pipeline state (prices.lock.json wheel-bundled; published.json)
+├── tests/                       # Pytest suite (test_*.py modules + conftest.py + _fixtures.py)
+├── CHANGELOG_SUMMER.md          # Rolling Summer Core Edition changelog
+├── CHANGELOG_WINTER.md          # Rolling Winter Core Edition changelog
+├── CONTRIBUTING.md              # Clean-room contributor & licensing guidelines
+├── LICENSE                      # Dual-license terms (MIT code / CC BY 4.0 data)
+├── README.md                    # Project overview, Coach policy link, standalone quickstart & CI overview
+├── pyproject.toml               # Hatchling build, _ets2_realism_data wheel includes, ruff, basedpyright, pytest, coverage
+└── uv.lock                      # Locked dependency graph (zero new deps in v2.0; audited for zero GPL/LGPL/AGPL packages)
 ```
 
 ## Directory Purposes
 
 **`src/ets2_realism/`:**
-- Purpose: Root installable Python package (`ets2-country-realism`) containing the `ets2-realism` CLI and 10 strictly acyclic domain subpackages.
-- Contains: Typed Python 3.12+ modules (`basedpyright` strict, `py.typed`), frozen Pydantic v2 models, and pure-Python VFS/SII/packaging/merge engines.
-- Key files: `src/ets2_realism/__init__.py`, `src/ets2_realism/cli.py`, `src/ets2_realism/py.typed`.
+- Purpose: Core MIT-licensed Python 3.12+ application package (`ets2-country-realism`).
+- Contains: `paths.py`, `__init__.py`, `py.typed`, and 12 strictly layered subpackages totaling 97 Python modules.
+- Key files: `src/ets2_realism/__init__.py`, `src/ets2_realism/paths.py`, `src/ets2_realism/py.typed`.
+
+**`src/ets2_realism/cli/`:**
+- Purpose: Top-of-DAG command-line interface parsing 9 subcommand groups and translating domain results/exceptions/gates to stdout/stderr and exit codes (`0`/`1`/`2`).
+- Contains: `__init__.py`, `__main__.py`, `_common.py`, and 9 domain registrars (`vfs_cmd.py`, `baseline_cmd.py`, `registry_cmd.py`, `package_cmd.py`, `validate_cmd.py`, `publish_cmd.py`, `fetch_cmd.py`, `compose_cmd.py`, `audit_cmd.py`).
+- Key files: `src/ets2_realism/cli/__init__.py`, `src/ets2_realism/cli/_common.py`, `src/ets2_realism/cli/baseline_cmd.py` (5-point readiness checklist & transactional `--verify-build`), `src/ets2_realism/cli/publish_cmd.py` (7 `publish` subcommands), `src/ets2_realism/cli/audit_cmd.py` (sole importer of `ets2_realism.audit`).
 
 **`src/ets2_realism/vfs/`:**
-- Purpose: Cross-platform read-only SCS virtual filesystem layer.
-- Contains: Protocol & diagnostic types (`types.py`), MIT pure-Python `CityHash64` 1.0.3 (`cityhash.py`), HashFS v1/v2 & magic dispatcher (`hashfs.py`), ZIP/ZIP-`.scs` reader (`zip_archive.py`), root-contained directory reader (`dir_archive.py`), and priority overlay engine (`stack.py`).
+- Purpose: Clean-room read-only virtual filesystem supporting ETS2 HashFS v1/v2, ZIP/SCS, directories, and protected archive detection.
+- Contains: `__init__.py`, `cityhash.py`, `dir_archive.py`, `hashfs.py`, `stack.py`, `types.py`, `zip_archive.py` (7 modules).
 - Key files: `src/ets2_realism/vfs/stack.py`, `src/ets2_realism/vfs/hashfs.py`, `src/ets2_realism/vfs/types.py`.
 
 **`src/ets2_realism/sii/`:**
-- Purpose: Structural SII/SUI lexer, SCS hygiene checker, span-preserving surgical editor, and ETS2 domain adapters.
-- Contains: Linear scanner (`lexer.py`), UTF-8/LF/path/unit-segment validator (`hygiene.py`), surgical `SiiDocument` (`document.py`), read+patch adapters (`country.py`, `speed_limits.py`), and read-only parsers (`sign_board.py`, `localization.py`).
-- Key files: `src/ets2_realism/sii/document.py`, `src/ets2_realism/sii/lexer.py`, `src/ets2_realism/sii/country.py`, `src/ets2_realism/sii/speed_limits.py`.
+- Purpose: Span-preserving structural SII/SUI parsing, surgical batched edits, canonical formatting, typed domain wrappers, and SCS hygiene checks.
+- Contains: `__init__.py`, `lexer.py`, `document.py`, `format.py`, `hygiene.py`, `country.py`, `speed_limits.py`, `sign_board.py`, `localization.py` (9 modules).
+- Key files: `src/ets2_realism/sii/document.py`, `src/ets2_realism/sii/lexer.py`, `src/ets2_realism/sii/format.py`, `src/ets2_realism/sii/hygiene.py`.
 
 **`src/ets2_realism/baseline/`:**
-- Purpose: Clean-room ETS2 `1.62.3.3s` metadata extraction, canonical JSON writing, and SHA-256 verification.
-- Contains: Frozen Pydantic baseline models (`models.py`) and extraction pipeline (`extractor.py`).
-- Key files: `src/ets2_realism/baseline/extractor.py`, `src/ets2_realism/baseline/models.py`.
+- Purpose: Clean-room extraction of ETS2 1.62+ JSON baselines (including stripped-root HashFS v2 `dlc_*.scs` probing), 6-domain semantic drift diffing, and guarded sibling-staged atomic baseline refresh.
+- Contains: `__init__.py`, `extractor.py`, `models.py`, `diff.py`, `refresh.py` (5 modules).
+- Key files: `src/ets2_realism/baseline/extractor.py`, `src/ets2_realism/baseline/diff.py`, `src/ets2_realism/baseline/refresh.py`, `src/ets2_realism/baseline/models.py`.
 
 **`src/ets2_realism/normalize/`:**
-- Purpose: Pure offline currency, FX, fuel price, lockfile, and Option 4b Zero-DDS totem formatting logic.
-- Contains: Lockfile/alert schemas (`models.py`), 225-territory / 151-currency registry loader (`currencies.py`), multi-provider FX cross-validator (`fx.py`), bounds/WoW circuit-breaker & secondary-grade spreads (`fuel.py`), `prices.lock.json` I/O & staleness (`lockfile.py`), 461-board classifier (`totem_catalog.py`), and glyph/font-width formatter (`totem_format.py`).
-- Key files: `src/ets2_realism/normalize/currencies.py`, `src/ets2_realism/normalize/fx.py`, `src/ets2_realism/normalize/fuel.py`, `src/ets2_realism/normalize/totem_format.py`.
+- Purpose: Pure offline FX cross-validation, fuel EUR/L bounds and circuit breakers, lockfile staleness evaluation, currency registry loading, and fuel totem board classification/formatting.
+- Contains: `__init__.py`, `currencies.py`, `fuel.py`, `fx.py`, `lockfile.py`, `models.py`, `totem_catalog.py`, `totem_format.py` (8 modules).
+- Key files: `src/ets2_realism/normalize/fuel.py`, `src/ets2_realism/normalize/fx.py`, `src/ets2_realism/normalize/lockfile.py`, `src/ets2_realism/normalize/totem_catalog.py`, `src/ets2_realism/normalize/totem_format.py`.
 
 **`src/ets2_realism/registry/`:**
-- Purpose: Canonical 225-country law registry validation, dynamic seasonal DST timezone resolution, and locked `schema_version=1` `RealismSnapshot` export/verification.
-- Contains: Law & alias schemas (`models.py`), strict loader/validator (`loader.py`), `zoneinfo`/`tzdata` DST resolver (`timezone.py`), and snapshot + `SHA256SUMS.txt` engine (`snapshot.py`).
-- Key files: `src/ets2_realism/registry/models.py`, `src/ets2_realism/registry/loader.py`, `src/ets2_realism/registry/timezone.py`, `src/ets2_realism/registry/snapshot.py`.
+- Purpose: Canonical 225-territory law registry loading, dynamic `zoneinfo` seasonal DST timezone computation, and frozen `RealismSnapshot` v1 compilation/verification.
+- Contains: `__init__.py`, `loader.py`, `models.py`, `snapshot.py`, `timezone.py` (5 modules).
+- Key files: `src/ets2_realism/registry/snapshot.py`, `src/ets2_realism/registry/timezone.py`, `src/ets2_realism/registry/loader.py`.
 
 **`src/ets2_realism/fetch/`:**
-- Purpose: Online-only hardened HTTP/XML/OOXML/HTML transport and live FX + Tier 1/2 fuel price collectors.
-- Contains: Hardened HTTP/XXE client (`http.py`), OOXML zip-bomb guard (`_parsing.py`), stdlib HTML table/text decoders (`_html.py`), fetch DTOs (`models.py`), FX fetchers (`fx.py`), EC Weekly Oil Bulletin (`ec_bulletin.py`), 7 EU Tier 1 national feeds (`national.py`), 8 Global Tier 1 feeds (`global_tier1.py`), 10 guarded Tier 2 national portals (`tier2_portals.py`), and full orchestrator (`pipeline.py`).
-- Key files: `src/ets2_realism/fetch/pipeline.py`, `src/ets2_realism/fetch/http.py`, `src/ets2_realism/fetch/global_tier1.py`, `src/ets2_realism/fetch/tier2_portals.py`.
-
-**`src/ets2_realism/validate/`:**
-- Purpose: Package-independent Offline SCS Workshop Validator and ETS2 `1.62` realism / ProMods / Combo / Totem / License-Taint invariant engine.
-- Contains: Diagnostic models & hard-fail collector (`models.py`), Workshop/local ZIP validator (`workshop.py`), and invariant auditor (`invariants.py`).
-- Key files: `src/ets2_realism/validate/workshop.py`, `src/ets2_realism/validate/invariants.py`, `src/ets2_realism/validate/models.py`.
+- Purpose: Online concurrent FX and 3-tier fuel collection over hardened HTTPS transport (`_HostLimitedTransport`, SSRF host allowlists, secret redaction, XXE-safe XML).
+- Contains: `__init__.py`, `pipeline.py`, `http.py`, `fx.py`, `ec_bulletin.py`, `national.py`, `global_tier1.py`, `tier2_portals.py`, `_html.py`, `_parsing.py`, `models.py` (11 modules).
+- Key files: `src/ets2_realism/fetch/pipeline.py`, `src/ets2_realism/fetch/http.py`, `src/ets2_realism/fetch/tier2_portals.py`.
 
 **`src/ets2_realism/package/`:**
-- Purpose: Clean-room Vanilla+DLC Core mod synthesis, Option 4b Zero-DDS totem compilation, icon generation, and dual-target Workshop/local ZIP building.
-- Contains: SII/SUI synthesizers (`synthesize.py`), 460-board + 43-locale totem compiler (`totems.py`), Pillow `276×162` icon generator (`icons.py`), manifest/description/versions renderers (`metadata.py`), and deterministic ZIP/Workshop builder (`builder.py`).
+- Purpose: Deterministic synthesis of Summer/Winter Core Workshop trees, local ZIPs, Option 4b Zero-DDS fuel sign boards (460 boards), 43 locale modules, manifests, descriptions (including Coach policy callouts), and icons.
+- Contains: `__init__.py`, `builder.py`, `synthesize.py`, `totems.py`, `metadata.py`, `icons.py` (6 modules).
 - Key files: `src/ets2_realism/package/builder.py`, `src/ets2_realism/package/totems.py`, `src/ets2_realism/package/synthesize.py`, `src/ets2_realism/package/metadata.py`.
 
-**`src/ets2_realism/publish/`:**
-- Purpose: Phase A weekly semi-auto release orchestration, canonical SHA-256 diff-gating, and structured seasonal changelogs.
-- Contains: Canonical Workshop hashing & ledger I/O (`ledger.py`), Markdown changelog renderer (`changelog.py`), and release orchestrator (`release.py`).
-- Key files: `src/ets2_realism/publish/release.py`, `src/ets2_realism/publish/ledger.py`, `src/ets2_realism/publish/changelog.py`.
+**`src/ets2_realism/validate/`:**
+- Purpose: Package-independent single-pass Offline SCS Workshop Validator enforcing SCS Uploader error/warning codes (`00001`–`00010`, `WARN 00001`/`00002`) and 13 baseline-driven clean-room realism invariants.
+- Contains: `__init__.py`, `workshop.py`, `_manifest.py`, `_contents.py`, `invariants.py`, `models.py` (6 modules).
+- Key files: `src/ets2_realism/validate/workshop.py`, `src/ets2_realism/validate/_contents.py`, `src/ets2_realism/validate/invariants.py`.
 
 **`src/ets2_realism/merge/`:**
-- Purpose: Offline ProMods Companion Builder (`EU + ME + MA + TGS`) and `compose-local` arbitrary map-combo patch composer.
-- Contains: Multi-source load-order parser & D-10 self-exclusion (`load_order.py`), include-aware `VfsStack` country scanner (`scanner.py`), 3-tier alias resolver with SemEuropa shield (`aliases.py`), `FieldOwnershipPolicy` surgical merger (`policy.py`), ProMods pack discovery (`promods_discovery.py`), dynamic 43-locale `pm*_fuel` compiler (`promods_fuel.py`), ProMods edition builder (`promods_builder.py`), opt-in JRR/7RM hardcoded totem rewriter (`hardcoded_totems.py`), and `compose_local()` orchestrator (`compose.py`).
-- Key files: `src/ets2_realism/merge/compose.py`, `src/ets2_realism/merge/policy.py`, `src/ets2_realism/merge/load_order.py`, `src/ets2_realism/merge/promods_builder.py`, `src/ets2_realism/merge/promods_fuel.py`.
+- Purpose: 100% offline ProMods companion builder and 5-stage local map-combo patch composer with schema-enforced field ownership.
+- Contains: `__init__.py`, `compose.py`, `policy.py`, `scanner.py`, `load_order.py`, `aliases.py`, `promods_builder.py`, `promods_discovery.py`, `promods_fuel.py`, `hardcoded_totems.py` (10 modules).
+- Key files: `src/ets2_realism/merge/compose.py`, `src/ets2_realism/merge/policy.py`, `src/ets2_realism/merge/promods_builder.py`.
+
+**`src/ets2_realism/publish/`:**
+- Purpose: Phase A diff-gated release orchestration, Core-vs-Extended anomaly gating, strict 4-key update VDF & `dir`/`zip` staging, zero-dependency 5-char Steam Guard TOTP, sanitized SteamCMD runner (`totp`/`config_vdf`/`cached_login`), selective per-edition ledger finalization, 1-command local SteamCMD bundle sync, changelog generation, and GitHub Actions summary/alert-issue formatting.
+- Contains: `__init__.py`, `release.py`, `gate.py`, `vdf.py`, `totp.py`, `steamcmd.py`, `ledger.py`, `local_sync.py`, `changelog.py`, `workflow_summary.py` (10 modules).
+- Key files: `src/ets2_realism/publish/release.py`, `src/ets2_realism/publish/gate.py`, `src/ets2_realism/publish/vdf.py`, `src/ets2_realism/publish/totp.py`, `src/ets2_realism/publish/steamcmd.py`, `src/ets2_realism/publish/ledger.py`, `src/ets2_realism/publish/local_sync.py`, `src/ets2_realism/publish/workflow_summary.py`.
 
 **`src/ets2_realism/audit/`:**
-- Purpose: Strictly quarantined read-only internal OSM speed-limit drift auditor and automated `CC BY 4.0` license-taint scanner.
-- Contains: Audit/taint Pydantic models (`models.py`), `westnordost` comparator & Markdown renderer (`osm_speeds.py`), opt-in Overpass/Taginfo spot-checker (`overpass.py`), and repo/snapshot/package taint scanner (`taint.py`).
-- Key files: `src/ets2_realism/audit/osm_speeds.py`, `src/ets2_realism/audit/taint.py`, `src/ets2_realism/audit/overpass.py`.
+- Purpose: Quarantined read-only OSM speed-limit drift advisory (including `maxspeed:coach` Taginfo/Overpass probing), clean-room license-taint scanning, and isolated audit workflow summary rendering.
+- Contains: `__init__.py`, `osm_speeds.py`, `overpass.py`, `taint.py`, `workflow_summary.py`, `models.py` (6 modules).
+- Key files: `src/ets2_realism/audit/osm_speeds.py`, `src/ets2_realism/audit/overpass.py`, `src/ets2_realism/audit/taint.py`, `src/ets2_realism/audit/workflow_summary.py`.
 
 **`data/`:**
-- Purpose: All checked-in clean-room static data inputs (ETS2 `1.62` baseline schemas, 225 statutory country law files, alias/currency/slug mappings, and 186 curated Tier 3 fuel baselines).
-- Contains: Sorted, UTF-8 no-BOM LF JSON files validated by strict Pydantic schemas and license-taint gates.
-- Key files: `data/baselines/ets2_1.62_def/manifest.json`, `data/laws/countries/<iso2>.json`, `data/laws/speed_audit_allowlist.json`, `data/mappings/ets2_countries.json`, `data/mappings/country_aliases.json`, `data/mappings/currencies.json`, `data/curated/tier3_fuel_baselines.json`.
+- Purpose: CC BY 4.0 clean-room static registries, mappings, curated Tier 3 baselines, and extracted ETS2 1.62 JSON baselines; bundled into `_ets2_realism_data` in wheels.
+- Contains: `baselines/ets2_1.62_def/*.json` (5 files), `curated/tier3_fuel_baselines.json` (187 entries), `laws/countries/<iso2>.json` (225 files, including audited M3 Class III touring-coach Summer/Winter limits across 36 Vanilla+DLC + 20 European ProMods = 55 unique EU files), `laws/speed_audit_allowlist.json` (including 33 clean-room `bus` rationales), `mappings/ets2_countries.json` (225 countries), `mappings/currencies.json` (151 currencies), `mappings/country_aliases.json` (119 aliases).
+- Key files: `data/baselines/ets2_1.62_def/manifest.json`, `data/laws/speed_audit_allowlist.json`, `data/mappings/ets2_countries.json`, `data/mappings/country_aliases.json`, `data/curated/tier3_fuel_baselines.json`.
 
 **`state/`:**
-- Purpose: Mutable operational state committed via automated Phase A Release PRs.
-- Contains: Canonical price/FX lockfile and per-edition release ledger.
+- Purpose: Version-controlled mutable pipeline state updated by weekly fetch and release/local-sync runs.
+- Contains: `prices.lock.json` (read-only wheel-bundled price lockfile) and `published.json` (canonical SHA-256 and ISO-week release ledger).
 - Key files: `state/prices.lock.json`, `state/published.json`.
 
 **`assets/icons/`:**
-- Purpose: Checked-in clean-room `276×162` JPEG Workshop/Mod Manager preview icons.
+- Purpose: Checked-in clean-room `276x162` RGB JPEG Workshop and ProMods icons (wheel-bundled into `_ets2_realism_data/assets/icons`).
 - Contains: `summer.jpg`, `winter.jpg`, `promods_summer.jpg`, `promods_winter.jpg`.
-- Key files: Regenerable via `scripts/generate_icons.py` or `ets2-realism package icons`.
+- Key files: `assets/icons/summer.jpg`, `assets/icons/winter.jpg`.
 
 **`tests/`:**
-- Purpose: Comprehensive offline pytest suite covering every subpackage, contract, security edge case, and taint invariant, plus opt-in local archive integration tests.
-- Contains: 45 `test_*.py` files (`634` CI-safe tests + `4` `@pytest.mark.local_ets2` / `@pytest.mark.local_promods` tests).
-- Key files: `tests/test_cli_scaffold.py`, `tests/test_baseline_contracts.py`, `tests/test_registry_contracts.py`, `tests/test_validate_workshop.py`, `tests/test_totem_compiler.py`, `tests/test_compose_local.py`, `tests/test_promods_builder.py`, `tests/test_license_taint_gate.py`.
+- Purpose: Offline-first Pytest test suite verifying AST isolation walls, VFS/SII primitives, baseline diff/refresh, 55-country Coach speed invariants, registry contracts, fetch/normalize logic, packaging, validation, merge/compose, Phase A/B publishing (`gate`, `vdf`, `totp`, `steamcmd`, `ledger`, `local_sync`, workflow contracts), wheel packaging, doc sync, and opt-in live/local markers.
+- Contains: `test_*.py` modules, `conftest.py` (SHA-256-guarded session fixtures), and `_fixtures.py`.
+- Key files: `tests/conftest.py`, `tests/_fixtures.py`, `tests/test_cli_scaffold.py`, `tests/test_baseline_diff_refresh.py`, `tests/test_coach_speed_limits.py`, `tests/test_publish_gate.py`, `tests/test_publish_steamcmd.py`, `tests/test_publish_local_sync.py`, `tests/test_publish_ledger.py`, `tests/test_publish_workflow.py`, `tests/test_license_taint_gate.py`, `tests/test_wheel_packaging.py`, `tests/test_docs_sync.py`.
+
+**`docs/` & `scripts/`:**
+- Purpose: User/maintainer documentation (`docs/`) and standalone maintainer/local-sync scripts (`scripts/`).
+- Contains: `docs/ARCHITECTURE.md`, `docs/CLI_REFERENCE.md`, `docs/USER_GUIDE.md` (including Section 7 Coach `bus` Speed-Limit Policy), `docs/WORKSHOP_PUBLISHING.md` (local-first `cached_login` + Task Scheduler + opt-in Cloud Phase B + dormant `workshop-sandbox` runbook), `scripts/generate_icons.py`, `scripts/local_workshop_sync.ps1`, `scripts/local_workshop_sync.cmd` (plus gitignored `scripts/local_workshop_sync.local.json`).
+- Key files: `docs/CLI_REFERENCE.md`, `docs/WORKSHOP_PUBLISHING.md`, `scripts/local_workshop_sync.ps1`, `scripts/generate_icons.py`.
+
+**`.github/workflows/`:**
+- Purpose: Automated CI, 4-job opt-in Phase A→B weekly release, dormant hidden-item Workshop spike, and monthly OSM drift audit pipelines.
+- Contains: `ci.yml`, `phase-a-release.yml`, `workshop-spike.yml`, `osm-speed-audit.yml`.
+- Key files: `.github/workflows/ci.yml`, `.github/workflows/phase-a-release.yml`, `.github/workflows/workshop-spike.yml`, `.github/workflows/osm-speed-audit.yml`.
 
 ## Key File Locations
 
 **Entry Points:**
-- `src/ets2_realism/cli.py`: Root `ets2-realism` CLI entrypoint and all 9 command handlers.
-- `scripts/generate_icons.py`: Standalone icon regeneration wrapper.
-- `.github/workflows/ci.yml`: Push/PR lint, format, strict typecheck, and pytest gate.
-- `.github/workflows/phase-a-release.yml`: Weekly Phase A fetch, release build, validation, snapshot release, and persistent Release PR workflow.
-- `.github/workflows/osm-speed-audit.yml`: Monthly quarantined OSM speed-limit drift advisory workflow.
+- `src/ets2_realism/cli/__init__.py`: Root CLI parser (`build_parser()`) and `main()` console script target (`ets2-realism`).
+- `src/ets2_realism/cli/__main__.py`: Module entrypoint (`python -m ets2_realism.cli`).
+- `scripts/local_workshop_sync.cmd` & `scripts/local_workshop_sync.ps1`: Zero-cloud-secret Windows local SteamCMD Workshop sync launchers (double-click or Task Scheduler `-NoPause`).
+- `scripts/generate_icons.py`: Standalone maintainer script for regenerating `assets/icons/*.jpg`.
 
 **Configuration:**
-- `pyproject.toml`: Package metadata (`ets2-country-realism`), Hatchling wheel target (`src/ets2_realism`), `ets2-realism` console script, runtime & dev dependencies, Ruff (`line-length = 100`, `py312`), Basedpyright (`strict`), Pytest markers (`local_ets2`, `local_promods`).
-- `uv.lock`: Locked reproducible dependency graph.
-- `.gitattributes`: Enforces LF line endings on source/JSON/SII and binary attributes on `.scs`/`.dds`/`.jpg`/`.png`.
-- `.gitignore`: Excludes `.venv/`, `build/`, `dist/`, `out/`, `raw/`, `vendor/`, caches, and temp files.
+- `pyproject.toml`: Package metadata (`ets2-country-realism` `1.1.0`), Hatchling wheel `_ets2_realism_data` force-includes, Ruff, strict Basedpyright, Pytest markers, and `sysmon` line coverage config.
+- `uv.lock`: Reproducible locked dependency graph (audited for zero copyleft packages).
+- `.gitignore` / `.gitattributes`: Ignored generated directories (`dist/`, `build/`, `out/`, `.agents/`, `.venv/`, `scripts/local_workshop_sync.local.json`) and line-ending rules.
 
 **Core Logic:**
-- `src/ets2_realism/vfs/stack.py` & `src/ets2_realism/vfs/hashfs.py`: Multi-layer VFS overlay and HashFS v1/v2 container readers.
-- `src/ets2_realism/sii/document.py` & `src/ets2_realism/sii/lexer.py`: Span-preserving surgical SII/SUI engine.
-- `src/ets2_realism/registry/snapshot.py` & `src/ets2_realism/registry/timezone.py`: Locked v1 `RealismSnapshot` contract and seasonal DST resolver.
-- `src/ets2_realism/fetch/pipeline.py` & `src/ets2_realism/normalize/fuel.py`: 3-tier global FX/fuel fetch & circuit-breaker normalization.
-- `src/ets2_realism/package/builder.py` & `src/ets2_realism/package/totems.py`: Core dual-target packager & Option 4b Zero-DDS totem compiler.
-- `src/ets2_realism/validate/workshop.py` & `src/ets2_realism/validate/invariants.py`: Package-independent Offline SCS Workshop Validator.
-- `src/ets2_realism/publish/release.py` & `src/ets2_realism/publish/ledger.py`: Canonical SHA-256 diff-gate & Phase A release pipeline.
-- `src/ets2_realism/merge/compose.py`, `src/ets2_realism/merge/policy.py`, `src/ets2_realism/merge/promods_builder.py`: `FieldOwnershipPolicy` surgical merger, ProMods Companion Builder, and `compose-local`.
-- `src/ets2_realism/audit/osm_speeds.py` & `src/ets2_realism/audit/taint.py`: Quarantined OSM speed audit and license-taint gate.
+- `src/ets2_realism/paths.py`: Stdlib-only leaf for bundled resource resolution and cross-platform Steam/ETS2 discovery.
+- `src/ets2_realism/vfs/stack.py`: Priority-ordered multi-layer `VfsStack` overlay engine.
+- `src/ets2_realism/sii/document.py`: Span-preserving `SiiDocument` with batched `apply_edits()`.
+- `src/ets2_realism/baseline/diff.py` & `src/ets2_realism/baseline/refresh.py`: 6-domain ETS2 patch drift detector and guarded sibling-staged atomic baseline refresher.
+- `src/ets2_realism/registry/snapshot.py`: Frozen `RealismSnapshot` v1 builder and `SHA256SUMS.txt` verifier.
+- `src/ets2_realism/fetch/pipeline.py`: 6-stage concurrent FX and 3-tier fuel collector.
+- `src/ets2_realism/package/builder.py` & `src/ets2_realism/package/totems.py`: Core edition packager and Option 4b Zero-DDS totem compiler.
+- `src/ets2_realism/validate/workshop.py` & `src/ets2_realism/validate/invariants.py`: Independent single-pass Offline SCS Workshop Validator and baseline-driven realism invariants.
+- `src/ets2_realism/merge/compose.py` & `src/ets2_realism/merge/policy.py`: 5-stage local map-combo auto-composer and `FieldOwnershipPolicy`.
+- `src/ets2_realism/publish/{release,gate,vdf,totp,steamcmd,ledger,local_sync,workflow_summary}.py`: Phase A/B release orchestrator, Core-vs-Extended anomaly gate, strict 4-key VDF + TOTP + sanitized SteamCMD runner, selective ledger finalizer, local sync orchestrator, and workflow summary/alert renderers.
 
 **Testing:**
-- `tests/test_vfs_*.py` (3 files): CityHash64, HashFS/ZIP/Dir archives, `VfsStack`.
-- `tests/test_sii_*.py` (5 files): Lexer/document, hygiene, country, speed limits, sign boards & locales.
-- `tests/test_baseline_*.py` (2 files): Baseline extraction & 1.62 contract assertions.
-- `tests/test_registry_*.py`, `tests/test_country_aliases.py`, `tests/test_global_registry_expansion.py` (6 files): 225-country registry schema, contracts, timezone, aliases, v1 snapshot verification.
-- `tests/test_fetch_*.py` & `tests/test_normalize_*.py` (7 files): FX, EU/Global Tier 1, Tier 2 portals, fetch pipeline, currency/fuel normalization.
-- `tests/test_totem_*.py`, `tests/test_package_*.py`, `tests/test_hardcoded_totems.py` (6 files): Zero-DDS totem formatting/compiling, SII synthesis, icons/metadata, Core builder, JRR/7RM hardcoded totems.
-- `tests/test_validate_*.py` (2 files): Offline SCS Workshop Validator & 1.62/ProMods/Combo invariants.
-- `tests/test_publish_*.py` (3 files): Release ledger, Phase A orchestrator, workflow contract.
-- `tests/test_merge_*.py`, `tests/test_promods_*.py`, `tests/test_compose_local.py` (8 files): Load order, scanner, aliases, policy, ProMods discovery/fuel/builder, `compose-local`.
-- `tests/test_audit_osm_speeds.py`, `tests/test_license_taint_gate.py`, `tests/test_cli_scaffold.py` (3 files): Quarantined OSM audit, CC BY 4.0 taint gate, CLI subcommand coverage.
+- `tests/conftest.py` & `tests/_fixtures.py`: Session-scoped SHA-256-guarded read-only Core edition and baseline fixtures.
+- `tests/test_cli_scaffold.py`: AST DAG isolation walls (including `baseline/`), `paths.py` stdlib-only check, CLI order/seams, and zero-GPL lockfile audit.
+- `tests/test_baseline_diff_refresh.py`: Synthetic ETS2 `1.63.0.0` + Ireland DLC + stripped-root HashFS v2 diff, 5-point readiness checklist, and transactional `--verify-build` refresh tests.
+- `tests/test_coach_speed_limits.py`: 225-country Coach invariants, 55-country European statutory pin assertions, SII synthesis, and taint tests.
+- `tests/test_publish_gate.py`, `tests/test_publish_steamcmd.py`, `tests/test_publish_ledger.py`, `tests/test_publish_local_sync.py`: Offline unit/integration tests for anomaly gating, 4-key VDF, 5-char TOTP, `totp`/`config_vdf`/`cached_login` SteamCMD runner, selective ledger finalization, local sync, and Windows launcher contracts.
+- `tests/test_publish_workflow.py`: Universal 40-char SHA pinning, zero inline Python, zero `${{ }}` `run:` interpolation, and job-scoped secret isolation across all 4 workflows.
+- `tests/test_license_taint_gate.py`: Clean-room taint enforcement across data, snapshots, changelogs, and built packages.
+- `tests/test_wheel_packaging.py`: Standalone wheel `_ets2_realism_data` packaging and external-CWD execution tests.
+- `tests/test_docs_sync.py`: Automated `docs/CLI_REFERENCE.md` parity against live `build_parser()`.
+- `tests/test_live_canaries.py`: Opt-in `@pytest.mark.live_network` upstream endpoint canaries (deselected by default).
 
 ## Naming Conventions
 
 **Files:**
-- Python modules: `snake_case.py` (e.g., `promods_builder.py`, `totem_catalog.py`, `speed_limits.py`); internal helper modules use a leading underscore (`src/ets2_realism/fetch/_html.py`, `src/ets2_realism/fetch/_parsing.py`).
-- Test modules: `test_<subsystem>_<topic>.py` flat inside `tests/` (e.g., `tests/test_merge_policy.py`, `tests/test_fetch_tier2_portals.py`).
-- Country law records: lowercase ISO-2 JSON files `data/laws/countries/<iso2>.json` (e.g., `data/laws/countries/is.json`, `data/laws/countries/de.json`).
-- Emitted ETS2 archives: `ETS2_Country_Realism_Core_{Summer|Winter}.zip`, `ETS2_Country_Realism_ProMods_{Summer|Winter}.zip`, `zz_ETS2_Realism_ComboPatch_{Summer|Winter}.scs`.
-- Emitted fuel locale modules: `locale/<lang>/local_module.ets2r_fuel.sii` (unit `.ets2r_fuel`), `locale/<lang>/local_module.{pm_fuel,pm_me_fuel,pm_tgs_fuel}.sii`.
+- Python modules: `snake_case.py` (e.g., `local_sync.py`, `promods_builder.py`, `totem_format.py`).
+- Private internal helper modules inside a subpackage: leading underscore `_snake_case.py` (e.g., `cli/_common.py`, `fetch/_html.py`, `fetch/_parsing.py`, `validate/_contents.py`, `validate/_manifest.py`, `tests/_fixtures.py`).
+- CLI domain registrars: `<domain>_cmd.py` exporting `register_<domain>_parser()` (e.g., `cli/baseline_cmd.py`, `cli/publish_cmd.py`, `cli/audit_cmd.py`).
+- Test modules: `test_<subsystem>_<topic>.py` or `test_<feature>.py` (e.g., `tests/test_baseline_diff_refresh.py`, `tests/test_coach_speed_limits.py`, `tests/test_publish_local_sync.py`).
+- Statutory law files: lowercase ISO-2 code `data/laws/countries/<iso2>.json` (e.g., `data/laws/countries/de.json`, `data/laws/countries/gb.json`).
+- Generated release archives & receipts:
+  - Core local ZIPs: `ETS2_Country_Realism_Core_{Summer|Winter}.zip`
+  - Combo patches: `zz_ETS2_Realism_ComboPatch_{Summer|Winter}.scs`
+  - Snapshots: `realism-snapshot-{summer|winter}.json` + `SHA256SUMS.txt`
+  - Sanitized SteamCMD receipts: `dist/receipts/{summer,winter}-receipt.json` or `dist/receipts/workshop-spike-receipt.json`
 
 **Directories:**
-- Python subpackages: single lowercase domain noun (`vfs/`, `sii/`, `baseline/`, `normalize/`, `registry/`, `fetch/`, `validate/`, `package/`, `publish/`, `merge/`, `audit/`).
-- Data directories: lowercase plural nouns (`data/baselines/`, `data/laws/countries/`, `data/mappings/`, `data/curated/`).
-- Build output directories (gitignored): `dist/workshop/{summer,winter,promods-summer,promods-winter}/`, `dist/local/`, `dist/snapshots/`, `dist/audit/`.
+- Python packages: short lowercase single-word nouns (`vfs/`, `sii/`, `baseline/`, `normalize/`, `registry/`, `fetch/`, `package/`, `validate/`, `merge/`, `publish/`, `audit/`, `cli/`).
+- Bundled wheel sibling namespace: `_ets2_realism_data/` mirroring repo-relative paths (`data/laws`, `data/mappings`, `data/curated`, `data/baselines/ets2_1.62_def`, `assets/icons`, `state/prices.lock.json`).
+- Workshop output trees: `dist/workshop/{summer|winter}/universal/...` with root `versions.sii`.
 
 ## Where to Add New Code
 
-**New Country Law / Territory Support:**
-- Statutory law record: `data/laws/countries/<iso2>.json`
-- Country slug/ISO mapping: `data/mappings/ets2_countries.json`
-- Third-party map-mod slug alias or TZ override: `data/mappings/country_aliases.json`
-- New currency or Tier 3 curated fuel baseline: `data/mappings/currencies.json` and `data/curated/tier3_fuel_baselines.json`
-- Tests: `tests/test_registry_contracts.py` and `tests/test_global_registry_expansion.py`
-
-**New Live Fuel Collector (Tier 1 or Tier 2):**
-- Online collector implementation: `src/ets2_realism/fetch/national.py` (EU Tier 1), `src/ets2_realism/fetch/global_tier1.py` (Global Tier 1), or `src/ets2_realism/fetch/tier2_portals.py` (guarded Tier 2)
-- Precedence & pipeline wiring: `src/ets2_realism/fetch/pipeline.py` (`_FEED_PRECEDENCE`) and `src/ets2_realism/fetch/__init__.py`
-- Staleness bucket (if monthly/quarterly): `src/ets2_realism/normalize/lockfile.py`
-- Tests: `tests/test_fetch_fuel.py`, `tests/test_fetch_global_tier1.py`, `tests/test_fetch_tier2_portals.py`, or `tests/test_fetch_pipeline.py` (using mocked `httpx.MockTransport`)
-
-**New Validation Rule or ETS2 Invariant:**
-- Workshop/archive/format check: `src/ets2_realism/validate/workshop.py`
-- Realism/ProMods/Combo/Totem/Taint invariant: `src/ets2_realism/validate/invariants.py` (keep `validate/` strictly independent of `package/`, `merge/`, `audit/`)
-- Tests: `tests/test_validate_workshop.py` or `tests/test_validate_invariants.py`
-
-**New Map-Combo Policy / Totem Pattern:**
-- Merge policy rule: `src/ets2_realism/merge/policy.py`
-- Load-order / archive detection: `src/ets2_realism/merge/load_order.py` or `src/ets2_realism/merge/scanner.py`
-- Opt-in hardcoded board signature: `src/ets2_realism/merge/hardcoded_totems.py`
-- Tests: `tests/test_merge_policy.py`, `tests/test_compose_local.py`, `tests/test_hardcoded_totems.py`
-
 **New CLI Subcommand:**
-- Parser registration & handler: `src/ets2_realism/cli.py` (keep domain logic inside the appropriate subpackage; CLI handles arg parsing, exit codes, and text/`--json` rendering only)
-- Tests: `tests/test_cli_scaffold.py`
+- Domain registrar: Add a subcommand inside the matching `src/ets2_realism/cli/<domain>_cmd.py` (or create a new `<domain>_cmd.py` and register it in `src/ets2_realism/cli/__init__.py:build_parser()`).
+- Shared flags/output helpers: Reuse `src/ets2_realism/cli/_common.py` (`add_registry_path_args`, `_emit_text_output`, `_write_bytes_atomic`).
+- Documentation & tests: Update `docs/CLI_REFERENCE.md` (enforced by `tests/test_docs_sync.py`), update `tests/test_cli_scaffold.py` (subcommand order & seams), and add command-specific tests.
+- Rule: Never import `ets2_realism.audit` outside `src/ets2_realism/cli/audit_cmd.py`.
 
-**Shared Offline Utilities:**
-- Path normalization & VFS helpers: `src/ets2_realism/vfs/types.py`
-- SII string quoting & hygiene: `src/ets2_realism/package/synthesize.py`, `src/ets2_realism/sii/hygiene.py`
-- Hardened HTTPS / XML / HTML helpers (online-only): `src/ets2_realism/fetch/http.py`, `_parsing.py`, `_html.py`
+**New ETS2 Baseline Drift Check or Refresh Behavior:**
+- Core logic: Add pure archive extraction/probing to `src/ets2_realism/baseline/extractor.py`, 6-domain diff rules to `src/ets2_realism/baseline/diff.py`, and atomic staging logic to `src/ets2_realism/baseline/refresh.py`.
+- Cross-layer readiness or build verification: Keep imports of `normalize`, `registry`, `package`, and `validate` strictly inside `src/ets2_realism/cli/baseline_cmd.py` (`_run_registry_readiness_check`, `_run_verify_build_smoke`) to respect the `baseline/` AST DAG wall.
+- Tests: Add synthetic HashFS v2 offline tests in `tests/test_baseline_diff_refresh.py` or `tests/test_baseline_extractor.py`.
+
+**New Phase A/B Workshop Publishing Primitive or Workflow Formatter:**
+- Implementation: Place anomaly rules in `src/ets2_realism/publish/gate.py`, VDF/staging rules in `src/ets2_realism/publish/vdf.py`, SteamCMD runner behavior in `src/ets2_realism/publish/steamcmd.py`, selective ledger logic in `src/ets2_realism/publish/ledger.py`, local bundle sync in `src/ets2_realism/publish/local_sync.py`, and GitHub Actions summary/PR/alert-issue renderers in `src/ets2_realism/publish/workflow_summary.py`.
+- Re-exports & CLI: Export in strict Ruff `RUF022` order in `src/ets2_realism/publish/__init__.py` and wire flags in `src/ets2_realism/cli/publish_cmd.py`.
+- Tests & docs: Add offline tests in `tests/test_publish_{gate,steamcmd,ledger,local_sync,workflow}.py` and update `docs/CLI_REFERENCE.md` + `docs/WORKSHOP_PUBLISHING.md`.
+- Rule: Never accept Steam credentials as CLI argv flags, never import `fetch/`/`merge/`/`audit/`/`httpx`/`openpyxl` in `publish/`, and pin all GitHub Actions in `.github/workflows/` to 40-char commit SHAs.
+
+**New Fuel or FX Data Collector:**
+- Implementation: Place Tier 1 EU national fetchers in `src/ets2_realism/fetch/national.py`, global Tier 1 APIs in `src/ets2_realism/fetch/global_tier1.py`, guarded Tier 2 portals in `src/ets2_realism/fetch/tier2_portals.py`, and wire precedence into `src/ets2_realism/fetch/pipeline.py` (`_FEED_PRECEDENCE`).
+- Transport: Use `create_http_client()` / `fetch_bytes()` / `validate_https_url()` from `src/ets2_realism/fetch/http.py` with explicit HTTPS host allowlists.
+- Tests: Add mocked offline unit tests in `tests/test_fetch_*.py` and optional `@pytest.mark.live_network` probes in `tests/test_live_canaries.py`.
+
+**New Normalization, FX, or Fuel Pricing Rule:**
+- Implementation: Add pure offline logic to `src/ets2_realism/normalize/{fx,fuel,lockfile,currencies,totem_catalog,totem_format}.py` and update Pydantic schemas in `src/ets2_realism/normalize/models.py`.
+- Tests: Add unit tests in `tests/test_normalize_fx.py`, `tests/test_normalize_fuel.py`, or `tests/test_totem_formatting.py`.
+- Rule: Never import `httpx`, `openpyxl`, `fetch`, `registry`, `package`, `validate`, `merge`, `publish`, `audit`, or `cli`.
+
+**New Country Law, Coach Speed Revision, Alias, Currency, or Curated Baseline:**
+- Statutory law: Add or edit `data/laws/countries/<iso2>.json` and map in `data/mappings/ets2_countries.json` (CC BY 4.0 clean-room primary statutory sources only; zero OSM/ODbL/CC BY-SA text). Document intentional Tempo-100 / EU-limiter statutory differences in `data/laws/speed_audit_allowlist.json`.
+- Map-mod slug alias: Add to `data/mappings/country_aliases.json`.
+- Currency / Tier 3 baseline: Update `data/mappings/currencies.json` or `data/curated/tier3_fuel_baselines.json`.
+- Verification: Run `tests/test_registry_schema.py`, `tests/test_coach_speed_limits.py`, `tests/test_global_registry_expansion.py`, `tests/test_country_aliases.py`, and `tests/test_license_taint_gate.py`.
+
+**New Package Synthesis or Totem Compilation Feature:**
+- Implementation: Add synthesis helpers to `src/ets2_realism/package/{synthesize,totems,metadata,icons,builder}.py`.
+- Tests: Add unit tests in `tests/test_package_*.py` or `tests/test_totem_compiler.py`.
+
+**New Validator Check or Realism Invariant:**
+- Implementation: Add manifest/icon rules to `src/ets2_realism/validate/_manifest.py`, archive/SII hygiene checks to `src/ets2_realism/validate/_contents.py`, or baseline-driven `ETS2R-INV-*` invariants to `src/ets2_realism/validate/invariants.py`.
+- Tests: Add regression tests in `tests/test_validate_workshop.py` and `tests/test_validate_invariants.py`.
+- Rule: Keep `validate/` completely independent from `package/`, `merge/`, `normalize/`, `fetch/`, `publish/`, and `audit/`.
+
+**New Map-Combo or ProMods Merge Feature:**
+- Implementation: Extend `src/ets2_realism/merge/policy.py` for field ownership rules, `src/ets2_realism/merge/scanner.py` for VFS scanning, `src/ets2_realism/merge/promods_*.py` for ProMods-specific logic, or one of the 5 stages in `src/ets2_realism/merge/compose.py`.
+- Tests: Add unit tests in `tests/test_merge_*.py`, `tests/test_compose_local.py`, or `tests/test_promods_*.py`.
+
+**New Quarantined Audit Tool:**
+- Implementation: Place under `src/ets2_realism/audit/` and wire CLI commands strictly inside `src/ets2_realism/cli/audit_cmd.py`.
+- Tests: Add tests in `tests/test_audit_osm_speeds.py`, `tests/test_license_taint_gate.py`, or `tests/test_workflow_summary.py`.
+
+**Shared Utilities:**
+- Bundled paths & Steam/ETS2 discovery: `src/ets2_realism/paths.py` (stdlib-only!).
+- SII scalar/string formatting: `src/ets2_realism/sii/format.py`.
+- Bounded stream reading & path normalization: `src/ets2_realism/vfs/types.py`.
+- Atomic file writes & CLI flag registration: `src/ets2_realism/cli/_common.py`.
 
 ## Special Directories
 
-**`dist/`, `out/`, `build/`, `raw/`, `vendor/`:**
-- Purpose: Generated Workshop staging trees, local `.zip`/`.scs` mods, `realism-snapshot-*.json` + `SHA256SUMS.txt`, raw baseline caches, and audit reports.
-- Generated: Yes
-- Committed: No (explicitly ignored in `.gitignore` and enforced by `assert_out_dir_not_tracked()` for ProMods/Combo IP protection).
+**`_ets2_realism_data` (Wheel Sibling Package, configured in `pyproject.toml`):**
+- Purpose: Bundles read-only clean-room assets (`data/laws`, `data/mappings`, `data/curated`, `data/baselines/ets2_1.62_def`, `assets/icons`, `state/prices.lock.json`) into built wheels without causing editable-install shadowing inside `src/ets2_realism/`.
+- Generated: Yes (assembled at wheel build time via `[tool.hatch.build.targets.wheel.force-include]`).
+- Committed: No (source directories `data/`, `assets/icons/`, `state/prices.lock.json` are committed instead).
 
-**`data/baselines/ets2_1.62_def/`:**
-- Purpose: Deterministic clean-room JSON extracts of ETS2 `1.62.3.3s` metadata enabling 100% offline CI builds without game archives.
-- Generated: Yes (via `ets2-realism baseline extract` on a machine with ETS2 `1.62.3.3s` installed).
-- Committed: Yes (byte-verified via `ets2-realism baseline extract --check`).
+**`dist/`:**
+- Purpose: Local and CI build output directory holding unpacked Workshop trees (`dist/workshop/{summer|winter}/`), local Core ZIPs (`dist/local/`), verified snapshots + `SHA256SUMS.txt` (`dist/snapshots/`), sanitized SteamCMD receipts (`dist/receipts/`), and `release_summary.json` / `fetch_summary.json` / `gate_report.json`.
+- Generated: Yes (by `package build`, `publish release`, `publish local-sync`, `fetch`, and CI runs).
+- Committed: No (ignored via `.gitignore`).
 
-**`state/`:**
-- Purpose: Versioned operational lockfile (`prices.lock.json`) and Phase A release ledger (`published.json`).
-- Generated: Yes (updated by `ets2-realism fetch` and `ets2-realism publish release --write-state`).
-- Committed: Yes (advanced via `release/phase-a-weekly` PRs after manual Workshop upload).
+**`data/` & `state/`:**
+- Purpose: Authoritative clean-room inputs (`data/`) and versioned release/pricing state (`state/prices.lock.json`, `state/published.json`).
+- Generated: Partially (`data/baselines/ets2_1.62_def/` generated/refreshed by `baseline extract` / `baseline refresh`; `state/*.json` updated by `fetch`, `publish release`, `publish finalize-ledger`, and `publish local-sync`; `data/laws/`, `data/mappings/`, `data/curated/` curated by maintainers).
+- Committed: Yes.
 
-**`.agents/skills/scs-modding-wiki/`:**
-- Purpose: Vendored local mirror of official SCS Modding Wiki documentation (162 pages) for offline modding reference.
-- Generated: No (vendored reference skill).
-- Committed: Yes (excluded from Ruff linting in `pyproject.toml:44`).
+**`scripts/local_workshop_sync.local.json`:**
+- Purpose: Optional per-workstation local SteamCMD path, username, and Workshop item ID config for `scripts/local_workshop_sync.ps1` (explicitly forbids password, TOTP, and `config_vdf` keys).
+- Generated: No (maintainer-created locally).
+- Committed: No (explicitly ignored in `.gitignore`).
 
-**`.planning/`:**
-- Purpose: GSD project roadmap, requirements, phase plans/summaries/verifications, and codebase maps.
-- Generated: Managed by GSD workflows.
-- Committed: Yes (excluded from Ruff linting in `pyproject.toml:44`).
+**`.agents/`:**
+- Purpose: Local AI agent reference skills (such as `scs-modding-wiki/` documentation snapshot).
+- Generated: No (local reference material).
+- Committed: No (explicitly ignored in `.gitignore` and excluded in `pyproject.toml` Ruff config).
+
+**`.planning/` & `.gsd/`:**
+- Purpose: GSD project planning, codebase analysis, milestone archives, and execution metadata.
+- Generated: Yes (managed by GSD workflows).
+- Committed: `.planning/` tracked as planning docs; `.gsd/` contains local harness state with its own `.gitignore`.
+
+**`.venv/`, `.pytest_cache/`, `.ruff_cache/`:**
+- Purpose: Local Python 3.12 virtual environment managed by `uv` and tool caches.
+- Generated: Yes (managed by `uv`, `pytest`, `ruff`).
+- Committed: No (ignored via `.gitignore`).
 
 ---
 
-*Structure analysis: 2026-11-26*
+*Structure analysis: 2026-12-25*

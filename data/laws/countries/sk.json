@@ -17,7 +17,7 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Act 8/2009 §16: cars 90/130/130 (urban motorway 90), >3.5t trucks 90/90/90, buses 90/100/100 km/h.",
+    "Act 8/2009 §16: cars 90/130/130 (urban motorway 90), >3.5t trucks 90/90/90, buses 90/100/100 (urban motorway 90) km/h.",
     "Year-round mandatory daytime dipped headlights/DRL."
   ],
   "summer": {
@@ -43,7 +43,7 @@
           "limit": 100,
           "max_limit": 100,
           "uncommon": null,
-          "urban_limit": 100
+          "urban_limit": 90
         }
       ],
       "car": [
@@ -117,7 +117,7 @@
           "limit": 100,
           "max_limit": 100,
           "uncommon": null,
-          "urban_limit": 100
+          "urban_limit": 90
         }
       ],
       "car": [

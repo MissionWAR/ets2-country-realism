@@ -39,7 +39,7 @@ Full phase details archived in [milestones/v1.1-ROADMAP.md](milestones/v1.1-ROAD
 - [x] **Phase 11: ETS2 Game-Patch Drift Detector & Baseline Refresh CLI** - Read-only 6-domain `baseline diff` + `--check-registry` checklist, guarded atomic `baseline refresh` (`--dry-run`, `--verify-build`), stripped-root HashFS v2 `dlc_*.scs` probing, and baseline-driven `leftside_traffic`/`imperial_units` validation for ETS2 `1.63+` & future map DLCs. (completed 2026-12-13)
 - [x] **Phase 12: Real-World Summer & Winter Coach (`bus`) Speed Limits Audit** - Statutory M3 Class III touring-coach Summer/Winter `bus` speed limits across all 36 Vanilla+DLC countries and 20 European ProMods territories, cross-class Coach regression tests + allowlist rationales, quarantined `maxspeed:coach` OSM probing, and Coach policy documentation. (completed 2026-12-20)
 - [x] **Phase 13: Phase B Publishing Primitives & Multi-Day Hidden-Item Verification Spike** - Zero-dependency Python SteamCMD VDF/TOTP/runner primitives, Core-vs-Extended anomaly gate, selective per-edition ledger finalizer, and mandatory `>= 2–3` day hidden-item (`visibility: 2`) empirical spike proving auth durability, metadata preservation, ETS2 `1.62+` clean mount, and `SCS Workshop Uploader` (`421800`) re-adoption. (completed 2026-12-20)
-- [ ] **Phase 14: Live Friday Phase B Auto-Publish Cutover & Fallback Hardening** - 4-job sequential isolated Phase A→B Friday `06:00 UTC` pipeline in `phase-a-release.yml`, automatic fallback Release PR + deduplicated `workshop-publish-alert` issue on failure, safe `workflow_dispatch` controls, and job-scoped workflow security contract tests.
+- [x] **Phase 14: Live Friday Phase B Auto-Publish Cutover & Fallback Hardening** - 4-job sequential isolated Phase A→B Friday `06:00 UTC` pipeline in `phase-a-release.yml`, automatic fallback Release PR + deduplicated `workshop-publish-alert` issue on failure, safe `workflow_dispatch` controls, and job-scoped workflow security contract tests. (completed 2026-12-25)
 
 ## Phase Details
 
@@ -135,7 +135,7 @@ Full phase details archived in [milestones/v1.1-ROADMAP.md](milestones/v1.1-ROAD
   3. Production workflow supports safe `workflow_dispatch` controls (`dry_run`, `target_edition`, `force_publish_override`), and the temporary spike cron is retired once live Workshop cutover is verified.
   4. Job-scoped contract tests in `tests/test_publish_workflow.py` enforce 40-char immutable SHA Action pins, zero inline YAML Python heredocs, zero `${{ }}` shell interpolation in `run:` steps, strict `schedule`/`workflow_dispatch` triggers, and zero Steam secret exposure in `build-and-validate` or `finalize-release`.
 
-**Plans**: 5/5 plans executed
+**Plans**: 5/5 plans complete
 **Wave 1**
 - [x] 14-01-PLAN.md — Separate overridable Core fetch/price anomalies from hard Validator/taint blockers (`publish/gate.py`) and add `cached_login` auth mode with native cache preservation (`publish/steamcmd.py`)
 
@@ -166,4 +166,4 @@ Full phase details archived in [milestones/v1.1-ROADMAP.md](milestones/v1.1-ROAD
 | 11. ETS2 Game-Patch Drift Detector & Baseline Refresh CLI | v2.0 | 5/5 | Complete    | 2026-12-13 |
 | 12. Real-World Summer & Winter Coach (`bus`) Speed Limits Audit | v2.0 | 6/6 | Complete    | 2026-12-20 |
 | 13. Phase B Publishing Primitives & Multi-Day Hidden-Item Verification Spike | v2.0 | 6/6 | Complete    | 2026-12-20 |
-| 14. Live Friday Phase B Auto-Publish Cutover & Fallback Hardening | v2.0 | 5/5 | In Progress | - |
+| 14. Live Friday Phase B Auto-Publish Cutover & Fallback Hardening | v2.0 | 5/5 | Complete    | 2026-12-25 |

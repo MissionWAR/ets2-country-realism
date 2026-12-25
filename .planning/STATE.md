@@ -3,19 +3,18 @@ gsd_state_version: "1.0"
 milestone: v2.0
 milestone_name: Automated Workshop Publishing, Coach Realism & Patch Future-Proofing
 current_phase: 14
-current_phase_name: Live Friday Phase B Auto-Publish Cutover & Fallback Hardening
-status: executing
-stopped_at: Completed 14-05-PLAN.md
-last_updated: "2026-12-21T19:11:02.728Z"
-last_activity: 2026-12-21
-last_activity_desc: Phase ETS2R-14 execution started
-state_head: a3588b09d18619b2623dc5c8c1a85924557f53c8
+status: completed
+stopped_at: Phase 14 complete — all phases complete
+last_updated: "2026-12-25T00:33:58.917Z"
+last_activity: 2026-12-25
+last_activity_desc: Phase 14 complete
+state_head: 252f0c6065fb2f8f3f9d67e163c5a755fdf122f1
 progress:
   total_phases: 4
-  completed_phases: 3
+  completed_phases: 4
   total_plans: 22
   completed_plans: 22
-  percent: 75
+  percent: 100
 ---
 
 # Project State
@@ -29,17 +28,17 @@ See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-12-13), [.planning/ROADMAP
 
 ## Current Position
 
-Phase: ETS2R-14 (Live Friday Phase B Auto-Publish Cutover & Fallback Hardening) — EXECUTING
-Plan: 5 of 5
-Status: Executing Phase ETS2R-14
-Last activity: 2026-12-21 — Phase ETS2R-14 execution started
+Phase: 14
+Plan: Not started
+Status: All phases complete
+Last activity: 2026-12-25 — Phase 14 complete
 
-Progress: [████████░░] 75%
+Progress: [██████████] 100%
 
 ## Performance Metrics
 
 ### v2.0 Current Milestone
-- Total plans completed: 17 (`0/15` v2.0 requirements across Phases 11–14)
+- Total plans completed: 22 (`0/15` v2.0 requirements across Phases 11–14)
 
 | Phase | Plans | Total | Avg/Plan |
 |-------|-------|-------|----------|
@@ -50,6 +49,7 @@ Progress: [████████░░] 75%
 | 11 | 5 | - | - |
 | 12 | 6 | - | - |
 | 13 | 6 | - | - |
+| 14 | 5 | - | - |
 
 ### Shipped Baselines (Archived)
 - **v1.1:** 27 plans (`20/20` reqs, `~9.4h`, `~21 min`/plan across Phases 6–10)
@@ -128,6 +128,6 @@ Key v2.0 planning decisions from [SUMMARY.md](research/SUMMARY.md):
 ## Session Continuity
 
 Last session: 2026-12-21T19:11:01.845Z
-Stopped at: Completed 14-05-PLAN.md
+Stopped at: Phase 14 complete — all phases complete
 Resume file: None
 Next action: Discuss Phase 14 (`/gsd-discuss-phase 14`)

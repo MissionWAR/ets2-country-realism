@@ -39,18 +39,14 @@ Progress: [████████░░] 80%
 ## Performance Metrics
 
 ### v2.0 Current Milestone
-- Total plans completed: 22 (`0/15` v2.0 requirements across Phases 11–14)
+- Total plans completed: 22 (`15/15` v2.0 requirements satisfied across Phases 11–14)
 
 | Phase | Plans | Total | Avg/Plan |
 |-------|-------|-------|----------|
-| 11. Patch Drift & Refresh | 0/TBD | - | - |
-| 12. Coach Speed Audit | 0/TBD | - | - |
-| 13. Phase B Spike | 0/TBD | - | - |
-| 14. Phase B Cutover | 0/TBD | - | - |
-| 11 | 5 | - | - |
-| 12 | 6 | - | - |
-| 13 | 6 | - | - |
-| 14 | 5 | - | - |
+| 11. Patch Drift & Refresh | 5/5 | - | - |
+| 12. Coach Speed Audit | 6/6 | - | - |
+| 13. Phase B Spike | 6/6 | - | - |
+| 14. Phase B Cutover | 5/5 | - | - |
 
 ### Shipped Baselines (Archived)
 - **v1.1:** 27 plans (`20/20` reqs, `~9.4h`, `~21 min`/plan across Phases 6–10)

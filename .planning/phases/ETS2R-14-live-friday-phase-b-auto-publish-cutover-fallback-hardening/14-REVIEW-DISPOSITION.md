@@ -5,47 +5,47 @@ titles: json
 findings:
   - id: CR-01
     severity: critical
-    disposition: open
+    disposition: fixed
     title: "`ets2-realism fetch` exit code 1 aborts `build-and-validate` before `publish gate` and `finalize-release`"
   - id: CR-02
     severity: critical
-    disposition: open
+    disposition: fixed
     title: "`publish local-sync` queries `gh run list` without `--branch master`, allowing feature-branch `dry_run` artifacts to publish to live Steam Workshop"
   - id: CR-03
     severity: critical
-    disposition: open
+    disposition: fixed
     title: "Symlinked `CHANGELOG_*.md` in `--bundle-dir` is read and uploaded to public Steam Workshop changenotes before `finalize_published_ledger()` rejects symlinks"
   - id: CR-04
     severity: critical
-    disposition: open
+    disposition: fixed
     title: "Unresolved relative `--steamcmd` path with `working_dir=steamcmd_executable.parent` breaks `cached_login` subprocess execution"
   - id: WR-01
     severity: warning
-    disposition: open
+    disposition: fixed
     title: "`publish local-sync` overwrites `state/prices.lock.json` and runs `--git-commit` / `--git-push` even when all SteamCMD uploads fail"
   - id: WR-02
     severity: warning
-    disposition: open
+    disposition: fixed
     title: "`scripts/local_workshop_sync.ps1` silently falls back on invalid JSON config values, ignores missing explicit `-ConfigPath`, and risks PowerShell 5.1 stderr / double-click UX failures"
   - id: WR-03
     severity: warning
-    disposition: open
+    disposition: fixed
     title: "Windows Task Scheduler registration snippet uses PowerShell 7-only `?.` operator that fails to parse on Windows PowerShell 5.1"
   - id: WR-04
     severity: warning
-    disposition: open
+    disposition: fixed
     title: "`phase-a-release.yml` omits `schedule || refs/heads/master` ref guards on live Workshop uploads and `workshop-publish-alert` issue mutations"
   - id: WR-05
     severity: warning
-    disposition: open
+    disposition: fixed
     title: "`render_release_pr_body_markdown()` misreports pre-receipt job failure as Cloud Phase B success and lacks a 65,536-char truncation cap"
   - id: WR-06
     severity: warning
-    disposition: open
+    disposition: fixed
     title: "Uncaught `KeyError` when `release_summary.json` omits a seasonal edition in `cli/publish_cmd.py` and `publish/local_sync.py`"
   - id: WR-07
     severity: warning
-    disposition: open
+    disposition: fixed
     title: "`docs/CLI_REFERENCE.md` contradicts `publish local-sync` runtime requirements for `--steamcmd` and `--dry-run`"
   - id: IN-01
     severity: info
@@ -67,26 +67,26 @@ findings:
     severity: info
     disposition: open
     title: "Stale test function name (`six` vs `7` subcommands) and hardcoded module count in `docs/ARCHITECTURE.md`"
-open: 16
+open: 5
 total: 16
-recorded: 2026-12-25T00:36:00.000Z
+recorded: 2026-12-25T01:31:00.000Z
 ---
 
 # Phase 14: Code Review Disposition
 
 | Finding | Severity | Disposition | Source |
 |---------|----------|-------------|--------|
-| CR-01 | critical | open | - |
-| CR-02 | critical | open | - |
-| CR-03 | critical | open | - |
-| CR-04 | critical | open | - |
-| WR-01 | warning | open | - |
-| WR-02 | warning | open | - |
-| WR-03 | warning | open | - |
-| WR-04 | warning | open | - |
-| WR-05 | warning | open | - |
-| WR-06 | warning | open | - |
-| WR-07 | warning | open | - |
+| CR-01 | critical | fixed | 14-REVIEW-FIX.md |
+| CR-02 | critical | fixed | 14-REVIEW-FIX.md |
+| CR-03 | critical | fixed | 14-REVIEW-FIX.md |
+| CR-04 | critical | fixed | 14-REVIEW-FIX.md |
+| WR-01 | warning | fixed | 14-REVIEW-FIX.md |
+| WR-02 | warning | fixed | 14-REVIEW-FIX.md |
+| WR-03 | warning | fixed | 14-REVIEW-FIX.md |
+| WR-04 | warning | fixed | 14-REVIEW-FIX.md |
+| WR-05 | warning | fixed | 14-REVIEW-FIX.md |
+| WR-06 | warning | fixed | 14-REVIEW-FIX.md |
+| WR-07 | warning | fixed | 14-REVIEW-FIX.md |
 | IN-01 | info | open | - |
 | IN-02 | info | open | - |
 | IN-03 | info | open | - |

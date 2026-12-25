@@ -1,6 +1,6 @@
 ---
 phase: ETS2R-14-live-friday-phase-b-auto-publish-cutover-fallback-hardening
-verified: 2026-12-22T12:51:00Z
+verified: 2026-12-25T01:31:00Z
 status: passed
 score: 7/7 must-haves verified
 covered_files:
@@ -34,7 +34,7 @@ covered_files:
   - tests/test_publish_steamcmd.py
   - tests/test_publish_workflow.py
   - tests/test_workflow_summary.py
-covered_digest: "v4:sha256:ddb1f0d5abf595fc630f891db971338d619e5cfff3bfbbd1f35b0be2bf459ae7"
+covered_digest: "v4:sha256:25212910e9a102352f80a0ab490fb46ec8b622b5a87fa5658a817a394676bc10"
 behavior_unverified: 0
 overrides_applied: 0
 ---
@@ -42,9 +42,9 @@ overrides_applied: 0
 # Phase 14: Live Friday Phase B Auto-Publish Cutover & Fallback Hardening — Verification Report
 
 **Phase Goal:** Live Summer and Winter Steam Workshop editions publish hands-off every Friday `06:00 UTC` via an isolated 4-job Phase A→B workflow with per-edition validation, selective ledger commits, automatic fallback Release PR + alert issue on failure, safe `workflow_dispatch` controls, and job-scoped workflow security contract tests (plus opt-in `vars.ENABLE_CLOUD_PHASE_B` guard and zero-cloud-secret 1-command local SteamCMD updater + Windows Task Scheduler flow per `14-CONTEXT.md` decisions `D-01`–`D-16`).
-**Verified:** 2026-12-22T12:51:00Z
+**Verified:** 2026-12-25T01:31:00Z
 **Status:** `passed`
-**Re-verification:** No — initial verification
+**Re-verification:** Fingerprint refreshed after resolving all 11/11 Critical + Warning code review findings (`14-REVIEW-FIX.md`: `CR-01`..`CR-04`, `WR-01`..`WR-07`; `218 passed`, `ruff`/`basedpyright`/`audit taint`/`PS1_AST_OK` clean)
 
 ---
 

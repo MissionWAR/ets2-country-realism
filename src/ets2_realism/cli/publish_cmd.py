@@ -54,6 +54,7 @@ from ets2_realism.publish import (
     render_publish_receipt_step_summary_markdown,
     render_release_github_outputs,
     render_release_pr_body_markdown,
+    resolve_steamcmd_executable,
     run_local_workshop_sync,
     run_phase_a_release,
     run_steamcmd_publish,
@@ -427,9 +428,14 @@ def _handle_publish_steamcmd_run(args: argparse.Namespace) -> int:
 
             on_dynamic_secret = _mask_github_secret
 
-        working_dir = steamcmd_executable.parent if auth_mode == "cached_login" else None
+        resolved_steamcmd = (
+            resolve_steamcmd_executable(steamcmd_executable)
+            if auth_mode == "cached_login"
+            else steamcmd_executable
+        )
+        working_dir = resolved_steamcmd.parent if auth_mode == "cached_login" else None
         receipt = run_steamcmd_publish(
-            steamcmd_executable=steamcmd_executable,
+            steamcmd_executable=resolved_steamcmd,
             vdf_path=vdf_path,
             edition=edition,
             publishedfileid=publishedfileid,

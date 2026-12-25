@@ -124,6 +124,7 @@ __all__ = [
     "extract_allowlisted_diagnostics",
     "load_publish_receipt",
     "render_steamcmd_runscript",
+    "resolve_steamcmd_executable",
     "run_steamcmd_publish",
     "scrub_steamcmd_output",
     "secure_shred_file",
@@ -548,6 +549,15 @@ def _validate_positive_timeout(value: float, *, field_name: str) -> float:
     return float(value)
 
 
+def resolve_steamcmd_executable(executable: Path) -> Path:
+    """Resolve a SteamCMD executable path (including bare PATH names) to an absolute path."""
+    if len(executable.parts) == 1 and not executable.exists():
+        found = shutil.which(str(executable))
+        if found is not None:
+            return Path(found).resolve()
+    return executable.resolve()
+
+
 def _invoke_runner(
     runner: SubprocessRunner | SubprocessRunnerWithCwd,
     args: Sequence[str],
@@ -612,6 +622,12 @@ def run_steamcmd_publish(
     validated_upload_timeout = _validate_positive_timeout(
         upload_timeout_seconds,
         field_name="upload_timeout_seconds",
+    )
+
+    effective_steamcmd = (
+        resolve_steamcmd_executable(steamcmd_executable)
+        if (working_dir is not None and not steamcmd_executable.is_absolute())
+        else steamcmd_executable
     )
 
     validate_runscript_token(credentials.username, field_name="username")
@@ -683,7 +699,7 @@ def run_steamcmd_publish(
         try:
             bootstrap_proc = _invoke_runner(
                 runner,
-                [str(steamcmd_executable), "+quit"],
+                [str(effective_steamcmd), "+quit"],
                 timeout=validated_bootstrap_timeout,
                 env=child_env,
                 working_dir=working_dir,
@@ -793,7 +809,7 @@ def run_steamcmd_publish(
         try:
             upload_proc = _invoke_runner(
                 runner,
-                [str(steamcmd_executable), "+runscript", str(runscript_path)],
+                [str(effective_steamcmd), "+runscript", str(runscript_path)],
                 timeout=validated_upload_timeout,
                 env=child_env,
                 working_dir=working_dir,

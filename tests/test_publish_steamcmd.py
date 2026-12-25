@@ -3417,3 +3417,78 @@ def test_steamcmd_working_dir_none_omits_cwd_kwarg_for_legacy_runners(tmp_path: 
 
     assert receipt.ok is True
     assert receipt.auth_mode == "cached_login"
+
+
+def test_resolve_steamcmd_executable_handles_relative_and_bare_path_names(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """CR-04: resolve relative and bare PATH steamcmd paths so working_dir never double-prefixes."""
+    from ets2_realism.publish.steamcmd import resolve_steamcmd_executable
+
+    tools_dir = tmp_path / "tools" / "steamcmd"
+    tools_dir.mkdir(parents=True)
+    exe_file = tools_dir / "steamcmd.exe"
+    exe_file.write_text("stub\n", encoding="utf-8")
+
+    # 1. Relative path resolves against CWD to an absolute path
+    monkeypatch.chdir(tmp_path)
+    resolved_rel = resolve_steamcmd_executable(Path("tools/steamcmd/steamcmd.exe"))
+    assert resolved_rel.is_absolute()
+    assert resolved_rel == exe_file.resolve()
+
+    # 2. Bare executable name resolves via shutil.which (not CWD)
+    def _fake_which(cmd: str) -> str | None:
+        return str(exe_file) if cmd == "steamcmd.exe" else None
+
+    monkeypatch.setattr("ets2_realism.publish.steamcmd.shutil.which", _fake_which)
+    resolved_bare = resolve_steamcmd_executable(Path("steamcmd.exe"))
+    assert resolved_bare.is_absolute()
+    assert resolved_bare == exe_file.resolve()
+    assert resolved_bare.parent == tools_dir.resolve()
+
+    # 3. run_steamcmd_publish resolves relative steamcmd_executable when working_dir is set
+    vdf_path = _write_minimal_test_vdf(tmp_path, 3123456789)
+    seen_calls: list[tuple[list[str], str | None]] = []
+
+    def _capture_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        cwd: str | Path | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (capture_output, text, encoding, errors, timeout, env, check)
+        argv = list(args)
+        seen_calls.append((argv, str(cwd) if cwd is not None else None))
+        if "+quit" in argv:
+            return subprocess.CompletedProcess(args=argv, returncode=0, stdout="", stderr="")
+        return subprocess.CompletedProcess(
+            args=argv,
+            returncode=0,
+            stdout="PublishedFileID: 3123456789\nCommitting update...Success.\n",
+            stderr="",
+        )
+
+    receipt = run_steamcmd_publish(
+        steamcmd_executable=Path("tools/steamcmd/steamcmd.exe"),
+        vdf_path=vdf_path,
+        edition="summer",
+        publishedfileid=3123456789,
+        auth_mode="cached_login",
+        credentials=SteamCmdCredentials(username="rel_user"),
+        temp_root=tmp_path / "rt_rel",
+        working_dir=tools_dir.resolve(),
+        runner=_capture_runner,
+    )
+    assert receipt.ok is True
+    assert len(seen_calls) == 2
+    for argv, cwd_val in seen_calls:
+        assert Path(argv[0]).is_absolute()
+        assert Path(argv[0]) == exe_file.resolve()
+        assert cwd_val == str(tools_dir.resolve())

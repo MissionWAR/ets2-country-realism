@@ -1707,3 +1707,113 @@ def test_local_sync_rejects_symlinked_bundle_changelog_and_json_before_steamcmd(
                 runner=tracking_runner,
             )
     assert steamcmd_invoked == []
+
+
+def test_local_sync_and_cli_steamcmd_run_resolve_relative_steamcmd_executable(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    session_core_editions: dict[str, BuiltEditionPaths],
+) -> None:
+    """CR-04: relative --steamcmd resolves to absolute path matching working_dir in cached_login."""
+    import ets2_realism.cli.publish_cmd as publish_cmd_mod
+    from ets2_realism.cli import main
+    from ets2_realism.publish.local_sync import run_local_workshop_sync
+
+    tools_dir = tmp_path / "tools" / "steamcmd"
+    tools_dir.mkdir(parents=True)
+    exe_file = tools_dir / "steamcmd.exe"
+    exe_file.write_bytes(b"")
+    monkeypatch.chdir(tmp_path)
+
+    bundle_dir, _ = _stage_fake_bundle(
+        tmp_path / "rel_bundle",
+        session_core_editions,
+        nested_dist=True,
+    )
+    state_path = tmp_path / "state" / "published.json"
+    write_published_ledger(PublishedLedger(), state_path)
+
+    recorded: list[tuple[list[str], str | None]] = []
+
+    def _fake_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        cwd: str | Path | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (capture_output, text, encoding, errors, timeout, env, check)
+        argv = list(args)
+        recorded.append((argv, str(cwd) if cwd is not None else None))
+        if "+quit" in argv:
+            return subprocess.CompletedProcess(argv, 0, "Steam Console Client\n", "")
+        return subprocess.CompletedProcess(
+            argv,
+            0,
+            "Logged in OK\nWorkshop item 3111111111\nCommitting update...Success.\n",
+            "",
+        )
+
+    res = run_local_workshop_sync(
+        steamcmd_executable=Path("tools/steamcmd/steamcmd.exe"),
+        steam_username="local_maintainer",
+        summer_item_id=3111111111,
+        target_edition="summer",
+        bundle_dir=bundle_dir,
+        state_path=state_path,
+        prices_lock_out_path=tmp_path / "state" / "prices.lock.json",
+        changelogs_out_dir=tmp_path,
+        baseline_dir=BASELINE_DIR,
+        runner=_fake_runner,
+    )
+    assert res.ok is True
+    assert len(recorded) == 2
+    for argv, cwd_val in recorded:
+        assert Path(argv[0]) == exe_file.resolve()
+        assert cwd_val == str(tools_dir.resolve())
+
+    # CLI publish steamcmd-run --auth-mode cached_login with relative --steamcmd
+    recorded.clear()
+    vdf_path = tmp_path / "workshop-summer.vdf"
+    vdf_path.write_text(
+        '"workshopitem"\n{\n'
+        '\t"appid"\t\t"227300"\n'
+        '\t"publishedfileid"\t\t"3111111111"\n'
+        f'\t"contentfolder"\t\t"{str(tmp_path / "stage").replace(chr(92), chr(92) * 2)}"\n'
+        '\t"changenote"\t\t"Weekly update"\n'
+        "}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("STEAM_USERNAME", "local_maintainer")
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.setattr(publish_cmd_mod.subprocess, "run", _fake_runner)
+    rc = main(
+        [
+            "publish",
+            "steamcmd-run",
+            "--steamcmd",
+            "tools/steamcmd/steamcmd.exe",
+            "--vdf",
+            str(vdf_path),
+            "--edition",
+            "summer",
+            "--publishedfileid",
+            "3111111111",
+            "--auth-mode",
+            "cached_login",
+            "--receipt-out",
+            str(tmp_path / "rel-receipt.json"),
+        ]
+    )
+    capsys.readouterr()
+    assert rc == 0
+    assert len(recorded) == 2
+    for argv, cwd_val in recorded:
+        assert Path(argv[0]) == exe_file.resolve()
+        assert cwd_val == str(tools_dir.resolve())

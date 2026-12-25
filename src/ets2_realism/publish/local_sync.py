@@ -35,6 +35,7 @@ from ets2_realism.publish.steamcmd import (
     SteamCmdPublishReceipt,
     SubprocessRunner,
     SubprocessRunnerWithCwd,
+    resolve_steamcmd_executable,
     run_steamcmd_publish,
     write_publish_receipt,
 )
@@ -715,8 +716,9 @@ def run_local_workshop_sync(
 
             assert steamcmd_executable is not None
             assert clean_username is not None
+            resolved_steamcmd = resolve_steamcmd_executable(steamcmd_executable)
             receipt = run_steamcmd_publish(
-                steamcmd_executable=steamcmd_executable,
+                steamcmd_executable=resolved_steamcmd,
                 vdf_path=prepared.vdf_path,
                 edition=edition,
                 publishedfileid=item_id,
@@ -724,7 +726,7 @@ def run_local_workshop_sync(
                 credentials=SteamCmdCredentials(username=clean_username),
                 layout=layout,
                 temp_root=ephemeral_root / "steamcmd-temp",
-                working_dir=steamcmd_executable.parent,
+                working_dir=resolved_steamcmd.parent,
                 payload_sha256=edition_res.payload_sha256,
                 package_version=edition_res.package_version,
                 runner=runner,

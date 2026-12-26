@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Laos Land Traffic Law: 40 urban, 80 rural, 120 Vientiane-Vang Vieng expressway cars / 80 trucks."
+    "Laos Land Traffic Law: 40 urban, 80 rural, 120 Vientiane-Vang Vieng expressway cars / 80 trucks.",
+    "Coach (bus): Laos Law on Land Traffic and Vientiane-Vang Vieng Expressway rules set passenger coach ceilings at 40 km/h urban, 70 km/h rural, 80 km/h divided highways, and 100 km/h expressways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

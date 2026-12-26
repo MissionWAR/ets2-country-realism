@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Afghanistan Road Traffic Law: 50 urban, 80-90 highway."
+    "Afghanistan Road Traffic Law: 50 urban, 80-90 highway.",
+    "Coach (bus): Afghanistan Road Traffic Law applies a strict heavy-vehicle fallback for passenger buses at 50 km/h urban and 70 km/h across rural roads, expressways, and motorways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Thailand Ministerial Regulation 2021: 60 urban, 90 rural, 120 4-lane/motorway cars / 80 trucks."
+    "Thailand Ministerial Regulation 2021: 60 urban, 90 rural, 120 4-lane/motorway cars / 80 trucks.",
+    "Coach (bus): Thailand Ministerial Regulation B.E. 2564 (2021) sets >15-seat passenger bus ceilings at 60 km/h urban, 80 km/h rural roads, and 90 km/h divided highways and motorways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Maldives Land Transport Act: 30 Male urban, 50-60 Sinamale Bridge and link road."
+    "Maldives Land Transport Act: 30 Male urban, 50-60 Sinamale Bridge and link road.",
+    "Coach (bus): Maldives Land Transport Act applies a strict island heavy-vehicle fallback for passenger buses at 30 km/h urban, 40 km/h local roads, and 50 km/h bridge and link roads (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

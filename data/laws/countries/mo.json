@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Macao Road Traffic Law (DSAT): 50 urban, 60-80 bridges and Cotai arteries."
+    "Macao Road Traffic Law (DSAT): 50 urban, 60-80 bridges and Cotai arteries.",
+    "Coach (bus): Macao Road Traffic Law (Law No. 3/2007) applies strict heavy-vehicle parity capping passenger buses at 50 km/h urban and 60 km/h across bridges and arteries (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

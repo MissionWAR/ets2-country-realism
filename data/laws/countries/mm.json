@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Myanmar Road Safety Law (metric km/h expressway standard): 50 urban, 80 rural, 100 Yangon-Mandalay Expressway."
+    "Myanmar Road Safety Law (metric km/h expressway standard): 50 urban, 80 rural, 100 Yangon-Mandalay Expressway.",
+    "Coach (bus): Myanmar Motor Vehicles Law and Yangon-Mandalay Expressway rules set express passenger bus ceilings at 50 km/h urban, 60 km/h rural, 80 km/h highways, and 90 km/h expressways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

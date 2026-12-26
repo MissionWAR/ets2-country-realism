@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Brunei Road Traffic Act (JPD): 50 urban, 80 rural, 100 highway."
+    "Brunei Road Traffic Act (JPD): 50 urban, 80 rural, 100 highway.",
+    "Coach (bus): Brunei Road Traffic Act (Cap. 68) applies strict heavy-vehicle parity for passenger buses at 50 km/h urban, 65 km/h rural, and 80 km/h highways and motorways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

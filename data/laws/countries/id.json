@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Indonesia PP 79/2013 & Permenhub 111/2015: 50 urban, 80 intercity, 100 toll motorway cars / 80 trucks."
+    "Indonesia PP 79/2013 & Permenhub 111/2015: 50 urban, 80 intercity, 100 toll motorway cars / 80 trucks.",
+    "Coach (bus): Indonesia PP No. 79/2013 and Permenhub regulations apply strict heavy-vehicle parity for passenger buses at 50 km/h urban, 60 km/h interurban, and 80 km/h toll roads and expressways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

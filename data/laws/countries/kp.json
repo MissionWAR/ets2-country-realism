@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "DPRK Road Traffic Law statutory highway ceilings: 50 urban, 70 rural, 100 motorway cars / 80 trucks."
+    "DPRK Road Traffic Law statutory highway ceilings: 50 urban, 70 rural, 100 motorway cars / 80 trucks.",
+    "Coach (bus): DPRK Road Traffic Law applies a strict heavy-vehicle fallback for passenger buses at 50 km/h urban, 60 km/h rural, 70 km/h expressways, and 80 km/h motorways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

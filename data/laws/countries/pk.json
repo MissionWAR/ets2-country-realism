@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Pakistan NHMP Motorway Regulations: 50 urban, 100 N-5, 120 motorway cars / 100 HTV."
+    "Pakistan NHMP Motorway Regulations: 50 urban, 100 N-5, 120 motorway cars / 100 HTV.",
+    "Coach (bus): Pakistan NHMP Motorway rules set PSV touring coach ceilings at 50 km/h urban, 90 km/h rural, 100 km/h expressways, and 110 km/h motorways (year-round, winter == summer; honors national statutory ceiling outside the EU)."
   ],
   "summer": {
     "lights_mandatory": false,

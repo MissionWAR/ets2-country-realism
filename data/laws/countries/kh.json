@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Cambodia Law on Road Traffic: 40 urban, 80-90 national road, 120 expressway cars / 80 trucks."
+    "Cambodia Law on Road Traffic: 40 urban, 80-90 national road, 120 expressway cars / 80 trucks.",
+    "Coach (bus): Cambodia Law on Land Traffic and expressway regulations set large passenger coach ceilings at 40 km/h urban, 70 km/h rural, 80 km/h divided highways, and 100 km/h expressways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

@@ -5,16 +5,16 @@ milestone_name: Local ProMods Sync, Global 225-Country Coach Realism & Python 3.
 current_phase: 15
 current_phase_name: Global 225/225 Coach (`bus`) Speed-Limit Audit
 status: executing
-stopped_at: Completed 15-03-PLAN.md
-last_updated: "2026-12-26T17:37:08.751Z"
+stopped_at: Completed 15-04-PLAN.md
+last_updated: "2026-12-26T17:44:27.691Z"
 last_activity: 2026-12-26
 last_activity_desc: Phase ETS2R-15 execution started
-state_head: fefdad177ece8c063434d0ca633ec2e538c3c1d7
+state_head: 48323c725cdf9d499bb9f063b537af78ac03253b
 progress:
   total_phases: 4
   completed_phases: 0
   total_plans: 6
-  completed_plans: 3
+  completed_plans: 4
   percent: 0
 ---
 
@@ -30,7 +30,7 @@ See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-12-26), [.planning/ROADMAP
 ## Current Position
 
 Phase: ETS2R-15 (Global 225/225 Coach (`bus`) Speed-Limit Audit) — EXECUTING
-Plan: 4 of 6
+Plan: 5 of 6
 Status: Executing Phase ETS2R-15
 Last activity: 2026-12-26 — Phase ETS2R-15 execution started
 
@@ -55,6 +55,7 @@ Progress: [░░░░░░░░░░] 0%
 | Phase 15 P01 | 9min | 2 tasks | 23 files |
 | Phase 15 P02 | 4min | 2 tasks | 32 files |
 | Phase 15 P03 | 5 min | 2 tasks | 48 files |
+| Phase 15 P04 | 5min | 2 tasks | 68 files |
 
 ## Accumulated Context
 
@@ -70,6 +71,7 @@ Key v2.1 architectural decisions locked during research/roadmapping:
 - [Phase 15]: Applied India MoRTH S.O. 1522(E) M3 coach limits (60/90/100 km/h, mw.u=100 lockstep) with car/truck frozen across all 32 GCC/Asia files (15-02)
 - [Phase 15]: Applied French DOM sovereign Code de la Route Art. R413-10 parity (80/90/100 matching FR) to GP, MQ, GF while keeping autonomous overseas ordinances distinct (D-03)
 - [Phase 15]: Applied PR Ley 22-2000 Art. 5.02(f) (-10 mph -> 35/45/55 mph), AR Ley 24.449 Art. 51 (90/90/100), and strict D-03 heavy-vehicle fallbacks on DM (30 mph) and VC (25 mph) with mw.u lockstep and 14 mph units <= 75 (D-03, D-04, D-07)
+- [Phase 15]: Applied French DOM sovereign Code de la Route Art. R413-10 parity to Reunion (RE 80/90/100) and Mayotte (YT 80/90/90 capped at car 90 with mw.u=90 lockstep) while preserving autonomous Pacific ordinances (NC, PF), AU ADR 65/00, NZ 90 km/h, EAC PSV 80 km/h, RW 60 km/h, SADC 100 km/h, and LR mph <= 75 (15-04)
 
 ### Pending Todos
 
@@ -87,7 +89,7 @@ Key v2.1 architectural decisions locked during research/roadmapping:
 
 ## Session Continuity
 
-Last session: 2026-12-26T17:37:08.660Z
-Stopped at: Completed 15-03-PLAN.md
+Last session: 2026-12-26T17:44:27.589Z
+Stopped at: Completed 15-04-PLAN.md
 Resume file: None
 Next action: /gsd-discuss-phase 15

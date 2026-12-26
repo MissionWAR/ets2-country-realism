@@ -5,16 +5,16 @@ milestone_name: Local ProMods Sync, Global 225-Country Coach Realism & Python 3.
 current_phase: 15
 current_phase_name: Global 225/225 Coach (`bus`) Speed-Limit Audit
 status: executing
-stopped_at: Completed 15-01-PLAN.md
-last_updated: "2026-12-26T16:40:20.964Z"
+stopped_at: Completed 15-02-PLAN.md
+last_updated: "2026-12-26T17:29:16.506Z"
 last_activity: 2026-12-26
 last_activity_desc: Phase ETS2R-15 execution started
-state_head: 2c343d304526a8f9ea8d232b6929257ec3fabe96
+state_head: 87d8d9a1e469ed3d727e528767fe3ad3561551e9
 progress:
   total_phases: 4
   completed_phases: 0
   total_plans: 6
-  completed_plans: 1
+  completed_plans: 2
   percent: 0
 ---
 
@@ -30,7 +30,7 @@ See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-12-26), [.planning/ROADMAP
 ## Current Position
 
 Phase: ETS2R-15 (Global 225/225 Coach (`bus`) Speed-Limit Audit) — EXECUTING
-Plan: 2 of 6
+Plan: 3 of 6
 Status: Executing Phase ETS2R-15
 Last activity: 2026-12-26 — Phase ETS2R-15 execution started
 
@@ -53,6 +53,7 @@ Progress: [░░░░░░░░░░] 0%
 | Plan | Duration | Tasks | Files |
 |------|----------|-------|-------|
 | Phase 15 P01 | 9min | 2 tasks | 23 files |
+| Phase 15 P02 | 4min | 2 tasks | 32 files |
 
 ## Accumulated Context
 
@@ -65,6 +66,7 @@ Key v2.1 architectural decisions locked during research/roadmapping:
 - Programmatic `170` unaudited non-European territories (`ALL_225_ISO2S - AUDITED_EUROPEAN_ISO2S`, `55 + 170 = 225`) audited across Phase 15 regional waves (`22` ProMods non-EU + `148` global) with zero `CC BY-SA`/`ODbL` taint.
 - `[tool.coverage.run] branch = true` without hardcoded `core = "sysmon"` in `pyproject.toml`, `COVERAGE_CORE=sysmon` on Python 3.14 CI `quality`, and un-instrumented `compat-py312` CI job.
 - [Phase 15]: Honored KZ national intercity bus ceiling (90/100/110 km/h, PDD s. 10.3) and aligned 3-class motorway.urban_limit == motorway.limit on all 20 motorway-bearing ProMods non-EU territories while preserving 50 on GL/PS (D-01, D-05, D-06)
+- [Phase 15]: Applied India MoRTH S.O. 1522(E) M3 coach limits (60/90/100 km/h, mw.u=100 lockstep) with car/truck frozen across all 32 GCC/Asia files (15-02)
 
 ### Pending Todos
 
@@ -82,7 +84,7 @@ Key v2.1 architectural decisions locked during research/roadmapping:
 
 ## Session Continuity
 
-Last session: 2026-12-26T16:40:20.793Z
-Stopped at: Completed 15-01-PLAN.md
+Last session: 2026-12-26T17:29:16.414Z
+Stopped at: Completed 15-02-PLAN.md
 Resume file: None
 Next action: /gsd-discuss-phase 15

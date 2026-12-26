@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Venezuela Ley de Transporte Terrestre (INTT): 40 urban, 80-90 autopista cars / 70 heavy cargo."
+    "Venezuela Ley de Transporte Terrestre (INTT): 40 urban, 80-90 autopista cars / 70 heavy cargo.",
+    "Coach (bus): Venezuela Ley de Transporte Terrestre sets intercity passenger bus limits at 40 km/h urban, 70 km/h highways, and 80 km/h autopistas (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

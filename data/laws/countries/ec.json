@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Ecuador LOTTTSV: 50 urban, 90-100 highway cars, 70 cargo trucks."
+    "Ecuador LOTTTSV: 50 urban, 90-100 highway cars, 70 cargo trucks.",
+    "Coach (bus): Ecuador LOTTTSV Reglamento General sets public passenger bus limits at 40 km/h urban, 70 km/h perimetral/rural roads, and 90 km/h highways/expressways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": true,

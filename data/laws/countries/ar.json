@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Ley Nacional de Transito 24.449: daytime low-beam headlights mandatory on national routes; trucks 80 km/h."
+    "Ley Nacional de Transito 24.449: daytime low-beam headlights mandatory on national routes; trucks 80 km/h.",
+    "Coach (bus): Argentina Ley Nacional de Transito 24.449 Art. 51 sets omnibus limits at 60 km/h urban, 90 km/h rural and semiautopistas, and 100 km/h autopistas with bus.motorway.urban_limit aligned in lockstep at 100 km/h (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": true,
@@ -38,10 +39,10 @@
         },
         {
           "lane_speed_class": "motorway",
-          "limit": 90,
-          "max_limit": 90,
+          "limit": 100,
+          "max_limit": 100,
           "uncommon": null,
-          "urban_limit": 90
+          "urban_limit": 100
         }
       ],
       "car": [
@@ -112,10 +113,10 @@
         },
         {
           "lane_speed_class": "motorway",
-          "limit": 90,
-          "max_limit": 90,
+          "limit": 100,
+          "max_limit": 100,
           "uncommon": null,
-          "urban_limit": 90
+          "urban_limit": 100
         }
       ],
       "car": [

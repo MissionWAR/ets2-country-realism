@@ -17,7 +17,8 @@
   ],
   "speed_unit": "mph",
   "statutory_notes": [
-    "Falkland Islands Road Traffic Ordinance: imperial mph limits (25 Stanley / 40 MPA road)."
+    "Falkland Islands Road Traffic Ordinance: imperial mph limits (25 Stanley / 40 MPA road).",
+    "Coach (bus): Falkland Islands autonomous Road Traffic Ordinance sets a uniform 25 mph Stanley urban and 40 mph open-road ceiling across all vehicle classes (autonomous local ordinance, imperial mph; year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

@@ -17,7 +17,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Guyana Motor Vehicles and Road Traffic Act: 50 urban, 80-100 highway."
+    "Guyana Motor Vehicles and Road Traffic Act: 50 urban, 80-100 highway.",
+    "Coach (bus): Guyana Motor Vehicles and Road Traffic Act enforces heavy-vehicle/bus parity at 50 km/h urban, 65 km/h rural road, and 80 km/h highway (strict heavy-vehicle fallback; year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Codigo de Transito Brasileiro (CTB Art. 61): 110 km/h dual-carriageway cars, 90 km/h heavy vehicles, DRL on single-lane highways."
+    "Codigo de Transito Brasileiro (CTB Art. 61): 110 km/h dual-carriageway cars, 90 km/h heavy vehicles, DRL on single-lane highways.",
+    "Coach (bus): Brazil Codigo de Transito Brasileiro (CTB) Art. 61 sets onibus and heavy-vehicle ceilings at 60 km/h urban and 90 km/h across single-lane and dual-carriageway highways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": true,

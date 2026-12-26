@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Colombia Ley 2251/2022 & Codigo Nacional de Transito: 50 urban, 90-120 interurban, 80 heavy vehicles."
+    "Colombia Ley 2251/2022 & Codigo Nacional de Transito: 50 urban, 90-120 interurban, 80 heavy vehicles.",
+    "Coach (bus): Colombia Ley 2251 de 2022 (amending Codigo Nacional de Transito Art. 107) caps public commercial and heavy passenger transport at 50 km/h urban and 80 km/h rural/highways/motorways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": true,

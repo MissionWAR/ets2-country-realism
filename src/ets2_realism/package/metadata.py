@@ -31,10 +31,20 @@ _COACH_POLICY_HIGHLIGHT: Final[str] = (
     "  expressway) and Estonia (100 -> 90 expressway/motorway).\n"
 )
 _PROMODS_COACH_POLICY_HIGHLIGHT: Final[str] = (
-    "- Touring-coach (bus) policy: models M3 Class III belted coaches with Tempo-100\n"
-    "  recognition, EU Directive 2002/85/EC 100 km/h limiter, UK >12m 60 mph motorway,\n"
-    "  seasonal Winter reductions in Finland and Estonia, and European ProMods\n"
-    "  motorway.urban_limit alignment across car, truck, and bus.\n"
+    "- Touring-coach (bus) policy: models M3 Class III belted coaches across ProMods\n"
+    "  EU + ME + MA + TGS with Tempo-100 recognition, EU Directive 2002/85/EC 100 km/h\n"
+    "  limiter in Europe, UK >12m 60 mph motorway, Finland and Estonia seasonal Winter\n"
+    "  reductions, verified non-EU national statutes (no artificial 100 km/h cap outside\n"
+    "  Europe, zero invented non-EU winter drops), and 3-class motorway.urban_limit\n"
+    "  alignment across all motorway territories.\n"
+)
+_COMBO_COACH_POLICY_HIGHLIGHT: Final[str] = (
+    "- Touring-coach (bus) policy (225/225 global territories): models M3 Class III\n"
+    "  belted coaches with Tempo-100 and EU Directive 2002/85/EC 100 km/h limiter in\n"
+    "  Europe, UK >12m 60 mph motorway, Finland and Estonia Winter drops, and regional\n"
+    "  non-EU speed-limiter regimes (AU ADR 65/00, SG 60, HK 70, EAC 80, MY 90, US\n"
+    "  70 mph, KZ/IR/PK 110 km/h) with zero invented calendar winter drops outside\n"
+    "  Europe.\n"
 )
 
 
@@ -293,7 +303,7 @@ def render_combo_description_txt(edition: Season) -> bytes:
         "  (TST Russia, UMCF Kazakhstan, EAA Brazil), custom lane classes, and train/tram.\n"
         "- Never downgrades heavy map axle ladders (max_of_map_and_real carry-forward).\n"
         "- Enforces imperial_units parity protection on speed_limits.sii.\n"
-        f"{_COACH_POLICY_HIGHLIGHT}"
+        f"{_COMBO_COACH_POLICY_HIGHLIGHT}"
         "- Emits zero def/country*.sii registration files and zero .dds/.tobj textures.\n"
         "- Convoy multiplayer optional (mp_mod_optional: true).\n\n"
         "Open-Source Attribution & Licensing:\n"

@@ -117,32 +117,81 @@ PROMODS_EU_MICROSTATE_13_ISO2S: Final[frozenset[str]] = frozenset(
     }
 )
 
+PROMODS_NON_EU_22_ISO2S: Final[frozenset[str]] = frozenset(
+    {
+        "AM",
+        "AZ",
+        "CN",
+        "DZ",
+        "EG",
+        "GL",
+        "IL",
+        "IQ",
+        "JO",
+        "KG",
+        "KZ",
+        "LB",
+        "LY",
+        "MA",
+        "MN",
+        "PS",
+        "SA",
+        "SY",
+        "TJ",
+        "TM",
+        "TN",
+        "UZ",
+    }
+)
+
 PROMODS_NON_EU_NO_MOTORWAY_2_ISO2S: Final[frozenset[str]] = frozenset({"GL", "PS"})
 
 PROMODS_NON_EU_MOTORWAY_20_EXPECTED_MWU: Final[dict[str, tuple[int, int, int]]] = {
     "AM": (110, 90, 90),
     "AZ": (110, 90, 90),
+    "CN": (120, 100, 100),
+    "DZ": (120, 80, 100),
     "EG": (120, 80, 90),
     "IL": (110, 80, 100),
     "IQ": (120, 80, 100),
     "JO": (110, 80, 100),
+    "KG": (110, 90, 90),
+    "KZ": (140, 90, 110),
     "LB": (100, 80, 80),
+    "LY": (130, 80, 100),
+    "MA": (120, 90, 100),
+    "MN": (100, 80, 70),
     "SA": (140, 80, 100),
     "SY": (110, 80, 90),
+    "TJ": (110, 90, 90),
+    "TM": (110, 90, 90),
+    "TN": (110, 80, 100),
+    "UZ": (100, 80, 90),
 }
 
 PINNED_PROMODS_NON_EU_BUS_SUMMER: Final[dict[str, list[tuple[str, int, int]]]] = {
     "AM": [("local_road", 90, 60), ("expressway", 90, 60), ("motorway", 90, 90)],
     "AZ": [("local_road", 90, 60), ("expressway", 90, 60), ("motorway", 90, 90)],
+    "CN": [("local_road", 80, 50), ("expressway", 90, 50), ("motorway", 100, 100)],
+    "DZ": [("local_road", 80, 50), ("expressway", 80, 50), ("motorway", 100, 100)],
     "EG": [("local_road", 80, 60), ("expressway", 90, 60), ("motorway", 90, 90)],
     "GL": [("local_road", 80, 50), ("expressway", 80, 50), ("motorway", 80, 50)],
     "IL": [("local_road", 80, 50), ("expressway", 90, 50), ("motorway", 100, 100)],
     "IQ": [("local_road", 80, 60), ("expressway", 90, 60), ("motorway", 100, 100)],
     "JO": [("local_road", 80, 60), ("expressway", 90, 60), ("motorway", 100, 100)],
+    "KG": [("local_road", 90, 60), ("expressway", 90, 60), ("motorway", 90, 90)],
+    "KZ": [("local_road", 90, 60), ("expressway", 100, 60), ("motorway", 110, 110)],
     "LB": [("local_road", 70, 50), ("expressway", 80, 50), ("motorway", 80, 80)],
+    "LY": [("local_road", 80, 50), ("expressway", 90, 50), ("motorway", 100, 100)],
+    "MA": [("local_road", 80, 60), ("expressway", 90, 60), ("motorway", 100, 100)],
+    "MN": [("local_road", 70, 60), ("expressway", 70, 60), ("motorway", 70, 70)],
     "PS": [("local_road", 80, 50), ("expressway", 80, 50), ("motorway", 80, 50)],
     "SA": [("local_road", 100, 60), ("expressway", 100, 60), ("motorway", 100, 100)],
     "SY": [("local_road", 80, 50), ("expressway", 90, 50), ("motorway", 90, 90)],
+    "TJ": [("local_road", 90, 60), ("expressway", 90, 60), ("motorway", 90, 90)],
+    "TM": [("local_road", 90, 60), ("expressway", 90, 60), ("motorway", 90, 90)],
+    "TN": [("local_road", 80, 50), ("expressway", 90, 50), ("motorway", 100, 100)],
+    "UZ": [("local_road", 90, 60), ("expressway", 90, 60), ("motorway", 90, 90)],
 }
 
 PINNED_EUROPEAN_BUS_SUMMER: Final[dict[str, list[tuple[str, int, int]]]] = {
@@ -555,9 +604,13 @@ def test_promods_non_eu_pinned_coach_limits_and_motorway_urban_limit_parity(
     """ProMods non-EU pinned Coach limits, 3-class mw.u parity, GL/PS preservation & notes."""
     pinned_iso2s = frozenset(PINNED_PROMODS_NON_EU_BUS_SUMMER.keys())
     motorway_iso2s = frozenset(PROMODS_NON_EU_MOTORWAY_20_EXPECTED_MWU.keys())
-    assert AUDITED_EUROPEAN_ISO2S.isdisjoint(pinned_iso2s)
+    assert len(PROMODS_NON_EU_22_ISO2S) == 22
+    assert len(motorway_iso2s) == 20
+    assert len(PROMODS_NON_EU_NO_MOTORWAY_2_ISO2S) == 2
+    assert pinned_iso2s == PROMODS_NON_EU_22_ISO2S
+    assert AUDITED_EUROPEAN_ISO2S.isdisjoint(PROMODS_NON_EU_22_ISO2S)
     assert motorway_iso2s.isdisjoint(PROMODS_NON_EU_NO_MOTORWAY_2_ISO2S)
-    assert motorway_iso2s | PROMODS_NON_EU_NO_MOTORWAY_2_ISO2S == pinned_iso2s
+    assert motorway_iso2s | PROMODS_NON_EU_NO_MOTORWAY_2_ISO2S == PROMODS_NON_EU_22_ISO2S
 
     for iso2 in sorted(pinned_iso2s):
         rec = session_law_registry.laws_by_iso2[iso2]

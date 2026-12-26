@@ -116,6 +116,34 @@ PROMODS_EU_MICROSTATE_13_ISO2S: Final[frozenset[str]] = frozenset(
     }
 )
 
+PROMODS_NON_EU_NO_MOTORWAY_2_ISO2S: Final[frozenset[str]] = frozenset({"GL", "PS"})
+
+PROMODS_NON_EU_MOTORWAY_20_EXPECTED_MWU: Final[dict[str, tuple[int, int, int]]] = {
+    "AM": (110, 90, 90),
+    "AZ": (110, 90, 90),
+    "EG": (120, 80, 90),
+    "IL": (110, 80, 100),
+    "IQ": (120, 80, 100),
+    "JO": (110, 80, 100),
+    "LB": (100, 80, 80),
+    "SA": (140, 80, 100),
+    "SY": (110, 80, 90),
+}
+
+PINNED_PROMODS_NON_EU_BUS_SUMMER: Final[dict[str, list[tuple[str, int, int]]]] = {
+    "AM": [("local_road", 90, 60), ("expressway", 90, 60), ("motorway", 90, 90)],
+    "AZ": [("local_road", 90, 60), ("expressway", 90, 60), ("motorway", 90, 90)],
+    "EG": [("local_road", 80, 60), ("expressway", 90, 60), ("motorway", 90, 90)],
+    "GL": [("local_road", 80, 50), ("expressway", 80, 50), ("motorway", 80, 50)],
+    "IL": [("local_road", 80, 50), ("expressway", 90, 50), ("motorway", 100, 100)],
+    "IQ": [("local_road", 80, 60), ("expressway", 90, 60), ("motorway", 100, 100)],
+    "JO": [("local_road", 80, 60), ("expressway", 90, 60), ("motorway", 100, 100)],
+    "LB": [("local_road", 70, 50), ("expressway", 80, 50), ("motorway", 80, 80)],
+    "PS": [("local_road", 80, 50), ("expressway", 80, 50), ("motorway", 80, 50)],
+    "SA": [("local_road", 100, 60), ("expressway", 100, 60), ("motorway", 100, 100)],
+    "SY": [("local_road", 80, 50), ("expressway", 90, 50), ("motorway", 90, 90)],
+}
+
 PINNED_EUROPEAN_BUS_SUMMER: Final[dict[str, list[tuple[str, int, int]]]] = {
     # 36 Vanilla+DLC countries
     "AL": [("local_road", 70, 40), ("expressway", 90, 40), ("motorway", 90, 90)],
@@ -517,6 +545,87 @@ def test_promods_eu_motorway_urban_limit_parity_and_microstate_non_mutation(
                     f"motorway.urban_limit={mw.urban_limit} != local_road.urban_limit="
                     f"{local.urban_limit}"
                 )
+
+
+def test_promods_non_eu_pinned_coach_limits_and_motorway_urban_limit_parity(
+    session_law_registry: LawRegistryBundle,
+    session_baselines: SessionBaselines,
+) -> None:
+    """ProMods non-EU pinned Coach limits, 3-class mw.u parity, GL/PS preservation & notes."""
+    pinned_iso2s = frozenset(PINNED_PROMODS_NON_EU_BUS_SUMMER.keys())
+    motorway_iso2s = frozenset(PROMODS_NON_EU_MOTORWAY_20_EXPECTED_MWU.keys())
+    assert AUDITED_EUROPEAN_ISO2S.isdisjoint(pinned_iso2s)
+    assert motorway_iso2s.isdisjoint(PROMODS_NON_EU_NO_MOTORWAY_2_ISO2S)
+    assert motorway_iso2s | PROMODS_NON_EU_NO_MOTORWAY_2_ISO2S == pinned_iso2s
+
+    for iso2 in sorted(pinned_iso2s):
+        rec = session_law_registry.laws_by_iso2[iso2]
+        expected_bus = PINNED_PROMODS_NON_EU_BUS_SUMMER[iso2]
+
+        for season in SEASONS:
+            rules = rec.summer if season == "summer" else rec.winter
+            actual_bus: list[tuple[str, int, int]] = []
+            for lane in rules.speed_limits["bus"]:
+                assert type(lane.limit) is int
+                assert type(lane.urban_limit) is int
+                assert type(lane.max_limit) is int
+                assert lane.max_limit == lane.limit
+                assert lane.uncommon is None
+                actual_bus.append((lane.lane_speed_class, lane.limit, lane.urban_limit))
+            assert actual_bus == expected_bus, f"{iso2} {season} bus mismatch"
+
+        assert rec.statutory_notes, f"{iso2} missing statutory_notes"
+        assert any(
+            note.startswith("Coach (bus):") and len(note.strip()) > len("Coach (bus):")
+            for note in rec.statutory_notes
+        ), f"{iso2} missing clean-room 'Coach (bus):' statutory note"
+
+    for iso2, expected_triple in sorted(PROMODS_NON_EU_MOTORWAY_20_EXPECTED_MWU.items()):
+        rec = session_law_registry.laws_by_iso2[iso2]
+        for season in SEASONS:
+            rules = rec.summer if season == "summer" else rec.winter
+            for vehicle_class, expected_mwu in zip(ROAD_CLASSES, expected_triple, strict=True):
+                lanes_by_class = {
+                    lane.lane_speed_class: lane for lane in rules.speed_limits[vehicle_class]
+                }
+                mw = lanes_by_class["motorway"]
+                assert mw.urban_limit == mw.limit == expected_mwu, (
+                    f"{iso2} {season} {vehicle_class} motorway urban_limit parity mismatch: "
+                    f"limit={mw.limit}, urban_limit={mw.urban_limit}, expected={expected_mwu}"
+                )
+
+    for iso2 in sorted(PROMODS_NON_EU_NO_MOTORWAY_2_ISO2S):
+        rec = session_law_registry.laws_by_iso2[iso2]
+        for season in SEASONS:
+            rules = rec.summer if season == "summer" else rec.winter
+            for vehicle_class in ROAD_CLASSES:
+                lanes_by_class = {
+                    lane.lane_speed_class: lane for lane in rules.speed_limits[vehicle_class]
+                }
+                local = lanes_by_class["local_road"]
+                mw = lanes_by_class["motorway"]
+                assert mw.urban_limit == local.urban_limit == 50, (
+                    f"{iso2} {season} {vehicle_class} no-motorway urban_limit mutated: "
+                    f"motorway.urban_limit={mw.urban_limit}, local_road.urban_limit="
+                    f"{local.urban_limit}"
+                )
+
+    for season in SEASONS:
+        snapshot = build_realism_snapshot(
+            session_law_registry,
+            session_baselines.countries,
+            session_baselines.locales,
+            season,
+        )
+        for iso2 in sorted(pinned_iso2s):
+            resolved = snapshot.countries[iso2]
+            actual_snapshot_bus = [
+                (lane.lane_speed_class, lane.limit, lane.urban_limit)
+                for lane in resolved.speed_limits["bus"]
+            ]
+            assert actual_snapshot_bus == PINNED_PROMODS_NON_EU_BUS_SUMMER[iso2], (
+                f"{iso2} {season} RealismSnapshot bus mismatch"
+            )
 
 
 def test_coach_slow_road_uncommon_train_tram_preservation_and_zero_taint(

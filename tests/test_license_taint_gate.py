@@ -290,3 +290,31 @@ def test_coach_allowlist_and_audited_european_laws_pass_license_taint_gate() -> 
     report = collector.build_report("coach-clean-room", "workshop")
     assert report.ok is True, report.issues
     assert not any(issue.code == "ETS2R-INV-LICENSE-TAINT" for issue in report.issues)
+
+
+def test_all_225_country_laws_and_global_allowlist_pass_license_taint_gate() -> None:
+    """COACH-07: All 225 country law JSONs and global synced allowlist have zero taint."""
+    allowlist_path = LAWS_DIR / "speed_audit_allowlist.json"
+    allowlist = load_speed_audit_allowlist(allowlist_path)
+    bus_entries = [entry for entry in allowlist.entries if entry.vehicle_class == "bus"]
+    assert len(bus_entries) > 33
+
+    collector = ValidationCollector()
+    check_license_taint_bytes(
+        allowlist_path.read_bytes(),
+        "data/laws/speed_audit_allowlist.json",
+        collector,
+    )
+
+    country_files = sorted((LAWS_DIR / "countries").glob("*.json"))
+    assert len(country_files) == 225, f"Expected 225 country JSONs, found {len(country_files)}"
+    for law_file in country_files:
+        check_license_taint_bytes(
+            law_file.read_bytes(),
+            f"data/laws/countries/{law_file.name}",
+            collector,
+        )
+
+    report = collector.build_report("global-225-coach-clean-room", "workshop")
+    assert report.ok is True, report.issues
+    assert not any(issue.code == "ETS2R-INV-LICENSE-TAINT" for issue in report.issues)

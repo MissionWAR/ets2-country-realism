@@ -241,11 +241,13 @@ def test_committed_speed_audit_allowlist_schema_hygiene_and_zero_taint(
     car_entries = [entry for entry in allowlist.entries if entry.vehicle_class == "car"]
     bus_entries = [entry for entry in allowlist.entries if entry.vehicle_class == "bus"]
     assert len(car_entries) == 11
-    assert len(bus_entries) == 33
-    assert len(allowlist.entries) == 44
-    assert all(entry.verified_date == "2026-12-13" for entry in bus_entries)
+    assert len(bus_entries) == 119
+    assert len(allowlist.entries) == 130
+    assert all(entry.verified_date >= "2026-12-13" for entry in bus_entries)
+    assert sum(1 for entry in bus_entries if entry.verified_date == "2026-12-13") == 33
+    assert sum(1 for entry in bus_entries if entry.verified_date == "2026-12-26") == 86
 
-    # Must preserve existing car entries and include clean-room bus entries across all 4 groups
+    # Must preserve existing car entries and include clean-room EU & non-EU bus entries
     keys = set(ordered_keys)
     assert ("DE", "car", "motorway", "limit") in keys
     assert ("FI", "car", "motorway", "limit") in keys
@@ -277,6 +279,20 @@ def test_committed_speed_audit_allowlist_schema_hygiene_and_zero_taint(
         ("AL", "bus", "local_road", "urban_limit"),
         ("AL", "bus", "expressway", "limit"),
         ("XK", "bus", "expressway", "limit"),
+        # Representative Phase 15 global non-EU bus statutory divergences
+        ("AE", "bus", "motorway", "limit"),
+        ("AM", "bus", "local_road", "urban_limit"),
+        ("BW", "bus", "local_road", "limit"),
+        ("EC", "bus", "local_road", "limit"),
+        ("IN", "bus", "local_road", "urban_limit"),
+        ("JP", "bus", "local_road", "limit"),
+        ("KE", "bus", "local_road", "urban_limit"),
+        ("PK", "bus", "motorway", "limit"),
+        ("PR", "bus", "local_road", "urban_limit"),
+        ("PS", "bus", "motorway", "limit"),
+        ("TN", "bus", "motorway", "limit"),
+        ("UG", "bus", "local_road", "limit"),
+        ("ZA", "bus", "local_road", "urban_limit"),
     ):
         assert required_bus_key in keys, f"Missing expected bus allowlist key {required_bus_key!r}"
 

@@ -67,28 +67,28 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| COACH-05 | TBD | Pending |
-| COACH-06 | TBD | Pending |
-| COACH-07 | TBD | Pending |
-| COACH-08 | TBD | Pending |
-| PROBE-01 | TBD | Pending |
-| PROBE-02 | TBD | Pending |
-| PROBE-03 | TBD | Pending |
-| PMSYNC-01 | TBD | Pending |
-| PMSYNC-02 | TBD | Pending |
-| PMSYNC-03 | TBD | Pending |
-| PMSYNC-04 | TBD | Pending |
-| PMSYNC-05 | TBD | Pending |
-| PY314-01 | TBD | Pending |
-| PY314-02 | TBD | Pending |
-| PY314-03 | TBD | Pending |
-| PY314-04 | TBD | Pending |
+| COACH-05 | Phase 15 | Pending |
+| COACH-06 | Phase 15 | Pending |
+| COACH-07 | Phase 15 | Pending |
+| COACH-08 | Phase 15 | Pending |
+| PROBE-01 | Phase 16 | Pending |
+| PROBE-02 | Phase 16 | Pending |
+| PROBE-03 | Phase 16 | Pending |
+| PMSYNC-01 | Phase 17 | Pending |
+| PMSYNC-02 | Phase 17 | Pending |
+| PMSYNC-03 | Phase 17 | Pending |
+| PMSYNC-04 | Phase 17 | Pending |
+| PMSYNC-05 | Phase 17 | Pending |
+| PY314-01 | Phase 18 | Pending |
+| PY314-02 | Phase 18 | Pending |
+| PY314-03 | Phase 18 | Pending |
+| PY314-04 | Phase 18 | Pending |
 
 **Coverage:**
 - v2.1 requirements: 16 total
-- Mapped to phases: 0
-- Unmapped: 16
+- Mapped to phases: 16
+- Unmapped: 0
 
 ---
 *Requirements defined: 2026-12-26*
-*Last updated: 2026-12-26 after initial v2.1 definition*
+*Last updated: 2026-12-26 after v2.1 roadmap creation*

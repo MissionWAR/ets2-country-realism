@@ -232,6 +232,9 @@ def test_render_description_txt_hygiene_attribution_and_no_volatile_tokens(
     # Must NOT embed volatile ISO dates or ISO-week package_version strings (TRAP 4)
     assert re.search(r"\b20\d{2}-\d{2}-\d{2}\b", text) is None
     assert re.search(r"1\.62-\d{4}\.\d{2}", text) is None
+    # D-11: Core description.txt stays Vanilla-36 scoped and unchurned by global Coach audit
+    assert "225/225" not in text
+    assert "ADR 65/00" not in text
     _assert_coach_policy_and_zero_taint(raw, f"core-{edition}/description.txt")
 
 
@@ -294,6 +297,10 @@ def test_manifest_embeds_self_exclusion_comment_and_promods_metadata(edition: Se
     assert pm_desc == render_promods_description_txt(edition)
     pm_desc_text = pm_desc.decode("utf-8")
     assert "ProMods" in pm_desc_text
+    assert "EU + ME + MA + TGS" in pm_desc_text
+    assert "motorway.urban_limit" in pm_desc_text
+    assert "non-EU" in pm_desc_text
+    assert "winter drops" in pm_desc_text
     assert "Zero-DDS" in pm_desc_text
     for attribution in _D16_REQUIRED_ATTRIBUTIONS:
         assert attribution in pm_desc_text
@@ -315,6 +322,12 @@ def test_render_combo_description_txt_hygiene_attribution_coach_policy_and_no_ta
     text = raw.decode("utf-8")
     assert "Combo" in text
     assert edition.capitalize() in text
+    assert "225/225" in text
+    assert "ADR 65/00" in text
+    assert "70 mph" in text
+    assert "110 km/h" in text
+    assert "non-EU" in text
+    assert "winter drops" in text
     for attribution in _D16_REQUIRED_ATTRIBUTIONS:
         assert attribution in text, (
             f"Missing D-16 attribution in combo description.txt: {attribution!r}"

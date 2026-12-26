@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Cuba Ley 109 Codigo de Seguridad Vial: 50 urban, 90 rural, 100 autopista cars / 80 trucks."
+    "Cuba Ley 109 Codigo de Seguridad Vial: 50 urban, 90 rural, 100 autopista cars / 80 trucks.",
+    "Coach (bus): Cuba Ley 109 Codigo de Seguridad Vial sets intercity passenger bus limits at 50 km/h urban, 80 km/h rural/highway, and 90 km/h autopista (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

@@ -17,7 +17,8 @@
   ],
   "speed_unit": "mph",
   "statutory_notes": [
-    "Bermuda Road Traffic Act (22 mph / 35 km/h statutory island-wide ceiling)."
+    "Bermuda Road Traffic Act (22 mph / 35 km/h statutory island-wide ceiling).",
+    "Coach (bus): Bermuda autonomous Motor Car Act 1951 sets a uniform 22 mph (35 km/h) island-wide ceiling across all vehicle classes (autonomous local ordinance, imperial mph; year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

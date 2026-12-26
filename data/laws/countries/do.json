@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Dominican Republic Ley 63-17 INTRANT: 40 urban, 80 rural, 100 highway."
+    "Dominican Republic Ley 63-17 INTRANT: 40 urban, 80 rural, 100 highway.",
+    "Coach (bus): Dominican Republic Ley 63-17 (INTRANT) enforces heavy passenger/cargo vehicle parity at 40 km/h urban, 70 km/h rural, and 80 km/h expressway/highway (strict heavy-vehicle fallback; year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

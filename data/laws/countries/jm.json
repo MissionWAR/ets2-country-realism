@@ -17,7 +17,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Jamaica Road Traffic Act 2018: 50 urban, 80 rural, 110 toll motorway."
+    "Jamaica Road Traffic Act 2018: 50 urban, 80 rural, 110 toll motorway.",
+    "Coach (bus): Jamaica Road Traffic Act 2018 enforces heavy-vehicle/bus parity at 50 km/h urban, 65 km/h open rural road, and 80 km/h toll highway (strict heavy-vehicle fallback; year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

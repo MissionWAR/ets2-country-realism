@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "French Code de la Route (Collectivity of Saint-Pierre-et-Miquelon): 50 urban, 80 rural."
+    "French Code de la Route (Collectivity of Saint-Pierre-et-Miquelon): 50 urban, 80 rural.",
+    "Coach (bus): Saint-Pierre-et-Miquelon autonomous local traffic rules (no motorways) enforce heavy-vehicle/bus parity at 50 km/h urban and 70 km/h outside built-up areas (autonomous local ordinance, strict heavy-vehicle fallback; year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

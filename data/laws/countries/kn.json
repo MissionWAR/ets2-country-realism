@@ -17,7 +17,8 @@
   ],
   "speed_unit": "mph",
   "statutory_notes": [
-    "Saint Kitts and Nevis Vehicles and Road Traffic Act: imperial mph limits."
+    "Saint Kitts and Nevis Vehicles and Road Traffic Act: imperial mph limits.",
+    "Coach (bus): Saint Kitts and Nevis Vehicles and Road Traffic Act enforces heavy-vehicle/bus parity at 20 mph urban and 30 mph rural/highway (strict heavy-vehicle fallback, imperial mph; year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

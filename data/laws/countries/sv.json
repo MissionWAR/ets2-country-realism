@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "El Salvador Reglamento General de Transito (VMT): 50 urban, 90 highway cars / 70 trucks."
+    "El Salvador Reglamento General de Transito (VMT): 50 urban, 90 highway cars / 70 trucks.",
+    "Coach (bus): El Salvador Reglamento General de Transito (VMT) enforces heavy-vehicle/bus parity at 50 km/h urban and 70 km/h rural/highway (strict heavy-vehicle fallback; year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

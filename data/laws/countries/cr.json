@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Costa Rica Ley de Transito 9078: 40 urban, 60-80 highway, 100 autopista."
+    "Costa Rica Ley de Transito 9078: 40 urban, 60-80 highway, 100 autopista.",
+    "Coach (bus): Costa Rica Ley de Transito 9078 enforces heavy-vehicle/bus parity at 40 km/h urban, 60 km/h rural, and 80 km/h expressway/autopista (strict heavy-vehicle fallback; year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

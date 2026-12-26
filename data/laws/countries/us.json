@@ -16,7 +16,8 @@
   ],
   "speed_unit": "mph",
   "statutory_notes": [
-    "U.S. FHWA / state highway statutory defaults in mph (35 urban, 55 rural, 65-70 interstate; 80,000 lb federal gross)."
+    "U.S. FHWA / state highway statutory defaults in mph (35 urban, 55 rural, 65-70 interstate; 80,000 lb federal gross).",
+    "Coach (bus): United States has no federal FMCSA physical speed-limiter mandate for motorcoaches; models the representative state interstate motorcoach ceiling at 35 mph urban, 55 mph rural, 65 mph expressway, and 70 mph interstate (imperial mph <= 75; year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

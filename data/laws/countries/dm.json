@@ -17,7 +17,8 @@
   ],
   "speed_unit": "mph",
   "statutory_notes": [
-    "Dominica Vehicles and Road Traffic Act: imperial mph limits."
+    "Dominica Vehicles and Road Traffic Act: imperial mph limits.",
+    "Coach (bus): Dominica Vehicles and Road Traffic Act (Cap. 46:50) provides no distinct touring-coach uplift above heavy vehicles; applies strict heavy-vehicle fallback at 20 mph urban and 30 mph rural/highway with bus.motorway.urban_limit aligned in lockstep at 30 mph (imperial mph; year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,
@@ -25,24 +26,24 @@
       "bus": [
         {
           "lane_speed_class": "local_road",
-          "limit": 35,
-          "max_limit": 35,
+          "limit": 30,
+          "max_limit": 30,
           "uncommon": null,
           "urban_limit": 20
         },
         {
           "lane_speed_class": "expressway",
-          "limit": 35,
-          "max_limit": 35,
+          "limit": 30,
+          "max_limit": 30,
           "uncommon": null,
           "urban_limit": 20
         },
         {
           "lane_speed_class": "motorway",
-          "limit": 35,
-          "max_limit": 35,
+          "limit": 30,
+          "max_limit": 30,
           "uncommon": null,
-          "urban_limit": 35
+          "urban_limit": 30
         }
       ],
       "car": [
@@ -99,24 +100,24 @@
       "bus": [
         {
           "lane_speed_class": "local_road",
-          "limit": 35,
-          "max_limit": 35,
+          "limit": 30,
+          "max_limit": 30,
           "uncommon": null,
           "urban_limit": 20
         },
         {
           "lane_speed_class": "expressway",
-          "limit": 35,
-          "max_limit": 35,
+          "limit": 30,
+          "max_limit": 30,
           "uncommon": null,
           "urban_limit": 20
         },
         {
           "lane_speed_class": "motorway",
-          "limit": 35,
-          "max_limit": 35,
+          "limit": 30,
+          "max_limit": 30,
           "uncommon": null,
-          "urban_limit": 35
+          "urban_limit": 30
         }
       ],
       "car": [

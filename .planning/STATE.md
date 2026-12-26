@@ -5,17 +5,17 @@ milestone_name: Local ProMods Sync, Global 225-Country Coach Realism & Python 3.
 current_phase: 15
 current_phase_name: Global 225/225 Coach (`bus`) Speed-Limit Audit
 status: executing
-stopped_at: Completed 15-05-PLAN.md
-last_updated: "2026-12-26T22:48:05.208Z"
+stopped_at: Completed 15-06-PLAN.md
+last_updated: "2026-12-26T23:35:59.124Z"
 last_activity: 2026-12-26
 last_activity_desc: Phase ETS2R-15 execution started
-state_head: c5e792ce7814768c1f5be25498cbda445fc662af
+state_head: 8dd461dcdc8ca949e34945822f3adee06027cb64
 progress:
   total_phases: 4
   completed_phases: 0
   total_plans: 6
-  completed_plans: 5
-  percent: 21
+  completed_plans: 6
+  percent: 25
 ---
 
 # Project State
@@ -34,7 +34,7 @@ Plan: 6 of 6
 Status: Executing Phase ETS2R-15
 Last activity: 2026-12-26 — Phase ETS2R-15 execution started
 
-Progress: [██░░░░░░░░] 21%
+Progress: [███░░░░░░░] 25%
 
 ## Performance Metrics
 
@@ -57,6 +57,7 @@ Progress: [██░░░░░░░░] 21%
 | Phase 15 P03 | 5 min | 2 tasks | 48 files |
 | Phase 15 P04 | 5min | 2 tasks | 68 files |
 | Phase 15 P05 | 11min | 2 tasks | 4 files |
+| Phase 15 P06 | 44min | 2 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -75,6 +76,8 @@ Key v2.1 architectural decisions locked during research/roadmapping:
 - [Phase 15]: Applied French DOM sovereign Code de la Route Art. R413-10 parity to Reunion (RE 80/90/100) and Mayotte (YT 80/90/90 capped at car 90 with mw.u=90 lockstep) while preserving autonomous Pacific ordinances (NC, PF), AU ADR 65/00, NZ 90 km/h, EAC PSV 80 km/h, RW 60 km/h, SADC 100 km/h, and LR mph <= 75 (15-04)
 - [Phase 15]: Synced data/laws/speed_audit_allowlist.json via live read-only audit osm-speeds (11 car + 119 bus = 130 entries; 0 unacknowledged bus alerts across all 225 territories) preserving all 44 existing entries byte-for-byte
 - [Phase 15]: Completed 3-dict 225/225 Coach pin architecture (55 EU + 22 ProMods non-EU + 148 Global Rest) and exact boundary negative checks in tests/test_coach_speed_limits.py
+- [Phase 15]: Kept Core _COACH_POLICY_HIGHLIGHT and render_description_txt() byte-identical (D-11) while updating ProMods (EU + ME + MA + TGS) and Combo (225/225) description.txt highlights
+- [Phase 15]: Expanded docs/USER_GUIDE.md §7 with a compact 6-region non-EU speed-limiter summary table (15 rows <= 20) and transparent D-03 fallback disclosure plus 225/225 README Coach bullet (D-12)
 
 ### Pending Todos
 
@@ -92,7 +95,7 @@ Key v2.1 architectural decisions locked during research/roadmapping:
 
 ## Session Continuity
 
-Last session: 2026-12-26T22:48:05.115Z
-Stopped at: Completed 15-05-PLAN.md
+Last session: 2026-12-26T23:35:59.024Z
+Stopped at: Completed 15-06-PLAN.md
 Resume file: None
 Next action: /gsd-discuss-phase 15

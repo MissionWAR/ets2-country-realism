@@ -71,7 +71,7 @@ Phases execute in numeric order: 15 → 16 → 17 → 18
   3. Offline regression tests in `tests/test_coach_speed_limits.py` pin all `225/225` Summer and Winter `bus` tuples (`55` European + `170` Global = `225`, enforcing `bus <= car`, `winter <= summer`, `max_limit == limit`, `mph` bounds, and 3-class `motorway.urban_limit` parity), `data/laws/speed_audit_allowlist.json` documents clean-room statutory rationales for intentional non-EU `bus` divergences, and `ets2-realism audit taint` passes with `0` violations.
   4. Project and Workshop documentation (`docs/USER_GUIDE.md` §7, `README.md`, and package metadata where applicable) clearly explains the `225/225` global Coach statutory audit, regional non-EU speed-limiter regimes, and zero-invented-winter-drop policy, passing `tests/test_docs_sync.py`.
 
-**Plans**: 5/6 plans executed
+**Plans**: 6/6 plans executed
 
 Plans:
 **Wave 1**
@@ -86,7 +86,7 @@ Plans:
 - [x] 15-05-PLAN.md — Clean-room non-EU `speed_audit_allowlist.json` sync, 225/225 3-dict pins & provenance (`COACH-07`), 225-file taint gate & 240-file wheel check
 
 **Wave 4** *(blocked on Wave 3 completion)*
-- [ ] 15-06-PLAN.md — ProMods & Combo `description.txt` updates (Core untouched), `docs/USER_GUIDE.md` §7 6-region non-EU table & `README.md` `225/225` Coach bullet (`COACH-08`)
+- [x] 15-06-PLAN.md — ProMods & Combo `description.txt` updates (Core untouched), `docs/USER_GUIDE.md` §7 6-region non-EU table & `README.md` `225/225` Coach bullet (`COACH-08`)
 
 ### Phase 16: Post-Upload Steam Web API Smoke Probe (`PUB-V2X-01`)
 
@@ -150,7 +150,7 @@ Plans:
 | 13. Phase B Publishing Primitives & Multi-Day Hidden-Item Verification Spike | v2.0 | 6/6 | Complete | 2026-12-20 |
 | 14. Live Friday Phase B Auto-Publish Cutover & Fallback Hardening | v2.0 | 5/5 | Complete | 2026-12-25 |
 | 14.1. Address v2.0 tech debt: Phase 13-14 info review items, README/ARCHITECTURE sync & release hygiene | v2.0 | 5/5 | Complete | 2026-12-25 |
-| 15. Global 225/225 Coach (`bus`) Speed-Limit Audit | v2.1 | 5/6 | In Progress | - |
+| 15. Global 225/225 Coach (`bus`) Speed-Limit Audit | v2.1 | 6/6 | In Progress | - |
 | 16. Post-Upload Steam Web API Smoke Probe (`PUB-V2X-01`) | v2.1 | 0/TBD | Not started | - |
 | 17. 4-Edition Local ProMods Workshop Auto-Sync | v2.1 | 0/TBD | Not started | - |
 | 18. Python 3.14 `sysmon` Branch Coverage, v2.0 Advisories & `2.1.0` Release Polish | v2.1 | 0/TBD | Not started | - |

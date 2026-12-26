@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from typing import Final
 
 from ets2_realism.audit.taint import scan_repo_and_artifacts_for_taint
+from ets2_realism.normalize.lockfile import load_prices_lockfile
 from ets2_realism.package.synthesize import synthesize_speed_limits_sii
 from ets2_realism.registry.models import (
     CountryLawRecord,
@@ -16,7 +17,7 @@ from ets2_realism.registry.models import (
 )
 from ets2_realism.registry.snapshot import build_realism_snapshot
 from ets2_realism.sii.speed_limits import LaneSpeedRule, parse_speed_limits
-from tests._fixtures import REPO_ROOT, SessionBaselines
+from tests._fixtures import LOCK_PATH, REPO_ROOT, SessionBaselines
 
 ROAD_CLASSES: Final[tuple[RoadVehicleClass, ...]] = ("car", "truck", "bus")
 SEASONS: Final[tuple[Season, ...]] = ("summer", "winter")
@@ -610,12 +611,14 @@ def test_promods_non_eu_pinned_coach_limits_and_motorway_urban_limit_parity(
                     f"{local.urban_limit}"
                 )
 
+    prices_lock = load_prices_lockfile(LOCK_PATH)
     for season in SEASONS:
         snapshot = build_realism_snapshot(
             session_law_registry,
             session_baselines.countries,
             session_baselines.locales,
             season,
+            prices_lock=prices_lock,
         )
         for iso2 in sorted(pinned_iso2s):
             resolved = snapshot.countries[iso2]

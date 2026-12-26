@@ -17,7 +17,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "West Bank / Palestine Traffic Law: seasonal winter DRL Nov 1 - Mar 31 (Winter True, Summer False); Asia/Hebron."
+    "West Bank / Palestine Traffic Law: seasonal winter DRL Nov 1 - Mar 31 (Winter True, Summer False); Asia/Hebron.",
+    "Coach (bus): Palestinian Traffic Law No. 5/2000 sets 50 km/h urban and 80 km/h interurban limits for touring coaches (year-round, winter == summer); no dedicated national motorway network exists so motorway.urban_limit remains 50 km/h across car/truck/bus."
   ],
   "summer": {
     "lights_mandatory": false,

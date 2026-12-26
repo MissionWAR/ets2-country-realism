@@ -10,7 +10,7 @@ Requirements for milestone v2.1. Each maps to exactly one roadmap phase (continu
 
 ### Global 225/225 Coach (`bus`) Speed-Limit Audit (`COACH`)
 
-- [ ] **COACH-05**: All 22 active non-European ProMods territories (`AM, AZ, GL` EU-fringe + 8 ProMods ME + 4 ProMods MA + 7 ProMods TGS) carry clean-room primary-statute Summer & Winter M3 Class III touring-coach (`bus`) speed limits, enforcing 3-class (`car`/`truck`/`bus`) `motorway.urban_limit` parity on motorway-bearing territories and preserving `motorway.urban_limit == local_road.urban_limit` on verified no-motorway territories (`GL`, verified microstates)
+- [x] **COACH-05**: All 22 active non-European ProMods territories (`AM, AZ, GL` EU-fringe + 8 ProMods ME + 4 ProMods MA + 7 ProMods TGS) carry clean-room primary-statute Summer & Winter M3 Class III touring-coach (`bus`) speed limits, enforcing 3-class (`car`/`truck`/`bus`) `motorway.urban_limit` parity on motorway-bearing territories and preserving `motorway.urban_limit == local_road.urban_limit` on verified no-motorway territories (`GL`, verified microstates)
 - [ ] **COACH-06**: All 148 remaining non-European global territories (`7` GCC/IR/YE + `25` East/South/SE Asia + `34` North/Central America & Caribbean + `14` South America/Atlantic + `52` Sub-Saharan Africa/Western Sahara + `16` Oceania) carry clean-room primary-statute Summer & Winter M3 Class III touring-coach (`bus`) speed limits respecting regional non-EU speed-limiter regimes, `mph <= 75` bounds on all `15` non-EU `mph` territories, and zero unverified calendar-based winter drops
 - [ ] **COACH-07**: `tests/test_coach_speed_limits.py` pins all `225/225` Summer & Winter `bus` tuples (`55` European + `170` Global = `225`, `bus <= car`, `winter <= summer`, `max_limit == limit`, `mph` bounds, 3-class `motorway.urban_limit` parity), `data/laws/speed_audit_allowlist.json` documents clean-room statutory rationales for intentional non-EU `bus` divergences, and `ets2-realism audit taint` passes with `0` violations
 - [ ] **COACH-08**: Project and Workshop documentation (`docs/USER_GUIDE.md` §7, `README.md`, and package metadata where applicable) documents the `225/225` global Coach statutory audit, regional non-EU speed-limiter regimes, and zero-invented-winter-drop policy, passing `tests/test_docs_sync.py`
@@ -67,7 +67,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| COACH-05 | Phase 15 | Pending |
+| COACH-05 | Phase 15 | Complete |
 | COACH-06 | Phase 15 | Pending |
 | COACH-07 | Phase 15 | Pending |
 | COACH-08 | Phase 15 | Pending |

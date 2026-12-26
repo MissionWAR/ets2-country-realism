@@ -43,13 +43,20 @@ One public, open-source, reproducible pipeline generating bug-free **Summer** an
 
 </details>
 
+## Current Milestone: v2.1 Local ProMods Sync, Global 225-Country Coach Realism & Python 3.14 Branch Coverage
+
+**Goal:** Deliver zero-cloud-secret 4-edition local Workshop automation (Vanilla+DLC + ProMods Summer/Winter) with post-upload Steam Web API verification, complete verified statutory M3 Class III touring-coach (`bus`) speed-limit coverage across all 225 registry territories, and upgrade CI/dev tooling to Python 3.14 with fast `sysmon` branch coverage plus `2.1.0` release polish.
+
+**Target features:**
+- **4-Edition Local ProMods Auto-Sync (`publish local-sync` + `scripts/local_workshop_sync.{ps1,cmd}`):** Rebuild, offline-validate, diff-gate via gitignored local ledger (`state/promods_published.local.json`, keeping public `state/published.json` Vanilla-only `schema_version: 1`), and upload ProMods Companion Summer (`3846827813`) and Winter (`3846828948`) alongside Core Summer/Winter using local ProMods archives + `snapshots-latest`/Phase A bundles via native SteamCMD `cached_login`.
+- **Post-Upload Steam Web API Smoke Probe (`PUB-V2X-01`):** Read-only `ISteamRemoteStorage/GetPublishedFileDetails` probe verifying live `time_updated` advanced after `workshop_build_item`, with bounded retries, warn-by-default receipt/summary reporting, and opt-in `--strict-smoke-probe` hard-fail mode.
+- **Full 225/225 Global Coach (`bus`) Speed-Limit Audit (`COACH-V2X-01` expanded):** Audit Summer & Winter statutory M3 Class III touring-coach (`bus`) speed limits across all 169 remaining non-European countries/territories in `data/laws/countries/` (ProMods Middle East, Maghreb, The Great Steppe, plus all remaining Asia, Americas, Africa, and Oceania territories used by `compose-local`), including `motorway.urban_limit` parity where applicable, regression tests, and clean-room `speed_audit_allowlist.json` rationales.
+- **Python 3.14 `sysmon` Branch Coverage & v2.1.0 Release Polish (`COV-V2X-01`):** Upgrade primary CI and dev tooling to Python 3.14 with fast `--cov-branch` under `sysmon` (`>= 85%` combined floor) plus a lightweight Python 3.12 compatibility CI job (keeping `requires-python = ">=3.12"` and `ruff`/`basedpyright` targeting `py312`), close the 3 minor v2.0 advisory items (`publish/_io.py` Python >=3.12 junction guard cleanup, `publish/vdf.py` glob-italic regex fix, `phase-a-release.yml` `curl` retry flags), and bump `pyproject.toml` to `2.1.0`.
+
 ## Next Milestone Goals
 
-Candidate items tracked for future milestones (formal scope & requirements defined via `/gsd-new-milestone`):
-- **PUB-V2X-01:** Post-upload Steam Web API `ISteamRemoteStorage/GetPublishedFileDetails` read-only smoke probe verifying live `time_updated` advanced after `workshop_build_item`.
-- **COACH-V2X-01:** Non-European ProMods Coach (`bus`) statutory audit covering Middle East, Maghreb, and The Great Steppe territories.
-- **COV-V2X-01:** Re-evaluate Python `3.14+` `--cov-branch` under `sysmon` once runtime upgrades past `3.12`.
-- **Package Version Bump / ETS2 `1.63+` Adoption:** Bump `pyproject.toml` distribution version when publishing the next standalone wheel release and refresh baselines via `ets2-realism baseline diff` / `refresh` when ETS2 `1.63+` or new map DLCs land.
+Candidate items deferred to future milestones:
+- **ETS2 `1.63+` Baseline Adoption:** Refresh baselines via `ets2-realism baseline diff` / `refresh` when ETS2 `1.63+` or new map DLCs land.
 
 ## Requirements
 
@@ -69,7 +76,10 @@ Candidate items tracked for future milestones (formal scope & requirements defin
 
 ### Active
 
-- *(Fresh requirements will be defined when starting the next milestone via `/gsd-new-milestone`.)*
+- [ ] **Local ProMods Auto-Sync (4-Edition Automation):** Extend `ets2-realism publish local-sync` and `scripts/local_workshop_sync.{ps1,cmd}` to rebuild, offline-validate, locally diff-gate (`state/promods_published.local.json`), and upload ProMods Summer (`3846827813`) & Winter (`3846828948`) alongside Core editions via native SteamCMD `cached_login`
+- [ ] **Post-Upload Steam Web API Smoke Probe (`PUB-V2X-01`):** Read-only `ISteamRemoteStorage/GetPublishedFileDetails` probe confirming `time_updated` advanced post-upload with bounded retries, warn-by-default reporting, and `--strict-smoke-probe`
+- [ ] **Full 225/225 Global Coach (`bus`) Speed-Limit Audit:** Verified Summer & Winter M3 Class III touring-coach speed limits, `motorway.urban_limit` parity, regression tests, and clean-room allowlist rationales across all 169 remaining non-European countries/territories
+- [ ] **Python 3.14 `sysmon` Branch Coverage & v2.1.0 Polish:** Primary CI on Python 3.14 with `--cov-branch` (`>= 85%`) + Python 3.12 compatibility CI job (`requires-python = ">=3.12"`), closure of the 3 minor v2.0 advisory items (`_io.py`, `vdf.py`, `phase-a-release.yml`), and `pyproject.toml` version bump to `2.1.0`
 
 ### Out of Scope
 
@@ -146,4 +156,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-12-26 after v2.0 milestone*
+*Last updated: 2026-12-26 after v2.1 milestone start*

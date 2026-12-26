@@ -1,20 +1,16 @@
 ---
 gsd_state_version: "1.0"
-milestone: v2.0
-milestone_name: Automated Workshop Publishing, Coach Realism & Patch Future-Proofing
-status: completed
-stopped_at: Milestone v2.0 shipped and archived
-last_updated: "2026-12-26T02:30:00+03:00"
+milestone: v2.1
+milestone_name: Local ProMods Sync, Global 225-Country Coach Realism & Python 3.14 Branch Coverage
+status: planning
+last_updated: "2026-12-26T11:49:30.193Z"
 last_activity: 2026-12-26
-last_activity_desc: Milestone v2.0 completed and archived
-state_head: b2a88ac8586fcd372ac03b7d588d36dc997cda38
 progress:
-  total_phases: 5
-  completed_phases: 5
-  total_plans: 27
-  completed_plans: 27
-  percent: 100
-current_phase: "14.1"
+  total_phases: 0
+  completed_phases: 0
+  total_plans: 0
+  completed_plans: 0
+  percent: 0
 ---
 
 # Project State
@@ -28,10 +24,11 @@ See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-12-26), [.planning/ROADMAP
 
 ## Current Position
 
-Phase: Milestone v2.0 complete (Phases 11–14.1 archived)
+Phase: Not started (defining requirements)
 Plan: —
-Status: Awaiting next milestone
-Last activity: 2026-12-26 — Milestone v2.0 completed and archived
+Status: Defining requirements
+Last activity: 2026-12-26 — Milestone v2.1 started
+
 
 ## Performance Metrics
 

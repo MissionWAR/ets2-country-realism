@@ -18,7 +18,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Kazakhstan Traffic Rules: year-round DRL, 140 km/h motorway cars, 70/90 km/h trucks; unified UTC+5 AQTT nationwide since 2024-03-01."
+    "Kazakhstan Traffic Rules: year-round DRL, 140 km/h motorway cars, 70/90 km/h trucks; unified UTC+5 AQTT nationwide since 2024-03-01.",
+    "Coach (bus): Kazakhstan Road Traffic Rules (PDD s. 10.3) permits intercity buses up to 60 km/h urban, 90 km/h ordinary rural roads, 100 km/h divided highways, and 110 km/h on motorways (year-round, winter == summer; honors national ceiling outside EU); motorway.urban_limit aligned to motorway.limit across car/truck/bus (140/90/110 km/h)."
   ],
   "summer": {
     "lights_mandatory": true,
@@ -33,17 +34,17 @@
         },
         {
           "lane_speed_class": "expressway",
-          "limit": 90,
-          "max_limit": 90,
+          "limit": 100,
+          "max_limit": 100,
           "uncommon": null,
           "urban_limit": 60
         },
         {
           "lane_speed_class": "motorway",
-          "limit": 90,
-          "max_limit": 90,
+          "limit": 110,
+          "max_limit": 110,
           "uncommon": null,
-          "urban_limit": 60
+          "urban_limit": 110
         }
       ],
       "car": [
@@ -66,7 +67,7 @@
           "limit": 140,
           "max_limit": null,
           "uncommon": null,
-          "urban_limit": 60
+          "urban_limit": 140
         }
       ],
       "truck": [
@@ -89,7 +90,7 @@
           "limit": 90,
           "max_limit": 90,
           "uncommon": null,
-          "urban_limit": 60
+          "urban_limit": 90
         }
       ]
     }
@@ -107,17 +108,17 @@
         },
         {
           "lane_speed_class": "expressway",
-          "limit": 90,
-          "max_limit": 90,
+          "limit": 100,
+          "max_limit": 100,
           "uncommon": null,
           "urban_limit": 60
         },
         {
           "lane_speed_class": "motorway",
-          "limit": 90,
-          "max_limit": 90,
+          "limit": 110,
+          "max_limit": 110,
           "uncommon": null,
-          "urban_limit": 60
+          "urban_limit": 110
         }
       ],
       "car": [
@@ -140,7 +141,7 @@
           "limit": 140,
           "max_limit": null,
           "uncommon": null,
-          "urban_limit": 60
+          "urban_limit": 140
         }
       ],
       "truck": [
@@ -163,7 +164,7 @@
           "limit": 90,
           "max_limit": 90,
           "uncommon": null,
-          "urban_limit": 60
+          "urban_limit": 90
         }
       ]
     }

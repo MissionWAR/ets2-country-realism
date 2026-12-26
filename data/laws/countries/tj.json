@@ -17,7 +17,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Tajikistan Road Traffic Rules: 60 km/h urban, 90/110 km/h cars, 70/90 km/h trucks; permanent UTC+5 TJT."
+    "Tajikistan Road Traffic Rules: 60 km/h urban, 90/110 km/h cars, 70/90 km/h trucks; permanent UTC+5 TJT.",
+    "Coach (bus): Tajikistan Road Traffic Rules (PDD s. 10.3) sets 60 km/h urban and 90 km/h outside built-up areas and on motorways for intercity touring buses (year-round, winter == summer); motorway.urban_limit aligned to motorway.limit across car/truck/bus (110/90/90 km/h)."
   ],
   "summer": {
     "lights_mandatory": false,
@@ -42,7 +43,7 @@
           "limit": 90,
           "max_limit": 90,
           "uncommon": null,
-          "urban_limit": 60
+          "urban_limit": 90
         }
       ],
       "car": [
@@ -65,7 +66,7 @@
           "limit": 110,
           "max_limit": null,
           "uncommon": null,
-          "urban_limit": 60
+          "urban_limit": 110
         }
       ],
       "truck": [
@@ -88,7 +89,7 @@
           "limit": 90,
           "max_limit": 90,
           "uncommon": null,
-          "urban_limit": 60
+          "urban_limit": 90
         }
       ]
     }
@@ -116,7 +117,7 @@
           "limit": 90,
           "max_limit": 90,
           "uncommon": null,
-          "urban_limit": 60
+          "urban_limit": 90
         }
       ],
       "car": [
@@ -139,7 +140,7 @@
           "limit": 110,
           "max_limit": null,
           "uncommon": null,
-          "urban_limit": 60
+          "urban_limit": 110
         }
       ],
       "truck": [
@@ -162,7 +163,7 @@
           "limit": 90,
           "max_limit": 90,
           "uncommon": null,
-          "urban_limit": 60
+          "urban_limit": 90
         }
       ]
     }

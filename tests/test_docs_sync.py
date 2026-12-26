@@ -475,12 +475,22 @@ def test_docs_document_coach_bus_speed_limit_policy_and_stay_taint_free() -> Non
         "Latvia",
         "motorway.urban_limit",
         "data/laws/countries/",
+        "225",
+        "170",
+        "ADR 65/00",
+        "ProMods",
+        "non-EU",
+        "zero invented",
+        "winter",
+        "GL",
+        "PS",
+        "no-motorway",
     ):
         assert token in section_body, f"Missing Coach policy token {token!r} in USER_GUIDE.md §7"
 
     table_rows = [line for line in section_body.splitlines() if line.startswith("| ")]
-    assert len(table_rows) <= 15, (
-        f"USER_GUIDE.md §7 must not duplicate a 55/56-row lookup table ({len(table_rows)} rows)"
+    assert len(table_rows) <= 20, (
+        f"USER_GUIDE.md §7 must not duplicate a 225-row lookup table ({len(table_rows)} rows)"
     )
 
     cap_heading = "### Key Technical Capabilities"
@@ -498,6 +508,8 @@ def test_docs_document_coach_bus_speed_limit_policy_and_stay_taint_free() -> Non
         "60 mph",
         "Finland",
         "Estonia",
+        "225/225",
+        "non-EU",
         "docs/USER_GUIDE.md#7-coach-bus-speed-limit-policy",
     ):
         assert token in coach_bullet, f"Missing Coach policy token {token!r} in README.md bullet"

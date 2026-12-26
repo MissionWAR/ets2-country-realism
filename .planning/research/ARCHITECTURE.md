@@ -1,520 +1,428 @@
-# Architecture Research: ETS2 Country Realism v2.0 Integration
+# Architecture Research — v2.1 Integration Blueprint
 
-**Domain:** ETS2 `1.62+` clean-room data pipeline, mod compiler, SteamCMD Workshop CD, and game-patch drift tooling (`ets2_realism`)
-**Researched:** 2026-12-13
-**Confidence:** HIGH (grounded in direct inspection of `src/ets2_realism/`, `tests/`, `.github/workflows/`, `pyproject.toml`, SCS Modding Wiki Workshop Uploader docs, and Valve Steamworks `workshop_build_item` VDF specifications)
+**Domain:** ETS2 Country Realism v2.1 (4-Edition Local ProMods Sync, Steam Web API Smoke Probe, 225/225 Global Coach Audit, Python 3.14 `sysmon` Branch Coverage & v2.1.0 Release Polish)
+**Researched:** 2026-12-26
+**Confidence:** HIGH (all module paths, AST DAG walls, workflow steps, and test gates verified directly against repository HEAD `v2.0`)
+
+---
+
+## Codebase Reality Check (Path & Count Corrections)
+
+Before integrating v2.1 features, note four exact codebase facts verified against repository source so downstream roadmaps and plans reference real paths:
+
+1. **AST DAG Wall Enforcement Location:** The dynamic AST DAG isolation test is `tests/test_cli_scaffold.py::test_phase5_ast_dag_isolation_walls` (there is no `tests/test_architecture_dag.py`), complemented by per-module AST purity tests in `tests/test_publish_local_sync.py`, `tests/test_publish_steamcmd.py`, `tests/test_publish_gate.py`, and `tests/test_workflow_summary.py`.
+2. **ProMods Package Location:** ProMods modules live inside `src/ets2_realism/merge/` (`promods_builder.py`, `promods_discovery.py`, `promods_fuel.py`) — there is no top-level `promods/` subpackage. Crucially, `publish/` is **AST-forbidden** from importing `merge/` (and vice versa).
+3. **Allowlist & Documentation Paths:** The speed-audit allowlist lives at `data/laws/speed_audit_allowlist.json` (not `data/curated/`). Repository documentation consists of `README.md`, `CONTRIBUTING.md`, `docs/USER_GUIDE.md`, `docs/CLI_REFERENCE.md`, `docs/ARCHITECTURE.md`, and `docs/WORKSHOP_PUBLISHING.md` (all 6 guarded by `tests/test_docs_sync.py`), plus generated `universal/description.txt` rendered by `src/ets2_realism/package/metadata.py`. There are no `docs/WORKSHOP_DESCRIPTION_*.md` or `docs/DATA_SOURCES.md` files.
+4. **Remaining Coach Territories Count (`170`, not `169`):** `tests/test_coach_speed_limits.py` pins `36` Vanilla+DLC countries and `20` European ProMods territories with `1` overlap (`XK`), yielding `55` unique audited European ISO-2 codes (`AUDITED_EUROPEAN_ISO2S`). Reaching `225/225` therefore audits **`170` remaining non-European territories** (`55 + 170 = 225`).
 
 ---
 
 ## Standard Architecture
 
-### System Overview (v2.0 Target Architecture)
-
-v2.0 preserves the existing 12-subpackage AST-enforced DAG, `paths.py` stdlib-only leaf, `audit/` quarantine (`cli/audit_cmd.py` sole importer), zero-heredoc SHA-pinned GitHub Actions rules, and sibling `_ets2_realism_data` Hatchling wheel packaging. Every v2.0 capability slots into an existing architectural tier with zero new top-level subpackages and zero DAG wall relaxations.
+### System Overview (v2.1 Additions Highlighted with `[NEW]` / `[EXT]`)
 
 ```text
 ┌──────────────────────────────────────────────────────────────────────────────┐
-│                 Top-of-DAG CLI & GitHub Actions Layer                        │
-│  `src/ets2_realism/cli/` (`baseline_cmd.py`, `publish_cmd.py`, `audit_cmd`)  │
-│  `.github/workflows/ci.yml`                (read-only, zero Steam secrets)   │
-│  `.github/workflows/osm-speed-audit.yml`   (read-only + issues:write)        │
-│  `.github/workflows/workshop-spike.yml`    [NEW] PUB-V2-02 hidden-item spike │
-│  `.github/workflows/phase-a-release.yml`   [MOD] Phase A->B multi-job graph  │
-├────────────────────────┬──────────────────────┬──────────────────────────────┤
-│   Baseline Refresh     │  Quarantined Audit   │  Phase A + Phase B Publish   │
-│   Orchestration        │  `cli/audit_cmd.py`  │  `publish/release.py`        │
-│   `cli/baseline_cmd`   │  (SOLE audit import) │  `publish/gate.py`     [NEW] │
-│   (cross-layer checks) │  `audit/osm_speeds`  │  `publish/steamcmd.py` [NEW] │
-│                        │  (+ coach tag audit) │  `publish/ledger.py`   [MOD] │
-│                        │                      │  `publish/workflow_summary`  │
-└───────────┬────────────┴──────────┬───────────┴──────────────┬───────────────┘
-            │                       │                          │
-            ▼                       ▼                          ▼
-┌─────────────────────┐  ┌──────────────────────┐  ┌───────────────────────────┐
-│ Core Packager &     │  │ Offline SCS Validator│  │ Merge & Combo Composer    │
-│ Zero-DDS Totems     │  │ `validate/`          │  │ `merge/policy.py`         │
-│ `package/`          │  │ (already validates   │  │ (already patches `bus`    │
-│ (`synthesize.py`    │  │  `universal/` AND    │  │  across ProMods & Combo)  │
-│  already emits bus) │  │  `universal.zip`!)   │  │                           │
-└───────────┬─────────┘  └──────────┬───────────┘  └───────────┬───────────────┘
-            │                       │                          │
-            ▼                       │                          ▼
-┌───────────────────────────────────┴──────────────────────────────────────────┐
-│                  Registry, Snapshots & Normalizer                            │
-│  `registry/` (`data/laws/countries/*.json` Coach `bus` updates, schema v1)   │
-│  `normalize/` (`totem_catalog.py` board classifier, `currencies.py`)         │
-└───────────────────────────────────┬──────────────────────────────────────────┘
-                                    │
-                                    ▼
-┌──────────────────────────────────────────────────────────────────────────────┐
-│                 Clean-Room Foundation & Baseline Layer                       │
-│  `baseline/extractor.py`  (ETS2 1.62+ archive extraction)                    │
-│  `baseline/diff.py`       [NEW] Pure baseline bundle loader + diff engine    │
-│  `baseline/refresh.py`    [NEW] Atomic clean-room baseline writer + checks   │
-│  `vfs/`  (HashFS v1/v2, ZIP, Dir, VfsStack)   `sii/` (CST SiiDocument)       │
-│  `paths.py` (Stdlib-only leaf: `_ets2_realism_data` + Steam auto-discovery)  │
-└───────────────────────────────────┬──────────────────────────────────────────┘
-                                    │
-                                    ▼
-┌──────────────────────────────────────────────────────────────────────────────┐
-│                  Versioned Data, State & External Targets                    │
-│  Clean-room data (synced into `_ets2_realism_data` wheel):                   │
-│    `data/baselines/ets2_1.62_def/*.json`, `data/laws/countries/*.json`,      │
-│    `data/laws/speed_audit_allowlist.json`, `data/mappings/*.json`            │
-│  CI ledger state (NOT in wheel): `state/published.json`, `state/prices.lock` │
-│  External Steam UGC: AppID `227300` (Hidden Sandbox ID -> Live Summer/Winter)│
+│                 Top-of-DAG CLI & Local Launchers (cli/, scripts/)            │
+│  ┌───────────────────────────────────────┐  ┌─────────────────────────────┐  │
+│  │ scripts/local_workshop_sync.{ps1,cmd} │  │ cli/publish_cmd.py [EXT]    │  │
+│  │ [EXT] Core + ProMods IDs & Smoke Opts │─▶│ Wires merge.build_promods_  │  │
+│  └───────────────────────────────────────┘  │ edition DI callback into    │  │
+│                                             │ publish/ (preserves wall!)  │  │
+│  ┌───────────────────────────────────────┐  └──────┬───────────────┬──────┘  │
+│  │ cli/audit_cmd.py (SOLE audit/ caller) │         │               │         │
+│  └──────────────────┬────────────────────┘         │               │         │
+├─────────────────────┼──────────────────────────────┼───────────────┼─────────┤
+│                     │    Orchestration Layer       │               │         │
+│                     │  ┌───────────────────────────▼──────┐  ┌─────▼───────┐ │
+│                     │  │          publish/ [EXT]          │  │  merge/     │ │
+│                     │  │  ┌────────────────────────────┐  │  │ (NO publish │ │
+│                     │  │  │ local_sync.py [EXT]        │  │  │  import!)   │ │
+│                     │  │  │  ├─ Core sync (published)  │  │  │  promods_   │ │
+│                     │  │  │  └─▶ promods_sync.py [NEW] │  │  │  builder.py │ │
+│                     │  │  │       (DI callback only)   │  │  │  compose.py │ │
+│                     │  │  ├────────────────────────────┤  │  │  policy.py  │ │
+│                     │  │  │ vdf.py [EXT: profile arg]  │  │  └──────┬──────┘ │
+│                     │  │  │ steamcmd.py [EXT: hooks]   │  │         │        │
+│                     │  │  │   └─▶ smoke_probe.py [NEW] │  │         │        │
+│                     │  │  │       (stdlib urllib leaf) │  │         │        │
+│                     │  │  │ ledger.py | workflow_sum.  │  │         │        │
+│                     │  │  │ _io.py [EXT: is_junction]  │  │         │        │
+│                     │  │  └──────────────┬─────────────┘  │         │        │
+├─────────────────────┼────────────────────┼────────────────┼─────────┼────────┤
+│  Quarantined Audit  │    Offline Validation, Packaging & Registry   │        │
+│  ┌──────────────────▼──┐  ┌──────────────▼─────────┐  ┌─────────────▼──────┐ │
+│  │ audit/ (NO build    │  │ validate/ (profile=    │  │ registry/          │ │
+│  │ consumers)          │  │ "core"|"promods"|"combo│  │  225 laws -> v1    │ │
+│  │  osm_speeds.py      │  │  workshop.py / invar.  │  │  RealismSnapshot   │ │
+│  │  taint.py           │  └────────────────────────┘  └──────────┬─────────┘ │
+├────────────────────────┴─────────────────────────────────────────┼───────────┤
+│                         Clean-Room Data & Local State            │           │
+│  ┌─────────────────────────────┐  ┌──────────────────────────────▼─────────┐ │
+│  │ Tracked Public State        │  │ Gitignored Local State & Config        │ │
+│  │ • state/published.json      │  │ • state/promods_published.local.json   │ │
+│  │   (Vanilla-only, v1)        │  │   [NEW] (ProMods SHA-256 diff ledger)  │ │
+│  │ • data/laws/countries/*.json│  │ • scripts/local_workshop_sync.local.   │ │
+│  │   [EXT: 170 non-EU bus]     │  │   json (local IDs, mod_dir, no secrets)│ │
+│  │ • data/laws/speed_audit_    │  └────────────────────────────────────────┘ │
+│  │   allowlist.json [EXT]      │                                             │
+│  └─────────────────────────────┘                                             │
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
 
-### Component Responsibilities (New vs. Modified in v2.0)
+### Component Responsibilities
 
-| Component | Status | Responsibility | AST DAG Layer & Permitted Imports |
-|-----------|--------|----------------|-----------------------------------|
-| `src/ets2_realism/publish/gate.py` | **NEW** | Evaluates `FetchRunReport` + `PhaseAReleaseSummary` + `ValidationReport` against frozen `PublishGatePolicy`; emits `PublishGateDecision` (`publish_allowed`, per-edition flags, structured pause reasons). | `publish/` (offline; imports `normalize/`, `registry/`, `validate/`, stdlib, `pydantic`; **forbids** `httpx`, `openpyxl`, `fetch`, `merge`, `audit`, `cli`). |
-| `src/ets2_realism/publish/steamcmd.py` | **NEW** | Stages clean SteamCMD `contentfolder` (`versions.sii` + `universal.zip` or `universal/`), validates staged root via `validate_workshop_package()`, writes metadata-preserving VDF (`appid 227300`, `publishedfileid`, `contentfolder`, `changenote`), invokes `steamcmd` via stdlib `subprocess.run` with memory-buffered secret scrubbing, and writes frozen `SteamCmdPublishReceipt`. | `publish/` (stdlib `subprocess`/`re`/`tempfile` only; **zero** `httpx`, `openpyxl`, `fetch`, `merge`, `audit`, `cli`). |
-| `src/ets2_realism/publish/ledger.py` | **MOD** | Adds selective per-edition ledger advancement (`merge_published_ledger_receipts()`) so `state/published.json` only advances editions whose Workshop upload succeeded (preventing split-brain state on partial failure). | `publish/` (unchanged walls). |
-| `src/ets2_realism/publish/workflow_summary.py` | **MOD** | Extends `publish format-summary` modes (`gate-output`, `steamcmd-summary`, `fallback-pr-body`, `alert-issue-body`) so Phase B workflows maintain zero inline Python heredocs. | `publish/` (unchanged walls). |
-| `src/ets2_realism/cli/publish_cmd.py` | **MOD** | Adds `publish gate`, `publish steamcmd-prep`, `publish steamcmd-run`, `publish finalize-ledger`, and new `format-summary` modes. | `cli/` (top-of-DAG; never imports `audit/`). |
-| `src/ets2_realism/baseline/diff.py` | **NEW** | Loads an on-disk clean-room `BaselineBundle` (`load_baseline_bundle()`), diffs two `BaselineBundle` instances across all 7 ETS2 drift surfaces (`BaselineDiffReport`), and renders deterministic Markdown/JSON diff summaries. | `baseline/` (foundation; imports ONLY `baseline/`, `paths.py`, `sii/`, `vfs/`, stdlib, `pydantic`). |
-| `src/ets2_realism/baseline/refresh.py` | **NEW** | Performs guarded atomic baseline refresh (`refresh_baseline_bundle()`): blocks writing into `_ets2_realism_data` site-packages, writes 5 deterministic UTF-8 LF JSON files atomically, verifies via `verify_baseline_bundle()`, and enforces zero raw `.sii`/`.sui` leakage. | `baseline/` (foundation; zero upward imports). |
-| `src/ets2_realism/cli/baseline_cmd.py` | **MOD** | Adds `baseline diff` and `baseline refresh` subcommands; performs top-of-DAG cross-layer impact checks (`normalize.totem_catalog.classify_all_fuel_boards()`, `registry.loader.validate_law_registry()`, `paths.DEFAULT_BASELINE_REL` version check). | `cli/` (top-of-DAG; allowed to import `baseline/`, `normalize/`, `registry/`, `paths.py`; never `audit/`). |
-| `data/laws/countries/*.json` & `data/laws/speed_audit_allowlist.json` | **MOD** | Statutory Summer & Winter Coach (`bus`) speed-limit updates across all 36 Vanilla+DLC countries and European ProMods territories (incl. FI/LT/EE winter coach rules & Tempo-100), citing clean-room statutory sources only. | Clean-room CC BY 4.0 data (auto-bundled in `_ets2_realism_data`). |
-| `src/ets2_realism/audit/osm_speeds.py` | **MOD** | Extends read-only OSM `bus` tag extraction to inspect `maxspeed:coach` alongside `maxspeed:bus` / `maxspeed:bus:conditional` (advisory-only; never feeds build outputs). | `audit/` (quarantined; imported solely by `cli/audit_cmd.py`). |
-| `src/ets2_realism/package/metadata.py` & `publish/changelog.py` | **MOD** | Updates seasonal `description.txt` and initial changelog highlight prose to reflect verified Coach (`bus`) seasonal limits. | `package/` & `publish/` (unchanged walls). |
-| `.github/workflows/workshop-spike.yml` | **NEW** | Isolated `PUB-V2-02` verification workflow targeting hidden/unlisted Steam Workshop test item in GitHub Environment `workshop-sandbox` (40-char SHA-pinned, zero inline Python). | CI layer (isolated from production live Workshop IDs). |
-| `.github/workflows/phase-a-release.yml` | **MOD** | Evolves from single-job Phase A to 4-job Phase A->B pipeline (`build-and-validate` -> isolated `publish-workshop-summer` & `publish-workshop-winter` -> `finalize-release` with automatic fallback Release PR + alert issue). | CI layer (job-level secret isolation; `build-and-validate` & `finalize-release` receive zero Steam secrets). |
+| Component | Responsibility | v2.1 Status & Implementation |
+|-----------|----------------|------------------------------|
+| `publish/smoke_probe.py` | Read-only `ISteamRemoteStorage/GetPublishedFileDetails/v1/` HTTPS probe (`time_updated` pre-capture & post-upload bounded-retry verification) | **NEW** — Pure leaf inside `publish/` (stdlib `urllib.request` + `ssl` + `pydantic` only; zero `httpx`, `fetch`, `merge`, `audit`, `cli`, `logging`, or `print()`). |
+| `publish/promods_sync.py` | Local ProMods Edition diff-gating, gitignored `state/promods_published.local.json` ledger, 3-tier snapshot resolution, two-pass canonical hashing, ProMods changenote synthesis, and SteamCMD dispatch via DI callback | **NEW** — Keeps `publish/local_sync.py` (already 900 LOC) clean and strictly preserves the `publish/ -/-> merge/` AST DAG wall. |
+| `publish/vdf.py` | Strict 4-key VDF generation, staging, Offline SCS Validation, and plain-text changenote conversion | **MODIFIED** — Add `profile: PackageProfile = "core"` to `prepare_steamcmd_upload()` (critical: current code hardcodes `profile="core"`, which would fail ProMods validation!) + fix `_MD_ITALIC_ASTERISK_RE` (`IN-01`). |
+| `publish/steamcmd.py` | Sanitized SteamCMD runner (`totp`/`config_vdf`/`cached_login`) and `SteamCmdPublishReceipt` | **MODIFIED** — Add optional `smoke_probe: SmokeProbeResult \| None = None` field to `SteamCmdPublishReceipt` (v1-compatible) and pre/post smoke-probe hooks inside `run_steamcmd_publish()` (offline default `smoke_probe=False`). |
+| `publish/local_sync.py` | Unified Core + optional ProMods local Workshop sync orchestrator | **MODIFIED** — Extend `_ResolvedBundlePaths` with `snapshots_dir`, accept optional `promods_config` + `promods_builder` callback + `smoke_probe`/`strict_smoke_probe` params, expose `promods_editions` on `LocalSyncSummary`, keep `LOCAL_SYNC_ALLOWLISTED_GIT_FILES` and `state/published.json` Vanilla-only. |
+| `publish/_io.py` | Stdlib-only internal file/junction leaf for `publish/` | **MODIFIED** — Simplify `is_dir_junction()` to `return path.is_junction()` (`WR-02`, Python `>=3.12`), eliminating an untestable False branch under `--cov-branch`. |
+| `publish/workflow_summary.py` | Sanitized step-summary, PR-body, and alert-issue Markdown renderers | **MODIFIED** — Render optional `receipt.smoke_probe` status/warning summary in `receipt-summary`, `pr-body`, and `alert-issue`. |
+| `cli/publish_cmd.py` | Top-of-DAG CLI wiring for `publish` subcommands | **MODIFIED** — Wire `merge.build_promods_edition` DI adapter into `local-sync`, add ProMods & smoke-probe flags to `local-sync` and `steamcmd-run`, and add standalone `publish smoke-probe` diagnostic subcommand. |
+| `scripts/local_workshop_sync.ps1` | Windows Task Scheduler / interactive launcher | **MODIFIED** — Support optional ProMods item IDs (`promods_summer_item_id`, `promods_winter_item_id`), `promods_mod_dir`, `include_promods`/`sync_scope`, `require_all_promods_packs`, and `smoke_probe`/`strict_smoke_probe` (PowerShell 5.1 compatible, zero secrets). |
+| `data/laws/countries/*.json` + `data/laws/speed_audit_allowlist.json` | Canonical statutory traffic laws for all 225 territories (`CC BY 4.0`) | **MODIFIED** — Audit `170` remaining non-European territories' Summer & Winter Coach (`bus`) limits + `motorway.urban_limit` parity + clean-room statutory allowlist rationales. |
+| `.github/workflows/{ci,phase-a-release,osm-speed-audit,workshop-spike}.yml` | CI quality, Phase A→B release, OSM audit, and sandbox spike workflows | **MODIFIED** — Primary Python `3.14` + `COVERAGE_CORE=sysmon --cov-branch` (`>= 85%`) + lightweight `compat-py312` job in `ci.yml`; mirror `curl --retry 3 --retry-delay 5 --max-time 60` in `phase-a-release.yml` (`IN-02`); opt-in `--smoke-probe` on Cloud Phase B uploads. |
 
 ---
 
-## Recommended Project Structure
+## AST DAG Wall Verification Matrix
 
-Only **new** (`[NEW]`) and **modified** (`[MOD]`) files are highlighted below against the existing repository layout:
+Every new and modified module was checked against `tests/test_cli_scaffold.py::test_phase5_ast_dag_isolation_walls` and all per-module AST tests:
+
+| Module | Allowed Internal Imports | Forbidden Roots / Subpackages | Verification Result |
+|--------|--------------------------|-------------------------------|---------------------|
+| `publish/_io.py` | *(none — pure stdlib leaf)* | All internal + all third-party | **PASS** — `path.is_junction()` is stdlib `pathlib` (3.12+). |
+| `publish/smoke_probe.py` **[NEW]** | *(none — leaf inside `publish/`)* | `httpx`, `openpyxl`, `logging`, `print()`, `fetch`, `merge`, `audit`, `cli`, sibling `publish.*` | **PASS** — Uses Python stdlib `urllib.request`, `urllib.parse`, `ssl`, `json`, `time`, and `pydantic`. Zero `httpx` breach! |
+| `publish/vdf.py` | `package.builder`, `paths`, `publish._io`, `registry.models`, `validate.models`, `validate.workshop`, `vfs.types` | `httpx`, `openpyxl`, `logging`, `print()`, `fetch`, `merge`, `audit`, `cli` | **PASS** — `PackageProfile` lives in `validate.models` (already permitted). |
+| `publish/steamcmd.py` | `publish._io`, `publish.smoke_probe`, `publish.totp`, `publish.vdf`, `registry.models` | `httpx`, `openpyxl`, `logging`, `print()`, `fetch`, `merge`, `audit`, `cli`, `publish.{ledger,release,gate,workflow_summary}` | **PASS** — `smoke_probe` is a pure leaf, so zero cyclic imports with `ledger`/`release`/`gate`/`workflow_summary`. |
+| `publish/promods_sync.py` **[NEW]** | `paths`, `publish.{_io,ledger,smoke_probe,steamcmd,vdf}`, `registry.{models,snapshot}`, `sii.document`, `validate.{models,workshop}` | `httpx`, `openpyxl`, `logging`, `print()`, `fetch`, **`merge`**, `audit`, `cli` | **PASS** — **Never imports `merge/`!** Calls ProMods builder strictly through injected `ProModsBuildCallback` protocol. |
+| `publish/local_sync.py` | `normalize.lockfile`, `paths`, `publish.{_io,gate,ledger,promods_sync,smoke_probe,steamcmd,vdf,workflow_summary}`, `registry.models`, `validate.{models,workshop}` | `httpx`, `openpyxl`, `logging`, `print()`, `fetch`, **`merge`**, `audit`, `cli` | **PASS** — Zero relaxation of `wall_specs["publish"]` or `test_local_sync_domain_ast_purity_and_serialization`! |
+| `cli/publish_cmd.py` | `cli._common`, `merge` (`build_promods_edition`), `publish`, `registry` | `audit` (intra-`cli/` quarantine restricts `audit` strictly to `cli/audit_cmd.py`) | **PASS** — Top-of-DAG CLI already imports `merge` in `cli/package_cmd.py` and `cli/compose_cmd.py`. |
+
+> **Opinionated Decision — Dependency Injection vs Relaxing the `publish/ -> merge/` AST Wall:**
+> **Keep `wall_specs["publish"] = frozenset({"fetch", "merge", "audit"})` 100% intact** and inject `merge.build_promods_edition` from `cli/publish_cmd.py` via a typed `ProModsBuildCallback` protocol in `publish/promods_sync.py`. Relaxing the wall would couple publishing orchestration to VFS archive scanning and force `tests/test_publish_local_sync.py` to construct ProMods archives for orchestration tests. With DI, `publish/` remains strictly independent of VFS/ProMods archive parsing, matches the existing `cli/baseline_cmd.py::_run_verify_build_smoke` and `SubprocessRunner` DI conventions, and keeps unit tests fast and deterministic.
+
+---
+
+## Recommended Project Structure (New vs Modified Files)
 
 ```text
-.github/
-└── workflows/
-    ├── ci.yml                                  # Unchanged (read-only quality + wheel smoke gate)
-    ├── osm-speed-audit.yml                     # Unchanged (read-only + issues:write)
-    ├── workshop-spike.yml                      # [NEW] PUB-V2-02 multi-day hidden-item spike
-    └── phase-a-release.yml                     # [MOD] Phase A->B multi-job auto-publish + fallback PR
 src/ets2_realism/
-├── paths.py                                    # Unchanged (remains 100% stdlib-only leaf)
-├── baseline/
-│   ├── __init__.py                             # [MOD] Export diff/refresh public symbols
-│   ├── extractor.py                            # Unchanged (reused by diff & refresh)
-│   ├── models.py                               # Unchanged (BaselineBundle already captures all 7 surfaces)
-│   ├── diff.py                                 # [NEW] load_baseline_bundle, diff_baseline_bundles, BaselineDiffReport
-│   └── refresh.py                              # [NEW] refresh_baseline_bundle (atomic + site-packages guard)
-├── package/
-│   └── metadata.py                             # [MOD] Coach (bus) seasonal summary copy in description.txt
+├── __init__.py                         # [MOD] Fallback __version__ = "2.1.0"
 ├── publish/
-│   ├── __init__.py                             # [MOD] Export gate & steamcmd public symbols
-│   ├── release.py                              # [MOD] Optional --no-write-state handoff to finalize-ledger
-│   ├── ledger.py                               # [MOD] Selective per-edition ledger merge from receipts
-│   ├── changelog.py                            # [MOD] Coach (bus) highlights & compact Steam changenote helper
-│   ├── gate.py                                 # [NEW] PublishGatePolicy, evaluate_publish_gate, PublishGateDecision
-│   ├── steamcmd.py                             # [NEW] Stage content, render VDF, sanitized steamcmd runner, receipt
-│   └── workflow_summary.py                     # [MOD] Phase B gate/steamcmd/fallback-PR/alert-issue formatters
-├── audit/
-│   └── osm_speeds.py                           # [MOD] Add `maxspeed:coach` candidate tag for bus drift checks
+│   ├── __init__.py                     # [MOD] Re-export new smoke_probe & promods_sync symbols (RUF022 order)
+│   ├── _io.py                          # [MOD] Advisory WR-02: return path.is_junction()
+│   ├── smoke_probe.py                  # [NEW] Stdlib HTTPS ISteamRemoteStorage/GetPublishedFileDetails probe
+│   ├── promods_sync.py                 # [NEW] Local ProMods ledger, snapshot resolution, 2-pass hash & sync
+│   ├── vdf.py                          # [MOD] profile: PackageProfile = "core" + Advisory IN-01 glob regex fix
+│   ├── steamcmd.py                     # [MOD] Optional smoke_probe receipt field + pre/post probe hooks
+│   ├── local_sync.py                   # [MOD] Integrate ProMods sync & smoke probe; keep Core state/git isolated
+│   └── workflow_summary.py             # [MOD] Render smoke_probe status/warnings in receipt/PR/alert summaries
+├── package/
+│   └── metadata.py                     # [MOD] Update Coach description highlight for global 225/225 coverage
 └── cli/
-    ├── baseline_cmd.py                         # [MOD] `baseline diff` and `baseline refresh` + downstream checks
-    └── publish_cmd.py                          # [MOD] `publish gate`, `steamcmd-prep`, `steamcmd-run`, `finalize-ledger`
+    └── publish_cmd.py                  # [MOD] Wire merge.build_promods_edition callback, new flags, `smoke-probe`
+
 data/laws/
-├── countries/<iso2>.json                       # [MOD] Verified Summer & Winter Coach (`bus`) speed limits (36+EU PM)
-└── speed_audit_allowlist.json                  # [MOD] Clean-room statutory `bus` allowlist entries (Tempo-100/seasonal)
+├── countries/*.json                    # [MOD] 170 remaining non-EU territories Coach (bus) + motorway.urban_limit
+└── speed_audit_allowlist.json          # [MOD] Clean-room statutory rationales for audited non-EU bus limits
+
+scripts/
+└── local_workshop_sync.ps1             # [MOD] Optional ProMods & smoke-probe params/config (PS 5.1 safe)
+
+.github/workflows/
+├── ci.yml                              # [MOD] Python 3.14 primary (sysmon --cov-branch >=85%) + compat-py312 job
+├── phase-a-release.yml                 # [MOD] Python 3.14 + Advisory IN-02 curl retry flags + --smoke-probe
+├── osm-speed-audit.yml                 # [MOD] Python 3.14 alignment
+└── workshop-spike.yml                  # [MOD] Python 3.14 alignment
+
+.gitignore                              # [MOD] Add state/promods_published.local.json
+pyproject.toml                          # [MOD] version = "2.1.0", [tool.coverage.run] branch = true
+uv.lock                                 # [MOD] Refresh self-package version to 2.1.0 (0 new PyPI deps)
+
+docs/ & root docs/
+├── README.md, CONTRIBUTING.md          # [MOD] 2.1.0, global 225/225 Coach, Python 3.14 branch coverage, 4-ed sync
+├── docs/USER_GUIDE.md                  # [MOD] §7 global Coach policy + 2.1.0 wheel version
+├── docs/CLI_REFERENCE.md               # [MOD] Synced with build_parser() (`smoke-probe`, new flags, 2.1.0)
+├── docs/ARCHITECTURE.md                # [MOD] Document smoke_probe.py, promods_sync.py, 3.14 branch coverage
+└── docs/WORKSHOP_PUBLISHING.md         # [MOD] 4-edition local sync, local ledger, smoke probe runbook
+
 tests/
-├── test_baseline_diff_refresh.py               # [NEW] Offline synthetic diff/refresh + site-packages guard tests
-├── test_coach_speed_limits.py                  # [NEW] Statutory Summer/Winter `bus` regression & seasonal parity tests
-├── test_publish_gate.py                        # [NEW] Anomaly-gate unit tests (outages, jumps, warnings, clean pass)
-├── test_publish_steamcmd.py                    # [NEW] VDF generation, staging validation, log redaction, receipt parsing
-└── test_publish_workflow.py                    # [MOD] Extend zero-heredoc/SHA-pin/job-secret-isolation assertions
+├── test_publish_smoke_probe.py         # [NEW] Offline transport, retry, TOTP-order, strict/warn & CLI tests
+├── test_publish_promods_sync.py        # [NEW] Local ledger, DI callback, snapshot fallback, git isolation tests
+├── test_publish_local_sync.py          # [MOD] 4-edition orchestration, ps1 ProMods/smoke-probe tests
+├── test_publish_steamcmd.py            # [MOD] Advisory IN-01 glob regex tests, receipt smoke_probe invariants
+├── test_coach_speed_limits.py          # [MOD] Pin all 225/225 territories + global motorway.urban_limit parity
+├── test_license_taint_gate.py          # [MOD] Verify all 225 law files & expanded allowlist pass zero-taint
+├── test_publish_workflow.py            # [MOD] Verify 3.14 + compat-py312 CI jobs & phase-a-release curl retries
+├── test_docs_sync.py                   # [MOD] Update `branch = true`, 2.1.0, and new doc tokens
+├── test_wheel_packaging.py             # [MOD] EXPECTED_VERSION = "2.1.0"
+└── test_paths_discovery.py             # [MOD] Version assertions = "2.1.0"
 ```
-
-### Structure Rationale
-
-- **Zero new top-level subpackages:** Placing `gate.py` and `steamcmd.py` inside `publish/` and `diff.py` and `refresh.py` inside `baseline/` avoids altering `discovered_subpkgs` or weakening any AST DAG wall in `tests/test_cli_scaffold.py` (`test_phase5_ast_dag_isolation_walls`).
-- **Wheel data sync stays automatic (`240` bundled files):** Coach (`bus`) edits modify existing `data/laws/countries/<iso2>.json` and `data/laws/speed_audit_allowlist.json` in place. Baseline refreshes on ETS2 `1.62.x` update the 5 JSON files inside `data/baselines/ets2_1.62_def/` in place. Hatchling's `[tool.hatch.build.targets.wheel.force-include]` automatically ships updated files into `_ets2_realism_data/` without touching `pyproject.toml` or breaking `tests/test_wheel_packaging.py` (`EXPECTED_BUNDLED_FILE_COUNT == 240`).
-- **Zero `state/published.json` in wheel:** `state/published.json` and Phase B receipts remain CI/repo-only artifacts (already enforced by `test_wheel_zip_clean_room_inventory_and_size` in `tests/test_wheel_packaging.py:192`).
 
 ---
 
-## Architectural Patterns
+## Architectural Patterns & Detailed Designs
 
-### Pattern 1: Job-Isolated Phase A -> Phase B CI Graph with GitHub Environments
+### Pattern 1: 4-Edition Local ProMods Sync & Gitignored Local Ledger Isolation
 
-**What:** Split the weekly release workflow into 4 strictly scoped jobs connected by immutable artifacts and single-line `GITHUB_OUTPUT` flags, confining SteamCMD secrets exclusively to dedicated per-edition GitHub Environments (`workshop-summer`, `workshop-winter`).
+**What:** Extend `ets2-realism publish local-sync` so a single local Friday command syncs **Core Summer + Core Winter** (using public `state/published.json`) AND optionally **ProMods Summer (`3846827813`) + ProMods Winter (`3846828948`)** (using gitignored `state/promods_published.local.json`), while keeping the public repo 100% free of ProMods metadata, hashes, or item IDs.
 
-**When to use:** Weekly Friday `06:00 UTC` cron and manual `workflow_dispatch` runs on `master`.
+**Key Invariants:**
+1. **Strict Ledger Separation:**
+   - Public `state/published.json` stays `schema_version: 1`, Vanilla+DLC 36-country Core only, tracked in Git.
+   - Local `state/promods_published.local.json` is listed in `.gitignore` and validated by a containment guard refusing `promods_state_path.resolve() == state_path.resolve()` or `promods_state_path.name == "published.json"`.
+   - `LOCAL_SYNC_ALLOWLISTED_GIT_FILES` (`("state/published.json", "state/prices.lock.json", "CHANGELOG_SUMMER.md", "CHANGELOG_WINTER.md")`) is **NEVER modified** — `--git-commit` / `--git-push` can never stage or commit `state/promods_published.local.json` or ProMods artifacts.
+2. **Local ProMods Ledger Schema (`state/promods_published.local.json`):**
+   ```python
+   class LocalProModsEditionState(BaseModel):
+       model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
 
-**Trade-offs:**
-- *Pros:* `build-and-validate` and `finalize-release` have zero access to Steam credentials (preserving least-privilege blast-radius containment); Summer and Winter uploads execute in isolated jobs so a transient failure on one edition never blocks or corrupts the other; GitHub Environments natively support branch deployment protection (`master` only) and optional manual approval gates during initial rollout.
-- *Cons:* Requires passing built packages between jobs via `actions/upload-artifact` / `actions/download-artifact` and defensively re-validating downloaded artifacts inside each publish job before invoking SteamCMD.
+       anchor_date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+       baseline_game_version: str = Field(min_length=1)
+       country_count: int = Field(ge=1)
+       vanilla_country_count: int = Field(ge=1)
+       promods_country_count: int = Field(ge=0)
+       file_count: int = Field(ge=1)
+       package_version: str = Field(min_length=1)
+       payload_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+       snapshot_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+       packs_discovered: list[str] = Field(default_factory=list)
+       pm_fuel_modules_emitted: list[str] = Field(default_factory=list)
 
-**Job Graph & Permissions:**
+   class LocalProModsLedger(BaseModel):
+       model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
+
+       schema_version: Literal[1] = 1
+       editions: dict[Season, LocalProModsEditionState] = Field(default_factory=dict)
+   ```
+   Because `LocalProModsEditionState` exposes `payload_sha256` and `package_version`, it works cleanly with `resolve_next_package_version()` (accepting a `Protocol` or converting via helper) and reuses `compute_workshop_canonical_sha256()` (which strips `package_version` to `"__CANONICAL__"` via `SiiDocument`)!
+3. **ProMods Snapshot Input Resolution (Verified Against `phase-a-release.yml`):**
+   `.github/workflows/phase-a-release.yml` (lines 239–253) **already uploads `dist/snapshots/`** (`realism-snapshot-summer.json`, `realism-snapshot-winter.json`, `SHA256SUMS.txt`) inside `phase-a-release-bundle`.
+   Resolution precedence for ProMods builds:
+   1. Explicit `--snapshots-dir <dir>` (operator override; verified against `<dir>/SHA256SUMS.txt` when present or required)
+   2. `bundle_paths.snapshots_dir` (`dist/snapshots/` or `<bundle>/snapshots/` inside the downloaded/local `phase-a-release-bundle`, checked for symlinks/junctions via `_assert_safe_bundle_path()` and verified via `verify_snapshot_file()`)
+   3. Fallback `gh release download snapshots-latest --pattern 'realism-snapshot-*.json' --pattern 'SHA256SUMS.txt' --dir <ephemeral_root>/snapshots --clobber` (used when running `--sync-scope promods` standalone without a Core Phase A bundle, always verified via `verify_snapshot_file(..., checksums_path=SHA256SUMS.txt)`).
+4. **Fast Two-Pass Version Stamping Without Re-Mounting ProMods Archives Twice:**
+   ProMods archives are multi-gigabyte `.scs` files. Instead of calling `build_promods_edition()` twice per edition:
+   - Pass 1: Call injected `promods_builder(edition, out_dir=ephemeral_root / "promods", snapshot_path=..., checksums_path=..., package_version=initial_version, ...)` -> yields validated `workshop_dir` (`profile="promods"`).
+   - Compute `canonical_sha256 = compute_workshop_canonical_sha256(workshop_dir)` and call `resolve_next_package_version(prev_pm_state, canonical_sha256, build_date, game_version_prefix=...)`.
+   - If `not force and not changed`: record `skipped_unchanged` and skip upload!
+   - If `final_version != initial_version`: surgically restamp `package_version` in `workshop_dir / "universal/manifest.sii"` via `SiiDocument.parse()` + `update_attribute_value()` + `write_bytes_atomic()`, assert `compute_workshop_canonical_sha256(workshop_dir) == canonical_sha256`, and re-validate via `validate_workshop_package(workshop_dir, baseline_dir=..., profile="promods")`! (Saves full ProMods `.scs` re-scan while guaranteeing bit-identical canonical hash and passing Offline SCS Validation.)
+5. **Staging & Validation Fix in `publish/vdf.py`:**
+   `prepare_steamcmd_upload()` currently hardcodes `validate_workshop_package(..., profile="core")` at line 461. Adding `profile: PackageProfile = "core"` lets ProMods call `prepare_steamcmd_upload(..., profile="promods")` so `ETS2R-INV-COUNTRY-COUNT` and ProMods invariants validate cleanly instead of failing on `> 36` countries!
+6. **Sync Scope & CLI Ergonomics:**
+   - `--sync-scope {core,promods,all}` (default `"core"` when ProMods flags/IDs are omitted for 100% backwards compatibility with existing `local-sync` scripts and tests; or `"all"` when `--include-promods` / `--sync-scope all` is passed).
+   - Dedicated ProMods flags on `publish local-sync`: `--include-promods` / `--sync-scope`, `--promods-summer-item-id` (`STEAM_PROMODS_SUMMER_ITEM_ID`), `--promods-winter-item-id` (`STEAM_PROMODS_WINTER_ITEM_ID`), `--promods-mod-dir`, `--promods-state` (default `state/promods_published.local.json`), `--snapshots-dir`, `--require-all-promods-packs`.
+   - Anomaly Gate behavior: Core anomaly gate (`evaluate_publish_anomaly_gate()`) still gates the entire 4-edition run when running Core + ProMods (`sync_scope == "all"`); if Core gate blocks (exit `2`), neither Core nor ProMods uploads execute (preventing publishing stale/corrupt fuel prices to ProMods!). Under standalone `--sync-scope promods --snapshots-dir ...` (no Core bundle), ProMods relies on `verify_snapshot_file()` + `validate_workshop_package(..., profile="promods")`.
+   - Changenote for ProMods: synthesized cleanly in `publish/promods_sync.py` from `RealismSnapshot` metadata + discovered packs (`EU + TGS + ME + MA`), `countries_patched`, `pm_fuel_modules_emitted`, and optional Core changelog highlights (capped at `<= 8,000` UTF-8 bytes by `format_plain_text_changenote()`), never touching public `CHANGELOG_{SUMMER,WINTER}.md`.
+
+---
+
+### Pattern 2: Read-Only Steam Web API Smoke Probe (`PUB-V2X-01`)
+
+**What:** Verify after `workshop_build_item` that Steam's public Workshop backend actually committed the update by comparing `time_updated` from `ISteamRemoteStorage/GetPublishedFileDetails/v1/` before vs after upload.
+
+**Why a Pure Stdlib Leaf (`src/ets2_realism/publish/smoke_probe.py`):**
+- `publish/` is AST-forbidden from importing `httpx` and `fetch`.
+- `GetPublishedFileDetails/v1/` is a single unauthenticated `POST` (`application/x-www-form-urlencoded`, body `itemcount=1&publishedfileids[0]=<id>`), trivially served by stdlib `urllib.request.Request` + `ssl.create_default_context()` with a no-redirect handler and bounded 64 KiB chunked response read (`MAX_SMOKE_PROBE_RESPONSE_BYTES = 1 MiB`)!
+- Zero new PyPI dependencies; zero AST DAG modifications; injectable `transport: SteamWebApiPostTransport` callable (`(url, form_data, timeout) -> tuple[int, bytes]`) makes offline unit tests deterministic and instantaneous.
+
+**Exact Hook Timing (Critical for 30s TOTP Safety!):**
 
 ```text
-Job 1: build-and-validate (permissions: contents: write [snapshots-latest only], ZERO Steam secrets)
-  │  outputs: any_changed, snapshots_changed, summer_changed, winter_changed,
-  │           publish_allowed, summer_publish, winter_publish, pause_reason
-  │  artifacts: workshop-summer, workshop-winter, release-metadata, phase-a-release-bundle
-  ├─────────────────────────────────────────┐
-  ▼ (if publish_allowed && summer_publish)  ▼ (if publish_allowed && winter_publish)
-Job 2a: publish-workshop-summer            Job 2b: publish-workshop-winter
-  environment: workshop-summer               environment: workshop-winter
-  permissions: contents: read                permissions: contents: read
-  secrets: STEAM_USERNAME,                   secrets: STEAM_USERNAME,
-           STEAM_AUTH_* (config/TOTP),                STEAM_AUTH_* (config/TOTP),
-           WORKSHOP_ITEM_ID_SUMMER                    WORKSHOP_ITEM_ID_WINTER
-  steps:                                     steps:
-    1. download workshop-summer                1. download workshop-winter
-    2. ets2-realism validate workshop          2. ets2-realism validate workshop
-    3. ets2-realism publish steamcmd-prep      3. ets2-realism publish steamcmd-prep
-    4. ets2-realism publish steamcmd-run       4. ets2-realism publish steamcmd-run
-    5. upload steamcmd-receipt-summer          5. upload steamcmd-receipt-winter
-  └───────────────────┬─────────────────────┘
-                      ▼ (needs: [build, summer, winter], if: always() && build == success)
-Job 3: finalize-release (permissions: contents: write, pull-requests: write, issues: write; ZERO Steam secrets)
-  - Downloads release-metadata + any steamcmd-receipt-{summer,winter} artifacts
-  - Runs `ets2-realism publish finalize-ledger` (advances state/published.json ONLY for verified published editions)
-  - Branch A (all changed editions published cleanly): commits ledger/lock/changelogs via bot PR or direct fast-forward + closes any open alert issue
-  - Branch B (gate paused OR any edition failed): opens/updates persistent `release/phase-a-weekly` fallback Release PR + opens/updates rolling `workshop-publish-alert` GitHub Issue
+run_steamcmd_publish(..., smoke_probe=True, strict_smoke_probe=False)
+  │
+  ├─ 1. Validate inputs + pre-run VDF publishedfileid check
+  ├─ 2. [HOOK A: PRE-UPLOAD CAPTURE]  <-- BEFORE +quit & BEFORE 30s TOTP mint!
+  │     POST GetPublishedFileDetails/v1/ (1 attempt, timeout=10s)
+  │     -> captures pre_time_updated (int | None) + upload_started_epoch = int(clock())
+  │     -> on network/hidden-item error: records pre_probe_note, NEVER aborts upload
+  ├─ 3. steamcmd +quit bootstrap
+  ├─ 4. mint_steam_totp() (if auth_mode == "totp")  <-- untouched 30s window!
+  ├─ 5. steamcmd +runscript (workshop_build_item)
+  ├─ 6. finally: shred runscript & config.vdf
+  ├─ 7. Evaluate 5-part SteamCMD receipt proof (steamcmd_ok)
+  ├─ 8. [HOOK B: POST-UPLOAD VERIFY]  <-- ONLY if steamcmd_ok == True
+  │     Poll GetPublishedFileDetails/v1/ (max_attempts=4, backoff=[2, 5, 10]s)
+  │     Verify: response.result == 1 AND response.publishedfileid == expected
+  │     AND (post_time_updated > pre_time_updated if pre_time_updated is not None
+  │          else post_time_updated >= upload_started_epoch - 60)
+  └─ 9. Attach SmokeProbeResult to SteamCmdPublishReceipt:
+        - verified == True  -> status="verified", receipt.ok stays True
+        - verified == False & strict == False -> status="warn_*" (warn-by-default!),
+            receipt.ok stays True so ledger advances; warning emitted in summary
+        - verified == False & strict == True  -> status="failed_*",
+            receipt.ok = False, error_summary = "Strict smoke probe failed: ..."
+            (blocks ledger advance & returns exit_code=1!)
 ```
 
-> **Test-Contract Note (`tests/test_publish_workflow.py`):** The existing `test_phase_a_workflow_zero_steam_secrets()` asserts that `phase-a-release.yml` contains zero Steam tokens. During `PUB-V2-02`, keep `phase-a-release.yml` 100% untouched and run the spike in a separate `.github/workflows/workshop-spike.yml`. At `PUB-V2-01` cutover, replace `test_phase_a_workflow_zero_steam_secrets()` with a **job-scoped secret-isolation test** verifying that `build-and-validate`, `finalize-release`, `ci.yml`, and `osm-speed-audit.yml` contain zero Steam secrets while `publish-workshop-summer` and `publish-workshop-winter` bind secrets exclusively via step-level `env:` under `environment: workshop-{summer|winter}`, keeping universal 40-char SHA pinning and zero inline Python across every workflow.
-
----
-
-### Pattern 2: SCS-Conformant SteamCMD Staging & Metadata-Preserving VDF
-
-**What:** Stage an isolated, validator-verified SteamCMD `contentfolder` containing strictly SCS-legal Workshop entries (`versions.sii` + `universal.zip` or `universal/`), and emit a minimal VDF **outside** `contentfolder` that omits `title`, `description`, `previewfile`, and `visibility`.
-
-**When to use:** Both `PUB-V2-02` hidden-item spike and `PUB-V2-01` live Friday publishing.
-
-**Why this exact layout matters for ETS2 `1.62+` & SCS Workshop Uploader:**
-1. **`appid` is `"227300"` (ETS2 Game AppID), NOT `421800`** (SCS Workshop Uploader is a separate Steam Tool AppID used only for its GUI).
-2. **`versions.sii` + `universal.zip` vs `universal/`:**
-   - `build_core_edition()` already emits `dist/workshop/<edition>/versions.sii` (`package_name: "universal"`) and `dist/workshop/<edition>/universal/` (with Workshop `manifest.sii` omitting `display_name` and `compatible_versions[]`).
-   - `validate_workshop_package()` (`src/ets2_realism/validate/workshop.py:258-351`) **already supports validating both** `versions.sii` + `universal/` directory AND `versions.sii` + `universal.zip` (while rejecting side-by-side presence or extraneous root files like `.vdf` with SCS code `00003`).
-   - Staging `versions.sii` + `universal.zip` (built deterministically from `dist/workshop/<edition>/universal/` using `package.builder.write_deterministic_zip` — **never** `dist/local/*.zip`, which includes `display_name`!) reduces the Steam UGC upload from 579 files to 2 files and mirrors the exact on-disk layout uploaded by SCS Workshop Uploader. The `PUB-V2-02` spike must empirically verify both ETS2 `1.62+` mounting (`game.log.txt`) and SCS Workshop Uploader GUI re-adoption with `universal.zip` (with `--layout dir` retained as an immediate fallback switch).
-3. **Metadata Preservation:** Per Steamworks `workshop_build_item` behavior, omitting `"title"`, `"description"`, `"previewfile"`, and `"visibility"` preserves the Workshop page's existing live title, BBCode description, thumbnail, categories/tags, and visibility — updating only `contentfolder` and `changenote`.
-4. **Hard Guard Against Item Minting:** `publish/steamcmd.py` must reject `publishedfileid == "0"`, empty strings, or non-digit strings (`^[1-9][0-9]{5,15}$`) so CI can never accidentally create duplicate Steam Workshop items.
-
-**Staging Layout & VDF Example:**
-
-```text
-dist/steamcmd/summer/
-├── workshop_item.vdf             # OUTSIDE content/ (never uploaded to Steam UGC!)
-├── receipt.json                  # Emitted by `publish steamcmd-run`
-└── content/                      # Pointed to by VDF `contentfolder` (validated by `validate workshop`!)
-    ├── versions.sii
-    └── universal.zip             # Zipped from dist/workshop/summer/universal/ (workshop=True manifest!)
-```
-
-```vdf
-"workshopitem"
-{
-	"appid"		"227300"
-	"publishedfileid"		"3600000000"
-	"contentfolder"		"/home/runner/work/.../dist/steamcmd/summer/content"
-	"changenote"		"v1.62-2026.51: Weekly European & Global fuel price update (36 Core countries, 460 Zero-DDS totems)."
-}
-```
-
----
-
-### Pattern 3: Anomaly-Gated Auto-Publish + Split-Brain-Safe Selective Ledger
-
-**What:** Evaluate deterministic anomaly thresholds in `src/ets2_realism/publish/gate.py` before any SteamCMD job starts, and only advance `state/published.json` for editions that actually report `status == "published"` in their `SteamCmdPublishReceipt`.
-
-**When to use:** Every automated weekly run (`schedule` or `workflow_dispatch`).
-
-**Anomaly Gate Inputs (all already emitted by Phase A!):**
-- `dist/fetch_summary.json` (`FetchRunReport`): `ok`, `eu_tier1_feeds_failed`, `countries_updated`, `countries_fallback`, `alerts: list[LockAlert]` (`severity`, `code`, `scope`, `detail`)
-- `dist/release_summary.json` (`PhaseAReleaseSummary`): `any_changed`, `summer_changed`, `winter_changed`, `editions[season].validation_ok`
-- Explicit validator reports (`ValidationReport.ok`, `error_count == 0`, `warning_count == 0`)
-
-**Gate Policy Triggers (pause auto-publish -> fallback Release PR + alert issue):**
-1. Any validator error or warning (`validation_ok == False` or `warning_count > 0`).
-2. `fetch_summary.ok == False`.
-3. Any `LockAlert` with `severity == "error"` anywhere in `fetch_summary.json`.
-4. Any `LockAlert` affecting a **Core 36 Vanilla+DLC country** (`scope in VANILLA_36_ISO2S` or `scope in CORE_REFERENCE_FX_RATES`) with a circuit-breaker/outage code (e.g., `fuel_wow_jump_rejected`, `fx_divergence_exceeded`, `feed_outage`).
-5. Core feed degradation exceeding threshold (e.g., `eu_tier1_feeds_failed > max_eu_tier1_failures` or Core fallback count above `max_core_fallbacks`).
-6. Non-critical extended global FX warnings or Tier 3 >180d staleness (`stale_tier3_curated`) do **not** block Core 36 European Workshop publishing (they remain logged in the Step Summary and Changelog).
-
-**Why Selective Ledger Finalization Matters:**
-In Phase A, `publish release --write-state` wrote `state/published.json` immediately before manual upload. In Phase B, if Summer succeeds on SteamCMD (`receipt.status == "published"`) and Winter fails (`receipt.status == "auth_expired"` or `"rate_limited"`), advancing both editions in `state/published.json` would permanently skip Winter next Friday (canonical SHA-256 would match!), while advancing neither would re-publish Summer redundantly. Running `publish release` **without** `--write-state` in Job 1, then running `publish finalize-ledger --receipt-summer ... --receipt-winter ...` in Job 3 guarantees atomic, per-edition consistency between Steam Workshop and `state/published.json`.
-
----
-
-### Pattern 4: Bottom-of-DAG Baseline Diff + Top-of-DAG Cross-Impact Checks
-
-**What:** Split ETS2 game-patch drift detection into two clean layers matching the AST DAG:
-1. **Pure `baseline/` layer (`baseline/diff.py`, `baseline/refresh.py`):** Depends ONLY on `baseline/`, `vfs/`, `sii/`, `paths.py`, `pydantic`, stdlib. Extracts fresh `BaselineBundle` from local ETS2 install (`resolve_game_dir()`), loads committed `BaselineBundle` from `data/baselines/ets2_1.62_def/`, and computes a frozen `BaselineDiffReport` covering all 7 ETS2 drift surfaces.
-2. **Top-of-DAG CLI orchestration (`cli/baseline_cmd.py`):** Runs `baseline/diff.py` + `baseline/refresh.py`, then invokes downstream read-only compatibility probes (`normalize.totem_catalog.classify_all_fuel_boards()` and `registry.loader.validate_law_registry()`) to flag any unclassifiable new `gas_*` fuel boards, unmapped new DLC countries, new `slow_road` lanes, or axle ceiling regressions in a single command!
-
-**When to use:** Whenever SCS releases an ETS2 patch (`1.62.4+`, `1.63+`) or map DLC (Benelux rework, Ireland, Iceland, etc.).
-
-**Example (strictly DAG-compliant boundary):**
-
+**Data Model (`SmokeProbeResult`):**
 ```python
-# src/ets2_realism/baseline/diff.py  (ZERO imports from normalize/registry/validate/cli)
-class BaselineDiffReport(BaseModel):
+SmokeProbeStatus = Literal[
+    "verified",
+    "warn_not_advanced",
+    "warn_not_found_or_private",
+    "warn_http_error",
+    "failed_not_advanced",
+    "failed_not_found_or_private",
+    "failed_http_error",
+]
+
+class SmokeProbeResult(BaseModel):
     model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
 
-    old_game_version: str
-    new_game_version: str
-    major_minor_changed: bool
-    has_drift: bool
-    added_countries: list[str]
-    removed_countries: list[str]
-    country_changes: dict[str, CountryDriftEntry]        # axle, regions, secondary_tz, identity
-    speed_limit_changes: dict[str, SpeedLimitDriftEntry] # vehicle_classes, lanes, defaults
-    added_fuel_boards: list[str]
-    removed_fuel_boards: list[str]
-    fuel_board_changes: dict[str, FuelBoardDriftEntry]   # classification, fp_key, slot
-    added_locales: list[str]
-    removed_locales: list[str]
-    added_tz_keys: list[str]
-    removed_tz_keys: list[str]
-    added_fp_keys: list[str]
-    removed_fp_keys: list[str]
-    dlc_audit_changes: dict[str, tuple[int | None, int | None]]
+    publishedfileid: int = Field(gt=0)
+    status: SmokeProbeStatus
+    verified: bool
+    strict: bool = False
+    attempts: int = Field(ge=0)
+    pre_time_updated: int | None = Field(default=None, ge=0)
+    post_time_updated: int | None = Field(default=None, ge=0)
+    api_result_code: int | None = None
+    detail: str | None = None
 ```
 
-```python
-# src/ets2_realism/cli/baseline_cmd.py  (Top of DAG: allowed to call normalize + registry)
-# 1. Pure diff in baseline/
-report = diff_baseline_bundles(old_bundle, new_bundle)
-# 2. Optional downstream readiness probes (--check-downstream, default True)
-unclassified_boards = _probe_totem_classifier(new_bundle.fuel_boards)
-registry_issues = _probe_registry_compat(new_bundle, laws_dir=..., mappings_path=...)
-```
-
-**Trade-offs:**
-- *Pros:* Preserves `baseline/` as a pure foundation layer with zero circular imports; makes `baseline diff` 100% offline-testable using synthetic `BaselineBundle` fixtures; catches ETS2 `1.63+` breaking changes (like a new `gas_ie_diesel` board or a 37th Vanilla country) before a single file is committed.
-- *Cons:* Downstream impact checks live in `cli/baseline_cmd.py` rather than inside `baseline/` (acceptable because `cli/` is the intended cross-layer orchestrator and is tested via `tests/test_baseline_diff_refresh.py`).
+**Offline-Safe Defaulting Across Layers:**
+- `run_steamcmd_publish()` & `run_local_workshop_sync()`: default `smoke_probe: bool = False` so all 1,053 existing offline unit tests stay 100% network-free without changes.
+- CLI `ets2-realism publish local-sync`: `--smoke-probe` / `--no-smoke-probe` (`BooleanOptionalAction`, default `True` on real uploads, automatically skipped on `--dry-run`) + `--strict-smoke-probe`.
+- CLI `ets2-realism publish steamcmd-run`: opt-in `--smoke-probe` (default `False`, preserving hidden `visibility: 2` `workshop-spike.yml` runs) + `--strict-smoke-probe`. In `.github/workflows/phase-a-release.yml`, Cloud Phase B `publish-workshop-{summer,winter}` steps pass `--smoke-probe` (warn-by-default) for public Core editions.
+- Standalone CLI `ets2-realism publish smoke-probe --publishedfileid <id> [--min-time-updated <ts>] [--json]`.
+- `publish/workflow_summary.py`: include compact `smoke_probe=<status> (pre=.. -> post=..)` on receipt bullets and `render_publish_receipt_step_summary_markdown()` (sanitized via `_sanitize_markdown_inline`, zero raw HTTP body dumps!).
 
 ---
 
-### Pattern 5: Clean-Room Statutory Coach (`bus`) Propagation & Advisory Audit
+### Pattern 3: Full 225/225 Global Coach (`bus`) Audit Integration
 
-**What:** Update `summer.speed_limits.bus` and `winter.speed_limits.bus` directly in `data/laws/countries/<iso2>.json` using exclusively official statutory sources, add clean-room `bus` allowlist entries to `data/laws/speed_audit_allowlist.json`, and enhance read-only `audit/osm_speeds.py` to also inspect `maxspeed:coach`.
+**What:** Audit Summer & Winter statutory M3 Class III touring-coach (`bus`) speed limits and `motorway.urban_limit` parity across all **`170` remaining non-European territories** (`225 - 55 = 170`), organized in logical regional waves:
+1. **ProMods Non-EU Packs (Highest In-Game Priority):**
+   - **ProMods Middle East:** `IL`, `JO`, `LB`, `SY`, `IQ`, `EG`, `SA`, `PS` (+ overlap check with `CY`/`TR` already audited)
+   - **ProMods Maghreb:** `MA`, `DZ`, `TN`, `LY`, `EH`, `MR`
+   - **ProMods The Great Steppe:** `KZ`, `UZ`, `TM`, `KG`, `TJ`, `AF`, `AZ`, `AM`, `IR`, `CN`, `MN`
+2. **Global Map-Combo Regions (`compose-local`):**
+   - East / South / Southeast Asia (`JP`, `KR`, `TW`, `HK`, `MO`, `ID`, `MY`, `TH`, `VN`, `PH`, `SG`, `IN`, `PK`, `BD`, `LK`, `NP`, etc.)
+   - Americas (`US`, `CA`, `MX`, `BR`, `AR`, `CL`, `CO`, `PE`, `UY`, `PY`, `EC`, `BO`, `VE`, Central America & Caribbean, including `mph` territories!)
+   - Sub-Saharan Africa (`ZA`, `NG`, `KE`, `ET`, `GH`, `TZ`, `MA`/`NA`/`BW`, etc.)
+   - Oceania & Atlantic/Pacific territories (`AU`, `NZ`, `FJ`, `PG`, `GL`, etc.)
 
-**When to use:** `COACH-V2` statutory audit across all 36 Vanilla+DLC countries and European ProMods territories.
+**Propagation Across Pipeline Layers (Zero Schema Breaks):**
+- `data/laws/countries/<iso2>.json`: Update `summer.speed_limits.bus`, `winter.speed_limits.bus`, `motorway.urban_limit` across `car`/`truck`/`bus` where statutory urban motorway parity applies (note: `ma.json` and `kz.json` currently have `motorway.urban_limit: 60` while `motorway.limit` is 90–140, matching the exact pre-audit pattern fixed in Phase 12 for European ProMods!), `statutory_notes`, and clean-room `sources` (primary national highway codes only — zero OSM/Wikipedia-copy/CC BY-SA taint!).
+- `data/laws/speed_audit_allowlist.json`: Add clean-room `bus` statutory rationales for any intentional divergence from OSM `maxspeed:coach` defaults (strictly checked by `audit/taint.py` & `ETS2R-INV-LICENSE-TAINT`).
+- `registry/snapshot.py`: Automatically compiles all 225 countries into `RealismSnapshot` (`schema_version: 1` unchanged).
+- `package/` (Core Vanilla+DLC): **Zero Core payload change** (`36` Vanilla+DLC countries already audited in Phase 12); `publish/release.py` & `publish/ledger.py` automatically advance `snapshot_sha256` via `snapshot_only_advanced_editions` without needlessly bumping Core `package_version`!
+- `merge/promods_builder.py` & `merge/compose.py`: Automatically consume updated `RealismSnapshot` v1 through `merge/policy.py::apply_speed_limits_policy()` (enforcing `imperial_units` parity and preserving `train`/`tram` rail blocks).
+- `tests/test_coach_speed_limits.py`: Keep `VANILLA_36_ISO2S` (36), `PROMODS_EU_20_ISO2S` (20), and `AUDITED_EUROPEAN_ISO2S` (55) untouched for backwards compatibility; add regional ISO-2 constants + `PINNED_GLOBAL_BUS_SUMMER` / `PINNED_GLOBAL_BUS_WINTER_OVERRIDES` covering all **225/225** territories, plus global `motorway.urban_limit` parity and `mph <= 75` assertions!
+- `tests/test_license_taint_gate.py`: Extend `test_coach_allowlist_and_audited_european_laws_pass_license_taint_gate` (or add a 225-country companion check) confirming zero taint across all 225 files and allowlist.
+- `package/metadata.py`, `docs/USER_GUIDE.md` §7, `README.md`: Update Coach policy summary copy from "55 European territories" to "all 225 registry territories" while preserving `tests/test_docs_sync.py` assertions (`len(table_rows) <= 15` in `USER_GUIDE.md` §7, single concise Coach bullet in `README.md`).
 
-**Why zero pipeline rewrites are needed:**
-- `registry/models.py` already enforces `RoadVehicleClass = Literal["car", "truck", "bus"]` in both `summer` and `winter` (`SeasonalRuleSet`).
-- `registry/snapshot.py` already freezes `speed_limits["bus"]` into `RealismSnapshot` (`schema_version=1`, zero wire bump).
-- `package/synthesize.py:202-215` already synthesizes `bus` blocks verbatim into `def/country/<slug>/speed_limits.sii`.
-- `merge/policy.py:19` already patches `_ROAD_VEHICLE_CLASSES = ("car", "truck", "bus")` across ProMods Companion and `compose-local`.
-- `validate/invariants.py:34` already validates `bus` block existence, lane ordering, and hygiene.
-- `publish/changelog.py:19,280-318` already renders `bus` diffs automatically in `CHANGELOG_{SUMMER,WINTER}.md`!
+---
+
+### Pattern 4: Three v2.0 Advisories, Python 3.14 `sysmon` Branch Coverage & `2.1.0` Release Polish
+
+1. **Advisory 1 (`WR-02` — `src/ets2_realism/publish/_io.py:17-20`):**
+   - Replace `is_junction = getattr(path, "is_junction", None); return bool(is_junction()) if callable(is_junction) else False` with `return path.is_junction()`.
+   - Bonus: eliminates a permanently dead `else False` branch under Python 3.14 `--cov-branch` while staying 100% compatible with `monkeypatch.setattr(Path, "is_junction", ...)` in `tests/test_publish_ledger.py` and `tests/test_publish_steamcmd.py`. (Optional consistency cleanup: `validate/workshop.py:86-87` and `vfs/dir_archive.py:25-26` have the same `getattr` guard and can be simplified simultaneously for cleaner branch coverage.)
+2. **Advisory 2 (`IN-01` — `src/ets2_realism/publish/vdf.py:40-42`):**
+   - Update `_MD_ITALIC_ASTERISK_RE` so opening `*` refuses extension globs (`*.sii`, `(*.sii)`, `*.sii, *.sui`):
+     ```python
+     _MD_ITALIC_ASTERISK_RE: Final[re.Pattern[str]] = re.compile(
+         r"(?<![\w/\\*])\*(?=\S)(?!\.[A-Za-z0-9_])([^*\n]+?)(?<=\S)\*(?![\w/*\\])"
+     )
+     ```
+   - Preserves `(*.sii) and (*.sui)` and `*.sii, *.sui` verbatim while still stripping `*emphasis*`, `(*italic*)`, and `*v2.1*`. Add parametrized regression tests in `tests/test_publish_steamcmd.py`.
+3. **Advisory 3 (`IN-02` — `.github/workflows/phase-a-release.yml:346,499`):**
+   - Add `--retry 3 --retry-delay 5 --max-time 60` to both `curl -fsSL` SteamCMD tarball downloads in `publish-workshop-summer` and `publish-workshop-winter` (matching `workshop-spike.yml:142`) and assert both in `tests/test_publish_workflow.py`.
+4. **Python 3.14 `sysmon` Branch Coverage (`COV-V2X-01`) & Python 3.12 Compat CI Job:**
+   - **Verified lockfile readiness:** `uv.lock` already pins `coverage == 7.17.3` (native CPython 3.14 PEP 669 `BRANCH_LEFT`/`BRANCH_RIGHT` `sysmon` support) and already contains `86` `cp314` binary wheels.
+   - **`pyproject.toml`:**
+     - Bump `version = "2.1.0"` (and `src/ets2_realism/__init__.py` fallback `"2.1.0"`).
+     - Keep `requires-python = ">=3.12"`, `[tool.ruff] target-version = "py312"`, and `[tool.basedpyright] pythonVersion = "3.12"` strictly unchanged so Python 3.12 runtime compatibility is enforced statically.
+     - Flip `[tool.coverage.run]` from `branch = false` to `branch = true` (retaining `core = "sysmon"`).
+   - **`.github/workflows/ci.yml` 2-Job Topology:**
+     - **`quality` (Python 3.14):** `python-version: "3.14"`, `ruff check`, `ruff format --check`, `basedpyright`, `COVERAGE_CORE=sysmon uv run pytest -m "not live_network and not local_ets2 and not local_promods" --cov=ets2_realism --cov-branch --cov-report=term-missing:skip-covered --cov-fail-under=85 --no-cov-on-fail`, `audit taint`, offline wheel build + `/tmp` external-CWD wheel smoke on `--python 3.14`.
+     - **`compat-py312` (Python 3.12):** `runs-on: ubuntu-latest`, `timeout-minutes: 10`, `persist-credentials: false`, `python-version: "3.12"`, `uv sync --locked`, un-instrumented `uv run pytest -q -m "not live_network and not local_ets2 and not local_promods"` (no `--cov`, avoiding Python 3.12 `sysmon` branch fallback while proving full 3.12 compatibility).
+   - **Other workflows (`phase-a-release.yml`, `osm-speed-audit.yml`, `workshop-spike.yml`):** Upgrade `python-version: "3.14"` for uniform CI caching and runtime parity.
+   - **Version & Coverage Doc/Test Sync:** Update `tests/test_wheel_packaging.py` (`EXPECTED_VERSION = "2.1.0"`), `tests/test_paths_discovery.py`, `tests/test_docs_sync.py` (`"branch = true"`, `"Python 3.14"`), `tests/test_publish_workflow.py`, `README.md`, `CONTRIBUTING.md`, `docs/ARCHITECTURE.md`, `docs/CLI_REFERENCE.md`, `docs/USER_GUIDE.md`, and `docs/WORKSHOP_PUBLISHING.md`.
 
 ---
 
 ## Data Flow
 
-### Flow 1: Phase A -> Phase B Weekly Workshop Auto-Publish
+### 4-Edition Local Workshop Sync Flow (`ets2-realism publish local-sync --include-promods`)
 
 ```text
-[Friday 06:00 UTC / workflow_dispatch]
-        │
-        ▼ (Job 1: build-and-validate — ZERO Steam secrets)
-  ruff + basedpyright + pytest
-        │
-        ▼
-  ets2-realism fetch --lock-path state/prices.lock.json --json > dist/fetch_summary.json
-        │
-        ▼
-  ets2-realism publish release --out-dir dist (NO --write-state yet)
-        │  emits dist/workshop/{summer,winter}/, dist/local/*.zip, dist/snapshots/*,
-        │        dist/release_summary.json, CHANGELOG_{SUMMER,WINTER}.md
-        ▼
-  ets2-realism validate workshop + validate local + registry snapshot-verify
-        │
-        ▼
-  ets2-realism publish gate --fetch-summary dist/fetch_summary.json \
-      --release-summary dist/release_summary.json --out dist/publish_gate.json
-        │
-        ├─▶ (if changed || snapshots_changed) Update rolling `snapshots-latest` GitHub Release
-        │
-        ├─▶ [publish_allowed == true]
-        │     ├──▶ (Job 2a: workshop-summer, if summer_changed)
-        │     │      download workshop-summer -> validate workshop
-        │     │      -> publish steamcmd-prep (versions.sii + universal.zip + VDF outside content/)
-        │     │      -> publish steamcmd-run (scrubbed stdout/stderr -> receipt-summer.json)
-        │     │
-        │     └──▶ (Job 2b: workshop-winter, if winter_changed)
-        │            download workshop-winter -> validate workshop
-        │            -> publish steamcmd-prep (versions.sii + universal.zip + VDF outside content/)
-        │            -> publish steamcmd-run (scrubbed stdout/stderr -> receipt-winter.json)
-        │
-        ▼ (Job 3: finalize-release — ZERO Steam secrets, runs if build succeeded)
-  ets2-realism publish finalize-ledger --state state/published.json \
-      --release-summary dist/release_summary.json \
-      --receipt-summer ... --receipt-winter ...
-        │
-        ├─▶ [All changed editions published cleanly]
-        │     Push state/published.json + prices.lock.json + changelogs (auto-release commit/PR)
-        │     Close any open `workshop-publish-alert` issue
-        │
-        └─▶ [Gate paused OR any SteamCMD failure]
-              Create/update persistent `release/phase-a-weekly` fallback Release PR
-              (rendered via `publish format-summary --mode fallback-pr-body`)
-              Create/update rolling `workshop-publish-alert` GitHub Issue
-              (rendered via `publish format-summary --mode alert-issue-body`)
-```
-
-### Flow 2: Coach (`bus`) Speed-Limit Propagation
-
-```text
-data/laws/countries/<iso2>.json  (summer.speed_limits.bus & winter.speed_limits.bus)
-        │
-        ├──▶ [Wheel build] Hatchling force-include -> _ets2_realism_data/data/laws/
-        ├──▶ [Core]        registry/snapshot.py -> package/synthesize.py -> dist/workshop/{summer,winter}/
-        ├──▶ [ProMods]     registry/snapshot.py -> merge/promods_builder.py -> merge/policy.py
-        ├──▶ [Map Combos]  snapshots-latest -> merge/compose.py -> merge/policy.py
-        └──▶ [Audit ONLY]  cli/audit_cmd.py -> audit/osm_speeds.py (read-only vs OSM + allowlist)
-```
-
-### Flow 3: ETS2 Game-Patch Drift Detection & Baseline Refresh
-
-```text
-Local Steam ETS2 Install (version.scs, def.scs, locale.scs, dlc_*.scs)
-        │  resolved via paths.resolve_game_dir() (explicit > ETS2_GAME_DIR > VDF auto-discovery)
-        ▼
-  baseline.extract_baseline(game_dir)  ──▶ fresh BaselineBundle (in-memory)
-                                                │
-  baseline.load_baseline_bundle(baseline_dir) ──┼──▶ baseline.diff_baseline_bundles()
-                                                │          │
-                                                │          ▼
-                                                │    BaselineDiffReport (JSON + Markdown)
-                                                │          │
-                                                │          ▼ (CLI top-of-DAG probes)
-                                                │    classify_all_fuel_boards() + validate_law_registry()
-                                                │          │
-                                                ▼          ▼
-  [baseline diff]     Print drift + downstream impact report; exit 0 (no drift) or exit 2/1 (--fail-on-drift)
-  [baseline refresh]  Guard against _ets2_realism_data site-packages mutation
-                      -> atomic write 5 JSON files -> verify_baseline_bundle()
-                      -> print Patch Impact Checklist (if major.minor or country_count changed)
+[Operator / Task Scheduler]
+    │  scripts/local_workshop_sync.ps1
+    │  (reads gitignored scripts/local_workshop_sync.local.json — zero secrets)
+    ▼
+[cli/publish_cmd.py::_handle_publish_local_sync]
+    │  Injects ProModsBuildCallback -> merge.build_promods_edition()
+    ▼
+[publish/local_sync.py::run_local_workshop_sync]
+    ├─ 1. Acquire Phase A bundle (explicit --bundle-dir OR `gh run download`)
+    ├─ 2. Resolve bundle paths (workshop/{summer,winter}, snapshots/, changelogs/, prices.lock.json)
+    ├─ 3. Offline-validate Core Summer/Winter + evaluate publish anomaly gate (exit 2 blocks ALL 4 editions)
+    ├─ 4. For each targeted Core edition (summer, winter):
+    │     ├─ Canonical SHA-256 diff vs public `state/published.json` (skip if unchanged & not --force)
+    │     ├─ prepare_steamcmd_upload(..., profile="core") -> strict 4-key VDF outside contentfolder
+    │     └─ run_steamcmd_publish(auth_mode="cached_login", smoke_probe=True):
+    │           ├─ [PRE]  publish/smoke_probe.py -> GetPublishedFileDetails (capture pre_time_updated)
+    │           ├─ [RUN]  steamcmd +quit -> steamcmd +runscript -> shred -> 5-part receipt proof
+    │           └─ [POST] publish/smoke_probe.py -> poll time_updated > pre_time_updated (bounded retries)
+    ├─ 5. Finalize public `state/published.json`, `state/prices.lock.json`, `CHANGELOG_{SUMMER,WINTER}.md`
+    │     (opt-in `--git-commit`/`--git-push` strictly filtered by LOCAL_SYNC_ALLOWLISTED_GIT_FILES)
+    └─ 6. If ProMods enabled -> [publish/promods_sync.py::run_local_promods_sync]
+          ├─ Resolve snapshots (--snapshots-dir > bundle dist/snapshots/ > `gh release download snapshots-latest`)
+          ├─ Verify snapshots via verify_snapshot_file(..., checksums_path=SHA256SUMS.txt)
+          ├─ For each targeted ProMods edition (summer=3846827813, winter=3846828948):
+          │   ├─ Call injected ProModsBuildCallback -> ephemeral workshop/promods-{edition}/
+          │   ├─ Canonical SHA-256 diff vs gitignored `state/promods_published.local.json`
+          │   ├─ Restamp manifest.sii package_version if bumped + verify SHA-256 + validate(profile="promods")
+          │   ├─ prepare_steamcmd_upload(..., profile="promods") -> strict 4-key VDF
+          │   └─ run_steamcmd_publish(auth_mode="cached_login", smoke_probe=True) [PRE -> RUN -> POST]
+          └─ Selectively update gitignored `state/promods_published.local.json` (NEVER touched by git!)
 ```
 
 ---
 
-## Scaling & Operational Resilience Considerations
+## Anti-Patterns to Avoid
 
-| Dimension | Current State (v1.1) | v2.0 Operational Requirement | Architectural Mechanism |
-|-----------|----------------------|------------------------------|-------------------------|
-| **SteamCMD Headless Auth Durability** | None (Phase A manual GUI upload) | Must survive weeks of Friday runs without silent token rot on ephemeral `ubuntu-latest` runners | `PUB-V2-02` multi-day spike evaluates durable auth (`config.vdf` refresh token vs Steam Guard TOTP shared secret) across separate runner IPs before live cutover; `steamcmd.py` explicitly classifies `auth_expired` vs transient `rate_limited` and opens an actionable alert issue + fallback PR immediately. |
-| **Partial Edition Failure** | Single Phase A PR | Summer may succeed while Winter hits Steam CDN timeout | Isolated `publish-workshop-summer` & `publish-workshop-winter` jobs + per-edition `SteamCmdPublishReceipt` + selective `publish finalize-ledger`. |
-| **ETS2 Major Patch (`1.63+`) & New Map DLCs** | Hardcoded `DEFAULT_BASELINE_REL = "data/baselines/ets2_1.62_def"` + 36 countries | Smooth detection & refresh when SCS adds countries (e.g. Ireland/UK/Benelux/Iceland updates), new `gas_*` boards, or new locales | `baseline diff` detects all 7 drift dimensions immediately; `baseline refresh` updates cleanly for `1.62.x` in place and outputs an exact 5-file Patch Impact Checklist (`paths.py`, `pyproject.toml`, `data/mappings/ets2_countries.json`, `normalize/currencies.py`, `validate/_contents.py`, `tests/test_wheel_packaging.py`) when `major.minor` or country count changes. |
-| **CI Test & Coverage Speed** | `90.54%` `sysmon` coverage (`>= 85%` floor) | New `publish/gate.py`, `publish/steamcmd.py`, `baseline/diff.py`, `baseline/refresh.py` must keep offline suite fast & `>= 85%` covered | All new modules use dependency injection (callable subprocess runner / synthetic `BaselineBundle` fixtures) so 100% of Phase B & baseline logic is unit-tested offline without network or local ETS2 archives. |
-
----
-
-## Anti-Patterns
-
-### Anti-Pattern 1: Putting SteamCMD Secrets in `build-and-validate` or `finalize-release`
-
-**What people do:** Add `STEAM_USERNAME` / `STEAM_CONFIG_VDF` / `STEAM_TOTP_SECRET` at workflow level or inside the existing `release-phase-a` job.
-**Why it's wrong:** Exposes Steam account credentials during `uv sync`, `pytest`, live third-party HTTP `fetch` scraping, and `git push` steps; violates least-privilege secret scoping and expands supply-chain blast radius.
-**Do this instead:** Isolate Steam secrets inside dedicated GitHub Environments (`workshop-sandbox`, `workshop-summer`, `workshop-winter`) attached **only** to the minimal `publish-workshop-*` jobs (`permissions: { contents: read }`) that run strictly offline validation + SteamCMD upload.
-
-### Anti-Pattern 2: Including `title`, `description`, `previewfile`, or `visibility` in Production VDFs (or Allowing `publishedfileid: 0`)
-
-**What people do:** Emit a full SteamCMD VDF template containing all fields on every weekly update.
-**Why it's wrong:** SteamCMD overwrites the live Workshop page's curated Steam BBCode description, title, preview thumbnail, and visibility on every push, and a blank/zero `publishedfileid` silently mints a brand-new duplicate Workshop item.
-**Do this instead:** Omit `title`, `description`, `previewfile`, and `visibility` from update VDFs; strictly validate `publishedfileid` matches `^[1-9][0-9]{5,15}$`; place the `.vdf` file **outside** `contentfolder`.
-
-### Anti-Pattern 3: Shell-Piped SteamCMD Invocations or Inline YAML Python
-
-**What people do:** Run `steamcmd +login "$USER" "$PASS" ...` directly in bash or parse `fetch_summary.json` / SteamCMD logs via `python - <<'PY'` inside `.github/workflows/*.yml`.
-**Why it's wrong:** Breaks `tests/test_publish_workflow.py` (`test_all_workflows_pin_actions_to_full_sha_zero_inline_python_and_checkout_hygiene`), risks leaking credentials/tokens on shell error or echo, and leaves gate/log-parsing logic untestable offline.
-**Do this instead:** Route every workflow logic step through tested `ets2-realism publish ...` subcommands (`gate`, `steamcmd-prep`, `steamcmd-run`, `finalize-ledger`, `format-summary`) with in-memory secret scrubbing before printing any SteamCMD output.
-
-### Anti-Pattern 4: Importing `normalize/` or `registry/` Inside `src/ets2_realism/baseline/`
-
-**What people do:** Put fuel-board classification checks or `ets2_countries.json` validation directly inside `baseline/diff.py`.
-**Why it's wrong:** Creates a circular import (`normalize/` and `registry/` already import `baseline/`) and violates the layered DAG enforced by `tests/test_cli_scaffold.py`.
-**Do this instead:** Keep `baseline/diff.py` and `baseline/refresh.py` strictly on `BaselineBundle` + `vfs/` + `sii/` + `paths.py`, and run cross-layer downstream readiness checks inside `src/ets2_realism/cli/baseline_cmd.py`.
-
-### Anti-Pattern 5: Citing OSM / `osm-legal-default-speeds` in Coach (`bus`) Law Files
-
-**What people do:** Copy OSM `maxspeed:bus` / `maxspeed:coach` values or cite `openstreetmap.org` / `westnordost` in `data/laws/countries/<iso2>.json` or `speed_audit_allowlist.json`.
-**Why it's wrong:** Violates clean-room CC BY 4.0 licensing and triggers hard CI failure in `ETS2R-INV-LICENSE-TAINT` (`validate/invariants.py` and `audit/taint.py`).
-**Do this instead:** Source every `bus` speed limit from official government/statutory publications (national road traffic codes, EU *Going Abroad*), and use `ets2-realism audit osm-speeds` purely as a read-only drift detector.
-
-### Anti-Pattern 6: Allowing `baseline refresh` to Write into `_ets2_realism_data`
-
-**What people do:** Resolve `--out-dir` via `resolve_bundled_path(DEFAULT_BASELINE_REL)` and write refreshed JSONs there unconditionally.
-**Why it's wrong:** When invoked from a standalone wheel install (`uv tool install`), `resolve_bundled_path()` points inside `site-packages/_ets2_realism_data/` (read-only package installation, violating `test_isolated_wheel_external_cwd_cli_smoke_matrix`).
-**Do this instead:** `baseline refresh` must resolve default `--out-dir` strictly via `find_repo_root() / DEFAULT_BASELINE_REL` (or require explicit `--out-dir` outside `site-packages` when not inside a checkout), and refuse to write into any path inside `_ets2_realism_data`.
+1. **Punching a Hole in `wall_specs["publish"]` to Import `merge/`:** Never add `merge` to `publish/` imports. Inject `merge.build_promods_edition` from `cli/publish_cmd.py` via a small `ProModsBuildCallback` protocol so `publish/` stays decoupled from VFS archive scanning.
+2. **Using `httpx` in `publish/smoke_probe.py`:** `publish/` is AST-barred from importing `httpx` (`online_third_party`). Use Python stdlib `urllib.request` + `ssl.create_default_context()` with an injectable transport callable.
+3. **Writing ProMods State into `state/published.json`:** Public `state/published.json` is `schema_version: 1` Vanilla-only and committed to GitHub. Putting ProMods hashes, pack lists, or item IDs into `state/published.json` breaks schema v1 compatibility and leaks local ProMods configuration into public PRs.
+4. **Running Pre-Upload Smoke Probe After TOTP Minting:** In `auth_mode="totp"`, a slow HTTP request to `api.steampowered.com` after `mint_steam_totp()` could exhaust the 30-second TOTP validity window. Always capture pre-upload `time_updated` **before** `steamcmd +quit` and **before** `mint_steam_totp()`.
+5. **Hardcoding `profile="core"` in `publish/vdf.py`:** Staging a ProMods package through `prepare_steamcmd_upload()` without adding `profile: PackageProfile = "core"` will fail Offline SCS Validation on `ETS2R-INV-COUNTRY-COUNT` (`> 36` countries).
+6. **Hard-Failing on Hidden-Item (`visibility: 2`) Smoke Probes by Default:** Unauthenticated `GetPublishedFileDetails/v1/` cannot read private/hidden items (`result: 9`). Keep smoke probe **warn-by-default** and require explicit `--strict-smoke-probe` to fail uploads.
+7. **Flipping `branch = true` Without Testing Combined Branch Coverage Floor:** Branch coverage percentages are strictly lower than line-only coverage (`91.56%` line coverage typically lands ~3–6 pp lower with branch arcs included). Run Python 3.14 `--cov-branch` last after all v2.1 code lands and close any module gaps to stay comfortably `>= 85%`.
 
 ---
 
-## Integration Points
+## Suggested Phase Build Order (Dependency-Ordered)
 
-### External Services & Local Tools
-
-| External System | Integration Pattern | Architectural Gotchas & Guards |
-|-----------------|---------------------|--------------------------------|
-| **SteamCMD (`+workshop_build_item`)** | Invoked via `publish/steamcmd.py` (`subprocess.run` on pinned Linux `steamcmd` binary/container in GitHub Actions) | Always target `appid: "227300"` (ETS2); buffer stdout/stderr and scrub secrets + Steam tokens before printing; never place `.vdf` inside `contentfolder`; enforce timeout (e.g., 300s). |
-| **SCS Workshop Uploader (`AppID 421800`)** | Local maintainer fallback GUI for Phase A PRs and post-spike re-adoption | Requires exact `versions.sii` + `universal/` (or `universal.zip`) with `workshop=True` `manifest.sii` (no `display_name`, no `compatible_versions[]`). Preserved by omitting VDF metadata fields and verified in `PUB-V2-02`. |
-| **GitHub Environments & Releases** | `workshop-sandbox`, `workshop-summer`, `workshop-winter` environments + rolling `snapshots-latest` release + persistent `release/phase-a-weekly` PR + rolling `workshop-publish-alert` issue | All actions pinned to 40-char commit SHAs; zero `${{` inside `run:` blocks; pass all secrets/inputs via step-level `env:`; never add `pull_request` / `pull_request_target` triggers to release workflows. |
-| **Local Steam ETS2 Install** | Read-only HashFS v1/v2 extraction via `paths.resolve_game_dir()` + `vfs/` (`open_archive`) | Cross-platform Windows/Linux/macOS (`libraryfolders.vdf` UNC-safe parser); never copies raw `.sii`/`.sui` into `data/baselines/` (verified by `verify_baseline_bundle()`). |
-
-### Internal Module & Test Contracts
-
-| Boundary | Contract / Invariant | Impact in v2.0 |
-|----------|----------------------|----------------|
-| `tests/test_cli_scaffold.py` (`test_phase5_ast_dag_isolation_walls`) | Enforces forbidden imports across `validate`, `merge`, `package`, `publish`, `normalize`, `registry`, `audit`, `cli`, and stdlib-only `paths.py` | **Preserved 100%.** `publish/gate.py` and `publish/steamcmd.py` stay free of `httpx`/`openpyxl`/`fetch`/`merge`/`audit`/`cli`; `baseline/diff.py` and `baseline/refresh.py` stay free of upward imports; `paths.py` stays untouched. |
-| `tests/test_publish_workflow.py` | Enforces 40-char SHA pins, zero inline Python, zero `${{` in `run:`, UTF-8 LF hygiene, and secret isolation across all `.github/workflows/*.y*ml` | **Extended.** Add assertions for `workshop-spike.yml` and Phase B job-level secret isolation; keep zero-heredoc and SHA-pin gates universal. |
-| `tests/test_wheel_packaging.py` | Enforces `< 1 MiB` wheel, `240` `_ets2_realism_data` files, zero `.sii`/`.sui`/`.scs`, zero `state/published.json`, read-only `site-packages` under external CWD | **Preserved 100%.** In-place edits to `data/laws/` and `data/baselines/ets2_1.62_def/` stay at `240` files automatically. Only bumps if a future ETS2 `1.63+` DLC adds new country JSON files. |
-| `RealismSnapshot` (`schema_version: 1`) | Wire-compatible frozen contract consumed by offline `compose-local` and ProMods Companion Builder | **Preserved 100%.** Coach (`bus`) updates alter values only, zero schema bump. |
-| `state/published.json` (`schema_version: 1`) | Per-edition canonical SHA-256 ledger (`PublishedLedger`) | **Preserved / Additive.** Optional additive audit metadata (e.g. `last_workshop_publish_at` / `workshop_item_id`) should either stay out of `PublishedEditionState` (`extra="forbid"`) or be tracked strictly in CI receipts/changelogs to keep `schema_version: 1` backward compatible. |
-
----
-
-## Suggested Build Order (Dependency-Driven Roadmap)
-
-Build order respects hard technical dependencies and risk-reduction sequencing (most importantly: **proving SteamCMD auth durability, ETS2 loading, and SCS Uploader re-adoption on a hidden Workshop item BEFORE ever touching live Workshop IDs**):
-
-1. **Phase 1 — ETS2 Game-Patch Drift Detector & Clean-Room Baseline Refresh (`PATCH-V2`)**
-   - *Builds:* `baseline/diff.py`, `baseline/refresh.py`, `cli/baseline_cmd.py` (`baseline diff` / `baseline refresh` + top-of-DAG downstream compatibility probes), and `tests/test_baseline_diff_refresh.py`.
-   - *Why first:* Purely offline/local with zero external credential dependencies; immediately establishes clean baseline inspection tooling before editing country laws or preparing for ETS2 `1.63+` / `dlc_bus.scs` changes.
-
-2. **Phase 2 — Real-World Summer & Winter Coach (`bus`) Speed Limits Audit (`COACH-V2`)**
-   - *Builds:* Statutory audit & updates across `data/laws/countries/*.json` (36 Vanilla+DLC + European ProMods territories, incl. FI/LT/EE winter coach reductions & Tempo-100), `data/laws/speed_audit_allowlist.json`, read-only `audit/osm_speeds.py` (`maxspeed:coach`), `package/metadata.py` / `publish/changelog.py` copy updates, and `tests/test_coach_speed_limits.py`.
-   - *Why second:* Zero workflow/secret risk; immediately verifiable with existing `ets2-realism audit osm-speeds`, `ets2-realism validate workshop`, `ETS2R-INV-LICENSE-TAINT`, and wheel smoke tests; ensures the payload published in Phase 4 already carries v2.0 Coach realism.
-
-3. **Phase 3 — Phase B Publishing Primitives & Multi-Day Hidden-Item Verification Spike (`PUB-V2-02`)**
-   - *Builds:* `publish/gate.py`, `publish/steamcmd.py`, `publish/ledger.py` (selective finalization), `publish/workflow_summary.py` (Phase B modes), `cli/publish_cmd.py` (`gate`, `steamcmd-prep`, `steamcmd-run`, `finalize-ledger`), `.github/workflows/workshop-spike.yml` (`environment: workshop-sandbox`), and `tests/test_publish_gate.py` + `tests/test_publish_steamcmd.py`.
-   - *Exit gate (mandatory before Phase 4):* Multi-day scheduled spike runs against the hidden/unlisted Workshop item prove: (a) zero auth token rot across runner IPs, (b) zero `[unit]`/`[mods]` errors in real ETS2 `1.62+` `game.log.txt` for `universal.zip` (or `universal/`), and (c) clean SCS Workshop Uploader GUI re-adoption with metadata preserved.
-
-4. **Phase 4 — Live Friday Phase B Auto-Publish Cutover & Fallback PR Hardening (`PUB-V2-01`)**
-   - *Builds:* Upgrade `.github/workflows/phase-a-release.yml` to the 4-job Phase A->B graph (`build-and-validate` -> isolated `publish-workshop-summer` & `publish-workshop-winter` -> `finalize-release` with anomaly-gated pause + fallback Release PR + `workshop-publish-alert` issue), configure GitHub Environments `workshop-summer` & `workshop-winter`, update `tests/test_publish_workflow.py` for job-level secret isolation, and retire/archive temporary spike cron.
-   - *Why last:* Strictly gated on Phase 3 empirical spike proof; reuses 100% of the already-tested CLI primitives from Phase 3.
+| Order | Phase | Scope | Dependency Rationale |
+|-------|-------|-------|----------------------|
+| **1** | **Phase 15: Global 225/225 Coach (`bus`) Audit** | Audit `170` remaining non-EU territories (Wave 1: ProMods ME/MA/TGS; Wave 2: Asia/Americas/Africa/Oceania), `motorway.urban_limit` parity, `data/laws/speed_audit_allowlist.json` rationales, `tests/test_coach_speed_limits.py` (225/225 pin), taint check, `metadata.py` & `USER_GUIDE.md` §7 / `README.md`. | Pure data + test + doc scope with zero `publish/` or CI code coupling. Landing first ensures snapshots built and tested in Phase 17 already carry verified ME/MA/TGS Coach limits. |
+| **2** | **Phase 16: Post-Upload Steam Web API Smoke Probe (`PUB-V2X-01`)** | New stdlib leaf `publish/smoke_probe.py`, `SteamCmdPublishReceipt.smoke_probe` field, pre/post hooks in `publish/steamcmd.py`, `publish/local_sync.py` & `publish/workflow_summary.py` wiring, `publish smoke-probe` CLI + flags on `steamcmd-run`/`local-sync`, opt-in `--smoke-probe` in `phase-a-release.yml`. | Must precede Phase 17 so 4-edition ProMods local sync inherits pre/post `time_updated` smoke verification cleanly through `run_steamcmd_publish()` with zero rework. |
+| **3** | **Phase 17: 4-Edition Local ProMods Sync** | `publish/vdf.py` `profile` param, new `publish/promods_sync.py` (gitignored `state/promods_published.local.json`, 3-tier snapshot resolution, restamp-and-verify, DI `ProModsBuildCallback`), `publish/local_sync.py` integration, `cli/publish_cmd.py` `merge.build_promods_edition` wiring, `scripts/local_workshop_sync.ps1`, `.gitignore`, `WORKSHOP_PUBLISHING.md` & `CLI_REFERENCE.md`. | Depends on Phase 16 (smoke probe hooks) and leverages Phase 15 (audited ME/MA/TGS snapshots). Preserves all AST DAG walls intact. |
+| **4** | **Phase 18: Python 3.14 `sysmon` Branch Coverage, v2.0 Advisories & `2.1.0` Release Polish** | Close 3 v2.0 advisories (`_io.py` `is_junction()`, `vdf.py` glob-italic regex, `phase-a-release.yml` `curl` retries), flip `[tool.coverage.run] branch = true`, upgrade CI to Python 3.14 (`--cov-branch >= 85%`) + `compat-py312` job, align remaining workflows to 3.14, bump `pyproject.toml`/`__init__.py`/`uv.lock` to `2.1.0`, and sync all docs/tests. | Runs **last** so Python 3.14 `sysmon` branch coverage measures the entire v2.1 surface (`smoke_probe.py` + `promods_sync.py` + updated `local_sync.py`) and catches any branch-coverage shortfalls before tagging `v2.1.0`. |
 
 ---
 
 ## Sources
 
-- **Codebase (HIGH confidence — direct file inspection):**
-  - `src/ets2_realism/paths.py`, `src/ets2_realism/baseline/{extractor,models}.py`, `src/ets2_realism/cli/{__init__,baseline_cmd,publish_cmd,_common}.py`
-  - `src/ets2_realism/publish/{release,ledger,changelog,workflow_summary}.py`, `src/ets2_realism/package/{builder,metadata,synthesize,totems}.py`
-  - `src/ets2_realism/validate/{workshop,_manifest,_contents,invariants,models}.py`, `src/ets2_realism/merge/policy.py`, `src/ets2_realism/registry/models.py`, `src/ets2_realism/audit/osm_speeds.py`
-  - `.github/workflows/{ci,phase-a-release,osm-speed-audit}.yml`, `pyproject.toml`, `state/published.json`, `data/baselines/ets2_1.62_def/manifest.json`
-  - `tests/test_cli_scaffold.py` (AST DAG & stdlib leaf walls), `tests/test_publish_workflow.py` (SHA-pin & zero-inline-Python gates), `tests/test_wheel_packaging.py` (`_ets2_realism_data` 240-file clean-room wheel contract)
-- **Official SCS Modding Wiki (HIGH confidence — bundled skill docs):**
-  - `https://modding.scssoft.com/wiki/Documentation/Tools/SCS_Workshop_Uploader/Workshop_mod_structure`
-  - `https://modding.scssoft.com/wiki/Documentation/Tools/SCS_Workshop_Uploader/versions.sii`
-  - `https://modding.scssoft.com/wiki/Documentation/Tools/SCS_Workshop_Uploader/Difference_between_Workshop_mod_and_the_standard_mod`
-- **Valve Steamworks / SteamCMD Documentation (MEDIUM-HIGH confidence — official schema cross-checked with CI patterns; empirical ETS2 + token durability to be verified in `PUB-V2-02`):**
-  - Steamworks `workshop_build_item` VDF schema (`appid`, `publishedfileid`, `contentfolder`, `changenote`; metadata preservation when omitting `title`/`description`/`previewfile`/`visibility`)
-  - Headless GitHub Actions SteamCMD authentication (`config.vdf` token expiry risks vs Steam Guard TOTP shared secret)
+- `tests/test_cli_scaffold.py` (`test_phase5_ast_dag_isolation_walls`, `test_paths_module_is_stdlib_only_leaf`)
+- `src/ets2_realism/publish/{local_sync,steamcmd,vdf,ledger,release,workflow_summary,_io}.py`
+- `src/ets2_realism/merge/{promods_builder,promods_discovery}.py`
+- `src/ets2_realism/cli/{publish_cmd,package_cmd,compose_cmd,__init__}.py`
+- `src/ets2_realism/validate/workshop.py`
+- `.github/workflows/{ci,phase-a-release,osm-speed-audit,workshop-spike}.yml`
+- `scripts/local_workshop_sync.{ps1,cmd}`, `pyproject.toml`, `uv.lock`, `.gitignore`
+- `tests/{test_coach_speed_limits,test_docs_sync,test_license_taint_gate,test_publish_local_sync,test_publish_steamcmd,test_publish_gate,test_publish_workflow}.py`
+- `.planning/PROJECT.md`, `.planning/milestones/v2.0-MILESTONE-AUDIT.md`
 
 ---
-*Architecture research for: ETS2 Country Realism v2.0*
-*Researched: 2026-12-13*
+*Architecture research for: ETS2 Country Realism v2.1*
+*Researched: 2026-12-26*

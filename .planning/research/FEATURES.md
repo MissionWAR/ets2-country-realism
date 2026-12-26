@@ -1,18 +1,10 @@
-# Feature Research — ETS2 Country Realism v2.0
+# Feature Research — v2.1 New Capabilities
 
-**Domain:** Automated Steam Workshop Mod Publishing (SteamCMD + SCS Workshop Uploader), European Statutory Coach (`bus`) Traffic-Law Realism, and ETS2 Game-Patch Baseline Drift Detection & Refresh Tooling
-**Researched:** 2026-12-13
-**Overall Confidence:** **HIGH** (SCS Workshop Uploader rules and ETS2 `1.62.3.3s` `bus` baselines verified directly against local `scs-modding-wiki` docs, `data/baselines/ets2_1.62_def/`, and `src/ets2_realism/`; SteamCMD `workshop_build_item` VDF update semantics verified against official Steamworks documentation; European statutory Coach speed limits verified against primary EU directives and national road codes; minor **MEDIUM** caveats noted on live `ubuntu-latest` SteamCMD TOTP timing until `PUB-V2-02` spike executes and on 3 non-EU Balkan/Eastern ProMods micro-clauses)
+**Domain:** ETS2 Country Realism v2.1 — 4-Edition Local ProMods Workshop Auto-Sync, Post-Upload Steam Web API Smoke Probe (`PUB-V2X-01`), Full 225/225 Global Coach (`bus`) Speed-Limit Audit (`COACH-V2X-01` expanded), and Python 3.14 `sysmon` Branch Coverage & v2.1.0 Release Polish (`COV-V2X-01`)
+**Researched:** 2026-12-26
+**Confidence:** HIGH (all codebase contracts, exact 225-country registry counts, AST DAG walls, Steam Web API schema, and Python 3.14 `coverage.py` `sysmon` branch support verified directly)
 
----
-
-## Executive Scope Summary (v2.0 New Pillars Only)
-
-This research covers **only** the three new feature pillars introduced in **v2.0** (existing v1.0/v1.1 core pipeline, 225-territory global fuel/FX/law engine, Option 4b Zero-DDS totems, Offline SCS Workshop Validator, ProMods Companion Builder, `compose-local`, OSM drift audit, and Phase A Release PR are already shipped and omitted):
-
-1. **Pillar 1 — Phase B Hands-Off SteamCMD Publishing & Hidden-Item Verification Spike (`PUB-V2-01` & `PUB-V2-02`):** Transitioning Friday `06:00 UTC` CI from manual Phase A GUI uploads to anomaly-gated, matrix-isolated SteamCMD publishing for live Summer and Winter Vanilla+DLC Workshop items, preceded by a mandatory multi-day hidden-item spike.
-2. **Pillar 2 — Real-World Summer & Winter Coach (`bus`) Speed Limits (`COACH-V2`):** Clean-room statutory audit and update of `vehicle_speed_class: bus` speed limits across all **36** ETS2 `1.62` Vanilla+DLC countries and **20** European ProMods territories for the ETS2 Coaches DLC (currently **0 of 36** vanilla countries customize `bus` limits and **0** have winter `bus` reductions).
-3. **Pillar 3 — ETS2 Game-Patch Drift Detector & Baseline Refresh CLI (`PATCH-V2`):** One-command `ets2-realism baseline diff` and `ets2-realism baseline refresh` workflow inspecting a local ETS2 Steam install (`version.scs`, `def.scs`, `locale.scs`, `dlc_*.scs`) to surface breaking/informational game-patch changes and safely refresh clean-room JSON baselines for ETS2 `1.63+` and future map DLCs.
+> **Scope Boundary:** Existing v1.0–v2.0 features (Vanilla+DLC Core Summer/Winter build & local-sync, standalone `ets2-realism build-promods`, 55 unique European countries' Phase 12 Coach speed limits, `publish/` SteamCMD primitives with 5-part receipt, and v2.0 docs/workflows) are already shipped and are **not** re-researched here. This document covers **only** the four new v2.1 capability areas.
 
 ---
 
@@ -20,363 +12,244 @@ This research covers **only** the three new feature pillars introduced in **v2.0
 
 ### Table Stakes (Users & Maintainers Expect These)
 
-Features assumed to exist for each v2.0 pillar. Missing any of these leaves v2.0 incomplete, unsafe, or unmaintainable.
+Non-negotiable capabilities required for v2.1 to feel complete, safe, and cohesive with the v2.0 architecture.
 
-#### Pillar 1: Phase B Hands-Off SteamCMD Publishing (`PUB-V2-01` / `PUB-V2-02`)
-
-| Feature | Why Expected | Complexity | Notes |
-|---------|--------------|------------|-------|
-| **Mandatory Offline SCS Validator pre-upload gate** | SteamCMD (`+workshop_build_item`) performs **zero** SCS validation; pushing an invalid package breaks subscribers immediately | LOW | Reuse existing `ets2-realism validate workshop` & `validate local` (`00001`–`00010`, `WARN 00001`/`00002`); abort publish on any error or warning |
-| **Canonical Workshop VDF emitter targeting ETS2 AppID `227300`** | SteamCMD uploads require AppID `227300` (ETS2), **not** `421800` (SCS Workshop Uploader GUI), plus exact `publishedfileid` and `contentfolder` | LOW | Omit `title`, `description`, `previewfile`, and `visibility` on routine updates (verified via Steamworks docs: omitted keys preserve existing Steam Community metadata/tags/thumbnails) |
-| **Isolated per-edition matrix jobs (`summer`, `winter`)** | Sequential uploads in one runner risk cross-edition staging leakage (notably `rsync` without `--delete`) and conflate per-edition failures | MEDIUM | Independent `publish-summer` and `publish-winter` jobs gated by `steps.release.outputs.summer_changed` and `winter_changed` with separate `SUMMER_WORKSHOP_ID` / `WINTER_WORKSHOP_ID` |
-| **Durable headless SteamCMD authentication (zero token rot)** | Ephemeral `ubuntu-latest` runners trigger Steam Guard; static `config.vdf` tokens rot unpredictably (`game-ci/steam-deploy#56`) | HIGH | Generate fresh 30-second TOTP from `STEAM_SHARED_SECRET` **immediately after** `steamcmd` self-updates (avoiding 30s window expiry during bootstrap); dedicated unrestricted (`$5+` spent) Steam account owning `227300` |
-| **Anomaly-gated auto-pause + Fallback Release PR** | Hands-off Friday CI must never auto-publish corrupted/outage-skewed fuel prices or advance `state/published.json` on failed uploads | MEDIUM | Evaluate `fetch_summary.json` Core-blocking anomalies + validator status before SteamCMD; on block/failure, skip upload, keep `master` ledger unchanged, and emit/update persistent fallback Release PR + alert summary |
-| **Ledger advance strictly AFTER Workshop upload succeeds** | Advancing `state/published.json` before `workshop_build_item` succeeds causes permanent skipped updates on subsequent Fridays | LOW | Split Phase A staging from ledger commit: only push `state/published.json` / `CHANGELOG_*.md` update for editions whose SteamCMD upload returned exit `0` + verified `publishedfileid` |
-| **Sanitized changenotes & secret-masked CI logs** | Prevents VDF quote/newline injection and stops Steam credentials/TOTP codes leaking into public GitHub Actions logs (`GHSA-mj96-mh85-r574`) | LOW | Typed Python VDF generator & changenote sanitizer in `src/ets2_realism/publish/`; never echo raw SteamCMD login args; enforce Steamworks changenote length cap |
-| **Multi-day hidden-item verification spike (`PUB-V2-02`)** | Proving durable headless auth, ETS2 `1.62+` loading, and `421800` re-adoption against live Workshop IDs is unacceptable risk | MEDIUM | Separate hidden (`visibility "2"`) Workshop test item across `>= 2` consecutive calendar days verifying: (1) zero token rot across cold runners, (2) metadata preservation, (3) `0` `[unit]`/`[mods]` errors in `game.log.txt`, (4) SCS Workshop Uploader (`421800`) re-adoption after clearing `mod_items_data.sii` |
-
-#### Pillar 2: Real-World Summer & Winter Coach (`bus`) Speed Limits (`COACH-V2`)
-
-| Feature | Why Expected | Complexity | Notes |
-|---------|--------------|------------|-------|
-| **Consistent touring-coach modeling policy (M3 Class III)** | ETS2 Coaches DLC models long-distance seated touring coaches (all seats belted, ABS, no standing passengers, EU Directive `92/6/EEC` + `2002/85/EC` 100 km/h speed limiter) — not city standing buses | LOW | Document explicitly in `statutory_notes` and README: models Tempo-100 / T100 / Class-100 / belted touring coaches where national statute grants `100 km/h`, while enforcing EU `100 km/h` effective ceiling where raw code allows higher |
-| **Statutory Summer `bus` limits across all 36 Vanilla+DLC countries** | Currently **0/36** vanilla countries customize `bus` limits vs ETS2 `1.62`, leaving glaring vanilla errors (`CZ` `130`, `XK` `120`, `RO` `90/110/110`, `BE` `75/90/90`, `DK` `80`, `SE` `90`, `NL` `80` expressway, `DE` `80` expressway, `FI` `80` expressway, `LV` `80` local) | MEDIUM | Clean-room statutory citations from primary road acts (`StVO`, `RVV 1990`, `Wegcode`, `Trafikförordningen`, `Tieliikennelaki`, `OUG 195/2002`, `Act 361/2000`, `KET 131`, etc.) — zero `CC BY-SA` OSM copying |
-| **Statutory Winter `bus` speed reductions where real law lowers road ceilings below coach caps** | Winter edition promises accurate seasonal speed limits; currently **0/36** countries differ between Summer and Winter `bus` limits | LOW | Verified seasonal coach drops: **Finland** (`expressway: 100 -> 80` under `talvinopeusrajoitus`), **Estonia** (`expressway/motorway: 100 -> 90` if modeling summer 2+2 corridors), **Latvia** (`motorway: 100 -> 90` seasonal summer 100/110 stretches). **Key correction:** **Lithuania (`KET 131.3`) does NOT drop bus limits in winter** (`80/90/100` year-round because winter car ceilings `110/110` stay above bus caps) |
-| **Statutory Summer & Winter `bus` limits across all 20 European ProMods territories** | ProMods Companion & `compose-local` share the same canonical `data/laws/countries/*.json` registry; ProMods Europe players drive coaches into `IE`, `UA`, `BY`, `MD`, `CY`, `MT`, `GE`, `AD`, `LI`, etc. | MEDIUM | Audit all 20 European non-vanilla territories (`IE`, `BY`, `UA`, `MD`, `CY`, `MT`, `GE`, `AD`, `AX`, `FO`, `GG`, `GI`, `IM`, `JE`, `LI`, `MC`, `SJ`, `SM`, `VA` + verify `XK` vanilla) |
-| **Preservation of non-road blocks (`train`/`tram`) & country-specific lanes (`slow_road`)** | `bulgaria`, `romania`, and `turkey` include `slow_road` (`30 km/h`, `uncommon: true`) in `.speed_limit.bus`; 11+ countries include `train`/`tram` | LOW | Already handled by `synthesize_speed_limits_sii()`, must be regression-tested after updating all `bus` blocks in `data/laws/countries/*.json` |
-| **Synchronized `speed_audit_allowlist.json` & OSM drift-audit compatibility** | Existing monthly `osm-speed-audit.yml` already checks `bus` (`maxspeed:bus`) against `data/laws/` (`summer`); unacknowledged intentional differences (e.g., Tempo-100 vs standard bus, `CZ`/`UK` limiter choices) would spam monthly issues | LOW | Add clean-room statutory rationales in `data/laws/speed_audit_allowlist.json` for every legitimate Tempo-100 / EU-limiter / seasonal divergence |
-
-#### Pillar 3: ETS2 Game-Patch Drift Detector & Baseline Refresh CLI (`PATCH-V2`)
-
-| Feature | Why Expected | Complexity | Notes |
-|---------|--------------|------------|-------|
-| **Read-only `ets2-realism baseline diff` command** | Maintainer needs a fast, zero-mutation report immediately after Steam downloads ETS2 `1.63+` or a new map DLC to see exactly what changed | MEDIUM | Reuses `extract_baseline()` + cross-platform `resolve_game_dir()`, compares in-memory `BaselineBundle` against on-disk `data/baselines/ets2_*_def/` |
-| **Structured drift classification (`BREAKING` / `ACTION_REQUIRED` / `INFO`)** | Raw JSON diffs across 12,942 boards / 36 countries are unreadable noise; maintainer needs immediate signal on what breaks compilation vs harmless vanilla fuel changes | MEDIUM | Separates breaking structural drift (new/removed countries, new `dlc_*.scs` country defs, new `lane_speed_class` or `vehicle_speed_class`, unmapped new `gas_*` boards, removed locales/`tz_*` keys, new `extra_attributes`) from informational vanilla fuel/speed edits |
-| **Complete 6-domain ETS2 archive drift coverage** | Every baseline artifact consumed by `package/` and `registry/` must be covered: `version.scs`, `def.scs` (`countries`, `speed_limits`, `fuel_boards`), `locale.scs` (`active_locales`, `tz_keys`, `fp_keys`), and `dlc_*.scs` (`dlc_country_audit`) | MEDIUM | Specifically surfaces `mass_limit_per_axle_count[]`, `regions[]`/`region_areas[]`, `secondary_time_zone*`, `extra_attributes`, `vehicle_classes`, `lane_speed_class` sets, `gas_*` classifications & `excluded_fuel_keyword_boards` |
-| **Safe atomic `ets2-realism baseline refresh` command** | Replaces manual multi-step `baseline extract` + hand-verifying checksums + hunting downstream registry gaps | MEDIUM | Extracts to temp dir -> runs `verify_baseline_bundle()` (zero `.sii`/`.sui`, UTF-8 no-BOM LF, valid SHA-256) -> atomically swaps target baseline dir -> prints actionable checklist of downstream updates (`baseline_game_version`, unmapped boards, missing law files) |
-| **Dual human-readable Markdown/CLI table + `--json` output + scriptable exit codes** | Needed for both interactive terminal triage and automated/documented patch-day checklists | LOW | Exit `0` (clean / no drift), `2` (drift detected on `--fail-on-drift` or diff mode), `1` (missing game dir / extraction error) |
+| Area | Feature | Why Expected | Complexity | Notes |
+| --- | --- | --- | --- | --- |
+| **1. Local ProMods Sync** | **4-Edition Sequential Sync (`core` + `promods`, Summer & Winter)** | Maintainer publishes 4 Workshop items (`Core Summer`, `Core Winter`, `ProMods Summer = 3846827813`, `ProMods Winter = 3846828948`) every Friday; syncing only 2 forces manual `build-promods` + manual Workshop Uploader runs for the other 2 | MEDIUM | Extend `ets2-realism publish local-sync` with opt-in ProMods inclusion (e.g. `--include-promods` / `--promods-only` or `--edition-scope core\|promods\|all`, plus `--promods-summer-item-id` / `--promods-winter-item-id` & `--mod-dir` / `--require-all-packs`). Sequential execution prevents concurrent SteamCMD session collisions. |
+| **1. Local ProMods Sync** | **Local ProMods Rebuild from Frozen Phase A Snapshots** | Zero ProMods `.scs`/def files can ever enter GitHub Actions or the public repo (Option C IP boundary); ProMods editions must compile locally from user-installed ProMods archives (`EU + TGS + ME + MA`) paired with the exact Friday `realism-snapshot-{summer\|winter}.json` (verified via `SHA256SUMS.txt`) from the downloaded Phase A bundle or `snapshots-latest` | MEDIUM | Reuses `merge/promods_builder.py:build_promods_edition()` with `snapshot_path` + `checksums_path` from the Phase A bundle (`dist/snapshots/`), writing into an ephemeral temp staging dir (never tracked repo dirs). |
+| **1. Local ProMods Sync** | **Profile-Aware Offline SCS Validation (`profile="promods"`)** | `publish/vdf.py:prepare_steamcmd_upload()` currently hardcodes `validate_workshop_package(..., profile="core")` (line 456), which will falsely reject ProMods packages (e.g. >36 countries, `pm_fuel` locale modules) | LOW | Add `profile: PackageProfile = "core"` parameter to `prepare_steamcmd_upload()` so ProMods staging runs `validate_workshop_package(..., profile="promods")` with zero errors and zero warnings before writing the strict 4-key update VDF. |
+| **1. Local ProMods Sync** | **Gitignored Local ProMods Ledger (`state/promods_published.local.json`)** | Public `state/published.json` MUST remain Vanilla-only (`schema_version: 1`, 36-country Core editions only) so CI diffs and public repo history never leak local ProMods pack inventories, hashes, or country counts | LOW | Reuse `PublishedLedger` (`schema_version: 1`) schema in a separate gitignored file `state/promods_published.local.json` (add to `.gitignore`; explicitly **excluded** from `LOCAL_SYNC_ALLOWLISTED_GIT_FILES` so `--git-commit` never stages it). Compute canonical SHA-256 via `compute_workshop_canonical_sha256()` (stripping `package_version`) to skip unchanged ProMods uploads idempotently. |
+| **1. Local ProMods Sync** | **Launcher & Config Support (`scripts/local_workshop_sync.{ps1,cmd}`)** | Maintainer runs weekly Friday sync via Task Scheduler or double-click `.cmd` with zero secrets in `scripts/local_workshop_sync.local.json` | LOW | Extend `local_workshop_sync.ps1` with `-IncludeProMods`, `-ProModsSummerItemId`, `-ProModsWinterItemId`, `-ModDir`, `-RequireAllPacks`, env vars (`STEAM_PROMODS_SUMMER_ITEM_ID`, `STEAM_PROMODS_WINTER_ITEM_ID`, `ETS2_MOD_DIR`), and matching JSON keys in `local_workshop_sync.local.json` while preserving the strict forbidden-secret-key rejection guard. |
+| **2. Steam Web API Probe** | **Read-Only `GetPublishedFileDetails` Smoke Probe (`PUB-V2X-01`)** | SteamCMD can occasionally return `Success.` while Valve's Workshop backend delays or drops item propagation; verifying live `time_updated` advanced confirms subscribers actually see the new build | MEDIUM | Unauthenticated HTTPS `POST` (`application/x-www-form-urlencoded`: `itemcount=1&publishedfileids[0]=<id>`) to `https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/`. Zero API keys or Steam secrets required. |
+| **2. Steam Web API Probe** | **Pre-Upload Baseline Capture + Bounded Post-Upload Polling** | Comparing `post.time_updated > pre.time_updated` requires knowing the item's `time_updated` *before* `workshop_build_item` executes, plus bounded retry/backoff because Steam's public API edge cache often lags 3–15 seconds behind Workshop commit | MEDIUM | Capture baseline `time_updated` right before `run_steamcmd_publish()` (non-fatal if initial query fails — fall back to `post.time_updated >= upload_started_epoch - skew_tolerance`); post-upload poll with bounded attempts (e.g. `3`–`4` attempts with short backoff, per-request timeout `<= 10s`, total cap `<= 30s`). |
+| **2. Steam Web API Probe** | **Warn-by-Default Receipt/Summary + `--strict-smoke-probe` Opt-In Hard Fail** | Transient Valve Web API 502/503 outages or CDN caching delays must NOT roll back a confirmed 5-part SteamCMD upload receipt or cause duplicate re-uploads by default; strict operators can still opt in to hard failure | LOW | Attach a structured `SmokeProbeResult` (`status: "confirmed" \| "stale_timestamp" \| "api_error" \| "skipped"`, `pre_time_updated`, `post_time_updated`, `attempts`, `http_status`, `detail`) to `LocalSyncEditionOutcome` / `SteamCmdPublishReceipt` (optional nullable field preserving `schema_version: 1` backward compatibility), render clearly in text/JSON/step-summary, and fail edition/exit non-zero **only** when `--strict-smoke-probe` is explicitly set. |
+| **3. Global Coach Audit** | **Exact 170 Remaining Non-European Countries Statutory Coach (`bus`) Audit** | Phase 12 audited **55** unique European countries (`36` Vanilla+DLC + `20` ProMods EU overlapping on `XK`); the remaining **170** territories (`55 + 170 = 225`) in `data/laws/countries/` are used directly by ProMods ME/MA/TGS and `compose-local` map combos and currently contain unverified v1.0 baseline `bus` values | HIGH | Audit all **170** remaining `data/laws/countries/*.json` files against clean-room primary national traffic statutes (`CC BY 4.0` — zero OSM `CC BY-SA` copying), applying regional statutory M3 Class III touring-coach policy (noting EU `2002/85/EC` 100 km/h limiter does **not** apply outside Europe). |
+| **3. Global Coach Audit** | **3-Class `motorway.urban_limit` Parity Across Remaining 22 ProMods Territories** | Direct inspection proves **exactly 22** of the 170 remaining territories (`AM, AZ, GL` + 8 PM ME + 4 PM MA + 7 PM TGS) currently set `motorway.urban_limit == local_road.urban_limit` (50/60/80 km/h), while all 148 other territories already have `motorway.urban_limit == motorway.limit` | MEDIUM | Apply the exact Phase 12 rule: enforce 3-class (`car`, `truck`, `bus`) `motorway.urban_limit` parity on motorway-bearing countries (`AM, AZ, CN, DZ, EG, IL, IQ, JO, KG, KZ, LB, LY, MA, SA, SY, TJ, TM, TN, UZ` — verifying urban-motorway exceptions like `IL`/`SA` statutorily) while preserving microstate/no-motorway `motorway.urban_limit == local_road.urban_limit` on `GL` (Greenland) and any verified no-motorway territories (e.g. `PS`, `MN`). |
+| **3. Global Coach Audit** | **Full 225/225 Regression Pins + Clean-Room `speed_audit_allowlist.json` Rationales** | Prevents future drift or accidental `bus == truck` regressions across all 225 territories and keeps the monthly quarantined OSM drift audit signal clean | MEDIUM | Extend `tests/test_coach_speed_limits.py` to pin all **225/225** Summer & Winter `bus` tuples (split cleanly into audited European 55 + audited Global 170, verifying `len(ALL) == 225`), verify `0` `ETS2R-INV-LICENSE-TAINT` violations, and document statutory divergences in `data/laws/speed_audit_allowlist.json`. |
+| **4. Py3.14 Coverage & Polish** | **Python 3.14 Primary CI + Fast `sysmon` Branch Coverage (`>= 85%`)** | Python 3.14 + `coverage.py` 7.9.1+ enables fast `PEP 669` `sysmon` branch coverage (previously impossible on 3.12 without slow `ctrace`), catching untested error/fallback branches across `publish/` and `merge/` | MEDIUM | Upgrade primary CI `quality` job in `.github/workflows/ci.yml` to Python `3.14`, enable `--cov-branch` with `COVERAGE_CORE=sysmon` and `--cov-fail-under=85`, and raise/maintain combined line+branch coverage comfortably above `85%`. |
+| **4. Py3.14 Coverage & Polish** | **Python 3.12 Compatibility CI Job (`requires-python = ">=3.12"`)** | Standalone wheel users on LTS Linux/macOS/Windows still run Python 3.12; upgrading primary CI to 3.14 without a 3.12 test job risks silently introducing 3.13/3.14-only stdlib syntax or APIs | LOW | Add a lightweight `compat-py312` job in `.github/workflows/ci.yml` running offline `pytest` (no `--cov-branch` so it stays fast without `ctrace` fallback) + wheel smoke test on Python `3.12`, while keeping `requires-python = ">=3.12"`, `ruff.target-version = "py312"`, and `basedpyright.pythonVersion = "3.12"`. |
+| **4. Py3.14 Coverage & Polish** | **Closure of 3 Minor v2.0 Advisories + `2.1.0` Version Bump** | Closes all remaining non-blocking items from `v2.0-MILESTONE-AUDIT.md` and aligns package metadata (`pyproject.toml` is still `1.1.0`) with the `v2.1` release | LOW | (1) Simplify `publish/_io.py:is_dir_junction()` (and optionally `validate/workshop.py:_is_dir_junction()`) to direct `path.is_junction()`; (2) fix `_MD_ITALIC_ASTERISK_RE` in `publish/vdf.py` so parenthesized/comma-adjacent globs like `(*.sii) and (*.sui)` keep `*`; (3) add `--retry 3 --retry-delay 5 --max-time 60` to both `curl` lines in `.github/workflows/phase-a-release.yml:346,499`; (4) bump `pyproject.toml`, `src/ets2_realism/__init__.py` fallback, `uv.lock`, and synced docs to `2.1.0`. |
 
 ---
 
-### Differentiators (Competitive Advantage)
+### Differentiators (High Value, Aligned with Core Value)
 
-Features that elevate ETS2 Country Realism v2.0 well above manual Workshop mod workflows and competing speed/fuel mods.
+Capabilities that go beyond bare minimums and materially improve operator confidence, determinism, and safety.
 
-| Feature | Value Proposition | Complexity | Notes |
-|---------|-------------------|------------|-------|
-| **Core-vs-Extended Anomaly Policy Engine (`publish gate`)** | Prevents Friday Core Workshop publishing from being needlessly blocked by remote Tier 3 staleness (`>180d` on non-European territories) or extended global FX warnings, while **strictly blocking** on Core 36 EU Tier 1 feed outages, Core `±25%` price-spike trips, or validator warnings | MEDIUM | Configurable severity policy in typed Python (`src/ets2_realism/publish/gate.py`), unit-tested against synthetic `fetch_summary.json` failure modes |
-| **Auto-Recovery / Idempotent Partial-Publish Ledger** | If `publish-summer` succeeds and `publish-winter` fails mid-run (transient Steam CDN outage), ledger records Summer's new SHA-256/version while keeping Winter pending for fallback PR / retry without duplicate Summer uploads | MEDIUM | Per-edition publish receipts merged cleanly by a final `finalize-release` CI job |
-| **One-click `workflow_dispatch` Safe Modes (`dry_run`, `target_edition`, `hidden_spike`)** | Allows maintainer to test full CI plumbing (VDF rendering, anomaly gate, artifact upload) or force-republish a single edition without risking live Workshop IDs | LOW | Explicit `target_env` (`spike` vs `prod`) protected by separate GitHub Environments (`steam-workshop-spike` vs `steam-workshop-prod`) |
-| **Coach Tempo-100 & Seasonal Policy Matrix Documentation** | Players using ETS2 Coaches DLC immediately understand *why* DE/AT/PL/NL/BE/DK/SE/FR/FI/CZ/UK behave as they do (Tempo-100 vs standard bus, EU 100 km/h limiter, UK `<=12m` vs `>12m`, Finland winter drop) — eliminating "bug report" churn on Steam Workshop comments | LOW | Auto-generated or curated statutory table embedded in docs & Workshop description links |
-| **Downstream Readiness Cross-Check in `baseline diff` (`--check-registry`)** | Not only diffs `old_baseline` vs `new_baseline`, but immediately cross-checks the newly extracted ETS2 patch against `data/mappings/ets2_countries.json`, `data/laws/countries/`, `totems.py` board mappings, and `paths.py` `DEFAULT_BASELINE_REL` — flagging every unmapped new `gas_*` board or new DLC country on patch day | MEDIUM | Turns a 2-hour ETS2 major-update triage into a 10-second deterministic checklist |
-| **Optional `--verify-build` Post-Refresh Smoke Gate** | `baseline refresh --verify-build` compiles Summer & Winter Core editions in a temp dir against the refreshed baseline and runs the full Offline SCS Workshop Validator (`00001`–`00010`) before concluding | LOW | Guarantees an ETS2 `1.63+` refresh never breaks mod compilation or validator compliance |
-
----
-
-### Anti-Features (Commonly Requested, Often Problematic)
-
-Features that look tempting for v2.0 but introduce legal taint, reliability hazards, or unnecessary scope creep.
-
-| Anti-Feature | Why Requested | Why Problematic | Alternative |
-|--------------|---------------|-----------------|-------------|
-| **Static `config.vdf` session token as primary CI auth** | Simpler initial setup (`base64 config.vdf` secret) | Steam session tokens in `config.vdf` expire/rot unpredictably (`game-ci/steam-deploy#56`), silently breaking Friday CI until manual local re-login | Use fresh 30s TOTP from `STEAM_SHARED_SECRET` generated **after** `steamcmd` self-update (and prove multi-day durability in `PUB-V2-02`) |
-| **Sequential Summer + Winter uploads in a single SteamCMD job** | Fewer YAML lines in workflow | Shared staging directory / `rsync` without `--delete` (`m00nl1ght-dev/steam-workshop-deploy` historical bug) risks leaking Summer files into Winter Workshop item | Strictly isolated per-edition matrix jobs (`publish-summer`, `publish-winter`) with separate workspaces and `publishedfileid`s |
-| **Setting `title`, `description`, `previewfile`, `visibility` on every weekly VDF update** | "Keep everything in Git as single source of truth" | Overwrites Steam Workshop BBCode formatting, Steam Community tags/categories, Workshop visibility, or re-uploads thumbnails needlessly every Friday | Omit `title`, `description`, `previewfile`, and `visibility` in routine update VDFs; only include `appid`, `publishedfileid`, `contentfolder`, and `changenote` |
-| **Auto-updating `data/laws/` directly from `westnordost/osm-legal-default-speeds`** | Fast way to populate all 56 European countries' `bus` limits | **`CC BY-SA 2.0` ShareAlike license contamination** (`ETS2R-INV-LICENSE-TAINT`) breaks MIT / `CC BY 4.0` licensing; OSM `maxspeed:bus` also conflates standing city buses (`80`) with Tempo-100 coaches (`100`) | Author all `bus` updates from official national statutes & EU directives; keep OSM strictly in AST-quarantined monthly CI drift audit |
-| **Auto-mutating `data/laws/` or `totems.py` during `baseline refresh`** | "Fully automatic ETS2 1.63+ zero-touch patch upgrade" | Blindly adopting SCS's vanilla fuel prices, guessed speed limits, or unknown `gas_*` sign board country/grade heuristics reintroduces vanilla bugs (`CZ 130` bus, wrong `lights_mandatory`, misclassified fuel signs) | `baseline refresh` updates **only** clean-room `data/baselines/` JSONs and outputs a crisp actionable checklist for human-reviewed law/totem updates |
-| **Running `baseline diff` against SCS archives in GitHub Actions CI** | "Automatically detect ETS2 patches in CI" | Redistributing or downloading copyrighted ETS2 `def.scs`/`locale.scs` game files into public CI runners violates Steam/SCS EULA and requires Steam credentials | Run `baseline diff` / `baseline refresh` locally against the maintainer's legal Steam ETS2 install (`resolve_game_dir()`) |
-| **Checking in raw `.sii`/`.sui` game files during `baseline refresh`** | Easier visual `git diff` | Violates clean-room copyright boundary and trips `verify_baseline_bundle()` raw-SCS prohibition | Commit only structured clean-room JSON schemas (`countries.json`, `speed_limits.json`, `fuel_boards.json`, `locales.json`, `manifest.json`); keep optional `--raw-cache-dir` strictly outside `data/` and gitignored |
+| Area | Feature | Value Proposition | Complexity | Notes |
+| --- | --- | --- | --- | --- |
+| **1. Local ProMods Sync** | **Automatic ProMods Changenote Synthesis from Core Changelog + ProMods Pack Manifest** | ProMods Workshop subscribers see accurate, concise plain-text release notes (build date, ISO-week version, discovered ProMods packs e.g. `EU + TGS + ME + MA`, patched country count, and summary of weekly fuel/speed changes) capped cleanly at `<= 8,000` UTF-8 bytes | LOW | Reuses `format_plain_text_changenote()` in `publish/vdf.py`; avoids stale generic one-liners while never leaking local filesystem paths or usernames. |
+| **1. Local ProMods Sync** | **Fallback Snapshot Acquisition from Rolling `snapshots-latest` GitHub Release** | Allows `--promods-only` local sync (e.g. immediately after a new ProMods 2.86 release mid-week when no new Friday Phase A artifact exists or retention expired) using `gh release download snapshots-latest` + `SHA256SUMS.txt` verification | LOW | Reuses `registry/snapshot.py:verify_snapshot_file()` with constant-time `hmac.compare_digest`; still defaults to the Phase A bundle's `dist/snapshots/` when running full 4-edition Friday sync so Core and ProMods are 100% snapshot-identical. |
+| **1. Local ProMods Sync** | **Per-Edition Independent Isolation Across All 4 Editions** | A failed ProMods build/upload (e.g. missing local ProMods archive or expired ProMods item ID) never blocks or rolls back already-succeeded Core Summer/Winter uploads or Core ledger finalization, and vice versa | MEDIUM | Mirrors Phase 14's per-edition selective ledger finalization: Core updates `state/published.json`, ProMods updates `state/promods_published.local.json`; each edition reports its own status (`uploaded`, `skipped_unchanged`, `dry_run_prepared`, `failed`, `skipped_not_targeted`). |
+| **2. Steam Web API Probe** | **Injectable Transport Seam + Zero-New-Dependency Probe Module** | Keeps `uv.lock` frozen with zero new PyPI deps and preserves `publish/`'s AST DAG wall (`httpx` forbidden in `publish/`) via stdlib `urllib.request` + strict `https://api.steampowered.com/` allowlist + injectable `http_post` callable for 100% deterministic offline unit tests | LOW | Also validates `response.publishedfiledetails[0].result == 1` and matching `publishedfileid` string, guarding against malformed JSON, redirected hosts, oversized bodies (`read_stream_bounded` / bounded read), and `visibility != 0` warnings. |
+| **2. Steam Web API Probe** | **Cloud Phase B & `steamcmd-run` CLI Reuse** | Exposing `--smoke-probe` / `--strict-smoke-probe` directly on `ets2-realism publish steamcmd-run` as well as `publish local-sync` means both local operators and opt-in Cloud Phase B (`phase-a-release.yml`) / `workshop-spike.yml` get identical post-upload verification | LOW | Default off or opt-in on raw `steamcmd-run` (to keep existing low-level unit/CLI contracts backward-compatible) and enabled by default (warn-only) on `publish local-sync`. |
+| **3. Global Coach Audit** | **Explicit Regional Statutory Policy Taxonomy (EU vs Non-EU Limiter Regimes)** | Documenting clearly in `docs/USER_GUIDE.md` & `speed_audit_allowlist.json` that non-European jurisdictions do NOT follow EU Directive `2002/85/EC` (e.g., US `70 mph`, Australia `100 km/h` ADR 65 speed limiter, Japan `100 km/h` expressway, GCC `100 km/h` vs `80 km/h`, CIS/TGS `90 km/h`) prevents contributor confusion and false bug reports | LOW | Directly strengthens clean-room provenance and maps cleanly onto the 10-region inventory below. |
+| **4. Py3.14 Coverage & Polish** | **Targeted Branch-Coverage Gap Hardening (`publish/`, `merge/`, `cli/`)** | Switching from line-only (`91.56%`) to combined line+branch coverage typically drops reported percentages by 4–8 percentage points; adding targeted tests for untested `if/else` error branches keeps CI comfortably above `85%` (target `>= 88%`) while catching real edge-case bugs | MEDIUM | Especially impactful for the new ProMods local-sync and Steam Web API smoke-probe code paths plus existing `publish/local_sync.py` / `publish/vdf.py` edge cases. |
 
 ---
 
-## Pillar 1 Deep Dive: SCS Workshop Uploader vs SteamCMD Mechanics
+### Anti-Features (Commonly Requested, Explicitly DO NOT Build)
 
-### Exact File & Metadata Contract
+Features that create license contamination, IP/security leaks, schema breakage, or operational fragility.
 
-| Aspect | SCS Workshop Uploader GUI (`AppID 421800`) | SteamCMD `+workshop_build_item` (`AppID 227300`) | Required Compatibility Behavior in v2.0 |
-|--------|--------------------------------------------|--------------------------------------------------|-----------------------------------------|
-| **Target AppID** | `421800` (Uploader tool itself targets `227300`) | `"appid" "227300"` (Euro Truck Simulator 2) | Hardcode `227300` in VDF generator; reject `421800` |
-| **Root Directory (`contentfolder`)** | Contains `versions.sii` + package subdir(s) (`universal/`) | Exact same directory (`dist/workshop/{summer,winter}/`) | Zero layout differences — same validated tree feeds both GUI and SteamCMD |
-| **`versions.sii`** | Required at Workshop root; maps `package_version_info` units to package folders (`package_name: "universal"`) | Uploaded verbatim as raw payload inside `contentfolder` | Single `package_version_info : .universal { package_name: "universal" }` (verified by Offline SCS Validator) |
-| **`universal/manifest.sii`** | Must **omit** `compatible_versions[]` (inherited from `versions.sii`) and `display_name` (uses Workshop listing title); must set `mp_mod_optional: true` | Uploaded verbatim; SteamCMD does **not** check these rules | Enforced 100% by Offline SCS Validator prior to VDF generation |
-| **Preview Image (`mod_icon.jpg` vs `previewfile`)** | `universal/mod_icon.jpg` (`276x162` `.jpg`, `<1 MB`) is Mod Manager icon; Workshop listing thumbnail is uploaded separately in GUI | `universal/mod_icon.jpg` stays in `contentfolder`; **omit** `"previewfile"` from update VDF to preserve Workshop listing thumbnail | Never pass `previewfile` on routine weekly updates (optional explicit `--preview-file` flag for one-off thumbnail updates) |
-| **Listing Metadata (`title`, `description`, `visibility`, Steam tags)** | Managed in GUI form / Steam Community page | Official Steamworks spec: **omitting** `title`, `description`, `previewfile`, `visibility` preserves existing Steam Community values and tags | Routine update VDF contains **only** `appid`, `publishedfileid`, `contentfolder`, `changenote` |
-| **Changelog (`changenote`)** | Entered in Uploader GUI changelog box | `"changenote"` key in VDF (displayed on Steam Workshop Change Notes tab) | Generate compact, VDF-escaped summary from `CHANGELOG_{SUMMER,WINTER}.md` (`<= 8,000` bytes, no unescaped `"` or `\`) |
-| **Re-Adoption Semantics (`421800` <-> SteamCMD)** | Uploader tracks owned items locally in `<Documents>/Euro Truck Simulator 2/mod_items_data.sii` (or Uploader user data cache) synced from Steam Cloud/UGC | Updating an existing `publishedfileid` under the **same Steam owner account** mutates the Steam UGC item server-side without changing its ID or Workshop structure | `PUB-V2-02` spike MUST verify: SteamCMD updates `publishedfileid` -> clear local `mod_items_data.sii` -> launch SCS Workshop Uploader (`421800`) -> confirm item re-appears and accepts a GUI update cleanly |
-
-### Minimal Verified Update VDF Structure
-
-```vdf
-"workshopitem"
-{
-	"appid"		"227300"
-	"publishedfileid"		"<EDITION_WORKSHOP_ID>"
-	"contentfolder"		"/abs/path/to/dist/workshop/summer"
-	"changenote"		"v1.62-2026.50: Weekly European fuel prices & FX update (36 countries)."
-}
-```
-
-### Anomaly-Gate Classification Policy (Auto-Publish vs Fallback PR)
-
-| Signal Source | Blocking (`PAUSE` -> Fallback Release PR + Alert) | Non-Blocking (`PROCEED` -> Log in Step Summary & Changenote) |
-|---------------|---------------------------------------------------|--------------------------------------------------------------|
-| **Offline Quality Gates (`ruff`, `basedpyright`, `pytest`)** | Any non-zero exit | — |
-| **Offline SCS Workshop Validator (`workshop` + `local`)** | Any `ERROR` (`00001`–`00010`) **or** any `WARNING` (`WARN 00001`/`00002`) | — |
-| **Snapshot Verification (`snapshot-verify` + `SHA256SUMS`)** | Any checksum or schema failure | — |
-| **FX Providers (`fetch_summary.json`)** | Any Core-36 currency FX failure (`EUR` cross-rate missing or `ERROR`-severity FX outage) | Extended non-Core global FX warnings (`extended_fx_alerts` outside the 36 Core currencies) |
-| **Tier 1 EU Core Fuel Feeds** | Any EU Tier 1 feed failure (`eu_tier1_feeds_failed > 0`) or `ERROR`-severity alert affecting any Core-36 country | Single-country Tier 2 non-Core portal fallback |
-| **Price Jump Circuit Breakers (`±25%` WoW)** | Any circuit-breaker trip on a Core-36 country (signals upstream unit/parse corruption, e.g., pence vs GBP) | Circuit-breaker trip exclusively on a non-Core global territory (logged for review) |
-| **Tier 3 Staleness (`stale_tier3_curated >180d`)** | — (never blocks Core EU Friday release) | Logged as informational rollup in Step Summary |
-| **Diff Gate (`summer_changed` / `winter_changed`)** | `false` -> clean `no-op` skip (not an error, no Fallback PR) | `true` -> triggers isolated edition publish job |
+| Anti-Feature | Why Requested | Why Problematic | Better Alternative |
+| --- | --- | --- | --- |
+| **Cloud GitHub Actions Auto-Publishing for ProMods Editions** | "Why not publish all 4 editions in `phase-a-release.yml`?" | Violates Option C IP boundary & ProMods EULA: building ProMods Companion requires proprietary ProMods `.scs` archives, which must NEVER be uploaded to GitHub Actions, git repos, or public artifacts. Also violates zero-cloud-secret protection for primary Steam account `76561198446171414`. | Keep ProMods builds and uploads strictly local via `publish local-sync` + native SteamCMD `cached_login`. |
+| **Storing ProMods Hashes/Editions in Public `state/published.json`** | "Keep one single ledger file for all 4 editions." | Breaks locked `state/published.json` `schema_version: 1` (`editions: dict[Season, PublishedEditionState]` with `extra="forbid"`), breaks Phase A CI diff-gating, and leaks private local ProMods pack versions/filenames into public Git history. | Use a separate gitignored `state/promods_published.local.json` with identical `PublishedLedger` v1 schema, excluded from `LOCAL_SYNC_ALLOWLISTED_GIT_FILES`. |
+| **Using `ISteamRemoteStorage/GetPublishedFileDetails` to Mutate/Write or Requiring a Steam Web API Key** | "Use an authenticated Steamworks Web API key for richer Workshop queries." | Introduces a secret (`STEAM_WEB_API_KEY`) into local/CI environments for zero benefit: `GetPublishedFileDetails/v1` is public and unauthenticated for public Workshop items (`visibility == 0`). | Keep the smoke probe 100% read-only and unauthenticated; degrade gracefully with a warning on hidden/friends-only items where public `GetPublishedFileDetails` omits `time_updated`. |
+| **Hard-Failing Local Sync by Default When Steam Web API Lags or Returns 5xx** | "Fail the build immediately if `time_updated` didn't change on the first check." | Steam's public Web API frequently caches `publishedfiledetails` for 5–60s or returns transient 502/503s even after `workshop_build_item` succeeded. Hard-failing by default would leave the local ledger un-advanced after a live upload, causing redundant uploads next run. | Warn by default (preserving 5-part SteamCMD receipt as source of truth for ledger advancement) and offer opt-in `--strict-smoke-probe` for operators who want hard exit-code failure. |
+| **Copying OSM `maxspeed:coach` / `westnordost/osm-legal-default-speeds` Values into `data/laws/countries/`** | "Automate the 170-country Coach audit directly from OSM data." | **Severe license-taint violation (`ETS2R-INV-LICENSE-TAINT`)**: OSM data is `ODbL` / `CC BY-SA` and cannot feed `CC BY 4.0` curated law files or mod builds. | Audit strictly from primary national statutes, road-traffic acts, transport ministry gazettes, and clean-room legal references; keep `audit/osm_speeds.py` quarantined as a read-only drift advisor only. |
+| **Inventing Unverified Calendar-Based Winter Coach Speed Drops Outside Europe** | "Give Canada, Japan, Mongolia, and Kazakhstan winter drops like Finland/Estonia." | Factually inaccurate: unlike Finland/Estonia, non-European snow-belt jurisdictions (`CA`, `JP`, `KZ`, `MN`, `CN`, `US`, `KG`) do **not** have statutory calendar-based national winter speed-limit drops for coaches — they use dynamic Variable Speed Limits (VSL), mandatory winter tires/chains, or ad-hoc weather orders. | Keep `winter == summer` for non-European territories unless a primary national statute mandates a fixed calendar winter speed reduction, and document this policy explicitly. |
+| **Enabling `--cov-branch` Under `COVERAGE_CORE=sysmon` on Python 3.12 CI** | "Run identical branch coverage on both 3.14 and 3.12 jobs." | CPython 3.12 lacks PEP 669 branch-arc hooks; `coverage.py` emits fallback warnings and drops to slow `ctrace` on 3.12. | Run `--cov-branch` with `COVERAGE_CORE=sysmon` on the primary **Python 3.14** CI job; run the **Python 3.12** compatibility job without `--cov` (fast functional + wheel smoke verification). |
+| **Adding `httpx` or `merge/` Imports Directly Inside `src/ets2_realism/publish/`** | "Just import `build_promods_edition` and `httpx` in `publish/local_sync.py`." | Breaks `tests/test_cli_scaffold.py:test_phase5_ast_dag_isolation_walls` (which enforces `publish/` cannot import `fetch`, `merge`, `audit`, `cli`, `httpx`, or `openpyxl`). | Inject a `ProModsBuilder` protocol/callback from `cli/publish_cmd.py` (top of DAG) into `publish/local_sync.py`, and use stdlib `urllib.request` (with injectable transport) for the read-only Steam Web API smoke probe. |
 
 ---
 
-## Pillar 2 Deep Dive: European Statutory Coach (`bus`) Speed Limits Audit
+## Exact Scope & Regional Breakdown of the Remaining Unaudited Countries (`data/laws/countries/`)
 
-### Modeling Standard for `vehicle_speed_class: bus` (ETS2 Coaches DLC)
+### Critical Count Reconciliation (`55 + 170 = 225`, Not `56 + 169`)
 
-- **Vehicle Class Modeled:** Modern long-distance **Class III touring coach** (EU category **M3**, GVM > 3.5 t, all passenger seats equipped with seatbelts, zero standing passengers, ABS, no trailer, compliant with **EU Directive `92/6/EEC` as amended by `2002/85/EC`** factory speed limiter capped at **`100 km/h`**).
-- **Tempo-100 / Class-100 Policy:** Where national traffic law grants a higher `100 km/h` speed limit to certified/belted touring coaches (e.g., Germany *Tempo-100*, Austria, Switzerland, Netherlands *T100*, Belgium *autocar*, Denmark *Tempo-100*, Sweden belted *tung buss*, Finland *linja-auto 100*, Poland *Art. 20 ust. 4*, Hungary *KRESZ §26*, Norway Class III, France *R413-10*), v2.0 models the **touring coach (`100 km/h`)** rather than city standing-room buses (`70–80 km/h`), matching ETS2 Coaches DLC gameplay.
-- **EU Speed-Limiter Ceiling Policy (`CZ`, `RO`, `UK`):**
-  - **Czechia (`CZ`):** `Act No. 361/2000 Coll. §18(3)` textually lists `130 km/h` motorway / `110 km/h` expressway for `autobus`, **but** `§18(5)` prohibits exceeding vehicle technical speed limits, and EU Directive `2002/85/EC` caps all M2/M3 coaches at `100 km/h`. **Recommended v2.0 value: `50 / 90 / 100 / 100`** (down from vanilla's wildly unrealistic `50 / 90 / 110 / 130`), with `speed_audit_allowlist.json` rationale citing `§18(5)` + `2002/85/EC`.
-  - **Romania (`RO`):** `OUG 195/2002 Art. 50(1)(b)` sets Category D buses to `50` urban / **`80`** rural / **`90`** expressway & E-roads / `110` motorway (technically capped at `100` by `2002/85/EC`). **Recommended v2.0 value: `50 / 80 / 90 / 100`** (fixing vanilla's wrong `90` rural, `110` expressway, and EU-exceeding `110` motorway; alternatively `110` on motorway if matching literal statute — both flagged clearly for Phase planning).
-  - **United Kingdom (`GB` — mph):** *Road Traffic Regulation Act 1984 Sch. 6* / *Highway Code Rule 124* sets coaches **≤ 12 m** to `30 / 50 / 60 / 70 mph` and coaches **> 12 m** to `30 / 50 / 60 / 60 mph`, while UK/EU speed limiters cap coaches at `100 km/h` (`62 mph`). **Recommended v2.0 value: `30 / 50 / 60 / 60 mph`** for realistic modern 13–15 m touring coaches (or keep `70 mph` for ≤ 12 m literal statute — flagged as an explicit Phase decision with `allowlist` documentation).
-- **Zero `CC BY-SA` Taint:** Every number below is sourced strictly from official national road-traffic statutes, government ministries, and EU directives — **never** copied from OSM/`westnordost`.
+Direct programmatic inspection of `data/laws/countries/*.json` (`225` files), `data/mappings/ets2_countries.json`, and `tests/test_coach_speed_limits.py` establishes the **exact** baseline count:
 
-### Table A: All 36 ETS2 `1.62` Vanilla+DLC Countries (`urban / local_road / expressway / motorway`)
+- **Total territories in registry:** **`225`**
+- **Vanilla+DLC Core (`vanilla_1_62 == true`):** **`36`** (`AL, AT, BA, BE, BG, CH, CZ, DE, DK, EE, ES, FI, FR, GB, GR, HR, HU, IS, IT, LT, LU, LV, ME, MK, NL, NO, PL, PT, RO, RS, RU, SE, SI, SK, TR, XK`)
+- **ProMods Europe audited in Phase 12 (`PROMODS_EU_20_ISO2S`):** **`20`** (`AD, AX, BY, CY, FO, GE, GG, GI, IE, IM, JE, LI, MC, MD, MT, SJ, SM, UA, VA, XK`)
+- **Overlap:** **`XK` (Kosovo)** belongs to **both** sets (`36 + 20 - 1 = 55` unique European countries pinned in `tests/test_coach_speed_limits.py:AUDITED_EUROPEAN_ISO2S`).
+- **Exact remaining unaudited territories for v2.1:** **`170`** (`225 - 55 = 170`).
+  - *Note:* Three territories present in `merge/promods_fuel.py:PM_EU_PREFIX_TO_ISO2` — **`AM` (Armenia), `AZ` (Azerbaijan), and `GL` (Greenland)** — were **not** in Phase 12's 55-country set and are included inside these **170** remaining territories.
 
-*(Units are `km/h` except `GB` in `mph`. Bold rows indicate concrete discrepancies vs ETS2 `1.62` vanilla or seasonal Winter changes.)*
+### Current Baseline Telemetry Across the 170 Unaudited Territories
 
-| ISO2 | ETS2 Slug | ETS2 1.62 Vanilla `bus` | Recommended Summer `bus` | Recommended Winter `bus` | Delta vs 1.62? | Winter Drop? | Statutory Basis & Notes | Confidence |
-|------|-----------|-------------------------|--------------------------|--------------------------|----------------|--------------|-------------------------|------------|
-| **AL** | `albania` | `40 / 70 / 90 / 90` | **`40 / 80 / 90 / 100`** | `40 / 80 / 90 / 100` | **YES** (`loc +10`, `mw +10`) | No | *Kodi Rrugor Art. 140*: secondary interurban `80`, primary interurban `90`, motorway `100` coach cap (general `110`) | MEDIUM |
-| AT | `austria` | `50 / 80 / 100 / 100` | `50 / 80 / 100 / 100` | `50 / 80 / 100 / 100` | No | No | *StVO §58 / KFG*: touring coaches `80` rural, `100` *Schnellstraße* & *Autobahn* (`90` night 22:00–05:00 on select Alpine routes) | HIGH |
-| BA | `bosnia` | `50 / 80 / 100 / 100` | `50 / 80 / 100 / 100` | `50 / 80 / 100 / 100` | No | No | *ZOBS BiH*: coaches `80` rural, `100` expressway & motorway | HIGH |
-| **BE** | `belgium` | `50 / 75 / 90 / 90` | **`50 / 70 / 90 / 100`** | `50 / 70 / 90 / 100` | **YES** (`loc -5`, `mw +10`) | No | *KB 1 Dec 1975 Art. 11.2*: `75` is a vanilla LU copy-paste bug! Flanders rural `70` (Wallonia `90`), divided 2x2 `90`, belted `autocar` w/ 100 limiter **`100`** on motorways | HIGH |
-| BG | `bulgaria` | `50 / 80 / 90 / 100` *(+slow 30)* | `50 / 80 / 90 / 100` *(+slow 30)* | `50 / 80 / 90 / 100` *(+slow 30)* | No | No | *ЗДвП чл. 21(1)*: Cat D `50` urban, `80` rural, `90` expressway (*скоростен път*), `100` motorway; preserve `slow_road: 30` | HIGH |
-| CH | `switzerland` | `50 / 80 / 100 / 100` | `50 / 80 / 100 / 100` | `50 / 80 / 100 / 100` | No | No | *VRV Art. 5 Abs. 2 lit. a*: *Gesellschaftswagen* (non-articulated, no standing) `80` rural, `100` *Autostrasse* & *Autobahn* | HIGH |
-| **CZ** | `czech` | `50 / 90 / 110 / 130` | **`50 / 90 / 100 / 100`** | `50 / 90 / 100 / 100` | **YES** (`exp -10`, `mw -30`) | No | *Act 361/2000 Sb. §18(3) & §18(5)* + *EU 2002/85/EC*: §18(5) enforces vehicle technical 100 km/h limiter cap (vanilla `130` is raw text ignoring §18(5)) | HIGH |
-| **DE** | `germany` | `50 / 80 / 80 / 100` | **`50 / 80 / 100 / 100`** | `50 / 80 / 100 / 100` | **YES** (`exp +20`) | No | *StVO §18 Abs. 5 Nr. 3*: Tempo-100 touring coaches allowed `100` on *Autobahnen* AND structurally separated dual-carriageway *Kraftfahrstraßen* (matching `car=0` expressway semantics; keep `80` if modeling undivided expressways) | HIGH |
-| **DK** | `denmark` | `50 / 80 / 80 / 80` | **`50 / 80 / 80 / 100`** | `50 / 80 / 80 / 100` | **YES** (`mw +20`) | No | *Færdselsloven* & *Tempo 100-busser Bekendtgørelse* (2016+): Tempo-100 certified coaches (incl. mutually recognized DE/NO coaches) **`100`** on motorways (`80` rural/expressway) | HIGH |
-| **EE** | `estonia` | `50 / 90 / 90 / 90` | **`50 / 90 / 100 / 100`** *(or `90` base)* | **`50 / 90 / 90 / 90`** | **YES** (Summer `exp/mw +10`) | **YES** (`100 -> 90`) | *Liiklusseadus §15* + *Transpordiamet* seasonal limits: base statutory is `90`; Summer 2+2 corridors raise signed limits to `110/120` (coaches capped at `100` EU limiter), dropping to `90` in Winter (note: strict §15 base without signed 2+2 uplift is `90` year-round — flag in Phase planning) | MEDIUM |
-| ES | `spain` | `50 / 90 / 100 / 100` | `50 / 90 / 100 / 100` | `50 / 90 / 100 / 100` | No | No | *RGC Art. 48*: seated belted coaches `50` urban, `90` conventional rural, `100` *autovía*/*autopista* (`80` if standing/unbelted) | HIGH |
-| **FI** | `finland` | `50 / 80 / 80 / 100` | **`50 / 80 / 100 / 100`** | **`50 / 80 / 80 / 100`** | **YES** (Summer `exp +20`) | **YES** (`exp 100 -> 80`) | *Tieliikennelaki 729/2018* & *Ajoneuvoasetus*: Class-100 coach (*linja-auto 100*, belted, no standing) `100` on Summer expressways (*moottoriliikennetie*) & motorways; Winter *talvinopeusrajoitus* drops expressways to **`80`** while motorways drop `120 -> 100` (coach stays `100` on motorway) | HIGH |
-| FR | `france` | `50 / 80 / 90 / 100` | `50 / 80 / 90 / 100` | `50 / 80 / 90 / 100` | No | No | *Code de la route Art. R413-10*: coaches >10t with ABS/seatbelts `50` urban, `80` rural, `90` dual-carriageway (*voie rapide*), `100` *autoroute* (`70` standing) | HIGH |
-| **GB** | `uk` *(mph)* | `30 / 50 / 60 / 70` | **`30 / 50 / 60 / 60`** *(or `70` ≤12m)* | `30 / 50 / 60 / 60` *(or `70`)* | **DECISION** (`mw 70 vs 60`) | No | *RTRA 1984 Sch. 6* / *Highway Code Rule 124*: `<=12m` coaches `70 mph` motorway; **`>12m` touring coaches `60 mph` motorway** (+ UK/EU limiter `100 km/h` ≈ `62 mph`) | HIGH |
-| GR | `greece` | `50 / 80 / 90 / 100` | `50 / 80 / 90 / 100` | `50 / 80 / 90 / 100` | No | No | *KOK Art. 20*: buses `50` urban, `80` rural, `90` expressway, `100` motorway | HIGH |
-| HR | `croatia` | `50 / 80 / 100 / 100` | `50 / 80 / 100 / 100` | `50 / 80 / 100 / 100` | No | No | *ZSPC Art. 54*: buses `50` urban, `80` rural, `100` expressway & motorway | HIGH |
-| HU | `hungary` | `50 / 70 / 80 / 100` | `50 / 70 / 80 / 100` | `50 / 70 / 80 / 100` | No | No | *KRESZ 1/1975 §26*: `50` urban, `70` rural, `80` *autóút* (expressway), `100` *autópálya* (Tempo-100 certified coach) | HIGH |
-| IS | `iceland` | `50 / 90 / 90 / 90` *(mwu=50)* | `50 / 90 / 90 / 90` *(mwu=50)* | `50 / 90 / 90 / 90` *(mwu=50)* | No | No | *Umferðarlög 77/2019 Art. 37–38*: unlike HGVs >3.5t (`80`), buses (*hópbifreiðar*) >3.5t are permitted **`90 km/h`** on paved roads (`80` gravel); no motorways | HIGH |
-| IT | `italy` | `50 / 80 / 100 / 100` | `50 / 80 / 100 / 100` | `50 / 80 / 100 / 100` | No | No | *Codice della Strada Art. 142*: buses >8t `50` urban, `80` secondary extra-urban, `100` primary extra-urban & *autostrada* | HIGH |
-| LT | `lithuania` | `50 / 80 / 90 / 100` | `50 / 80 / 90 / 100` | `50 / 80 / 90 / 100` | No | **No** *(Correction!)* | *KET Art. 131.3*: **`80` asphalt / `90` expressway / `100` motorway year-round**. Unlike cars (`130->110` / `120->110` Nov–Mar), winter car ceilings stay *above* bus statutory limits (`100`/`90`) | HIGH |
-| LU | `luxembourg` | `50 / 75 / 90 / 90` | `50 / 75 / 90 / 90` | `50 / 75 / 90 / 90` | No | No | *Code de la route Art. 139*: buses >3.5t `50` urban, `75` rural, `90` expressway & motorway | HIGH |
-| **LV** | `latvia` | `50 / 80 / 80 / 100` | **`50 / 90 / 90 / 100`** | **`50 / 90 / 90 / 90`** | **YES** (`loc +10`, `exp +10`) | **YES** (`mw 100 -> 90`) | *CSN Cabinet Reg. 279 §§101–102*: solo buses (no trailer) are **`90`** outside built-up areas (not `80` — `80` applies with trailer), up to `100` on signed summer 100/110 highway corridors dropping back to `90` in Winter | MEDIUM |
-| **ME** | `montenegro` | `50 / 80 / 80 / 80` | **`50 / 80 / 80 / 100`** *(or `80` strict)* | `50 / 80 / 80 / 100` *(or `80`)* | **YES** (`mw +20` on A1) | No | *ZOBS CG Art. 37*: `80` outside urban areas; verify heavy bus >3.5t vs light bus motorway cap on A1 motorway (`100` vs `80`) | MEDIUM |
-| **MK** | `macedonia` | `50 / 80 / 80 / 100` | **`50 / 80 / 80 / 80`** *(heavy >3.5t)* | `50 / 80 / 80 / 80` | **YES** (`mw -20`) | No | *ZBS (MDT)*: `100 km/h` motorway applies only to light buses ≤3.5t; heavy buses >3.5t are statutorily capped at **`80 km/h`** | MEDIUM |
-| **NL** | `netherlands` | `50 / 80 / 80 / 100` | **`50 / 80 / 100 / 100`** | `50 / 80 / 100 / 100` | **YES** (`exp +20`) | No | *RVV 1990 Art. 22*: certified **T100-bus** (all seats belted, no standing) is legally permitted **`100 km/h` on BOTH `autowegen` (expressways) and `autosnelwegen` (motorways)** | HIGH |
-| NO | `norway` | `50 / 80 / 80 / 100` | `50 / 80 / 80 / 100` | `50 / 80 / 80 / 100` | No | No | *Trafikkreglene*: Class III touring coaches `80` rural/expressway, **`100`** on motorways signed ≥100 (`70` Class I city buses) | HIGH |
-| PL | `poland` | `50 / 70 / 100 / 100` | `50 / 70 / 100 / 100` | `50 / 70 / 100 / 100` | No | No | *PoRD Art. 20 ust. 4*: Tempo-100 certified coaches (`Art. 66 ust. 5`) `50` urban, `70` single rural, **`100`** expressway & motorway (`80` uncertified) | HIGH |
-| PT | `portugal` | `50 / 80 / 90 / 100` | `50 / 80 / 90 / 100` | `50 / 80 / 90 / 100` | No | No | *Código da Estrada Art. 27*: heavy passenger vehicles (*automóveis pesados de passageiros*) `50` urban, `80` rural, `90` *vias reservadas* (expressway), `100` *autoestrada* | HIGH |
-| **RO** | `romania` | `50 / 90 / 110 / 110` *(+slow 30)* | **`50 / 80 / 90 / 100`** *(+slow 30)* | `50 / 80 / 90 / 100` *(+slow 30)* | **YES** (`loc -10`, `exp -20`, `mw -10`) | No | *OUG 195/2002 Art. 50(1)(b)* Cat D: **`80`** rural, **`90`** expressway/E-roads, `110` motorway (capped at `100` under EU `2002/85/EC` limiter); vanilla `90/110/110` is clearly erroneous | HIGH |
-| RS | `serbia` | `50 / 80 / 100 / 100` | `50 / 80 / 100 / 100` | `50 / 80 / 100 / 100` | No | No | *ZOBS Art. 45*: buses `50` urban, `80` rural, `100` expressway & motorway | HIGH |
-| RU | `russia` | `60 / 90 / 90 / 90` *(mwu=60)* | `60 / 90 / 90 / 90` *(mwu=60)* | `60 / 90 / 90 / 90` *(mwu=60)* | No | No | *ПДД РФ п. 10.3*: belted seated touring coaches `60` urban, `90` rural/expressway/motorway (`70` standing/other buses) | HIGH |
-| **SE** | `sweden` | `50 / 70 / 90 / 90` | **`50 / 70 / 100 / 100`** | `50 / 70 / 100 / 100` | **YES** (`exp +10`, `mw +10`) | No | *Trafikförordningen (1998:1276) 4 kap. 20 §*: heavy bus (*tung buss*) where all passengers >3 yrs have seatbelts is legally permitted **`100 km/h`** (`90` without belts) | HIGH |
-| SI | `slovenia` | `50 / 80 / 100 / 100` | `50 / 80 / 100 / 100` | `50 / 80 / 100 / 100` | No | No | *ZPrCP Art. 46*: non-articulated coaches `50` urban, `80` rural, `100` expressway (*hitra cesta*) & motorway (*avtocesta*) | HIGH |
-| SK | `slovakia` | `50 / 90 / 100 / 100` | `50 / 90 / 100 / 100` | `50 / 90 / 100 / 100` | No | No | *Act No. 8/2009 Z.z. §16*: buses `50` urban, `90` outside built-up, `100` expressway (*rýchlostná cesta*) & motorway (*diaľnica*) | HIGH |
-| TR | `turkey` | `50 / 80 / 90 / 100` *(+slow 30)* | `50 / 80 / 90 / 100` *(+slow 30)* | `50 / 80 / 90 / 100` *(+slow 30)* | No | No | *KTK / Yönetmelik Madde 100* (M2/M3 *Otobüs*): `50` urban, `80` two-way, `90` divided, `100` *otoyol*; preserve `slow_road: 30` | HIGH |
-| **XK** | `kosovo` | `50 / 80 / 100 / 120` | **`50 / 80 / 80 / 100`** | `50 / 80 / 80 / 100` | **YES** (`exp -20`, `mw -20`) | No | *Law No. 05/L-088 on Road Traffic Rules*: buses capped at **`100`** motorway and **`80`** outside urban areas (vanilla `120` is a major bug) | HIGH |
+Verified directly against all 170 JSON files in `data/laws/countries/`:
 
-**Vanilla-36 Summary:** **14 of 36** Vanilla+DLC countries have concrete discrepancies or explicit policy decisions vs ETS2 `1.62` (`AL`, `BE`, `CZ`, `DE`, `DK`, `EE`, `FI`, `GB`, `LV`, `ME`, `MK`, `NL`, `RO`, `SE`, `XK` — 15 counting `GB` length decision), and **3 countries** (`FI`, `EE`, `LV`) have seasonal Winter coach reductions (while **`LT` is confirmed NO winter coach reduction**).
+- **Lane schema:** `170/170` use canonical 3-lane structure (`local_road`, `expressway`, `motorway`; zero `slow_road` entries outside `BG`/`RO`/`TR`).
+- **`bus.max_limit` invariant:** `170/170` already satisfy `bus.max_limit == bus.limit` and `bus <= car`.
+- **`bus` vs `truck` split:** **`74/170`** currently have `bus == truck` (identical across all 3 lanes — prime candidates for statutory verification where coaches legally travel faster than heavy trucks); **`96/170`** already have `bus != truck` (still requiring clean-room statutory verification and accuracy fixes).
+- **Speed units:** **`155`** `kmh` + **`15`** `mph` (`AG, BM, BS, DM, FK, GD, KN, KY, LC, LR, PR, TC, US, VC, VG` — plus 4 European mph `GB, GG, IM, JE` = 19 total mph territories).
+- **Seasonal winter rules:** **`0/170`** currently differ between `summer` and `winter`. Research confirms statutory calendar-based winter speed drops for coaches are a Nordic/Baltic phenomenon (`FI`, `EE`); non-European snow-belt nations (`CA`, `JP`, `KZ`, `MN`, `CN`, `US`, `KG`) rely on dynamic variable speed limits (VSL), mandatory winter tires/chains, or ad-hoc weather orders rather than calendar drops.
+- **`motorway.urban_limit` parity (100% localized discovery):**
+  - **Exactly `22/170`** countries currently lack `motorway.urban_limit` parity (`motorway.urban_limit == local_road.urban_limit` instead of `motorway.limit`).
+  - **Every single one of those 22 countries is in Groups 1–4 (ProMods EU-Fringe, ME, MA, TGS)!**
+  - All **`148/170`** territories in Groups 5–10 **already** have `motorway.urban_limit == motorway.limit` across `car`, `truck`, and `bus`.
 
-### Table B: All 20 European ProMods Territories (`urban / local_road / expressway / motorway`)
+### Verified 10-Region Partition of All 170 Unaudited Territories (`sum = 170`)
 
-*(Comparing current `data/laws/countries/*.json` against verified statutory Coach limits. Units `km/h` unless marked `mph`.)*
-
-| ISO2 | ETS2 Slug | Current Law `bus` | Recommended Summer `bus` | Recommended Winter `bus` | Delta? | Statutory Basis & Notes | Confidence |
-|------|-----------|-------------------|--------------------------|--------------------------|--------|-------------------------|------------|
-| AD | `andorra` | `40 / 70 / 70 / 70` | `40 / 70 / 70 / 70` | `40 / 70 / 70 / 70` | No | *Codi de la circulació*: mountain network, max `70–90` general; heavy vehicles/coaches `70` outside urban (`40` urban) | MEDIUM |
-| AX | `aland` | `50 / 80 / 80 / 80` | `50 / 80 / 80 / 80` | `50 / 80 / 80 / 80` | No | Åland regional road max is `90` (`70` typical), no motorways/expressways; heavy bus `80` matches | HIGH |
-| BY | `belarus` | `60 / 90 / 100 / 100` | `60 / 90 / 100 / 100` | `60 / 90 / 100 / 100` | No | *ПДД РБ п. 89.2*: buses `60` urban, `90` other roads, **`100`** expressways & motorways | HIGH |
-| **CY** | `cyprus` | `50 / 80 / 80 / 80` | **`50 / 80 / 80 / 100`** | `50 / 80 / 80 / 100` | **YES** (`mw +20`) | Cyprus Motorways (*gov.cy*): motorway max is `100 km/h` (min `65 km/h`); coaches meeting EU 100 limiter operate at `100` on motorways, `80` rural | MEDIUM |
-| FO | `faroe` | `50 / 80 / 80 / 80` | `50 / 80 / 80 / 80` | `50 / 80 / 80 / 80` | No | Faroe Islands max national limit `80 km/h` (no motorways) | HIGH |
-| **GE** | `georgia` | `60 / 80 / 80 / 80` | **`60 / 80 / 80 / 80`** *(note `mwu=80`)* | `60 / 80 / 80 / 80` | Minor (`mwu`) | *Law of Georgia on Road Traffic*: Cat D buses capped at `80` on motorways & highways (cars `110`), `60` urban | HIGH |
-| GG | `guernsey` *(mph)* | `25 / 35 / 35 / 35` | `25 / 35 / 35 / 35` | `25 / 35 / 35 / 35` | No | Guernsey island-wide cap `35 mph` (`25 mph` urban) | HIGH |
-| GI | `gibraltar` | `50 / 50 / 50 / 50` | `50 / 50 / 50 / 50` | `50 / 50 / 50 / 50` | No | Gibraltar territory-wide `50 km/h` urban limit | HIGH |
-| **IE** | `ireland` | `50 / 80 / 100 / 100` *(mwu=50)* | **`50 / 80 / 100 / 100`** *(mwu=100)* | `50 / 80 / 100 / 100` *(mwu=100)* | Minor (`mwu`) | *S.I. No. 546/2008* (Irish Statute Book): seated coaches (no standing) **`80` ordinary roads, `100` dual carriageways & motorways** (`65` if standing); fix `motorway.urban_limit` `50 -> 100` | HIGH |
-| IM | `iom` *(mph)* | `30 / 50 / 50 / 50` | `30 / 50 / 50 / 50` | `30 / 50 / 50 / 50` | No | Isle of Man: buses/coaches >3.05t unladen restricted to `50 mph` (`30 mph` urban; no motorways) | HIGH |
-| JE | `jersey` *(mph)* | `30 / 40 / 40 / 40` | `30 / 40 / 40 / 40` | `30 / 40 / 40 / 40` | No | Jersey island-wide statutory cap `40 mph` (`30 mph` urban) | HIGH |
-| LI | `liecht` | `50 / 80 / 80 / 80` | `50 / 80 / 80 / 80` | `50 / 80 / 80 / 80` | No | Follows Swiss *VRV* (`80` rural; no motorways/expressways in Liechtenstein) | HIGH |
-| MC | `monaco` | `50 / 50 / 50 / 50` | `50 / 50 / 50 / 50` | `50 / 50 / 50 / 50` | No | Principality-wide urban `50 km/h` | HIGH |
-| **MD** | `moldova` | `50 / 90 / 90 / 90` | **`50 / 80 / 90 / 90`** *(verify RCR Art. 47)* | `50 / 80 / 90 / 90` | **VERIFY** | *RCR (HG 357/2009) Art. 47*: confirm exact Cat D interurban `90` vs `80` clause during Phase implementation (`90` general outside towns) | MEDIUM |
-| MT | `malta` | `50 / 60 / 60 / 60` | `50 / 60 / 60 / 60` | `50 / 60 / 60 / 60` | No | Malta heavy vehicles/buses capped at `60 km/h` outside urban (`50` urban; no motorways) | HIGH |
-| SJ | `svalbard` | `50 / 80 / 80 / 80` | `50 / 80 / 80 / 80` | `50 / 80 / 80 / 80` | No | Norwegian rules; local roads max `80 km/h` | HIGH |
-| SM | `sanmarino` | `50 / 70 / 70 / 70` | `50 / 70 / 70 / 70` | `50 / 70 / 70 / 70` | No | San Marino max road limit `70 km/h` (`50` urban) | HIGH |
-| **UA** | `ukraine` | `50 / 90 / 90 / 90` *(mwu=50)* | **`50 / 90 / 90 / 90`** *(mwu=90)* | `50 / 90 / 90 / 90` *(mwu=90)* | Minor (`mwu`) | *ПДР України п. 12.6(г)*: buses (excl. minibuses) `50` urban, **`90`** on all non-urban roads incl. expressways/motorways; fix `motorway.urban_limit` `50 -> 90` | HIGH |
-| VA | `vatican` | `30 / 30 / 30 / 30` | `30 / 30 / 30 / 30` | `30 / 30 / 30 / 30` | No | Vatican City `30 km/h` internal limit | HIGH |
-| *(Note)* | *(20th = `XK`)* | — | — | — | — | `XK` (Kosovo) is in Table A (Vanilla `1.62` West Balkans DLC); ProMods Europe also patches several vanilla countries (e.g., `UK`, `IS`, `DE`, `PL`) which inherit Table A automatically | — |
-
-*(Bonus structural finding across ProMods territories: several non-vanilla law files currently store `motorway.urban_limit = 50` or `60` — e.g., `IE`, `UA`, `BY`, `GE` — whereas ETS2 vanilla sets `motorway.urban_limit == motorway.limit` so urban motorway stretches don't abruptly drop buses to 50 km/h! Auditing `motorway.urban_limit` consistency during `COACH-V2` prevents frustrating ETS2 speed-camera false fines on urban motorway ramps.)*
+| # | Region / Map-Ecosystem Group | Count | `bus == trk` | `bus != trk` | `mph` | Missing `mw.urban` Parity | Exact ISO-2 Codes | Key Statutory & Regulatory Patterns to Verify |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- | --- |
+| **1** | **ProMods EU-Fringe (Caucasus & Arctic)** | **3** | 0 | 3 | 0 | **3** | `AM, AZ, GL` | `AM`/`AZ`: CIS-derived Traffic Codes (typically 90 km/h interurban/motorway coaches, urban 60 km/h); evaluate 3-class `motorway.urban_limit` parity. `GL`: Danish/Greenlandic traffic rules, **no motorways** → preserve `motorway.urban_limit == 50` (microstate/no-motorway rule). |
+| **2** | **ProMods Middle East (`PM ME`)** | **8** | 0 | 8 | 0 | **8** | `EG, IL, IQ, JO, LB, PS, SA, SY` | High-priority ProMods Companion territories. `IL` (100 km/h motorway, 90 expressway, 80 rural, 50 urban; verify urban motorway 80/90 vs 100); `SA` (Saudi Traffic Law: 100 km/h highway coaches, 80 urban ring/motorways vs 60 local); `EG`/`JO`/`IQ`/`LB`/`SY` (80–100 km/h coach ceilings); `PS` (no full motorway network → verify whether microstate non-mutation applies). |
+| **3** | **ProMods Maghreb (`PM MA`)** | **4** | 0 | 4 | 0 | **4** | `DZ, LY, MA, TN` | High-priority ProMods Companion territories. French-influenced Code de la Route: `MA` (Code de la Route Law 52-05: 100 km/h motorway/autoroute for heavy coaches, 80/90 rural), `DZ` (100 km/h autoroute, 80 rural), `TN` (90–100 km/h autoroute), `LY` (100 km/h motorway). All 4 need 3-class `motorway.urban_limit` parity audit. |
+| **4** | **ProMods The Great Steppe (`PM TGS`)** | **7** | 0 | 7 | 0 | **7** | `CN, KG, KZ, MN, TJ, TM, UZ` | High-priority ProMods Companion + TGS/Asia combo territories. CIS PDD pattern (`KZ, KG, TJ, TM, UZ` — 90 km/h belted intercity coaches on motorways/rural vs 70/80 for non-intercity; `UZ` 2022–2024 urban 60 km/h reform); `CN` (Road Traffic Safety Law Implementation Regs Art. 78: large passenger buses **100 km/h** expressway/motorway, 80 rural, 50 urban); `MN` (verify whether national motorway network warrants parity or non-motorway preservation). |
+| **5** | **Remaining Middle East & Iran (GCC + IR/YE)** | **7** | 3 | 4 | 0 | 0 | `AE, BH, IR, KW, OM, QA, YE` | GCC heavy-vehicle speed limiters (80 km/h trucks, 80–100 km/h coaches: `AE` 100 km/h buses on Abu Dhabi/Dubai highways with 100 km/h limiter; `QA`/`KW`/`BH` 80–100 km/h; `OM` 100 km/h); `IR` (Iranian Traffic Regs: **110 km/h** daytime motorway coaches — verify vs 100/110 statutory rule, no EU limiter). |
+| **6** | **East, South & Southeast Asia** | **25** | 13 | 12 | 0 | 0 | `AF, BD, BN, BT, HK, ID, IN, JP, KH, KP, KR, LA, LK, MM, MO, MV, MY, NP, PH, PK, SG, TH, TL, TW, VN` | Major `compose-local` maps (Project Japan, JRR, SEA, RoC, Beyond). `JP` (Road Traffic Act: large passenger bus **100 km/h** national expressway vs 90 km/h heavy truck since 2024!); `KR` (100–110 km/h expressway buses, 110 on high-speed expressways / 100 standard); `TW` (100 km/h freeway large bus); `MY` (90 km/h heavy vehicle / express bus limiter); `ID` (80 km/h toll/bus); `SG` (60 km/h / 70 km/h bus speed limiter — verify LTA statutory cap); `HK` (70 km/h franchised/coach cap); `IN` (MoRTH 2018 notification: **100 km/h** expressway, 90 four-lane highway, 70/80 rural); `PK` (NHMP **110 km/h** motorway LTV/PSV coach vs 100 truck); `VN` (Circular 38/2024 / 31/2019: 80–90 km/h >30-seat coaches on dual/expressway, 100 motorway); `TH` (2021 Ministerial Reg: 90–100 km/h); `PH`/`LK`/`BD`/`BN`/`KH`/`LA`/`MM`. |
+| **7** | **North America, Central America & Caribbean** | **34** | 23 | 11 | **13** | 0 | `AG, AW, BB, BM, BS, BZ, CA, CR, CU, CW, DM, DO, GD, GP, GT, HN, HT, JM, KN, KY, LC, MQ, MX, NI, PA, PM, PR, SV, SX, TC, TT, US, VC, VG` | `US` (federal FMCSA has no national speed limiter; state interstates typically **65–70 mph** for motorcoaches — matches car 70 mph on most interstates, `mph` `<= 75` invariant); `CA` (provincial 100–110 km/h, Ontario/Quebec **105 km/h** heavy truck limiter doesn't cap coaches below 100 km/h; verify 100 km/h baseline); `MX` (SCT Reglamento de Tránsito: **95 km/h** autobuses on federal highways/autopistas vs 80 trucks); French overseas territories (`GP, MQ, PM` follow French Code de la Route — **100 km/h** belted coach on dual/motorway where present, 80 rural); 13 `mph` territories (strict `<= 75 mph` guard, e.g., `BM` 22 mph / 35 km/h universal island limit, `PR` 55–65 mph). |
+| **8** | **South America & South Atlantic** | **14** | 6 | 8 | **1** | 0 | `AR, BO, BR, CL, CO, EC, FK, GF, GY, PE, PY, SR, UY, VE` | Major `compose-local` maps (EAA, SemEuropa). `BR` (CTB Art. 61: **90 km/h** heavy vehicles including ônibus on rodovias — matches `bus == truck == 90`); `AR` (Ley 24.449 Art. 51: **90 km/h** ómnibus on rutas/autopistas vs 80 trucks); `CL` (Ley 18.290: **100 km/h** interurban buses on rural/motorways vs 90 trucks); `CO` (Ley 2251/2022: **80 km/h** public passenger transport on national highways); `PE` (RNT: **90 km/h** interprovincial buses); `EC` (LOTTTSV: **90 km/h** perimetral/carretera buses vs 70 trucks); `UY` (90 km/h); `GF` (French overseas department, Code de la Route); `FK` (`mph`, 40 mph open / 25 urban). |
+| **9** | **Sub-Saharan Africa & Western Sahara** | **52** | 15 | 37 | **1** | 0 | `AO, BF, BI, BJ, BW, CD, CF, CG, CI, CM, CV, DJ, EH, ER, ET, GA, GH, GM, GN, GQ, GW, KE, KM, LR, LS, MG, ML, MR, MU, MW, MZ, NA, NE, NG, RE, RW, SC, SD, SL, SN, SO, SS, ST, SZ, TD, TG, TZ, UG, YT, ZA, ZM, ZW` | `ZA` (National Road Traffic Act Reg 293: **100 km/h** buses/minibuses >9t vs 80 km/h heavy goods vehicles); `NA`/`BW`/`SZ`/`MZ` (100 km/h SADC-aligned coach ceiling vs 80 trucks); `KE`/`TZ`/`UG` (East African Community **80 km/h** mandatory PSV speed governor for buses); `NG` (FRSC: **90 km/h** commercial buses on expressways); `RE`/`YT` (French overseas departments — Code de la Route); `LR` (only African `mph` territory); Francophone West/Central Africa (`SN, CI, CM, BF, BJ, ML, NE, TG, TD, GA, CG, CD, GN, MR, CF, DJ, MG, KM`) generally 80–90 km/h coach ceilings. |
+| **10** | **Oceania** | **16** | 14 | 2 | 0 | 0 | `AU, FJ, FM, KI, MH, NC, NR, NZ, PF, PG, PW, SB, TO, TV, VU, WS` | `AU` (ADR 65/00 mandatory **100 km/h** road-speed limiter on heavy omnibuses >14.5t GVM → `bus == truck == 100` on rural/motorway); `NZ` (Land Transport Rule: Setting of Speed Limits — **90 km/h** heavy motor vehicles including buses >3.5t → `bus == truck == 90`); `NC`/`PF` (French overseas collectivities, 80–90 km/h); Pacific Island microstates (`FJ, FM, KI, MH, NR, PG, PW, SB, TO, TV, VU, WS`) low island limits (35–65 km/h), no motorways. |
+| **Total** | **All Remaining Unaudited Territories** | **170** | **74** | **96** | **15** | **22** | **170 unique ISO-2 codes** (`55 + 170 = 225`) | **Zero license taint (`CC BY 4.0` primary statutes only); zero calendar winter drops unless statutorily verified.** |
 
 ---
 
-## Pillar 3 Deep Dive: ETS2 Game-Patch Drift Detector & Baseline Refresh CLI (`PATCH-V2`)
+## Observable User & Operator Behavior (End-to-End)
 
-### Exact Drift Signals & Severity Taxonomy
+### 1. 4-Edition Local ProMods Auto-Sync (`publish local-sync` + `scripts/local_workshop_sync.{ps1,cmd}`)
 
-When ETS2 patches (e.g., `1.62.3.3` -> `1.63.x` + upcoming Benelux/UK/Ireland reworks, Coaches DLC, or future map DLCs), `ets2-realism baseline diff` compares the newly extracted in-memory `BaselineBundle` against the repo's checked-in baseline directory (`data/baselines/ets2_*_def/`) and optionally cross-checks against `data/mappings/` and `data/laws/`:
+- **Edition targeting:** Existing `--target-edition all|summer|winter` continues to control season(s); add an orthogonal scope flag (e.g. `--include-promods` / `--promods-only`, or `--pack-scope core|promods|all`, defaulting to `core` for 100% backward compatibility with existing v2.0 scripts/tests, while `local_workshop_sync.local.json` can set `"include_promods": true` + `"promods_summer_item_id": "3846827813"` + `"promods_winter_item_id": "3846828948"`).
+- **Snapshot provenance:**
+  - When syncing `core` + `promods` together (Friday default): extracts `dist/snapshots/realism-snapshot-{summer|winter}.json` + `SHA256SUMS.txt` directly from the same downloaded `phase-a-release-bundle`, guaranteeing bit-exact price/speed parity across all 4 Workshop items.
+  - When syncing `--promods-only` without `--bundle-dir`: downloads `realism-snapshot-{summer|winter}.json` + `SHA256SUMS.txt` from the rolling `snapshots-latest` GitHub Release via `gh release download snapshots-latest` (verified with `verify_snapshot_file()`).
+- **Local ProMods pipeline per targeted season:**
+  1. Discover local ProMods archives via `discover_promods_packs()` (auto-discovered via `paths.resolve_mod_dir()` or explicit `--mod-dir`, optional `--require-all-packs`).
+  2. Compile standalone ProMods Workshop tree into `<ephemeral_root>/promods-build/` via injected `build_promods_edition(edition, ..., snapshot_path=..., checksums_path=...)` — automatically runs Offline SCS Validator (`profile="promods"`) and fails closed on any error/warning.
+  3. Compute `compute_workshop_canonical_sha256()` (manifest `package_version` normalized to `__CANONICAL__`) and diff-gate against gitignored `state/promods_published.local.json`. If unchanged and not `--force`, mark `skipped_unchanged` with zero SteamCMD call.
+  4. Resolve next ISO-week `package_version` against `state/promods_published.local.json` (if unchanged vs previous run, keep version; if changed, re-stamp or compute version cleanly before `prepare_steamcmd_upload(..., profile="promods")`).
+  5. Execute sequential `run_steamcmd_publish(..., auth_mode="cached_login")` + post-upload Steam Web API smoke probe.
+  6. Advance `state/promods_published.local.json` **only** for confirmed `ok == true` ProMods editions (never touching public `state/published.json`, never staging `state/promods_published.local.json` under `--git-commit`).
+- **Exit codes preserved:** `0` = all targeted editions succeeded/skipped cleanly; `2` = blocked by Core anomaly/validator gate (runs before any uploads); `1` = runtime/config/upload/strict-probe failure.
 
-| Archive / Model | Drift Signal | Severity | Why It Matters to Pipeline |
-|-----------------|--------------|----------|----------------------------|
-| **`version.scs`** | `game_version` / `application` change | `INFO` / `ACTION_REQUIRED` | Triggers update of `data/mappings/ets2_countries.json` (`baseline_game_version`) and optional baseline directory naming / `DEFAULT_BASELINE_REL` |
-| **`def.scs` (`countries.json`)** | Added or removed country `slug` | **`BREAKING`** | New vanilla country (e.g., future `ireland`) needs `vanilla_1_62`/core flag in `ets2_countries.json` and a verified law file in `data/laws/countries/<ISO2>.json` before `build_core_edition()` can succeed |
-| **`def.scs` (`countries.json`)** | Changed `country_id`, `unit_name`, `iso_country_code`, `leftside_traffic`, `imperial_units` | **`BREAKING`** | Identity/physics contract shift; can break `compose-local` matching or speed-unit (`kmh`/`mph`) synthesis |
-| **`def.scs` (`countries.json`)** | Changed `mass_limit_per_axle_count[]`, `regions[]`, `region_areas[]`, `secondary_time_zone*` | **`ACTION_REQUIRED`** | Must flow into refreshed baseline immediately so `synthesize_country_sui()` preserves new map regions/zones and `max_of_map_and_real` respects higher SCS axle weights (like `1.62` Iceland 5-axle `60t`) |
-| **`def.scs` (`countries.json`)** | New or removed `extra_attributes` keys | **`ACTION_REQUIRED`** | Signals SCS added new `country_data` schema fields in `1.63+` (e.g., coach/bus or road-toll attributes); verifies `synthesize_country_sui()` round-trips them cleanly |
-| **`def.scs` (`countries.json`)** | Changed vanilla `fuel_price`, `lights_mandatory`, `time_zone`, `pos` | `INFO` | Overridden by realism registry (except `pos` preserved automatically on refresh) |
-| **`def.scs` (`speed_limits.json`)** | Added/removed `vehicle_speed_class` (beyond `car`/`truck`/`bus`/`train`/`tram`) | **`BREAKING`** | New engine vehicle class requires explicit handling in `synthesize_speed_limits_sii()` and `FieldOwnershipPolicy` |
-| **`def.scs` (`speed_limits.json`)** | Added/removed `lane_speed_class` in `car`/`truck`/`bus` (e.g., new `slow_road` or highway tier) | **`BREAKING`** | `synthesize_speed_limits_sii()` replaces `car`/`truck`/`bus` lanes from `data/laws/`; a new vanilla lane class would be silently dropped unless added to the law schema |
-| **`def.scs` (`speed_limits.json`)** | Vanilla `limit`/`urban_limit`/`max_limit`/`uncommon` edits | `INFO` | Highlights SCS speed-limit updates (e.g., if SCS updates `bus` limits alongside Coaches DLC) for human comparison |
-| **`def.scs` (`fuel_boards.json`)** | Added/removed `gas_*` / `@@fp_*@@` boards or `classification` changes (`blank` -> `active_fp`) | **`ACTION_REQUIRED`** | Cross-check against `totems.py` board-to-country/grade mapping rules; flag any **unmapped** new fuel board immediately |
-| **`def.scs` (`fuel_boards.json`)** | Newly added `excluded_fuel_keyword_boards` | `ACTION_REQUIRED` | Human check to confirm newly excluded board is truly a highway sign (`fi_oulu_95`) and not a multi-slot fuel totem needing parser support |
-| **`locale.scs` (`locales.json`)** | Added/removed `active_locales` (currently `43`) | **`ACTION_REQUIRED`** | Totem compiler emits one `local_module.ets2r_fuel.sii` per active locale; automatic on refresh, flagged for validation |
-| **`locale.scs` (`locales.json`)** | Added/removed `tz_keys` (currently `12`) | **`ACTION_REQUIRED`** | **High-value signal:** if SCS adds `tz_cet` or `tz_wet`, `registry/timezone.py` can upgrade plain `"CET"`/`"WET"` strings to localized `@@tz_*@@` tokens |
-| **`locale.scs` (`locales.json`)** | Added/removed `fp_keys` (currently `99`) | **`ACTION_REQUIRED`** | Indicates SCS wired new fuel grade or country totem keys in `fuel_price_strings.sui` |
-| **`dlc_*.scs` (`manifest.json`)** | Any DLC starts containing `def/country.*.sii`, `def/country/*.sui`, `speed_limits.sii`, or `def/sign/board/*` | **`BREAKING`** | Currently `0` DLCs ship country defs (only `traffic.<dlc>.sii`); if SCS changes this convention, `extract_baseline()` must mount DLC layers into `VfsStack` |
-| **`dlc_*.scs` (`manifest.json`)** | Added/removed `dlc_*.scs` archives with `0` country overrides | `INFO` | Tracks newly installed DLCs cleanly without false alarms |
+### 2. Post-Upload Steam Web API Smoke Probe (`PUB-V2X-01`)
 
-### Target CLI UX (`ets2-realism baseline diff` & `baseline refresh`)
+- **Request contract:** `POST https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/` with `Content-Type: application/x-www-form-urlencoded` body `itemcount=1&publishedfileids[0]=<publishedfileid>`, bounded timeout (e.g. `10s`), `User-Agent` header, strict HTTPS URL check, and bounded response read (e.g. `<= 1 MiB`).
+- **Pre/Post lifecycle:**
+  1. **Pre-upload:** Best-effort query right before `run_steamcmd_publish()` records `pre_time_updated` (int Unix epoch) and `upload_started_at = int(time.time())`. If pre-query fails (e.g. network hiccup), record `pre_time_updated = None` and proceed with upload.
+  2. **Post-upload (only when SteamCMD receipt `ok == True`):** Poll up to `max_attempts` (default `3`, e.g. sleep `3s`, `6s` between retries) until `detail.result == 1` and (`post_time_updated > pre_time_updated` when baseline captured, or `post_time_updated >= upload_started_at - 120` when baseline unavailable).
+- **Verdict semantics:**
+  - `confirmed`: `time_updated` strictly advanced (prints exact `pre -> post` delta in seconds).
+  - `stale_timestamp`: API responded `200`/`result == 1` across all retries, but `time_updated` did not advance (warns by default; fails edition/CLI exit `1` **only** with `--strict-smoke-probe`).
+  - `api_error`: HTTP non-200, timeout, JSON parse error, or `detail.result != 1` (e.g. private/hidden item) — warns by default; fails **only** with `--strict-smoke-probe`.
+  - `skipped`: `--dry-run`, `--no-smoke-probe`, or upload itself failed (`receipt.ok == False`).
+- **Reporting:** Recorded on `SteamCmdPublishReceipt` (optional `smoke_probe: WorkshopSmokeProbeResult | None = None`) and `LocalSyncEditionOutcome`, surfaced in `render_local_sync_summary_text()`, `render_publish_receipt_step_summary_markdown()`, and JSON output — never leaking credentials or raw un-sanitized response HTML.
 
-- **`ets2-realism baseline diff [--game-dir PATH] [--baseline-dir PATH] [--check-registry] [--json] [--markdown PATH] [--fail-on-drift]`**
-  - Auto-discovers ETS2 via `resolve_game_dir()` (zero hardcoded paths).
-  - Read-only; prints categorized summary (`BREAKING`, `ACTION_REQUIRED`, `INFO`) with exact country slugs, board names, locale codes, and DLC deltas.
-  - `--check-registry` cross-checks the extracted game install against `data/mappings/ets2_countries.json`, `data/laws/countries/`, and `totems.py` mapping coverage.
-  - Exit codes: `0` = no drift (or informational-only unless `--fail-on-drift`), `2` = drift detected when `--fail-on-drift` is set, `1` = runtime/IO error.
-- **`ets2-realism baseline refresh [--game-dir PATH] [--out-dir PATH] [--dry-run] [--verify-build] [--json]`**
-  - Runs full `diff` first; if identical, exits cleanly (`0`) with no-op message.
-  - With `--dry-run`: displays exact diff + files that would change without touching disk.
-  - On apply: writes deterministic UTF-8 no-BOM LF JSONs to a sibling temporary directory -> runs `verify_baseline_bundle()` (enforcing zero `.sii`/`.sui`, exact SHA-256 manifest match) -> atomically replaces target files -> optionally runs `--verify-build` (temp Summer+Winter build + full Offline SCS Workshop Validator) -> prints copy-pasteable next-step checklist (e.g., `baseline_game_version` update, unmapped boards, new countries, `uv run pytest`).
+### 3. Full 225/225 Global Coach (`bus`) Speed-Limit Audit
+
+- Every one of the **225** files in `data/laws/countries/*.json` contains statutorily verified Summer & Winter `bus` speed limits (`limit`, `urban_limit`, `max_limit == limit`), respecting `mph <= 75` across all 19 `mph` territories and `bus <= car` across all 225 territories.
+- All motorway-bearing ProMods ME/MA/TGS/EU-fringe countries carry 3-class `motorway.urban_limit` parity (eliminating false 50/60 km/h urban motorway fines in ProMods Companion & `compose-local`), while no-motorway territories (`GL`, verified microstates) preserve `motorway.urban_limit == local_road.urban_limit`.
+- `data/laws/speed_audit_allowlist.json` documents clean-room primary statutory rationales for every intentional non-European `bus` divergence from OSM defaults (zero OSM/Wikipedia `CC BY-SA` copying; `ets2-realism audit taint` passes `0` violations).
+- `tests/test_coach_speed_limits.py` pins all `225/225` countries (55 European + 170 Global), verifies 3-class `motorway.urban_limit` parity on motorway ProMods territories, and asserts zero seasonal regressions.
+
+### 4. Python 3.14 `sysmon` Branch Coverage & v2.1.0 Release Polish
+
+- Primary CI job (`quality` in `.github/workflows/ci.yml`) runs on **Python `3.14`** with `COVERAGE_CORE=sysmon`, `pytest ... --cov=ets2_realism --cov-branch --cov-report=term-missing:skip-covered --cov-fail-under=85 --no-cov-on-fail`, `ruff`, `basedpyright`, `audit taint`, and external-CWD standalone wheel smoke test.
+- Lightweight `compat-py312` CI job runs on **Python `3.12`** (offline `pytest` without `--cov` + wheel smoke test), proving `requires-python = ">=3.12"` compatibility remains unbroken while `ruff` (`target-version = "py312"`) and `basedpyright` (`pythonVersion = "3.12"`) continue gating against 3.13/3.14-only syntax.
+- All 3 minor v2.0 advisory items closed with regression tests:
+  1. `src/ets2_realism/publish/_io.py:is_dir_junction()` calls `path.is_junction()` directly (and `validate/workshop.py:_is_dir_junction()` can be cleaned up consistently).
+  2. `src/ets2_realism/publish/vdf.py:_MD_ITALIC_ASTERISK_RE` preserves `*` in parenthesized/comma-adjacent extension globs like `(*.sii) and (*.sui)` while still stripping real Markdown `*italics*`.
+  3. `.github/workflows/phase-a-release.yml` lines `346` & `499` mirror `workshop-spike.yml`'s `curl -fsSL --retry 3 --retry-delay 5 --max-time 60`.
+- `pyproject.toml`, `src/ets2_realism/__init__.py` fallback, `uv.lock`, and synced docs (`README.md`, `docs/ARCHITECTURE.md`, `docs/CLI_REFERENCE.md`, `docs/WORKSHOP_PUBLISHING.md`, `docs/USER_GUIDE.md`) updated cleanly to **`2.1.0`** with `tests/test_docs_sync.py` passing.
 
 ---
 
 ## Feature Dependencies
 
 ```
-[Existing v1.1 Phase A Pipeline (release.py, validate/, workflow_summary.py)]
-    ├──required by──> [PUB-V2-02: Hidden-Item SteamCMD Spike]
-    │                     └──required by──> [PUB-V2-01: Phase B Live Friday Auto-Publishing]
-    │                                           └──enhanced by──> [Core-vs-Extended Anomaly Gate (publish/gate.py)]
-    │                                           └──enhanced by──> [Per-Edition Partial-Publish Receipts]
-    │
-[Existing v1.1 Law Registry (data/laws/) & OSM Audit (audit/osm_speeds.py)]
-    └──required by──> [COACH-V2: 36 Vanilla + 20 ProMods EU Summer/Winter Bus Audit]
-                          └──requires──> [allowlist.json Statutory Rationale Sync]
-                          └──enhances──> [PUB-V2-01 (Published Summer/Winter Core Editions)]
+[v2.0 publish/local_sync.py + scripts/local_workshop_sync.ps1]
+    ├── requires ──> [publish/vdf.py: profile="core"|"promods" parameter]
+    ├── requires ──> [CLI-injected ProModsBuilder protocol (preserves publish/ != merge/ AST wall)]
+    ├── requires ──> [Gitignored state/promods_published.local.json (keeps public state/published.json v1 Vanilla-only)]
+    └── enhanced by ─> [Steam Web API Smoke Probe (stdlib urllib.request; preserves publish/ != httpx AST wall)]
+                           └── enhances ──> [publish/steamcmd.py receipt + publish/workflow_summary.py]
 
-[Existing v1.1 Baseline Extractor (baseline/extractor.py, paths.py, totems.py)]
-    └──required by──> [PATCH-V2: baseline diff (6-Domain Drift Engine + Registry Cross-Check)]
-                          └──required by──> [PATCH-V2: Atomic baseline refresh + --verify-build]
+[Phase 12 55-Country Coach Audit (tests/test_coach_speed_limits.py)]
+    └── extended by ─> [Full 170-Country Global Coach Audit (Groups 1-4 ProMods first, then Groups 5-10 Global)]
+                           ├── updates ──> [data/laws/countries/*.json (170 files)]
+                           ├── updates ──> [data/laws/speed_audit_allowlist.json]
+                           └── updates ──> [tests/test_coach_speed_limits.py (225/225 pins)]
+
+[All v2.1 New Features (Local ProMods Sync + Smoke Probe + 3 Advisories)]
+    └── verified by ─> [Python 3.14 sysmon --cov-branch (>= 85%) + Python 3.12 Compat CI Job + 2.1.0 Bump]
 ```
 
-### Dependency Notes
+### Critical Dependency & Architectural Wall Notes
 
-- **`PUB-V2-01` strictly requires `PUB-V2-02`:** Live Workshop IDs MUST NOT be wired into GitHub Actions until the multi-day hidden-item spike proves zero TOTP/auth token rot on `ubuntu-latest`, metadata preservation, clean ETS2 `1.62+` `game.log.txt` loading, and `421800` re-adoption.
-- **`COACH-V2` and `PATCH-V2` are independent of SteamCMD credentials:** Both can be implemented and fully verified offline via `pytest` + Offline SCS Validator before or in parallel with Steam account / TOTP provisioning for `PUB-V2-02`.
-- **Execution order recommendation:** Shipping **`COACH-V2`** and **`PATCH-V2`** early (or alongside `PUB-V2-02` spike prep) ensures the first live Phase B Friday auto-publish already delivers real-world Coach speed limits and is backed by patch-ready baseline tooling.
+1. **AST DAG Wall (`publish/` vs `merge/`):** `tests/test_cli_scaffold.py:test_phase5_ast_dag_isolation_walls` strictly forbids `ets2_realism.publish` from importing `ets2_realism.merge`. Therefore, `publish/local_sync.py` MUST NOT import `build_promods_edition` directly; instead, define a lightweight typed callback/Protocol in `publish/local_sync.py` and pass `merge.promods_builder.build_promods_edition` from `cli/publish_cmd.py` (which sits at the top of the DAG).
+2. **AST DAG Wall (`publish/` vs `httpx`):** The same AST test forbids `httpx` inside `publish/`. Implementing `publish/smoke_probe.py` with stdlib `urllib.request` + `ssl.create_default_context()` (with an injectable `urlopen` / HTTP transport callable for offline tests) keeps `uv.lock` frozen, preserves the AST wall untouched, and adds zero third-party dependencies.
+3. **`prepare_steamcmd_upload()` Profile Parameter:** `publish/vdf.py:456` currently hardcodes `profile="core"`. Adding `profile: PackageProfile = "core"` is a tiny prerequisite before ProMods upload staging can pass Offline SCS Validation.
+4. **ProMods Version Resolution vs Canonical Hash:** `build_promods_edition()` stamps `package_version` into `universal/manifest.sii` during build. Because `compute_workshop_canonical_sha256()` normalizes `package_version` to `__CANONICAL__`, local-sync can build once with a provisional version (or resolve version after canonical hashing and re-stamp `universal/manifest.sii` cleanly if changed) so unchanged ProMods builds never bump ISO-week versions.
+5. **Phase Ordering for Coverage & Version Bump:** Run the **Python 3.14 `sysmon` branch coverage upgrade + 3 advisories + `2.1.0` version bump** as the final phase (or upgrade tooling early and enforce the final `>= 85%` branch gate + `2.1.0` bump last) so all new v2.1 ProMods sync and smoke-probe branches are covered under `--cov-branch` before tagging `v2.1`.
 
 ---
 
-## MVP Definition (v2.0 Scope Boundaries)
+## MVP Definition (v2.1 Scope)
 
-### Ship in v2.0 (Core Milestone)
+### Must Ship in v2.1
 
-- [ ] **`COACH-V2`** — Verified Summer & Winter `bus` speed limits across all 36 Vanilla+DLC countries + 20 European ProMods territories, `motorway.urban_limit` cleanup, `speed_audit_allowlist.json` statutory rationales, and regression tests.
-- [ ] **`PATCH-V2`** — `ets2-realism baseline diff` (6-domain drift taxonomy + `--check-registry` + `--json`) and atomic `ets2-realism baseline refresh` (`--dry-run`, `verify_baseline_bundle()`, `--verify-build` smoke validation).
-- [ ] **`PUB-V2-02`** — Dedicated SteamCMD VDF builder + sanitized runner + multi-day hidden-item (`visibility "2"`) GitHub Actions spike proving durable TOTP auth, metadata preservation, clean ETS2 `1.62+` load, and `421800` GUI re-adoption.
-- [ ] **`PUB-V2-01`** — Anomaly-gated Phase B Friday GitHub Actions workflow with isolated `summer` / `winter` matrix publish jobs, post-upload ledger commit, and automatic Fallback Release PR / alert issue on anomaly or upload failure.
+- [x] **4-Edition Local ProMods Auto-Sync:** `publish local-sync` + `scripts/local_workshop_sync.{ps1,cmd}` syncing Core Summer/Winter + ProMods Summer (`3846827813`) & Winter (`3846828948`) sequentially via `cached_login`, profile-aware `prepare_steamcmd_upload(..., profile="promods")`, and gitignored `state/promods_published.local.json`.
+- [x] **Post-Upload Steam Web API Smoke Probe (`PUB-V2X-01`):** Unauthenticated read-only `ISteamRemoteStorage/GetPublishedFileDetails/v1` pre/post `time_updated` verification with bounded retries, warn-by-default receipt/summary reporting, and `--strict-smoke-probe`.
+- [x] **Full 225/225 Global Coach (`bus`) Audit:** Statutory verification of all **170** remaining non-European countries (Groups 1–4 ProMods 22 territories with `motorway.urban_limit` parity + Groups 5–10 148 global territories), `225/225` regression pins, and clean-room `speed_audit_allowlist.json` entries.
+- [x] **Python 3.14 `sysmon` Branch Coverage + 3 Advisories + `2.1.0` Polish:** Primary CI on Python 3.14 (`--cov-branch`, `>= 85%`), lightweight Python 3.12 compatibility CI job, `_io.py` / `vdf.py` / `phase-a-release.yml` advisory fixes, and `2.1.0` version + docs sync.
 
-### Add After v2.0 Validation (v2.x Polish)
+### Defer to Future Milestones (v2.2+ / v3.0+)
 
-- [ ] **Automated SteamCMD Workshop Smoke Probe** — Post-upload Steam Web API `ISteamRemoteStorage/GetPublishedFileDetails` read-only check verifying live `time_updated` advanced after `workshop_build_item`.
-- [ ] **Non-European ProMods Coach Audit (`ME` / `MA` / `TGS`)** — Extend Coach (`bus`) statutory audit to Middle East, Maghreb, and Central Asia ProMods territories once European Coaches DLC launch feedback stabilizes.
-
-### Deferred to v3.0+ (Explicitly Out of Scope for v2.0)
-
-- Live Currency Exchange `economy_data.sii` addon (conflicts with global economy mods).
-- Auto-Seasonal 3rd Workshop edition / Spring & Autumn editions (only Summer/Winter traffic regimes exist in European law).
-- Standalone Windows GUI / `.exe` launcher for `compose-local` / ProMods (PyInstaller/SmartScreen overhead).
+- **ETS2 `1.63+` Baseline Adoption:** Triggered only when SCS releases ETS2 `1.63+` or new map DLCs (`baseline diff` / `baseline refresh`).
+- **Standalone Windows GUI / `.exe` Launcher:** Deferred to v3.0+ to avoid PyInstaller/SmartScreen signing overhead.
+- **Additional ProMods Addon Split Items:** Keep single all-in-one ProMods Companion per season (Summer & Winter) covering EU + ME + MA + TGS.
 
 ---
 
 ## Feature Prioritization Matrix
 
-| Feature | User / Maintainer Value | Implementation Cost | Priority |
-|---------|-------------------------|---------------------|----------|
-| **36 Vanilla+DLC Summer/Winter Coach (`bus`) statutory audit** | HIGH (Coaches DLC readiness + fixes `CZ 130`, `XK 120`, `RO`, `BE`, `DK`, `SE`, `FI` winter) | MEDIUM | **P1** |
-| **20 European ProMods Coach (`bus`) audit + `mwu` fix** | HIGH (ProMods Europe parity) | LOW | **P1** |
-| **`baseline diff` 6-domain drift detector + `--check-registry`** | HIGH (10-second ETS2 `1.63+` patch triage) | MEDIUM | **P1** |
-| **Atomic `baseline refresh` + `--dry-run` + `--verify-build`** | HIGH (safe one-command patch upgrade) | MEDIUM | **P1** |
-| **Hidden-item SteamCMD verification spike (`PUB-V2-02`)** | HIGH (mandatory risk gate before live IDs) | HIGH | **P1** |
-| **Anomaly-gated Phase B Friday matrix publishing (`PUB-V2-01`)** | HIGH (true hands-off weekly releases) | HIGH | **P1** |
-| **Core-vs-Extended anomaly gate policy (`publish/gate.py`)** | MEDIUM (prevents false pauses from remote Tier 3 alerts) | LOW | **P1** |
-| **Per-edition partial-publish receipts** | MEDIUM (clean recovery on single-edition CDN hiccup) | LOW | **P2** |
-| **Post-upload `GetPublishedFileDetails` verification** | LOW (nice-to-have confirmation beyond SteamCMD exit code) | LOW | **P3** |
+| Feature | User / Operator Value | Implementation Cost | Priority |
+| --- | --- | --- | --- |
+| 4-Edition Local ProMods Sync (`local-sync` + `promods_published.local.json` + `.ps1` launcher) | HIGH | MEDIUM | **P1** |
+| `prepare_steamcmd_upload(..., profile="promods")` + CLI-injected ProMods builder seam | HIGH | LOW | **P1** |
+| Post-Upload Steam Web API Smoke Probe (`PUB-V2X-01`, warn-by-default + `--strict-smoke-probe`) | HIGH | MEDIUM | **P1** |
+| Global Coach Audit — Wave A: 22 ProMods Territories (EU-Fringe + ME + MA + TGS) + `motorway.urban_limit` parity | HIGH | MEDIUM | **P1** |
+| Global Coach Audit — Wave B: 148 Remaining Global Territories (GCC, Asia, Americas, Africa, Oceania) + 225/225 pins | HIGH | HIGH | **P1** |
+| Python 3.14 `sysmon` `--cov-branch` CI (`>= 85%`) + Python 3.12 Compat CI Job | MEDIUM | MEDIUM | **P1** |
+| 3 Minor v2.0 Advisories (`_io.py`, `vdf.py` glob-italic regex, `phase-a-release.yml` `curl` retries) + `2.1.0` Bump | MEDIUM | LOW | **P1** |
+| `--promods-only` fallback download from rolling `snapshots-latest` GitHub Release | MEDIUM | LOW | **P2** |
+| Opt-in `--smoke-probe` forwarding in Cloud Phase B (`phase-a-release.yml` / `workshop-spike.yml`) | LOW | LOW | **P2** |
 
 ---
 
-## Competitor Feature Analysis
+## Ecosystem / Approach Comparison
 
-| Feature | Workshop Mod `3668352310` (*Updated WINTER speed limits*) | Workshop Mod `3249064596` (*Real life fuel prices*) | ETS2 Country Realism v2.0 (Our Approach) |
-|---------|-----------------------------------------------------------|------------------------------------------------------|------------------------------------------|
-| **Workshop Publishing Automation** | Manual uploads; sporadic seasonal updates | Manual GUI uploads; drifts behind ETS2 patches (misses 86 boards in `1.62`) | **Hands-off Friday SteamCMD CI** gated by Offline SCS Validator (`00001`–`00010`) + Core anomaly policy + automatic Fallback Release PR |
-| **Coach (`bus`) Speed Limits** | `3nK`-encrypted `speed_limits.sii` (breaks Workshop validation, opaque/unverifiable `bus` values) | Does not touch speed limits | **Plaintext clean-room `SiiNunit`** with verified statutory Summer & Winter Class III touring-coach limits across 36 Vanilla + 20 ProMods EU territories |
-| **Winter Coach Speed Reductions** | Opaque encrypted blobs | None | Explicit statutory Winter drops (`FI`, `EE`, `LV`) + verified non-drop (`LT KET 131.3`) backed by unit tests & statutory citations |
-| **ETS2 Major-Patch Resilience (`1.63+`)** | Breaks silently or clobbers new `regions[]`/`train`/`tram` | Reverts `1.62` `iceland.sui` 5-axle `60t` to stale `40t` and ships dead `fr_qc` locale | **One-command `baseline diff` / `baseline refresh`** catching new countries, axles, regions, `gas_*` boards, `tz_*` tokens, and `dlc_*.scs` overrides with `--verify-build` |
-| **Licensing & Provenance** | Closed / `3nK`-obfuscated | Copied third-party `.sui` files | **100% clean-room MIT code / `CC BY 4.0` data**, zero `3nK`, zero `CC BY-SA` taint, AST-quarantined OSM drift audit |
+| Capability | Typical ETS2 Mod Pipelines / Manual Workflows | Our v2.1 Approach |
+| --- | --- | --- |
+| **Multi-Edition Workshop Publishing (Core + ProMods)** | Manual `SCS Workshop Uploader` (`421800`) GUI clicks × 4 items every week; error-prone changenote copy-paste; risk of uploading stale ProMods builds or accidentally leaking ProMods files into Git | 1-command zero-cloud-secret `publish local-sync` / Task Scheduler syncing all 4 items sequentially via native `cached_login`, diff-gated by separate public Core + gitignored local ProMods ledgers |
+| **Post-Upload Verification** | Trust `steamcmd` exit code `0` blindly or manually refresh 4 Steam Workshop web pages in a browser | Automated read-only `ISteamRemoteStorage/GetPublishedFileDetails/v1` pre/post `time_updated` smoke probe with bounded retries, receipt logging, warn-by-default resilience, and `--strict-smoke-probe` |
+| **Global Coach (`bus`) Speed Realism** | Copy `truck` limits blindly (`bus == truck`), apply EU 100 km/h limits worldwide, or scrape OSM `CC BY-SA` tables | Clean-room `CC BY 4.0` primary statutory audit across all **225/225** territories respecting regional non-EU speed-limiter regimes, `mph` `<= 75` bounds, 3-class `motorway.urban_limit` parity, and `225/225` regression pins |
+| **Test Coverage & Python Runtime** | Line-only coverage or slow `ctrace` branch coverage on older Python; dropping older Python compatibility silently | Fast `PEP 669` `sysmon` branch coverage (`--cov-branch`, `>= 85%`) on primary Python 3.14 CI paired with a dedicated Python 3.12 compatibility + wheel smoke job |
 
 ---
 
 ## Sources
 
-### Official SCS Software & Steamworks Documentation (HIGH Confidence)
-- Local SCS Modding Wiki mirror (`.agents/skills/scs-modding-wiki/docs/tools/scs_workshop_uploader/`): `workshop_mod_structure.md`, `versions.sii.md`, `difference_between_workshop_mod_and_the_standard_mod.md`, `faq.md` (`https://modding.scssoft.com/wiki/Documentation/Tools/SCS_Workshop_Uploader`).
-- Valve Steamworks Documentation — *Steam Workshop `workshop_build_item` VDF Specification* (omitted keys preserve existing listing metadata on update; AppID `227300` for ETS2; `publishedfileid` re-adoption).
-- Prior verified local binary forensics (`.planning/research/SUMMARY.md`, `data/baselines/ets2_1.62_def/speed_limits.json`, `data/baselines/ets2_1.62_def/manifest.json`, `src/ets2_realism/baseline/extractor.py`, `src/ets2_realism/publish/release.py`, `src/ets2_realism/publish/workflow_summary.py`, `src/ets2_realism/package/synthesize.py`).
-- SteamCMD CI/CD security & token-rot references: `game-ci/steam-deploy#56` (`config.vdf` token expiration vs dynamic 30s TOTP), `m00nl1ght-dev/steam-workshop-deploy` staging isolation analysis, `GHSA-mj96-mh85-r574`.
-
-### Official European Union & National Road Traffic Statutes (HIGH / MEDIUM Confidence — Clean-Room)
-- **European Union:** Council Directive `92/6/EEC` as amended by Directive `2002/85/EC` (M2/M3 bus/coach 100 km/h speed-limitation devices); European Commission *Going Abroad* (`transport.ec.europa.eu`).
-- **Austria:** *StVO §58* / *KFG* (100 km/h *Schnellstraße* & *Autobahn*).
-- **Belarus:** *ПДД Республики Беларусь п. 89.2* (`pdd.by` — 90/100/100).
-- **Belgium:** *Koninklijk Besluit van 1 december 1975 (Wegcode / Code de la route), Art. 11.2* (`vlaanderen.be`, `wegcode.be` — 70 Flanders rural, 90 divided, 100 belted *autocar* motorway).
-- **Bulgaria:** *Закон за движението по пътищата (ЗДвП) чл. 21(1)* (Cat D: 50/80/90/100).
-- **Cyprus:** Republic of Cyprus Government road traffic rules (`gov.cy` — 50/80/100 motorway).
-- **Czechia:** *Act No. 361/2000 Coll. (§18(3) & §18(5))* + EU Directive `2002/85/EC` (`busportal.cz`).
-- **Denmark:** *Færdselsloven* & *Bekendtgørelse om betingelser for Tempo 100-busser på motorvej* (`retsinformation.dk` — Tempo-100 motorway 100 km/h + mutual recognition).
-- **Estonia:** *Liiklusseadus §15* (`riigiteataja.ee`) & *Transpordiamet* (`transpordiamet.ee` — 90 base, seasonal summer/winter highway regimes).
-- **Finland:** *Tieliikennelaki 729/2018* & *Ajoneuvoasetus* (`finlex.fi`, `traficom.fi` — Class-100 coach 100 km/h + *talvinopeusrajoitus* winter expressway drop to 80 km/h).
-- **France:** *Code de la route Art. R413-10* (`developpement-durable.gouv.fr` — 80 rural, 90 dual-carriageway, 100 *autoroute* for coaches >10t with ABS/seatbelts).
-- **Germany:** *Straßenverkehrs-Ordnung (StVO) §18 Abs. 5 Nr. 3* (`gesetze-im-internet.de` — Tempo-100 *Kraftomnibus* 100 km/h on *Autobahn* & separated *Kraftfahrstraße*).
-- **Hungary:** *1/1975. (II. 5.) KPM-BM (KRESZ) §26* (50/70/80/100 Tempo-100).
-- **Iceland:** *Umferðarlög nr. 77/2019 Art. 37–38* (`althingi.is` — 90 km/h paved for *hópbifreið* >3.5t, 80 gravel).
-- **Ireland:** *S.I. No. 546/2008 — Road Traffic (Ordinary Speed Limits — Buses, Heavy Goods Vehicles, Etc.) Regulations* (`irishstatutebook.ie` — 80 ordinary, 100 dual carriageway & motorway for seated coaches).
-- **Italy:** *Codice della Strada Art. 142* (buses >8t: 50/80/100/100).
-- **Kosovo:** *Law No. 05/L-088 on Road Traffic Rules* (`transport-community.org` — 100 km/h motorway, 80 outside urban).
-- **Latvia:** *Cabinet Regulation No. 279 (CSN) §§101–102* (90 rural solo bus, seasonal 100 summer corridors).
-- **Lithuania:** *Kelių eismo taisyklės (KET) Art. 131.3* (`lrv.lt` — 80 asphalt / 90 expressway / 100 motorway year-round).
-- **Netherlands:** *RVV 1990 Art. 22* (*T100-bus* — 100 km/h on *autowegen* and *autosnelwegen*).
-- **North Macedonia:** *Law on Road Traffic Safety* (`mdt.gov.mk` — 80 km/h heavy buses >3.5t; 100 km/h only ≤3.5t).
-- **Norway:** *Trafikkreglene* (`vegvesen.no` — Class III coach 100 km/h motorway).
-- **Poland:** *Prawo o ruchu drogowym Art. 20 ust. 4 & Art. 66 ust. 5* (`lex.pl` — Tempo-100 coach 50/70/100/100).
-- **Romania:** *OUG nr. 195/2002 Art. 50(1)(b)* (`politiaromana.ro` — Cat D: 50/80/90/110 + EU 100 limiter).
-- **Russia:** *ПДД РФ п. 10.3* (`consultant.ru` — belted seated coaches 60/90/90/90).
-- **Slovakia:** *Act No. 8/2009 Z.z. §16* (`slovensko.sk` — 50/90/100/100).
-- **Spain:** *Reglamento General de Circulación (RGC) Art. 48* (50/90/100/100 belted coaches).
-- **Sweden:** *Trafikförordningen (1998:1276) 4 kap. 20 §* (`riksdagen.se` — belted *tung buss* 100 km/h).
-- **Switzerland:** *Verkehrsregelnverordnung (VRV) Art. 5 Abs. 2 Bst. a* (`admin.ch`, `ocn.ch` — *Gesellschaftswagen* 100 km/h *Autostrasse* & *Autobahn*).
-- **Turkey:** *Karayolları Trafik Yönetmeliği Madde 100* (M2/M3 *Otobüs*: 50/80/90/100).
-- **Ukraine:** *ПДР України п. 12.6(г)* (50/90/90/90).
-- **United Kingdom:** *Road Traffic Regulation Act 1984 Sch. 6* / *The Highway Code Rule 124* (`gov.uk` — ≤12m 70 mph motorway, >12m 60 mph motorway, 60 dual carriageway, 50 single carriageway, 30 urban).
+- **Codebase Ground Truth (HIGH confidence):**
+  - `.planning/PROJECT.md`, `.planning/milestones/v2.0-MILESTONE-AUDIT.md`
+  - `src/ets2_realism/publish/local_sync.py`, `src/ets2_realism/publish/vdf.py`, `src/ets2_realism/publish/steamcmd.py`, `src/ets2_realism/publish/ledger.py`, `src/ets2_realism/publish/_io.py`, `src/ets2_realism/publish/workflow_summary.py`
+  - `src/ets2_realism/merge/promods_builder.py`, `src/ets2_realism/merge/promods_discovery.py`, `src/ets2_realism/merge/promods_fuel.py`
+  - `src/ets2_realism/validate/workshop.py`, `src/ets2_realism/validate/models.py`
+  - `scripts/local_workshop_sync.ps1`, `scripts/local_workshop_sync.cmd`, `.gitignore`, `pyproject.toml`, `src/ets2_realism/__init__.py`
+  - `.github/workflows/ci.yml`, `.github/workflows/phase-a-release.yml`, `.github/workflows/workshop-spike.yml`
+  - `tests/test_coach_speed_limits.py`, `tests/test_cli_scaffold.py`, `tests/test_docs_sync.py`
+  - `data/laws/countries/*.json` (all 225 files inspected programmatically), `data/mappings/ets2_countries.json`, `data/laws/speed_audit_allowlist.json`
+- **External API & Tooling Documentation (HIGH confidence):**
+  - Steam Web API `ISteamRemoteStorage/GetPublishedFileDetails/v1/` (`POST` form-urlencoded `itemcount` + `publishedfileids[0]`, unauthenticated public Workshop query, `response.publishedfiledetails[0].result == 1`, `time_updated` Unix epoch uint32)
+  - `coverage.py` 7.9.1+ / Python 3.14 PEP 669 `sys.monitoring` (`sysmon`) native branch coverage support (eliminates Python 3.12 `ctrace` fallback)
+  - Statutory non-European winter speed-limit policy verification confirming calendar-based winter coach drops are Nordic/Baltic (`FI`/`EE`) while `CA`, `JP`, `KZ`, `MN` rely on dynamic VSL, mandatory winter equipment, or ad-hoc weather orders
 
 ---
-*Feature research for: ETS2 Country Realism v2.0 (Automated Workshop Publishing, Coach Realism & Patch Future-Proofing)*
-*Researched: 2026-12-13*
+*Feature research for: ETS2 Country Realism v2.1*
+*Researched: 2026-12-26*

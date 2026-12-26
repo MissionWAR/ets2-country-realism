@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Benin Code de la Route (UEMOA): 50 urban, 90 rural cars / 70 heavy trucks."
+    "Benin Code de la Route (UEMOA): 50 urban, 90 rural cars / 70 heavy trucks.",
+    "Coach (bus): Benin Code de la Route (UEMOA) sets passenger coaches at 50 km/h urban and 80 km/h non-urban highways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

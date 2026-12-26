@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Equatorial Guinea CEMAC Traffic Code: 50 urban, 90-120 highway cars / 80 trucks."
+    "Equatorial Guinea CEMAC Traffic Code: 50 urban, 90-120 highway cars / 80 trucks.",
+    "Coach (bus): Equatorial Guinea Traffic Code (CEMAC) sets passenger coaches at 50 km/h urban, 80 km/h rural, and 90 km/h divided highways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

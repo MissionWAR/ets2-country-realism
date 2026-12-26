@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Regional N1 Atlantic Highway traffic standards: 60 urban, 100 rural, 120 dual carriageway."
+    "Regional N1 Atlantic Highway traffic standards: 60 urban, 100 rural, 120 dual carriageway.",
+    "Coach (bus): Western Sahara administered highway corridor aligns with Moroccan Code de la Route (Law 52-05) for autocars at 60 km/h urban, 80 km/h rural, 90 km/h expressway, and 100 km/h motorway (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

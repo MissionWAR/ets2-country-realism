@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Nigeria FRSC National Road Traffic Regulations: 50 urban, 100 expressway cars, 60 tankers/trailers, 90 buses."
+    "Nigeria FRSC National Road Traffic Regulations: 50 urban, 100 expressway cars, 60 tankers/trailers, 90 buses.",
+    "Coach (bus): Nigeria FRSC National Road Traffic Regulations and mandatory commercial speed-limiter mandate set commercial coaches at 50 km/h urban, 80 km/h highway, and 90 km/h expressway/motorway (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

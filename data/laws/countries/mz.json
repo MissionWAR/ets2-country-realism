@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Mozambique Codigo da Estrada: 60 urban, 100-120 highway cars / 80 heavy trucks."
+    "Mozambique Codigo da Estrada: 60 urban, 100-120 highway cars / 80 heavy trucks.",
+    "Coach (bus): Mozambique Codigo da Estrada (SADC-aligned) sets heavy passenger coaches at 60 km/h urban, 80 km/h rural, and 100 km/h highways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

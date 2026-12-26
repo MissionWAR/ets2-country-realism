@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Zambia Road Traffic Act (RTSA): 50 urban, 100 highway cars / 80 heavy cargo."
+    "Zambia Road Traffic Act (RTSA): 50 urban, 100 highway cars / 80 heavy cargo.",
+    "Coach (bus): Zambia Road Traffic Act (SADC-aligned) sets public service buses at 50 km/h urban, 80 km/h rural, and 100 km/h highways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

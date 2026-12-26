@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Somalia Road Traffic Regulations: 50 urban, 80 interurban."
+    "Somalia Road Traffic Regulations: 50 urban, 80 interurban.",
+    "Coach (bus): Somalia Road Traffic Law applies heavy-vehicle fallback at 50 km/h urban and 60 km/h open roads (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

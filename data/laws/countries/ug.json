@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Uganda Traffic and Road Safety Act: 50 urban, 100 highway cars / 80 commercial vehicles."
+    "Uganda Traffic and Road Safety Act: 50 urban, 100 highway cars / 80 commercial vehicles.",
+    "Coach (bus): Uganda Traffic and Road Safety Act (EAC) mandates an 80 km/h PSV hardware speed governor on passenger buses (50 km/h urban, 80 km/h highways; year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

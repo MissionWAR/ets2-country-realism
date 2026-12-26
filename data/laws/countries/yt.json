@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "French Code de la Route (Overseas Department of Mayotte): 50 urban, 80-90 departmental routes."
+    "French Code de la Route (Overseas Department of Mayotte): 50 urban, 80-90 departmental routes.",
+    "Coach (bus): Mayotte (French DOM) applies French Code de la Route Art. R413-10 sovereign parity for M3 seated belted coaches at 50 km/h urban, 80 km/h rural, and 90 km/h national routes capped by Mayotte's 90 km/h car ceiling with bus.motorway.urban_limit aligned in lockstep at 90 km/h (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,
@@ -24,24 +25,24 @@
       "bus": [
         {
           "lane_speed_class": "local_road",
-          "limit": 70,
-          "max_limit": 70,
+          "limit": 80,
+          "max_limit": 80,
           "uncommon": null,
           "urban_limit": 50
         },
         {
           "lane_speed_class": "expressway",
-          "limit": 80,
-          "max_limit": 80,
+          "limit": 90,
+          "max_limit": 90,
           "uncommon": null,
           "urban_limit": 50
         },
         {
           "lane_speed_class": "motorway",
-          "limit": 80,
-          "max_limit": 80,
+          "limit": 90,
+          "max_limit": 90,
           "uncommon": null,
-          "urban_limit": 80
+          "urban_limit": 90
         }
       ],
       "car": [
@@ -98,24 +99,24 @@
       "bus": [
         {
           "lane_speed_class": "local_road",
-          "limit": 70,
-          "max_limit": 70,
+          "limit": 80,
+          "max_limit": 80,
           "uncommon": null,
           "urban_limit": 50
         },
         {
           "lane_speed_class": "expressway",
-          "limit": 80,
-          "max_limit": 80,
+          "limit": 90,
+          "max_limit": 90,
           "uncommon": null,
           "urban_limit": 50
         },
         {
           "lane_speed_class": "motorway",
-          "limit": 80,
-          "max_limit": 80,
+          "limit": 90,
+          "max_limit": 90,
           "uncommon": null,
-          "urban_limit": 80
+          "urban_limit": 90
         }
       ],
       "car": [

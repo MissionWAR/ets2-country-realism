@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Togo Code de la Route (UEMOA): 50 urban, 90 national road cars / 70 heavy trucks."
+    "Togo Code de la Route (UEMOA): 50 urban, 90 national road cars / 70 heavy trucks.",
+    "Coach (bus): Togo Code de la Route (UEMOA) sets passenger coaches at 50 km/h urban and 80 km/h highways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

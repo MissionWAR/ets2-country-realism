@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Cabo Verde Codigo da Estrada: 50 urban, 80-90 rural."
+    "Cabo Verde Codigo da Estrada: 50 urban, 80-90 rural.",
+    "Coach (bus): Cabo Verde Codigo da Estrada sets heavy passenger vehicles at 50 km/h urban, 70 km/h rural, and 80 km/h expressways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

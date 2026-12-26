@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Eritrea Road Traffic Proclamation: 50 urban, 80 rural cars / 60 trucks."
+    "Eritrea Road Traffic Proclamation: 50 urban, 80 rural cars / 60 trucks.",
+    "Coach (bus): Eritrea Road Traffic Proclamation applies heavy-vehicle fallback at 40 km/h urban and 60 km/h open roads (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Tanzania Road Traffic Act (LATRA): 50 urban, 100 open highway cars / 80 heavy trucks and buses."
+    "Tanzania Road Traffic Act (LATRA): 50 urban, 100 open highway cars / 80 heavy trucks and buses.",
+    "Coach (bus): Tanzania Road Traffic Act and LATRA/TBS (EAC) enforce a mandatory 80 km/h PSV speed ceiling and hardware speed governor on passenger buses (50 km/h urban, 80 km/h highways; year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

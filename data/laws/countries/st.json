@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Sao Tome and Principe Codigo da Estrada: 50 urban, 70 coastal road."
+    "Sao Tome and Principe Codigo da Estrada: 50 urban, 70 coastal road.",
+    "Coach (bus): Sao Tome and Principe Codigo da Estrada applies island heavy-vehicle fallback at 50 km/h urban and 60 km/h open roads (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

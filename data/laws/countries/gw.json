@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Guinea-Bissau Codigo da Estrada (UEMOA): 50 urban, 80-90 rural."
+    "Guinea-Bissau Codigo da Estrada (UEMOA): 50 urban, 80-90 rural.",
+    "Coach (bus): Guinea-Bissau Codigo da Estrada sets passenger coaches at 50 km/h urban and 70 km/h highways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

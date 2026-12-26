@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Botswana Road Traffic Act: 60 urban, 120 open road cars / 80 heavy goods vehicles."
+    "Botswana Road Traffic Act: 60 urban, 120 open road cars / 80 heavy goods vehicles.",
+    "Coach (bus): Botswana Road Traffic Act (SADC-aligned) sets heavy passenger buses at 60 km/h urban and 100 km/h open road (vs 80 km/h heavy trucks; year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

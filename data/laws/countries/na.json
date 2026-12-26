@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Namibia Road Traffic and Transport Act: 60 urban, 120 tarred highway cars / 80 heavy vehicles."
+    "Namibia Road Traffic and Transport Act: 60 urban, 120 tarred highway cars / 80 heavy vehicles.",
+    "Coach (bus): Namibia Road Traffic and Transport Act (SADC-aligned) sets buses at 60 km/h urban and 100 km/h open roads (vs 80 km/h heavy trucks; year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Ghana Road Traffic Regulations (LI 2180): 50 urban, 80 highway, 100 motorway cars / 80 heavy goods."
+    "Ghana Road Traffic Regulations (LI 2180): 50 urban, 80 highway, 100 motorway cars / 80 heavy goods.",
+    "Coach (bus): Ghana Road Traffic Regulations (L.I. 2180) set buses at 50 km/h urban, 80 km/h highways, and 90 km/h motorways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

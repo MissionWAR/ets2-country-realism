@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Burundi Code de la Route: 50 urban, 80 highway cars / 60 heavy trucks."
+    "Burundi Code de la Route: 50 urban, 80 highway cars / 60 heavy trucks.",
+    "Coach (bus): Burundi Road Traffic Code applies heavy-vehicle fallback at 50 km/h urban and 60 km/h open roads (EAC regional alignment; year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

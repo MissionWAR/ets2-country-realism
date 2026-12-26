@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Angola Codigo de Estrada: 60 urban, 90 rural, 120 motorway cars / 90 heavy cargo."
+    "Angola Codigo de Estrada: 60 urban, 90 rural, 120 motorway cars / 90 heavy cargo.",
+    "Coach (bus): Angola Codigo de Estrada sets heavy passenger coaches at 50 km/h urban, 80 km/h rural, 90 km/h expressway, and 100 km/h motorway (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

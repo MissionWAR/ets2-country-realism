@@ -71,7 +71,7 @@ Phases execute in numeric order: 15 → 16 → 17 → 18
   3. Offline regression tests in `tests/test_coach_speed_limits.py` pin all `225/225` Summer and Winter `bus` tuples (`55` European + `170` Global = `225`, enforcing `bus <= car`, `winter <= summer`, `max_limit == limit`, `mph` bounds, and 3-class `motorway.urban_limit` parity), `data/laws/speed_audit_allowlist.json` documents clean-room statutory rationales for intentional non-EU `bus` divergences, and `ets2-realism audit taint` passes with `0` violations.
   4. Project and Workshop documentation (`docs/USER_GUIDE.md` §7, `README.md`, and package metadata where applicable) clearly explains the `225/225` global Coach statutory audit, regional non-EU speed-limiter regimes, and zero-invented-winter-drop policy, passing `tests/test_docs_sync.py`.
 
-**Plans**: 2/6 plans executed
+**Plans**: 3/6 plans executed
 
 Plans:
 **Wave 1**
@@ -79,7 +79,7 @@ Plans:
 
 **Wave 2** *(blocked on Wave 1 completion)*
 - [x] 15-02-PLAN.md — GCC/IR/YE (7) & East/South/SE Asia (25) Coach audit (`COACH-06` Part 1, incl. India *MoRTH S.O. 1522(E)*)
-- [ ] 15-03-PLAN.md — Americas & Caribbean 48-territory Coach audit (`COACH-06` Part 2, incl. `AR`, `PR`, French DOM `GP`/`MQ`/`GF`, `DM`/`VC` D-03 fallbacks & 14 `mph <= 75`)
+- [x] 15-03-PLAN.md — Americas & Caribbean 48-territory Coach audit (`COACH-06` Part 2, incl. `AR`, `PR`, French DOM `GP`/`MQ`/`GF`, `DM`/`VC` D-03 fallbacks & 14 `mph <= 75`)
 - [ ] 15-04-PLAN.md — Sub-Saharan Africa/Western Sahara (52) & Oceania (16) Coach audit (`COACH-06` Part 3, incl. `RE`/`YT`, AU ADR 65/00, EAC PSV governors & `LR` `mph`)
 
 **Wave 3** *(blocked on Wave 2 completion)*
@@ -150,7 +150,7 @@ Plans:
 | 13. Phase B Publishing Primitives & Multi-Day Hidden-Item Verification Spike | v2.0 | 6/6 | Complete | 2026-12-20 |
 | 14. Live Friday Phase B Auto-Publish Cutover & Fallback Hardening | v2.0 | 5/5 | Complete | 2026-12-25 |
 | 14.1. Address v2.0 tech debt: Phase 13-14 info review items, README/ARCHITECTURE sync & release hygiene | v2.0 | 5/5 | Complete | 2026-12-25 |
-| 15. Global 225/225 Coach (`bus`) Speed-Limit Audit | v2.1 | 2/6 | In Progress | - |
+| 15. Global 225/225 Coach (`bus`) Speed-Limit Audit | v2.1 | 3/6 | In Progress | - |
 | 16. Post-Upload Steam Web API Smoke Probe (`PUB-V2X-01`) | v2.1 | 0/TBD | Not started | - |
 | 17. 4-Edition Local ProMods Workshop Auto-Sync | v2.1 | 0/TBD | Not started | - |
 | 18. Python 3.14 `sysmon` Branch Coverage, v2.0 Advisories & `2.1.0` Release Polish | v2.1 | 0/TBD | Not started | - |

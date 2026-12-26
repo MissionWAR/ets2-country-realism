@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Kuwait General Traffic Department Law: 60 urban, 120 motorway cars / 80 trucks."
+    "Kuwait General Traffic Department Law: 60 urban, 120 motorway cars / 80 trucks.",
+    "Coach (bus): Kuwait Traffic Law (Decree-Law No. 67/1976) enforces heavy-vehicle/bus parity at 60 km/h urban and 80 km/h across rural roads, expressways, and motorways (strict heavy-vehicle fallback; year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

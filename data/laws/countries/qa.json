@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Qatar Traffic Law No. 19/2007: 60 urban, 120 highway cars / 80 heavy vehicles."
+    "Qatar Traffic Law No. 19/2007: 60 urban, 120 highway cars / 80 heavy vehicles.",
+    "Coach (bus): Qatar Traffic Law No. 19/2007 enforces heavy-vehicle/coach parity at 60 km/h urban and 80 km/h across rural roads, expressways, and motorways (strict heavy-vehicle fallback; year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

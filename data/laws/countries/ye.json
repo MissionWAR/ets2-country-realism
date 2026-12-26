@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Yemen Traffic Law No. 46/1991: 50 urban, 80-100 highway."
+    "Yemen Traffic Law No. 46/1991: 50 urban, 80-100 highway.",
+    "Coach (bus): Yemen Traffic Law No. 46/1991 applies a strict heavy-vehicle fallback for passenger coaches at 50 km/h urban, 70 km/h rural, and 80 km/h expressways/motorways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

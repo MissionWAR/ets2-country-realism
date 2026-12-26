@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "UAE Federal Traffic Law: 60 urban, 120-140 motorway cars, 80 heavy trucks."
+    "UAE Federal Traffic Law: 60 urban, 120-140 motorway cars, 80 heavy trucks.",
+    "Coach (bus): UAE Federal Traffic Law and GSO mandatory speed-limiter rules set a 100 km/h highway and expressway ceiling for touring coaches (60 km/h urban, 80 km/h rural, 100 km/h expressway/motorway; year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

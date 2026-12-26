@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Tuvalu Traffic Act: 30-40 km/h Funafuti island speed ceiling."
+    "Tuvalu Traffic Act: 30-40 km/h Funafuti island speed ceiling.",
+    "Coach (bus): Tuvalu Traffic Act applies island heavy-vehicle fallback at 30 km/h urban and 35 km/h open roads (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

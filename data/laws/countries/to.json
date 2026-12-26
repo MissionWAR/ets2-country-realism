@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Tonga Traffic Act: 40 village/town, 70 rural roads."
+    "Tonga Traffic Act: 40 village/town, 70 rural roads.",
+    "Coach (bus): Tonga Traffic Act applies island heavy-vehicle fallback at 40 km/h urban and 50 km/h open roads (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

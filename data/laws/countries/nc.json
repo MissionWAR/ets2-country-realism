@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Code de la Route de Nouvelle-Caledonie: 50 urban, 90 RT1, 110 Voie Expresse."
+    "Code de la Route de Nouvelle-Caledonie: 50 urban, 90 RT1, 110 Voie Expresse.",
+    "Coach (bus): New Caledonia autonomous Code de la Route de la Nouvelle-Caledonie sets touring coaches at 50 km/h urban, 80 km/h rural, and 90 km/h expressways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

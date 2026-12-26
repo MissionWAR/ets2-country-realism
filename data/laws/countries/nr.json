@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Nauru Motor Traffic Act: 40-50 km/h island ring road ceiling."
+    "Nauru Motor Traffic Act: 40-50 km/h island ring road ceiling.",
+    "Coach (bus): Nauru Motor Traffic Act applies uniform island heavy-vehicle cap at 40 km/h across all road classes (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

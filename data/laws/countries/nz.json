@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "New Zealand Land Transport (Road User) Rule (NZTA): 50 urban, 100 open, 110 expressway cars / 90 heavy vehicles."
+    "New Zealand Land Transport (Road User) Rule (NZTA): 50 urban, 100 open, 110 expressway cars / 90 heavy vehicles.",
+    "Coach (bus): New Zealand Land Transport (Road User) Rule 2004 caps heavy motor vehicles >3,500 kg (including MD3/MD4/ME buses) at 50 km/h urban and 90 km/h open roads and motorways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

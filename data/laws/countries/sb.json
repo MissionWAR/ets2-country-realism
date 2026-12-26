@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Solomon Islands Road Transport Act: 40 urban, 60 rural."
+    "Solomon Islands Road Transport Act: 40 urban, 60 rural.",
+    "Coach (bus): Solomon Islands Road Transport Act applies island heavy-vehicle fallback at 40 km/h urban and 50 km/h open roads (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

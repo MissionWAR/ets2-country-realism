@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Fiji Land Transport Act (LTA): 50 urban, 80 open road cars / 60 heavy goods and buses."
+    "Fiji Land Transport Act (LTA): 50 urban, 80 open road cars / 60 heavy goods and buses.",
+    "Coach (bus): Fiji Land Transport Act (Traffic Regulations) applies heavy-vehicle fallback for buses at 50 km/h urban and 60 km/h open roads (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

@@ -424,7 +424,7 @@ After enabling your generated mod in ETS2 Mod Manager and loading into the truck
 
 ## 7. Coach (`bus`) Speed-Limit Policy
 
-ETS2 Country Realism models the `bus` vehicle class consistently as a modern **M3 Class III belted touring coach** (all seats fitted with seatbelts, zero standing passengers) across all **36 Vanilla + DLC** countries and **20 European ProMods** territories. Every per-country Summer and Winter limit lives in a single canonical source under `data/laws/countries/` (`55` unique European JSON files — intentionally not duplicated here as a 56-row lookup table).
+ETS2 Country Realism models the `bus` vehicle class consistently as a modern **M3 Class III belted touring coach** (all seats fitted with seatbelts, zero standing passengers) across all **225/225** canonical global territories (**55** European — **36 Vanilla + DLC** countries and **20 European ProMods** territories overlapping on `XK` — plus **170** non-European territories across ProMods `ME`/`MA`/`TGS` and global `compose-local` map combos). Every per-country Summer and Winter limit lives in a single canonical source under `data/laws/countries/` (`225` JSON files — intentionally not duplicated here as a 225-row lookup table).
 
 ### Core Statutory Rules
 
@@ -436,9 +436,22 @@ ETS2 Country Realism models the `bus` vehicle class consistently as a modern **M
 | **Seasonal Summer vs Winter** | Drops in **Finland** & **Estonia** only | **Finland (`FI`)** drops expressway `100 -> 80` in Winter (motorway stays `100`); **Estonia (`EE`)** drops expressway & motorway `100 -> 90` in Winter (preserving urban motorway `90 <= car 90`). |
 | **Verified Baltic Non-Drops** | **Lithuania** & **Latvia** stay year-round | **Lithuania (`LT`)** keeps `50 / 80 / 90 / 100` year-round (*KET Art. 131.3*, since winter `car` limits remain `110 >= 100`); **Latvia (`LV`)** keeps `50 / 90 / 90 / 90` year-round (*CSN Cabinet Reg. 279*). |
 
+### Non-European Regional Speed-Limiter Regimes (170 Territories)
+
+| Region | Count | Statutory Regimes, Speed Limiters & Fallback Policy |
+| --- | ---: | --- |
+| **ProMods Non-EU (`EU-fringe`, `ME`, `MA`, `TGS`)** | `22` | National ceilings (`KZ` `110`, `IL`/`SA`/`DZ`/`MA`/`TN`/`CN` `100`, `EG`/`UZ`/`AM`/`AZ`/`KG`/`TJ`/`TM`/`SY` `90`, `MN` `70`; no artificial `100 km/h` cap outside Europe); 3-class `motorway.urban_limit == motorway.limit` on all `20` motorway territories; `GL` & `PS` preserve no-motorway `50`. |
+| **GCC, Iran & Yemen** | `7` | National ceilings (`IR` `110` daytime, `AE`/`OM` `100` mandatory speed limiter, `BH`/`KW`/`QA`/`YE` `80` heavy-vehicle parity/fallback). |
+| **East, South & Southeast Asia** | `25` | Statutory limiters (`SG` `60`, `HK` `70`, `MY` UN R89 `90`), national statutes (`PK` `110`, `IN` *MoRTH S.O. 1522(E)* `60/90/100`, `JP`/`KR`/`TW`/`VN` `100`, `TH` `90`), and strict heavy-vehicle fallback on sparse codes. |
+| **Americas & Caribbean** | `48` | `US` `70 mph` interstate ceiling (`14` `mph` territories `<= 75`), `CA` `100`, `MX` `95`, `AR` `100` (*Ley 24.449*), `CL` `100`, `BR`/`EC`/`PE`/`UY` `90`, `PR` `-10 mph` (*Ley 22-2000*), French DOM parity (`GP`/`MQ`/`GF` `80/90/100`), autonomous island ordinances, and strict heavy-vehicle fallback (incl. `DM`/`VC`). |
+| **Sub-Saharan Africa & Western Sahara** | `52` | EAC PSV governors (`KE`/`TZ`/`UG` `80`, `RW` `60`), SADC `100` (`ZA`/`BW`/`NA`/`MZ`/`SZ`/`ZM`), French DOM parity (`RE` `80/90/100`, `YT` `80/90/90`), `LR` `mph`, and strict heavy-vehicle fallback on sparse codes. |
+| **Oceania** | `16` | `AU` Federal **ADR 65/00** `100 km/h` limiter, `NZ` `90 km/h` heavy-vehicle cap, autonomous `NC`/`PF` codes, and Pacific island heavy-vehicle fallback. |
+
 ### Key Vanilla + DLC and European ProMods Fixes
 
 - **Zero `bus > car` inversions:** Resolved all live Vanilla + DLC inversions strictly within `bus` without mutating `car` — clamping `ES` expressway `100 -> 90` (*RGC Art. 48*), clamping motorway `urban_limit` in `CZ` (`130 -> 80`), `FI` (`100 -> 80`), `GR` (`100 -> 80`), and `SK` (`100 -> 90`), and correcting `LV` (`50 / 90 / 90 / 90`) and `RO` (`50 / 80 / 90 / 100`, preserving `slow_road: 30`).
 - **Additional statutory corrections:** Updated Belgium (`BE` `70 / 90 / 100`), Kosovo (`XK` `120 -> 100` motorway), Cyprus (`CY` `100` motorway), and Moldova (`MD` `90` touring coach) directly from primary national road-traffic statutes.
 - **European ProMods `motorway.urban_limit` alignment:** In all 6 motorway-having European ProMods territories (`BY`, `CY`, `GE`, `IE`, `MD`, `UA`), `motorway.urban_limit` is aligned to `motorway.limit` across all three classes (`car`, `truck`, `bus`) in both Summer and Winter to prevent false urban-motorway speed-camera fines while maintaining `bus <= car` parity.
+- **Non-EU ProMods `motorway.urban_limit` parity (`20` motorway + `2` no-motorway territories):** Across all `20` motorway-bearing non-EU ProMods territories (`AM`, `AZ`, `CN`, `DZ`, `EG`, `IL`, `IQ`, `JO`, `KG`, `KZ`, `LB`, `LY`, `MA`, `MN`, `SA`, `SY`, `TJ`, `TM`, `TN`, `UZ`), `motorway.urban_limit` is aligned to `motorway.limit` across `car`, `truck`, and `bus` in both Summer and Winter, while Greenland (`GL`) and Palestine (`PS`) preserve no-motorway `motorway.urban_limit == local_road.urban_limit` (`50`).
+- **Zero invented non-EU calendar winter drops & honest heavy-vehicle fallback:** All `170` non-European territories enforce `winter == summer` with **zero invented** calendar-based winter coach drops outside Europe (non-EU snow-belt nations rely on dynamic variable speed limits or winter equipment rather than fixed statutory calendar reductions). Where small-island or developing-nation statutes contain no separate touring-coach clause, `bus` falls back transparently to the national heavy-vehicle (`truck`) or uniform general island limit (documented explicitly in `statutory_notes[]`) instead of inventing an unverified coach uplift.
 

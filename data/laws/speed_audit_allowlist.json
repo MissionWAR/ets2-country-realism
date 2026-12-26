@@ -2,6 +2,30 @@
   "entries": [
     {
       "field": "limit",
+      "iso2": "AE",
+      "lane_speed_class": "motorway",
+      "statutory_rationale": "UAE Federal Traffic Law and GSO mandatory speed-limiter rules govern touring and highway coaches at a 100 km/h motorway ceiling.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
+      "iso2": "AG",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Antigua and Barbuda Vehicles and Road Traffic Act applies heavy-vehicle parity capping buses at 35 mph outside built-up areas.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "urban_limit",
+      "iso2": "AG",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Antigua and Barbuda Vehicles and Road Traffic Act sets a 20 mph built-up urban speed limit for heavy vehicles and passenger buses.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
       "iso2": "AL",
       "lane_speed_class": "expressway",
       "statutory_rationale": "Albanian Road Code (Kodi Rrugor, Law No. 8378/1998 Art. 140(3)(f)) sets a 90 km/h primary interurban expressway ceiling for touring coaches (aligned >= truck 80 km/h).",
@@ -17,6 +41,14 @@
       "verified_date": "2026-12-13"
     },
     {
+      "field": "urban_limit",
+      "iso2": "AM",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Armenia Road Traffic Rules Ch. VII set a general 60 km/h built-up urban speed limit applied across passenger cars, trucks, and touring coaches.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
       "field": "limit",
       "iso2": "AT",
       "lane_speed_class": "expressway",
@@ -25,12 +57,44 @@
       "verified_date": "2026-12-13"
     },
     {
+      "field": "urban_limit",
+      "iso2": "AT",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Austrian Road Traffic Act (StVO §20(2)) sets a uniform 50 km/h built-up urban speed limit applied to touring coaches.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
       "field": "limit",
       "iso2": "AT",
       "lane_speed_class": "motorway",
       "statutory_rationale": "Austrian Road Traffic Act (StVO §58) permits belted M3 Class III touring coaches up to 100 km/h on motorways (Autobahnen), aligned with EU Directive 2002/85/EC speed-limitation devices.",
       "vehicle_class": "bus",
       "verified_date": "2026-12-13"
+    },
+    {
+      "field": "limit",
+      "iso2": "BA",
+      "lane_speed_class": "expressway",
+      "statutory_rationale": "Bosnia and Herzegovina Road Traffic Safety Law (ZOBS Art. 46) permits M3 Class III touring coaches up to 100 km/h on expressways.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "urban_limit",
+      "iso2": "BA",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Bosnia and Herzegovina Road Traffic Safety Law (ZOBS Art. 44) sets a 50 km/h built-up urban speed limit for touring coaches.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
+      "iso2": "BB",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Barbados Road Traffic Act (Cap. 295) enforces heavy-vehicle parity capping passenger buses at a 60 km/h island-wide ceiling.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
     },
     {
       "field": "limit",
@@ -50,6 +114,110 @@
     },
     {
       "field": "limit",
+      "iso2": "BF",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Burkina Faso Code de la Route (UEMOA) sets intercity touring coaches at an 80 km/h ceiling outside built-up areas.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "urban_limit",
+      "iso2": "BH",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Bahrain Traffic Law No. 23/2014 sets a 60 km/h urban speed limit for heavy passenger buses.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
+      "iso2": "BI",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Burundi Road Traffic Code (EAC alignment) applies heavy-vehicle parity capping passenger buses at 60 km/h on open roads.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "urban_limit",
+      "iso2": "BI",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Burundi Road Traffic Code sets a 50 km/h built-up urban speed limit for passenger buses and heavy vehicles.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
+      "iso2": "BN",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Brunei Road Traffic Act (Cap. 68) applies heavy-vehicle parity capping passenger buses at 65 km/h on rural roads.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
+      "iso2": "BT",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Bhutan Road Safety and Transport Regulations apply a mountain heavy-vehicle ceiling of 40 km/h on rural roads for passenger buses.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
+      "iso2": "BW",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Botswana Road Traffic Act (SADC-aligned) sets heavy passenger buses at a 100 km/h general open-road ceiling (vs 80 km/h heavy trucks).",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "urban_limit",
+      "iso2": "BW",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Botswana Road Traffic Act sets a 60 km/h built-up urban speed limit for passenger buses.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
+      "iso2": "BY",
+      "lane_speed_class": "motorway",
+      "statutory_rationale": "Belarus Traffic Rules (PDD RB p. 89.2) permit intercity touring coaches up to 100 km/h on motorways.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
+      "iso2": "CD",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Democratic Republic of the Congo Code de la Route sets passenger coaches at a 70 km/h rural road ceiling.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
+      "iso2": "CD",
+      "lane_speed_class": "motorway",
+      "statutory_rationale": "Democratic Republic of the Congo Code de la Route caps intercity passenger coaches at 80 km/h on major highways and motorways.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
+      "iso2": "CF",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Central African Republic Code de la Route (CEMAC) applies heavy-vehicle parity capping passenger buses at 70 km/h outside built-up areas.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
+      "iso2": "CG",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Republic of the Congo Code de la Route (CEMAC) sets intercity passenger coaches at an 80 km/h rural road ceiling.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
       "iso2": "CH",
       "lane_speed_class": "expressway",
       "statutory_rationale": "Swiss Traffic Rules Ordinance (VRV Art. 5 Abs. 2 lit. a) permits belted Gesellschaftswagen (M3 Class III touring coaches) up to 100 km/h on expressways (Autostraßen).",
@@ -63,6 +231,14 @@
       "statutory_rationale": "Swiss Traffic Rules Ordinance (VRV Art. 5 Abs. 2 lit. a) permits belted Gesellschaftswagen (M3 Class III touring coaches) up to 100 km/h on motorways (Autobahnen).",
       "vehicle_class": "bus",
       "verified_date": "2026-12-13"
+    },
+    {
+      "field": "limit",
+      "iso2": "CI",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Cote d'Ivoire Code de la Route sets intercity passenger coaches at an 80 km/h rural road ceiling.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
     },
     {
       "field": "limit",
@@ -121,12 +297,36 @@
       "verified_date": "2026-11-25"
     },
     {
+      "field": "urban_limit",
+      "iso2": "DK",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Danish Road Traffic Act (Færdselsloven §42) sets a 50 km/h built-up urban speed limit for touring coaches.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
       "field": "limit",
       "iso2": "DK",
       "lane_speed_class": "motorway",
       "statutory_rationale": "Danish Road Traffic Act (Færdselsloven §43) and the Tempo 100-busser Bekendtgørelse permit Tempo-100 certified touring coaches up to 100 km/h on motorways.",
       "vehicle_class": "bus",
       "verified_date": "2026-12-13"
+    },
+    {
+      "field": "limit",
+      "iso2": "DO",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Dominican Republic Ley 63-17 (INTRANT) enforces heavy-vehicle parity capping passenger buses at 70 km/h on rural roads.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
+      "iso2": "EC",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Ecuador LOTTTSV Reglamento General sets public passenger buses at a 70 km/h perimetral and rural road ceiling.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
     },
     {
       "field": "limit",
@@ -170,11 +370,43 @@
     },
     {
       "field": "limit",
+      "iso2": "ES",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Spanish General Traffic Regulations (RGC Art. 48, 2019 reform) set a 90 km/h conventional rural road ceiling for touring coaches.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
+      "iso2": "ES",
+      "lane_speed_class": "motorway",
+      "statutory_rationale": "Spanish General Traffic Regulations (RGC Art. 48) permit belted touring coaches up to 100 km/h on autopistas and autovias.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
       "iso2": "FI",
       "lane_speed_class": "expressway",
       "statutory_rationale": "Finnish Road Traffic Act (Tieliikennelaki 729/2018) Class-100 linja-auto touring coach ceiling is 100 km/h in Summer and drops to 80 km/h in Winter via dual ETS2 seasonal editions.",
       "vehicle_class": "bus",
       "verified_date": "2026-12-13"
+    },
+    {
+      "field": "limit",
+      "iso2": "FI",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Finnish Road Traffic Act (Tieliikennelaki 729/2018) sets an 80 km/h general rural speed ceiling for touring coaches.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "urban_limit",
+      "iso2": "FI",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Finnish Road Traffic Act (Tieliikennelaki 729/2018) sets a 50 km/h built-up urban speed limit for touring coaches.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
     },
     {
       "field": "limit",
@@ -201,6 +433,30 @@
       "verified_date": "2026-11-25"
     },
     {
+      "field": "urban_limit",
+      "iso2": "FJ",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Fiji Land Transport Act (Traffic Regulations) sets a 50 km/h built-up urban speed limit for buses and heavy vehicles.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "urban_limit",
+      "iso2": "FR",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "French Code de la Route (Art. R413-3) sets a 50 km/h built-up urban speed limit for touring coaches.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
+      "iso2": "GA",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Gabon Code de la Route (CEMAC) sets passenger coaches at an 80 km/h rural highway ceiling.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
       "field": "limit",
       "iso2": "GB",
       "lane_speed_class": "motorway",
@@ -210,11 +466,107 @@
     },
     {
       "field": "limit",
+      "iso2": "GD",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Grenada Road Traffic Act applies heavy-vehicle parity capping passenger buses at 30 mph outside built-up areas.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
+      "iso2": "GE",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Georgia Law on Road Traffic sets an 80 km/h non-urban road speed ceiling for touring coaches.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "urban_limit",
+      "iso2": "GE",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Georgia Law on Road Traffic sets a 60 km/h built-up urban speed limit for touring coaches.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
+      "iso2": "GH",
+      "lane_speed_class": "motorway",
+      "statutory_rationale": "Ghana Road Traffic Regulations (L.I. 2180) set passenger buses at a 90 km/h motorway ceiling.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
+      "iso2": "GQ",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Equatorial Guinea Traffic Code (CEMAC) sets passenger coaches at an 80 km/h rural road ceiling.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
+      "iso2": "GY",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Guyana Motor Vehicles and Road Traffic Act applies heavy-vehicle parity capping passenger buses at 65 km/h on rural roads.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
+      "iso2": "HR",
+      "lane_speed_class": "expressway",
+      "statutory_rationale": "Croatian Road Traffic Safety Act (ZSPC Art. 54-55) permits belted touring coaches up to 100 km/h on expressways.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
+      "iso2": "HU",
+      "lane_speed_class": "expressway",
+      "statutory_rationale": "Hungarian Road Traffic Code (KRESZ 1/1975 KPM-BM §26) caps touring coaches at 80 km/h on expressways (autout).",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "urban_limit",
+      "iso2": "HU",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Hungarian Road Traffic Code (KRESZ 1/1975 KPM-BM §26) sets a 50 km/h built-up urban speed limit for touring coaches.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
       "iso2": "HU",
       "lane_speed_class": "motorway",
       "statutory_rationale": "Hungarian Road Traffic Code (KRESZ 1/1975 KPM-BM §26) permits Tempo-100 certified touring coaches up to 100 km/h on motorways.",
       "vehicle_class": "bus",
       "verified_date": "2026-12-13"
+    },
+    {
+      "field": "urban_limit",
+      "iso2": "IE",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Ireland Road Traffic Act and S.I. No. 546/2008 set a 50 km/h built-up urban speed limit for M3 Class III touring coaches.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
+      "iso2": "IM",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Isle of Man Road Traffic Regulation Act sets a 50 mph non-urban speed ceiling for passenger buses and touring coaches.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "urban_limit",
+      "iso2": "IM",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Isle of Man Road Traffic Regulation Act sets a 30 mph built-up urban speed limit for passenger buses.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
     },
     {
       "field": "limit",
@@ -239,6 +591,62 @@
       "statutory_rationale": "Isle of Man Road Traffic Regulation Act has no motorway network or national car ceiling, encoded as ETS2 limit 0 under ETS2 3-lane abstraction.",
       "vehicle_class": "car",
       "verified_date": "2026-11-25"
+    },
+    {
+      "field": "urban_limit",
+      "iso2": "IN",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "India MoRTH Notification S.O. 1522(E) urban speed limit for M3 buses is bounded at 50 km/h (<= general urban passenger car ceiling).",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
+      "iso2": "JE",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "States of Jersey Road Traffic Law sets a 40 mph island-wide speed ceiling for all vehicles including touring coaches.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
+      "iso2": "JP",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Japan Road Traffic Act Enforcement Order sets a 60 km/h statutory ceiling for large passenger buses on general non-urban roads.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "urban_limit",
+      "iso2": "KE",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Kenya Traffic Act and NTSA regulations set a 50 km/h built-up urban speed limit for public service passenger buses.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
+      "iso2": "LS",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Lesotho Road Traffic Act sets public passenger buses at an 80 km/h open-road ceiling.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "urban_limit",
+      "iso2": "LS",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Lesotho Road Traffic Act sets a 50 km/h built-up urban speed limit for public passenger buses.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
+      "iso2": "LS",
+      "lane_speed_class": "motorway",
+      "statutory_rationale": "Lesotho Road Traffic Act caps public passenger buses at 80 km/h across primary highways.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
     },
     {
       "field": "limit",
@@ -281,6 +689,46 @@
       "verified_date": "2026-12-13"
     },
     {
+      "field": "urban_limit",
+      "iso2": "MT",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Malta Motor Vehicles Regulations set a 50 km/h built-up urban speed limit for passenger buses.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
+      "iso2": "MW",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Malawi Road Traffic Act sets passenger buses at an 80 km/h open-highway ceiling.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "urban_limit",
+      "iso2": "MW",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Malawi Road Traffic Act sets a 50 km/h built-up urban speed limit for passenger buses.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
+      "iso2": "MZ",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Mozambique Codigo da Estrada (SADC-aligned) sets heavy passenger coaches at an 80 km/h rural road ceiling.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "urban_limit",
+      "iso2": "NA",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Namibia Road Traffic and Transport Act sets a 60 km/h built-up urban speed limit for passenger buses.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
       "field": "limit",
       "iso2": "NL",
       "lane_speed_class": "expressway",
@@ -291,10 +739,34 @@
     {
       "field": "limit",
       "iso2": "NL",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Dutch Road Traffic Rules (RVV 1990 Art. 21-22) set an 80 km/h rural road ceiling for touring coaches.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "urban_limit",
+      "iso2": "NL",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Dutch Road Traffic Rules (RVV 1990 Art. 20) set a 50 km/h built-up urban speed limit for touring coaches.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
+      "iso2": "NL",
       "lane_speed_class": "motorway",
       "statutory_rationale": "Dutch Road Traffic Rules (RVV 1990 Art. 22) permit T100-certified touring coaches (T100-bus) up to 100 km/h on motorways (autosnelwegen).",
       "vehicle_class": "bus",
       "verified_date": "2026-12-13"
+    },
+    {
+      "field": "urban_limit",
+      "iso2": "NO",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Norwegian Traffic Rules (Trafikkreglene) set a 50 km/h built-up urban speed limit for M3 Class III touring coaches.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
     },
     {
       "field": "limit",
@@ -303,6 +775,46 @@
       "statutory_rationale": "Norwegian Traffic Rules (Trafikkreglene) permit M3 Class III belted touring coaches up to 100 km/h on signed motorways.",
       "vehicle_class": "bus",
       "verified_date": "2026-12-13"
+    },
+    {
+      "field": "limit",
+      "iso2": "NP",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Nepal Motor Vehicles and Transport Management Act applies heavy-vehicle parity capping passenger buses at 50 km/h outside built-up areas.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
+      "iso2": "PH",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Philippines Republic Act No. 4136 s. 35 and JMC 2018-001 apply heavy-vehicle parity capping buses at 50 km/h on open rural roads.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
+      "iso2": "PK",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Pakistan NHMP Motorway Regulations set PSV touring coaches at a 90 km/h rural highway ceiling.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "urban_limit",
+      "iso2": "PK",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Pakistan NHMP and provincial traffic rules set a 50 km/h built-up urban speed limit for PSV passenger coaches.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
+      "iso2": "PK",
+      "lane_speed_class": "motorway",
+      "statutory_rationale": "Pakistan NHMP Motorway Regulations permit PSV touring coaches up to 110 km/h on national motorways (honoring non-EU national statute).",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
     },
     {
       "field": "limit",
@@ -321,12 +833,52 @@
       "verified_date": "2026-12-13"
     },
     {
+      "field": "urban_limit",
+      "iso2": "PR",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Puerto Rico Ley 22-2000 Art. 5.02 sets a 25 mph urban zone limit for heavy vehicles and public/private buses.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
+      "iso2": "PS",
+      "lane_speed_class": "motorway",
+      "statutory_rationale": "Palestinian Traffic Law No. 5/2000 caps interurban passenger coaches at 80 km/h (no dedicated national motorway network).",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "urban_limit",
+      "iso2": "PY",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Paraguay Ley 5016/2014 de Transito y Seguridad Vial sets a 50 km/h built-up urban speed limit for intercity passenger buses.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
       "field": "limit",
       "iso2": "RO",
       "lane_speed_class": "motorway",
       "statutory_rationale": "Romanian Road Traffic Code (OUG 195/2002 Art. 50(1)(b)) Category D motorway ceiling is capped at 100 km/h by the mandatory EU Directive 2002/85/EC speed-limitation device.",
       "vehicle_class": "bus",
       "verified_date": "2026-12-13"
+    },
+    {
+      "field": "limit",
+      "iso2": "RS",
+      "lane_speed_class": "expressway",
+      "statutory_rationale": "Serbian Road Traffic Safety Law (ZOBS Art. 44-45) permits belted touring coaches up to 100 km/h on expressways (motoput).",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "urban_limit",
+      "iso2": "RS",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Serbian Road Traffic Safety Law (ZOBS Art. 43) sets a 50 km/h built-up urban speed limit for touring coaches.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
     },
     {
       "field": "limit",
@@ -339,10 +891,130 @@
     {
       "field": "limit",
       "iso2": "SE",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Swedish Road Traffic Ordinance (Trafikförordningen 4 kap. 20 §) sets a 70 km/h general rural road ceiling for belted heavy coaches.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "urban_limit",
+      "iso2": "SE",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Swedish Road Traffic Ordinance (Trafikförordningen 3 kap. 17 §) sets a 50 km/h built-up urban speed limit for touring coaches.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
+      "iso2": "SE",
       "lane_speed_class": "motorway",
       "statutory_rationale": "Swedish Road Traffic Ordinance (Trafikförordningen 4 kap. 20 §) permits belted heavy touring coaches (tung buss with seat belts on all seats) up to 100 km/h on motorways.",
       "vehicle_class": "bus",
       "verified_date": "2026-12-13"
+    },
+    {
+      "field": "urban_limit",
+      "iso2": "SI",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Slovenian Road Traffic Rules Act (ZPrCP Art. 46) sets a 50 km/h built-up urban speed limit for touring coaches.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
+      "iso2": "SK",
+      "lane_speed_class": "expressway",
+      "statutory_rationale": "Slovak Road Traffic Act (Act No. 8/2009 Coll. §16) permits touring coaches up to 100 km/h on expressways.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
+      "iso2": "SK",
+      "lane_speed_class": "motorway",
+      "statutory_rationale": "Slovak Road Traffic Act (Act No. 8/2009 Coll. §16) permits touring coaches up to 100 km/h on motorways, aligned with EU Directive 2002/85/EC.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
+      "iso2": "SN",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Senegal Code de la Route (UEMOA) sets intercity passenger coaches at an 80 km/h ceiling on national rural roads.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "urban_limit",
+      "iso2": "SV",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "El Salvador Reglamento General de Transito (VMT) sets a 50 km/h built-up urban speed limit for heavy vehicles and passenger buses.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
+      "iso2": "TD",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Chad Code de la Route (CEMAC) sets passenger coaches at an 80 km/h open-highway ceiling.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
+      "iso2": "TL",
+      "lane_speed_class": "expressway",
+      "statutory_rationale": "Timor-Leste Road Code (Decree-Law 6/2003) applies heavy-vehicle parity capping passenger buses at 60 km/h on primary national roads.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
+      "iso2": "TL",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Timor-Leste Road Code (Decree-Law 6/2003) applies heavy-vehicle parity capping passenger buses at 50 km/h on rural roads.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
+      "iso2": "TL",
+      "lane_speed_class": "motorway",
+      "statutory_rationale": "Timor-Leste Road Code (Decree-Law 6/2003) applies heavy-vehicle parity capping passenger buses at 60 km/h across primary corridors.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
+      "iso2": "TN",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Tunisia Code de la Route sets autocars >10 t at an 80 km/h ceiling on non-urban rural roads.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
+      "iso2": "TN",
+      "lane_speed_class": "motorway",
+      "statutory_rationale": "Tunisia Code de la Route motorway speed decree permits autocars >10 t up to 100 km/h on autoroutes.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "limit",
+      "iso2": "UG",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Uganda Traffic and Road Safety Act (EAC) mandates an 80 km/h PSV speed governor capping buses at 80 km/h on rural highways.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "urban_limit",
+      "iso2": "UG",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Uganda Traffic and Road Safety Act sets a 50 km/h built-up urban speed limit for PSV passenger buses.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
     },
     {
       "field": "limit",
@@ -351,6 +1023,22 @@
       "statutory_rationale": "Kosovo Law on Road Traffic Rules (Law No. 08/L-186 Art. 54(2)) permits touring coaches up to 100 km/h on expressways (motoristradë) and motorways (autostradë).",
       "vehicle_class": "bus",
       "verified_date": "2026-12-13"
+    },
+    {
+      "field": "urban_limit",
+      "iso2": "XK",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "Kosovo Law on Road Traffic Rules (Law No. 08/L-186 Art. 54) sets a 50 km/h built-up urban speed limit for touring coaches.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
+    },
+    {
+      "field": "urban_limit",
+      "iso2": "ZA",
+      "lane_speed_class": "local_road",
+      "statutory_rationale": "South Africa National Road Traffic Act Reg. 293 sets a 60 km/h built-up urban speed limit for passenger buses.",
+      "vehicle_class": "bus",
+      "verified_date": "2026-12-26"
     }
   ],
   "schema_version": 1

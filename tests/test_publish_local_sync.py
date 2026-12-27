@@ -2507,3 +2507,561 @@ def test_local_sync_dry_run_without_item_ids_and_unchanged_without_steamcmd(
     assert noop_res.exit_code == 0
     assert noop_res.editions["summer"].status == "skipped_unchanged"
     assert noop_res.editions["winter"].status == "skipped_unchanged"
+
+
+def _make_steam_web_api_json_response(
+    publishedfileid: int,
+    *,
+    result: int = 1,
+    time_updated: int | None = 1_700_000_000,
+) -> bytes:
+    item: dict[str, object] = {
+        "publishedfileid": str(publishedfileid),
+        "result": result,
+    }
+    if time_updated is not None:
+        item["time_updated"] = time_updated
+    return json.dumps({"response": {"publishedfiledetails": [item]}}).encode("utf-8")
+
+
+def _make_success_steamcmd_runner(
+    *,
+    summer_item_id: int = 3111111111,
+    winter_item_id: int = 3222222222,
+):
+    def _runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        cwd: str | Path | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (capture_output, text, encoding, errors, timeout, env, cwd, check)
+        cmd = list(args)
+        if "+quit" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, "Steam Console Client\n", "")
+        runscript_path = Path(cmd[cmd.index("+runscript") + 1])
+        script_text = runscript_path.read_text("utf-8")
+        item_id = summer_item_id if "workshop-summer.vdf" in script_text else winter_item_id
+        return subprocess.CompletedProcess(
+            cmd,
+            0,
+            f"Logged in OK\nWorkshop item {item_id}\nCommitting update...Success.\n",
+            "",
+        )
+
+    return _runner
+
+
+def test_local_sync_smoke_probe_summary_fields_validation_and_canonical_json(
+    tmp_path: Path,
+    session_core_editions: dict[str, BuiltEditionPaths],
+) -> None:
+    """D-14: LocalSyncSummary flags, strict-without-probe ValueError, and canonical JSON."""
+    from ets2_realism.publish.local_sync import (
+        run_local_workshop_sync,
+        serialize_local_sync_summary_bytes,
+    )
+
+    clean_bundle, _ = _stage_fake_bundle(
+        tmp_path / "clean_bundle",
+        session_core_editions,
+        nested_dist=True,
+    )
+    corrupt_bundle, _ = _stage_fake_bundle(
+        tmp_path / "corrupt_bundle",
+        session_core_editions,
+        nested_dist=True,
+        corrupt_summer_manifest=True,
+    )
+    state_path = tmp_path / "state" / "published.json"
+    write_published_ledger(PublishedLedger(), state_path)
+
+    with pytest.raises(ValueError, match="strict_smoke_probe=True requires smoke_probe=True"):
+        run_local_workshop_sync(
+            summer_item_id=3111111111,
+            bundle_dir=clean_bundle,
+            state_path=state_path,
+            baseline_dir=BASELINE_DIR,
+            dry_run=True,
+            smoke_probe=False,
+            strict_smoke_probe=True,
+        )
+
+    # Default Python call keeps smoke_probe=False and strict_smoke_probe=False
+    default_summary = run_local_workshop_sync(
+        summer_item_id=3111111111,
+        winter_item_id=3222222222,
+        bundle_dir=clean_bundle,
+        state_path=state_path,
+        baseline_dir=BASELINE_DIR,
+        dry_run=True,
+    )
+    assert default_summary.smoke_probe is False
+    assert default_summary.strict_smoke_probe is False
+
+    # Gate-blocked return preserves smoke_probe & strict_smoke_probe in canonical JSON
+    blocked_summary = run_local_workshop_sync(
+        summer_item_id=3111111111,
+        winter_item_id=3222222222,
+        bundle_dir=corrupt_bundle,
+        state_path=state_path,
+        baseline_dir=BASELINE_DIR,
+        dry_run=False,
+        smoke_probe=True,
+        strict_smoke_probe=True,
+    )
+    assert blocked_summary.exit_code == 2
+    assert blocked_summary.ok is False
+    assert blocked_summary.smoke_probe is True
+    assert blocked_summary.strict_smoke_probe is True
+
+    raw_bytes = serialize_local_sync_summary_bytes(blocked_summary)
+    assert not raw_bytes.startswith(b"\xef\xbb\xbf")
+    assert b"\r" not in raw_bytes
+    assert raw_bytes.endswith(b"\n")
+    parsed = json.loads(raw_bytes.decode("utf-8"))
+    assert parsed["smoke_probe"] is True
+    assert parsed["strict_smoke_probe"] is True
+    assert list(parsed.keys()) == sorted(parsed.keys())
+
+
+def test_local_sync_smoke_probe_zero_http_bypasses_dry_run_gate_and_skips(
+    tmp_path: Path,
+    session_core_editions: dict[str, BuiltEditionPaths],
+) -> None:
+    """D-10: zero HTTP probe calls on dry-run, blocked gate, skipped_unchanged, not targeted."""
+    from ets2_realism.publish.local_sync import run_local_workshop_sync
+    from ets2_realism.publish.smoke_probe import SteamWebApiResponse
+
+    clean_bundle, release_summary = _stage_fake_bundle(
+        tmp_path / "clean_bundle",
+        session_core_editions,
+        nested_dist=True,
+    )
+    corrupt_bundle, _ = _stage_fake_bundle(
+        tmp_path / "corrupt_bundle",
+        session_core_editions,
+        nested_dist=True,
+        corrupt_summer_manifest=True,
+    )
+    state_path = tmp_path / "state" / "published.json"
+    write_published_ledger(PublishedLedger(), state_path)
+
+    http_calls: list[bytes] = []
+
+    def fail_if_called_transport(
+        url: str,
+        body: bytes,
+        headers: Mapping[str, str],
+        timeout_seconds: float,
+    ) -> SteamWebApiResponse:
+        _ = (url, headers, timeout_seconds)
+        http_calls.append(body)
+        raise AssertionError(f"Unexpected outbound Steam Web API call: {body!r}")
+
+    # 1. --dry-run
+    dry_summary = run_local_workshop_sync(
+        summer_item_id=3111111111,
+        winter_item_id=3222222222,
+        bundle_dir=clean_bundle,
+        state_path=state_path,
+        baseline_dir=BASELINE_DIR,
+        dry_run=True,
+        smoke_probe=True,
+        smoke_probe_transport=fail_if_called_transport,
+    )
+    assert dry_summary.ok is True
+    assert dry_summary.exit_code == 0
+    assert dry_summary.smoke_probe is True
+    assert http_calls == []
+
+    # 2. Gate-blocked (exit_code=2)
+    blocked_summary = run_local_workshop_sync(
+        summer_item_id=3111111111,
+        winter_item_id=3222222222,
+        bundle_dir=corrupt_bundle,
+        state_path=state_path,
+        baseline_dir=BASELINE_DIR,
+        dry_run=False,
+        smoke_probe=True,
+        smoke_probe_transport=fail_if_called_transport,
+    )
+    assert blocked_summary.exit_code == 2
+    assert http_calls == []
+
+    # 3. skipped_unchanged (both editions already synced)
+    synced_editions: dict[Season, PublishedEditionState] = {}
+    for edition in ("summer", "winter"):
+        ed_key: Season = edition
+        cand = release_summary.editions[ed_key].candidate_state
+        assert cand is not None
+        synced_editions[ed_key] = cand
+    write_published_ledger(PublishedLedger(editions=synced_editions), state_path)
+
+    unchanged_summary = run_local_workshop_sync(
+        summer_item_id=3111111111,
+        winter_item_id=3222222222,
+        bundle_dir=clean_bundle,
+        state_path=state_path,
+        prices_lock_out_path=tmp_path / "state" / "prices.lock.json",
+        baseline_dir=BASELINE_DIR,
+        dry_run=False,
+        smoke_probe=True,
+        smoke_probe_transport=fail_if_called_transport,
+    )
+    assert unchanged_summary.ok is True
+    assert unchanged_summary.editions["summer"].status == "skipped_unchanged"
+    assert unchanged_summary.editions["winter"].status == "skipped_unchanged"
+    assert http_calls == []
+
+    # 4. skipped_not_targeted (summer unchanged, winter changed -> target summer -> 0 calls)
+    only_summer_synced: dict[Season, PublishedEditionState] = {
+        "summer": synced_editions["summer"],
+    }
+    write_published_ledger(PublishedLedger(editions=only_summer_synced), state_path)
+    not_targeted_summary = run_local_workshop_sync(
+        summer_item_id=3111111111,
+        winter_item_id=3222222222,
+        target_edition="summer",
+        bundle_dir=clean_bundle,
+        state_path=state_path,
+        prices_lock_out_path=tmp_path / "state" / "prices.lock.json",
+        baseline_dir=BASELINE_DIR,
+        dry_run=False,
+        smoke_probe=True,
+        smoke_probe_transport=fail_if_called_transport,
+    )
+    assert not_targeted_summary.ok is True
+    assert not_targeted_summary.editions["summer"].status == "skipped_unchanged"
+    assert not_targeted_summary.editions["winter"].status == "skipped_not_targeted"
+    assert http_calls == []
+
+    # 5. Targeting summer when both changed queries ONLY summer item ID, never winter
+    write_published_ledger(PublishedLedger(), state_path)
+    steamcmd_exe = tmp_path / "steamcmd.exe"
+    steamcmd_exe.write_bytes(b"")
+    queried_bodies: list[str] = []
+    summer_ticks = iter([1_700_000_000, 1_700_000_050])
+
+    def summer_only_transport(
+        url: str,
+        body: bytes,
+        headers: Mapping[str, str],
+        timeout_seconds: float,
+    ) -> SteamWebApiResponse:
+        _ = (url, headers, timeout_seconds)
+        decoded = body.decode("ascii")
+        queried_bodies.append(decoded)
+        assert "3111111111" in decoded
+        assert "3222222222" not in decoded
+        ts = next(summer_ticks)
+        return SteamWebApiResponse(
+            status_code=200,
+            headers={},
+            body=_make_steam_web_api_json_response(3111111111, result=1, time_updated=ts),
+        )
+
+    summer_only_res = run_local_workshop_sync(
+        steamcmd_executable=steamcmd_exe,
+        steam_username="local_maintainer",
+        summer_item_id=3111111111,
+        winter_item_id=3222222222,
+        target_edition="summer",
+        bundle_dir=clean_bundle,
+        state_path=state_path,
+        prices_lock_out_path=tmp_path / "state" / "prices.lock.json",
+        changelogs_out_dir=tmp_path / "cl_summer",
+        baseline_dir=BASELINE_DIR,
+        dry_run=False,
+        smoke_probe=True,
+        smoke_probe_transport=summer_only_transport,
+        runner=_make_success_steamcmd_runner(),
+        sleeper=lambda _s: None,
+    )
+    assert summer_only_res.ok is True
+    assert summer_only_res.editions["summer"].status == "uploaded"
+    assert summer_only_res.editions["winter"].status == "skipped_not_targeted"
+    assert len(queried_bodies) == 2
+
+
+def test_local_sync_smoke_probe_warn_by_default_vs_strict_partial_edition_isolation(
+    tmp_path: Path,
+    session_core_editions: dict[str, BuiltEditionPaths],
+) -> None:
+    """D-13: warn-only advances ledger; strict mode isolates failed edition & advances verified."""
+    from ets2_realism.publish.local_sync import run_local_workshop_sync
+    from ets2_realism.publish.smoke_probe import SteamWebApiResponse
+
+    bundle_dir, release_summary = _stage_fake_bundle(
+        tmp_path / "multi_bundle",
+        session_core_editions,
+        nested_dist=True,
+    )
+    steamcmd_exe = tmp_path / "steamcmd.exe"
+    steamcmd_exe.write_bytes(b"")
+
+    # Part A: Warn-by-default (Summer stale_timestamp, Winter inaccessible_or_private) -> ok=True
+    warn_state_path = tmp_path / "warn_repo" / "state" / "published.json"
+    write_published_ledger(PublishedLedger(), warn_state_path)
+
+    def warn_transport(
+        url: str,
+        body: bytes,
+        headers: Mapping[str, str],
+        timeout_seconds: float,
+    ) -> SteamWebApiResponse:
+        _ = (url, headers, timeout_seconds)
+        decoded = body.decode("ascii")
+        if "3111111111" in decoded:
+            return SteamWebApiResponse(
+                status_code=200,
+                headers={},
+                body=_make_steam_web_api_json_response(
+                    3111111111, result=1, time_updated=1_700_000_000
+                ),
+            )
+        return SteamWebApiResponse(
+            status_code=200,
+            headers={},
+            body=_make_steam_web_api_json_response(3222222222, result=9, time_updated=None),
+        )
+
+    warn_summary = run_local_workshop_sync(
+        steamcmd_executable=steamcmd_exe,
+        steam_username="local_maintainer",
+        summer_item_id=3111111111,
+        winter_item_id=3222222222,
+        bundle_dir=bundle_dir,
+        state_path=warn_state_path,
+        prices_lock_out_path=tmp_path / "warn_repo" / "state" / "prices.lock.json",
+        changelogs_out_dir=tmp_path / "warn_repo",
+        baseline_dir=BASELINE_DIR,
+        dry_run=False,
+        smoke_probe=True,
+        strict_smoke_probe=False,
+        smoke_probe_transport=warn_transport,
+        runner=_make_success_steamcmd_runner(),
+        sleeper=lambda _s: None,
+    )
+    assert warn_summary.ok is True
+    assert warn_summary.exit_code == 0
+    assert warn_summary.smoke_probe is True
+    assert warn_summary.strict_smoke_probe is False
+    assert warn_summary.editions["summer"].status == "uploaded"
+    assert warn_summary.editions["winter"].status == "uploaded"
+    summer_warn_receipt = warn_summary.editions["summer"].receipt
+    winter_warn_receipt = warn_summary.editions["winter"].receipt
+    assert summer_warn_receipt is not None and summer_warn_receipt.smoke_probe is not None
+    assert winter_warn_receipt is not None and winter_warn_receipt.smoke_probe is not None
+    assert summer_warn_receipt.ok is True
+    assert summer_warn_receipt.smoke_probe.status == "stale_timestamp"
+    assert winter_warn_receipt.ok is True
+    assert winter_warn_receipt.smoke_probe.status == "inaccessible_or_private"
+    warn_ledger = load_published_ledger(warn_state_path)
+    assert (
+        warn_ledger.editions["summer"].payload_sha256
+        == release_summary.editions["summer"].payload_sha256
+    )
+    assert (
+        warn_ledger.editions["winter"].payload_sha256
+        == release_summary.editions["winter"].payload_sha256
+    )
+
+    # Part B: Strict mode partial-edition isolation (Summer stale fails, Winter verifies & advances)
+    strict_state_path = tmp_path / "strict_repo" / "state" / "published.json"
+    prior_summer = PublishedEditionState(
+        anchor_date="2026-10-01",
+        baseline_game_version="1.62.3.3s",
+        country_count=36,
+        file_count=76,
+        package_version="1.62-2026.40",
+        payload_sha256="0" * 64,
+        snapshot_sha256="9" * 64,
+    )
+    write_published_ledger(PublishedLedger(editions={"summer": prior_summer}), strict_state_path)
+
+    winter_ticks = iter([1_700_000_100, 1_700_000_250])
+
+    def strict_partial_transport(
+        url: str,
+        body: bytes,
+        headers: Mapping[str, str],
+        timeout_seconds: float,
+    ) -> SteamWebApiResponse:
+        _ = (url, headers, timeout_seconds)
+        decoded = body.decode("ascii")
+        if "3111111111" in decoded:
+            return SteamWebApiResponse(
+                status_code=200,
+                headers={},
+                body=_make_steam_web_api_json_response(
+                    3111111111, result=1, time_updated=1_700_000_000
+                ),
+            )
+        ts = next(winter_ticks)
+        return SteamWebApiResponse(
+            status_code=200,
+            headers={},
+            body=_make_steam_web_api_json_response(3222222222, result=1, time_updated=ts),
+        )
+
+    strict_summary = run_local_workshop_sync(
+        steamcmd_executable=steamcmd_exe,
+        steam_username="local_maintainer",
+        summer_item_id=3111111111,
+        winter_item_id=3222222222,
+        bundle_dir=bundle_dir,
+        state_path=strict_state_path,
+        prices_lock_out_path=tmp_path / "strict_repo" / "state" / "prices.lock.json",
+        changelogs_out_dir=tmp_path / "strict_repo",
+        baseline_dir=BASELINE_DIR,
+        dry_run=False,
+        smoke_probe=True,
+        strict_smoke_probe=True,
+        smoke_probe_transport=strict_partial_transport,
+        runner=_make_success_steamcmd_runner(),
+        sleeper=lambda _s: None,
+    )
+    assert strict_summary.ok is False
+    assert strict_summary.exit_code == 1
+    assert strict_summary.smoke_probe is True
+    assert strict_summary.strict_smoke_probe is True
+    assert strict_summary.editions["summer"].status == "failed"
+    assert strict_summary.editions["winter"].status == "uploaded"
+
+    summer_strict_receipt = strict_summary.editions["summer"].receipt
+    winter_strict_receipt = strict_summary.editions["winter"].receipt
+    assert summer_strict_receipt is not None and summer_strict_receipt.smoke_probe is not None
+    assert winter_strict_receipt is not None and winter_strict_receipt.smoke_probe is not None
+    assert summer_strict_receipt.ok is False
+    assert summer_strict_receipt.success_confirmed is True
+    assert summer_strict_receipt.publishedfileid_confirmed is True
+    assert summer_strict_receipt.vdf_publishedfileid_matched is True
+    assert summer_strict_receipt.smoke_probe.status == "stale_timestamp"
+    assert summer_strict_receipt.smoke_probe.strict is True
+    assert summer_strict_receipt.smoke_probe.verified is False
+    assert winter_strict_receipt.ok is True
+    assert winter_strict_receipt.smoke_probe.status == "verified"
+    assert winter_strict_receipt.smoke_probe.verified is True
+
+    assert strict_summary.finalization is not None
+    assert strict_summary.finalization.advanced_editions == ["winter"]
+    assert "summer" in strict_summary.finalization.failed_editions
+    assert "summer" in strict_summary.finalization.retained_editions
+
+    strict_ledger = load_published_ledger(strict_state_path)
+    assert strict_ledger.editions["summer"].payload_sha256 == "0" * 64
+    assert (
+        strict_ledger.editions["winter"].payload_sha256
+        == release_summary.editions["winter"].payload_sha256
+    )
+
+
+def test_render_local_sync_summary_text_smoke_probe_telemetry_and_omission_parity(
+    tmp_path: Path,
+    session_core_editions: dict[str, BuiltEditionPaths],
+) -> None:
+    """D-15: render_local_sync_summary_text appends compact smoke_probe token and omits if None."""
+    from ets2_realism.publish.local_sync import (
+        render_local_sync_summary_text,
+        run_local_workshop_sync,
+        serialize_local_sync_summary_bytes,
+    )
+    from ets2_realism.publish.smoke_probe import SteamWebApiResponse
+
+    bundle_dir, _ = _stage_fake_bundle(
+        tmp_path / "text_bundle",
+        session_core_editions,
+        nested_dist=True,
+    )
+    steamcmd_exe = tmp_path / "steamcmd.exe"
+    steamcmd_exe.write_bytes(b"")
+
+    # Disabled smoke_probe -> omitted cleanly from edition lines
+    disabled_state = tmp_path / "disabled_state.json"
+    write_published_ledger(PublishedLedger(), disabled_state)
+    disabled_summary = run_local_workshop_sync(
+        steamcmd_executable=steamcmd_exe,
+        steam_username="local_maintainer",
+        summer_item_id=3111111111,
+        winter_item_id=3222222222,
+        bundle_dir=bundle_dir,
+        state_path=disabled_state,
+        prices_lock_out_path=tmp_path / "disabled_prices.lock.json",
+        changelogs_out_dir=tmp_path / "disabled_cl",
+        baseline_dir=BASELINE_DIR,
+        dry_run=False,
+        smoke_probe=False,
+        runner=_make_success_steamcmd_runner(),
+    )
+    disabled_text = render_local_sync_summary_text(disabled_summary)
+    assert "\r" not in disabled_text
+    assert disabled_text.endswith("\n")
+    assert "smoke_probe=" not in disabled_text
+
+    # Enabled smoke_probe: Summer verified (pre->post), Winter inaccessible_or_private (none->none)
+    enabled_state = tmp_path / "enabled_state.json"
+    write_published_ledger(PublishedLedger(), enabled_state)
+    summer_ticks = iter([1_700_000_000, 1_700_000_075])
+
+    def mixed_transport(
+        url: str,
+        body: bytes,
+        headers: Mapping[str, str],
+        timeout_seconds: float,
+    ) -> SteamWebApiResponse:
+        _ = (url, headers, timeout_seconds)
+        decoded = body.decode("ascii")
+        if "3111111111" in decoded:
+            ts = next(summer_ticks)
+            return SteamWebApiResponse(
+                status_code=200,
+                headers={},
+                body=_make_steam_web_api_json_response(3111111111, result=1, time_updated=ts),
+            )
+        return SteamWebApiResponse(
+            status_code=200,
+            headers={},
+            body=_make_steam_web_api_json_response(3222222222, result=9, time_updated=None),
+        )
+
+    enabled_summary = run_local_workshop_sync(
+        steamcmd_executable=steamcmd_exe,
+        steam_username="local_maintainer",
+        summer_item_id=3111111111,
+        winter_item_id=3222222222,
+        bundle_dir=bundle_dir,
+        state_path=enabled_state,
+        prices_lock_out_path=tmp_path / "enabled_prices.lock.json",
+        changelogs_out_dir=tmp_path / "enabled_cl",
+        baseline_dir=BASELINE_DIR,
+        dry_run=False,
+        smoke_probe=True,
+        smoke_probe_transport=mixed_transport,
+        runner=_make_success_steamcmd_runner(),
+        sleeper=lambda _s: None,
+    )
+    enabled_text = render_local_sync_summary_text(enabled_summary)
+    assert "\r" not in enabled_text
+    assert enabled_text.endswith("\n")
+    assert "smoke_probe=verified(1700000000->1700000075, attempts=1)" in enabled_text
+    assert "smoke_probe=inaccessible_or_private(none->none, attempts=1)" in enabled_text
+
+    json_bytes = serialize_local_sync_summary_bytes(enabled_summary)
+    assert not json_bytes.startswith(b"\xef\xbb\xbf")
+    assert b"\r" not in json_bytes
+    assert json_bytes.endswith(b"\n")
+    payload = json.loads(json_bytes.decode("utf-8"))
+    assert payload["smoke_probe"] is True
+    assert payload["strict_smoke_probe"] is False
+    assert payload["editions"]["summer"]["receipt"]["smoke_probe"]["status"] == "verified"
+    assert (
+        payload["editions"]["winter"]["receipt"]["smoke_probe"]["status"]
+        == "inaccessible_or_private"
+    )

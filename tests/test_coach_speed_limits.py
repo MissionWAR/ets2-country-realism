@@ -873,10 +873,14 @@ def test_promods_non_eu_pinned_coach_limits_and_motorway_urban_limit_parity(
         for iso2 in sorted(pinned_iso2s):
             resolved = snapshot.countries[iso2]
             actual_snapshot_bus = [
-                (lane.lane_speed_class, lane.limit, lane.urban_limit)
+                (lane.lane_speed_class, lane.limit, lane.urban_limit, lane.max_limit)
                 for lane in resolved.speed_limits["bus"]
             ]
-            assert actual_snapshot_bus == PINNED_PROMODS_NON_EU_BUS_SUMMER[iso2], (
+            expected_snapshot_bus = [
+                (lsc, limit, urban_limit, limit)
+                for lsc, limit, urban_limit in PINNED_PROMODS_NON_EU_BUS_SUMMER[iso2]
+            ]
+            assert actual_snapshot_bus == expected_snapshot_bus, (
                 f"{iso2} {season} RealismSnapshot bus mismatch"
             )
 
@@ -962,6 +966,7 @@ def test_coach_slow_road_uncommon_train_tram_preservation_and_zero_taint(
 
 def test_global_225_coach_speed_limits_three_dict_completeness_and_provenance(
     session_law_registry: LawRegistryBundle,
+    session_baselines: SessionBaselines,
 ) -> None:
     """COACH-07: 3-dict 225/225 pin partition, global mw.u parity, 19 mph, notes & 0 taint."""
     laws = session_law_registry.laws_by_iso2
@@ -1058,6 +1063,42 @@ def test_global_225_coach_speed_limits_three_dict_completeness_and_provenance(
             seasonal_bus_diff_iso2s.add(iso2)
 
     assert seasonal_bus_diff_iso2s == {"EE", "FI"}
+
+    # IN-02: All 225 territories (55 EU + 22 ProMods non-EU + 148 Global Rest) round-trip
+    # cleanly through Summer & Winter RealismSnapshot including lane.max_limit
+    all_pinned_summer: dict[str, list[tuple[str, int, int]]] = {
+        **PINNED_EUROPEAN_BUS_SUMMER,
+        **PINNED_PROMODS_NON_EU_BUS_SUMMER,
+        **PINNED_GLOBAL_REST_BUS_SUMMER,
+    }
+    assert len(all_pinned_summer) == 225
+    prices_lock = load_prices_lockfile(LOCK_PATH)
+    for season in SEASONS:
+        snapshot = build_realism_snapshot(
+            session_law_registry,
+            session_baselines.countries,
+            session_baselines.locales,
+            season,
+            prices_lock=prices_lock,
+        )
+        assert len(snapshot.countries) == 225
+        for iso2, summer_pins in sorted(all_pinned_summer.items()):
+            expected_lanes = (
+                PINNED_EUROPEAN_BUS_WINTER_OVERRIDES.get(iso2, summer_pins)
+                if season == "winter"
+                else summer_pins
+            )
+            expected_snapshot_bus = [
+                (lsc, limit, urban_limit, limit) for lsc, limit, urban_limit in expected_lanes
+            ]
+            resolved = snapshot.countries[iso2]
+            actual_snapshot_bus = [
+                (lane.lane_speed_class, lane.limit, lane.urban_limit, lane.max_limit)
+                for lane in resolved.speed_limits["bus"]
+            ]
+            assert actual_snapshot_bus == expected_snapshot_bus, (
+                f"{iso2} {season} RealismSnapshot bus mismatch"
+            )
 
     taint_report = scan_repo_and_artifacts_for_taint(REPO_ROOT)
     assert taint_report.ok is True, taint_report.violations

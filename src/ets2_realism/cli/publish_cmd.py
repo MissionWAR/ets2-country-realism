@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import subprocess
 import sys
@@ -30,6 +31,8 @@ from ets2_realism.publish import (
     DEFAULT_BOOTSTRAP_TIMEOUT_SECONDS,
     DEFAULT_MAX_CORE_FALLBACKS,
     DEFAULT_PHASE_A_BRANCH,
+    DEFAULT_SMOKE_PROBE_MAX_ATTEMPTS,
+    DEFAULT_SMOKE_PROBE_TIMEOUT_SECONDS,
     DEFAULT_UPLOAD_TIMEOUT_SECONDS,
     GATE_EXIT_ERROR,
     AnomalyGateReport,
@@ -47,6 +50,7 @@ from ets2_realism.publish import (
     load_published_ledger,
     load_release_summary_json,
     prepare_steamcmd_upload,
+    query_published_file_details,
     render_fetch_step_summary_markdown,
     render_gate_report_text,
     render_local_sync_summary_text,
@@ -54,14 +58,17 @@ from ets2_realism.publish import (
     render_publish_receipt_step_summary_markdown,
     render_release_github_outputs,
     render_release_pr_body_markdown,
+    render_smoke_probe_result_text,
     resolve_steamcmd_executable,
     run_local_workshop_sync,
     run_phase_a_release,
+    run_post_upload_smoke_probe,
     run_steamcmd_publish,
     serialize_finalization_result_bytes,
     serialize_gate_report_bytes,
     serialize_local_sync_summary_bytes,
     serialize_receipt_bytes,
+    serialize_smoke_probe_result_bytes,
     write_publish_receipt,
 )
 from ets2_realism.registry import (
@@ -393,6 +400,71 @@ def _handle_publish_steamcmd_prep(args: argparse.Namespace) -> int:
     return 0
 
 
+def _resolve_smoke_probe_flags(
+    raw_smoke_probe: bool | None,
+    strict_smoke_probe: bool,
+    *,
+    default_enabled: bool,
+) -> tuple[bool, bool]:
+    """Resolve tri-state ``--smoke-probe`` / ``--no-smoke-probe`` + ``--strict-smoke-probe``."""
+    if raw_smoke_probe is False and strict_smoke_probe:
+        raise ValueError("--no-smoke-probe cannot be combined with --strict-smoke-probe")
+    if strict_smoke_probe:
+        return True, True
+    if raw_smoke_probe is None:
+        return default_enabled, False
+    return raw_smoke_probe, False
+
+
+def _handle_publish_smoke_probe(args: argparse.Namespace) -> int:
+    publishedfileid = cast(int, args.publishedfileid)
+    pre_time_updated = cast(int | None, args.pre_time_updated)
+    max_attempts = cast(int, args.max_attempts)
+    timeout = cast(float, args.timeout)
+    out_path = cast(Path | None, args.out)
+    as_json = cast(bool, args.json)
+
+    try:
+        if isinstance(publishedfileid, bool) or publishedfileid <= 0:
+            raise ValueError(
+                f"--publishedfileid must be a positive integer, got {publishedfileid!r}"
+            )
+        if isinstance(max_attempts, bool) or max_attempts <= 0:
+            raise ValueError(f"--max-attempts must be a positive integer, got {max_attempts!r}")
+        if isinstance(timeout, bool) or not math.isfinite(timeout) or timeout <= 0.0:
+            raise ValueError(f"--timeout must be a positive finite number, got {timeout!r}")
+        if pre_time_updated is not None and (
+            isinstance(pre_time_updated, bool) or pre_time_updated < 0
+        ):
+            raise ValueError(
+                f"--pre-time-updated must be a non-negative integer, got {pre_time_updated!r}"
+            )
+
+        if pre_time_updated is None:
+            result = query_published_file_details(
+                publishedfileid,
+                timeout_seconds=timeout,
+            )
+        else:
+            result = run_post_upload_smoke_probe(
+                publishedfileid,
+                pre_time_updated=pre_time_updated,
+                max_attempts=max_attempts,
+                timeout_seconds=timeout,
+            )
+
+        if as_json:
+            rendered = serialize_smoke_probe_result_bytes(result).decode("utf-8")
+        else:
+            rendered = render_smoke_probe_result_text(result)
+        _emit_text_output(rendered, out_path=out_path, append=False)
+    except (OSError, ValueError, ValidationError) as exc:
+        print(f"error: publish smoke-probe failed: {exc}", file=sys.stderr)
+        return 1
+
+    return 0 if result.verified else 1
+
+
 def _handle_publish_steamcmd_run(args: argparse.Namespace) -> int:
     steamcmd_executable = cast(Path, args.steamcmd)
     vdf_path = cast(Path, args.vdf)
@@ -407,9 +479,17 @@ def _handle_publish_steamcmd_run(args: argparse.Namespace) -> int:
     package_version = cast(str | None, args.package_version)
     bootstrap_timeout = cast(float, args.bootstrap_timeout)
     upload_timeout = cast(float, args.upload_timeout)
+    raw_smoke_probe = cast(bool | None, args.smoke_probe)
+    raw_strict_smoke_probe = cast(bool, args.strict_smoke_probe)
     as_json = cast(bool, args.json)
 
     try:
+        smoke_probe_enabled, strict_smoke_probe = _resolve_smoke_probe_flags(
+            raw_smoke_probe,
+            raw_strict_smoke_probe,
+            default_enabled=False,
+        )
+
         in_github_actions = os.environ.get("GITHUB_ACTIONS", "").strip().lower() == "true"
         if in_github_actions and as_json and auth_mode == "totp":
             raise ValueError(
@@ -458,6 +538,8 @@ def _handle_publish_steamcmd_run(args: argparse.Namespace) -> int:
             package_version=package_version,
             bootstrap_timeout_seconds=bootstrap_timeout,
             upload_timeout_seconds=upload_timeout,
+            smoke_probe=smoke_probe_enabled,
+            strict_smoke_probe=strict_smoke_probe,
             on_dynamic_secret=on_dynamic_secret,
             runner=subprocess.run,
             clock=time.time,
@@ -474,11 +556,16 @@ def _handle_publish_steamcmd_run(args: argparse.Namespace) -> int:
                 if receipt.auth_failure_reason is not None
                 else ""
             )
+            smoke_probe_suffix = (
+                f", smoke_probe={receipt.smoke_probe.status}"
+                if receipt.smoke_probe is not None
+                else ""
+            )
             print(
                 f"SteamCMD publish {status}: edition={receipt.edition}, "
                 f"publishedfileid={receipt.publishedfileid}, "
                 f"auth_mode={receipt.auth_mode}, "
-                f"exit_code={receipt.exit_code}{reason_suffix}, "
+                f"exit_code={receipt.exit_code}{reason_suffix}{smoke_probe_suffix}, "
                 f"receipt={receipt_out}"
             )
     except (OSError, ValueError, ValidationError) as exc:
@@ -567,10 +654,17 @@ def _handle_publish_local_sync(args: argparse.Namespace) -> int:
     dry_run = cast(bool, args.dry_run)
     git_commit = cast(bool, args.git_commit)
     git_push = cast(bool, args.git_push)
+    raw_smoke_probe = cast(bool | None, args.smoke_probe)
+    raw_strict_smoke_probe = cast(bool, args.strict_smoke_probe)
     out_path = cast(Path | None, args.out)
     as_json = cast(bool, args.json)
 
     try:
+        smoke_probe_enabled, strict_smoke_probe = _resolve_smoke_probe_flags(
+            raw_smoke_probe,
+            raw_strict_smoke_probe,
+            default_enabled=True,
+        )
         resolved_username = (
             raw_username.strip()
             if raw_username is not None and raw_username.strip()
@@ -606,6 +700,8 @@ def _handle_publish_local_sync(args: argparse.Namespace) -> int:
             dry_run=dry_run,
             git_commit=git_commit,
             git_push=git_push,
+            smoke_probe=smoke_probe_enabled,
+            strict_smoke_probe=strict_smoke_probe,
             runner=subprocess.run,
         )
         if as_json:
@@ -1002,6 +1098,25 @@ def register_publish_parser(subparsers: _SubparsersRegistrar) -> None:
             f"(default: {DEFAULT_UPLOAD_TIMEOUT_SECONDS})."
         ),
     )
+    publish_steamcmd_run.add_argument(
+        "--smoke-probe",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help=(
+            "Run read-only Steam Web API post-upload smoke probe confirming time_updated "
+            "advanced (default: disabled on steamcmd-run; pass --no-smoke-probe to explicitly "
+            "disable)."
+        ),
+    )
+    publish_steamcmd_run.add_argument(
+        "--strict-smoke-probe",
+        action="store_true",
+        help=(
+            "Hard-fail the publish receipt (ok=False, exit 1) if the post-upload smoke probe "
+            "is not verified (implicitly enables --smoke-probe; incompatible with "
+            "--no-smoke-probe)."
+        ),
+    )
     add_json_arg(publish_steamcmd_run, "Print sanitized SteamCmdPublishReceipt as JSON to stdout.")
     publish_steamcmd_run.set_defaults(handler=_handle_publish_steamcmd_run)
 
@@ -1195,6 +1310,25 @@ def register_publish_parser(subparsers: _SubparsersRegistrar) -> None:
         ),
     )
     publish_local_sync.add_argument(
+        "--smoke-probe",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help=(
+            "Run read-only Steam Web API post-upload smoke probe confirming time_updated "
+            "advanced after confirmed uploads (default: enabled warn-only on local-sync; "
+            "pass --no-smoke-probe to disable)."
+        ),
+    )
+    publish_local_sync.add_argument(
+        "--strict-smoke-probe",
+        action="store_true",
+        help=(
+            "Hard-fail each edition (exit 1, blocking ledger advancement) if its post-upload "
+            "smoke probe is not verified (implicitly enables --smoke-probe; incompatible with "
+            "--no-smoke-probe)."
+        ),
+    )
+    publish_local_sync.add_argument(
         "--out",
         type=Path,
         default=None,
@@ -1202,6 +1336,61 @@ def register_publish_parser(subparsers: _SubparsersRegistrar) -> None:
     )
     add_json_arg(publish_local_sync, "Emit LocalSyncSummary as deterministic sorted JSON.")
     publish_local_sync.set_defaults(handler=_handle_publish_local_sync)
+
+    publish_smoke_probe = publish_subparsers.add_parser(
+        "smoke-probe",
+        help=(
+            "Run a read-only unauthenticated Steam Web API Workshop lookup or bounded "
+            "post-upload time_updated confirmation probe (zero credentials required)."
+        ),
+    )
+    publish_smoke_probe.add_argument(
+        "--publishedfileid",
+        type=int,
+        required=True,
+        help="Target Steam Workshop PublishedFileID to query (positive integer).",
+    )
+    publish_smoke_probe.add_argument(
+        "--pre-time-updated",
+        type=int,
+        default=None,
+        help=(
+            "Optional pre-upload Unix epoch time_updated baseline; when supplied, polls with "
+            "bounded backoff until post_time_updated > pre_time_updated."
+        ),
+    )
+    publish_smoke_probe.add_argument(
+        "--max-attempts",
+        type=int,
+        default=DEFAULT_SMOKE_PROBE_MAX_ATTEMPTS,
+        help=(
+            "Maximum Steam Web API probe attempts when polling with --pre-time-updated "
+            f"(default: {DEFAULT_SMOKE_PROBE_MAX_ATTEMPTS})."
+        ),
+    )
+    publish_smoke_probe.add_argument(
+        "--timeout",
+        type=float,
+        default=DEFAULT_SMOKE_PROBE_TIMEOUT_SECONDS,
+        help=(
+            "Per-request HTTPS timeout in seconds for Steam Web API calls "
+            f"(default: {DEFAULT_SMOKE_PROBE_TIMEOUT_SECONDS})."
+        ),
+    )
+    publish_smoke_probe.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help=(
+            "Optional atomic output file path for probe summary or --json payload "
+            "(default: stdout)."
+        ),
+    )
+    add_json_arg(
+        publish_smoke_probe,
+        "Emit SmokeProbeResult as deterministic sorted JSON.",
+    )
+    publish_smoke_probe.set_defaults(handler=_handle_publish_smoke_probe)
 
 
 __all__ = ["register_publish_parser"]

@@ -271,8 +271,10 @@ def _validate_timeout_seconds(value: float) -> float:
 
 
 def _validate_endpoint_url(endpoint_url: str) -> str:
-    if not endpoint_url:
-        raise ValueError("endpoint_url must be a non-empty allowlisted Steam Web API URL")
+    if not endpoint_url or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in endpoint_url):
+        raise ValueError(
+            f"endpoint_url does not match allowlist {STEAM_WEB_API_PUBLISHED_FILE_DETAILS_URL!r}"
+        )
     parsed = urllib.parse.urlsplit(endpoint_url)
     if (
         parsed.scheme != "https"
@@ -283,11 +285,13 @@ def _validate_endpoint_url(endpoint_url: str) -> str:
         or parsed.path != _ALLOWED_PATH
         or parsed.query != ""
         or parsed.fragment != ""
+        or "?" in endpoint_url
+        or "#" in endpoint_url
     ):
         raise ValueError(
             f"endpoint_url does not match allowlist {STEAM_WEB_API_PUBLISHED_FILE_DETAILS_URL!r}"
         )
-    return endpoint_url
+    return STEAM_WEB_API_PUBLISHED_FILE_DETAILS_URL
 
 
 def _sanitize_probe_detail(message: str) -> str:

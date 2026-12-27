@@ -205,13 +205,20 @@ def test_smoke_probe_result_dto_strict_validation_and_invariants() -> None:
 @pytest.mark.parametrize(
     "bad_url",
     [
+        "",
         "http://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/",
         "https://evil.example/ISteamRemoteStorage/GetPublishedFileDetails/v1/",
         "https://api.steampowered.com:443/ISteamRemoteStorage/GetPublishedFileDetails/v1/",
         "https://user:pass@api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/",
         "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/?key=secret",
+        "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/?",
         "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/#frag",
+        "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/#",
         "https://api.steampowered.com/ISteamRemoteStorage/OtherEndpoint/v1/",
+        "  https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/",
+        "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/\r\n",
+        "https://api.steampowered.com/\tISteamRemoteStorage/GetPublishedFileDetails/v1/",
+        "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/\x7f",
     ],
 )
 def test_smoke_probe_rejects_disallowed_endpoint_before_transport(bad_url: str) -> None:
@@ -237,6 +244,41 @@ def test_smoke_probe_rejects_disallowed_endpoint_before_transport(bad_url: str) 
             transport=fail_transport,
         )
     assert calls == 0
+
+
+def test_smoke_probe_validate_endpoint_returns_canonical_url() -> None:
+    """WR-02: Mixed-case allowlisted scheme/host resolves to canonical constant URL."""
+    from ets2_realism.publish.smoke_probe import (
+        STEAM_WEB_API_PUBLISHED_FILE_DETAILS_URL,
+        SteamWebApiResponse,
+        query_published_file_details,
+    )
+
+    seen_urls: list[str] = []
+
+    def capture_transport(
+        url: str,
+        body: bytes,
+        headers: Mapping[str, str],
+        timeout_seconds: float,
+    ) -> SteamWebApiResponse:
+        _ = (body, headers, timeout_seconds)
+        seen_urls.append(url)
+        return SteamWebApiResponse(
+            200,
+            {},
+            _make_details_body(
+                [{"publishedfileid": str(SAMPLE_ITEM_ID), "result": 1, "time_updated": 1770000100}]
+            ),
+        )
+
+    res = query_published_file_details(
+        SAMPLE_ITEM_ID,
+        endpoint_url="HTTPS://API.STEAMPOWERED.COM/ISteamRemoteStorage/GetPublishedFileDetails/v1/",
+        transport=capture_transport,
+    )
+    assert res.verified is True
+    assert seen_urls == [STEAM_WEB_API_PUBLISHED_FILE_DETAILS_URL]
 
 
 @pytest.mark.parametrize("status_code", [301, 302, 303, 307, 308])

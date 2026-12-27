@@ -25,7 +25,7 @@ progress:
 See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-12-27), [.planning/ROADMAP.md](ROADMAP.md), [.planning/REQUIREMENTS.md](REQUIREMENTS.md), and [.planning/MILESTONES.md](MILESTONES.md)
 
 **Core value:** One public, open-source (`MIT` / `CC BY 4.0`), reproducible pipeline generating bug-free **Summer** and **Winter** ETS2 `1.62+` country realism mods and Zero-DDS multi-currency gas-station totems — preserving map-mod geometry, zones, and regions cleanly across Vanilla+DLC, ProMods (`EU + ME + MA + TGS`), and arbitrary global map combos via `ets2-realism compose-local`.
-**Current focus:** Phase ETS2R-16 — Post-Upload Steam Web API Smoke Probe (`PUB-V2X-01`)
+**Current focus:** Phase 17 — 4-Edition Local ProMods Workshop Auto-Sync
 
 ## Current Position
 
@@ -108,4 +108,4 @@ Key v2.1 architectural decisions locked during research/roadmapping:
 Last session: 2026-12-27T14:16:00.000Z
 Stopped at: Phase 16 complete, ready to plan Phase 17
 Resume file: None
-Next action: Verify Phase ETS2R-16
+Next action: /gsd-discuss-phase 17

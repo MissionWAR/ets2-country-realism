@@ -1,6 +1,6 @@
 ---
 phase: 16-post-upload-steam-web-api-smoke-probe-pub-v2x-01
-recorded: 2026-12-27T14:26:00Z
+recorded: 2026-12-27T17:26:00Z
 review: 16-REVIEW.md
 titles_encoding: json
 titles:
@@ -23,7 +23,7 @@ severity:
   WR-06: warning
   IN-01: info
   IN-02: info
-open: 9
+open: 0
 total: 9
 ---
 
@@ -31,15 +31,15 @@ total: 9
 
 | Finding | Severity | Disposition | Source |
 |---------|----------|-------------|--------|
-| CR-01 | critical | open | 16-REVIEW.md |
-| WR-01 | warning | open | 16-REVIEW.md |
-| WR-02 | warning | open | 16-REVIEW.md |
-| WR-03 | warning | open | 16-REVIEW.md |
-| WR-04 | warning | open | 16-REVIEW.md |
-| WR-05 | warning | open | 16-REVIEW.md |
-| WR-06 | warning | open | 16-REVIEW.md |
-| IN-01 | info | open | 16-REVIEW.md |
-| IN-02 | info | open | 16-REVIEW.md |
+| CR-01 | critical | fixed | 16-REVIEW-FIX.md |
+| WR-01 | warning | fixed | 16-REVIEW-FIX.md |
+| WR-02 | warning | fixed | 16-REVIEW-FIX.md |
+| WR-03 | warning | fixed | 16-REVIEW-FIX.md |
+| WR-04 | warning | fixed | 16-REVIEW-FIX.md |
+| WR-05 | warning | fixed | 16-REVIEW-FIX.md |
+| WR-06 | warning | fixed | 16-REVIEW-FIX.md |
+| IN-01 | info | fixed | 16-REVIEW-FIX.md |
+| IN-02 | info | fixed | 16-REVIEW-FIX.md |
 
 Dispositions: `open` (untriaged — default), `fixed` (reconciled from REVIEW-FIX.md), `skipped` (reconciled from REVIEW-FIX.md), `deferred` (set by hand, with reason in Source).
 This ledger is advisory and never blocks phase progression. Run `/gsd-code-review 16 --fix` to address open findings.

@@ -449,22 +449,23 @@ def test_assert_promods_state_isolated_and_symlink_guards(
     promods_sync_mod.assert_promods_state_isolated(local_path, core_state_path=core_path)
 
     # Symlink / junction guard on ledger path and parent directory (deterministic via monkeypatch)
-    monkeypatch.setattr(
-        promods_sync_mod,
-        "is_dir_junction",
-        lambda p: p == local_path,
-    )
+    def _match_ledger_path(p: Path) -> bool:
+        return p == local_path
+
+    def _match_parent_path(p: Path) -> bool:
+        return p == local_path.parent
+
+    def _match_none(_p: Path) -> bool:
+        return False
+
+    monkeypatch.setattr(promods_sync_mod, "is_dir_junction", _match_ledger_path)
     with pytest.raises(ValueError, match="symlink or junction"):
         promods_sync_mod.assert_promods_state_isolated(local_path, core_state_path=core_path)
 
-    monkeypatch.setattr(
-        promods_sync_mod,
-        "is_dir_junction",
-        lambda p: p == local_path.parent,
-    )
+    monkeypatch.setattr(promods_sync_mod, "is_dir_junction", _match_parent_path)
     with pytest.raises(ValueError, match="parent directory must not be a symlink or junction"):
         promods_sync_mod.assert_promods_state_isolated(local_path, core_state_path=core_path)
-    monkeypatch.setattr(promods_sync_mod, "is_dir_junction", lambda _p: False)
+    monkeypatch.setattr(promods_sync_mod, "is_dir_junction", _match_none)
 
     # Exercise real OS symlink when host permits symlink creation
     real_target = tmp_path / "real_target.json"

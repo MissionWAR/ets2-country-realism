@@ -253,6 +253,8 @@ def write_local_promods_ledger(
 ) -> bytes:
     """Write ``LocalProModsLedger`` deterministically and atomically to gitignored ``path``."""
     assert_promods_state_isolated(path, core_state_path=core_state_path)
+    if path.exists() and path.is_dir():
+        raise ValueError(f"Local ProMods ledger target path is a directory, not a file: {path}")
     raw = serialize_local_promods_ledger_bytes(ledger)
     write_bytes_atomic(path, raw)
     return raw

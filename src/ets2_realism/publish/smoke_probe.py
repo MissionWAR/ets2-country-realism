@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import math
 import ssl
@@ -555,7 +556,7 @@ def _execute_single_probe_attempt(
             retry_after_seconds=None,
             detail=_sanitize_probe_detail(str(exc)),
         )
-    except (TimeoutError, urllib.error.URLError, OSError) as exc:
+    except (TimeoutError, urllib.error.URLError, http.client.HTTPException, OSError) as exc:
         return _SingleAttemptOutcome(
             kind="retryable_error",
             http_status=None,

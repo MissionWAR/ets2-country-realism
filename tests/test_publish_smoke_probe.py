@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import http.client
 import io
 import json
 import urllib.error
@@ -793,6 +794,81 @@ def test_run_post_upload_smoke_probe_transient_retries_and_retry_after_clamping(
     assert sleeps_fallback == [3.0, 6.0, 12.0, 24.0]
     assert res_fallback.status == "api_error"
     assert res_fallback.attempts == 5
+
+
+def test_smoke_probe_catches_http_client_exceptions_as_retryable() -> None:
+    """CR-01: http.client.IncompleteRead and BadStatusLine are caught and retried cleanly."""
+    from ets2_realism.publish.smoke_probe import (
+        SteamWebApiResponse,
+        query_published_file_details,
+        run_post_upload_smoke_probe,
+    )
+
+    # 1. One-shot query converts IncompleteRead and BadStatusLine into sanitized api_error
+    for exc_factory, expected_name in (
+        (lambda: http.client.IncompleteRead(b'{"response":'), "IncompleteRead"),
+        (lambda: http.client.BadStatusLine("HTTP/1.1"), "BadStatusLine"),
+    ):
+
+        def _raise_exc(
+            url: str,
+            body: bytes,
+            headers: Mapping[str, str],
+            timeout_seconds: float,
+            *,
+            factory: Callable[[], Exception] = exc_factory,
+        ) -> SteamWebApiResponse:
+            _ = (url, body, headers, timeout_seconds)
+            raise factory()
+
+        one_shot = query_published_file_details(SAMPLE_ITEM_ID, transport=_raise_exc)
+        assert one_shot.status == "api_error"
+        assert one_shot.verified is False
+        assert one_shot.attempts == 1
+        assert one_shot.http_status is None
+        assert one_shot.detail is not None
+        assert expected_name in one_shot.detail
+
+    # 2. Polling retries IncompleteRead -> BadStatusLine -> 200 verified with scheduled backoff
+    events: list[SteamWebApiResponse | Exception] = [
+        http.client.IncompleteRead(b'{"response":'),
+        http.client.BadStatusLine("truncated"),
+        SteamWebApiResponse(
+            200,
+            {},
+            _make_details_body(
+                [{"publishedfileid": str(SAMPLE_ITEM_ID), "result": 1, "time_updated": 1080}]
+            ),
+        ),
+    ]
+    call_idx = 0
+
+    def _recovering_transport(
+        url: str,
+        body: bytes,
+        headers: Mapping[str, str],
+        timeout_seconds: float,
+    ) -> SteamWebApiResponse:
+        nonlocal call_idx
+        _ = (url, body, headers, timeout_seconds)
+        event = events[call_idx]
+        call_idx += 1
+        if isinstance(event, Exception):
+            raise event
+        return event
+
+    sleeps: list[float] = []
+    polled = run_post_upload_smoke_probe(
+        SAMPLE_ITEM_ID,
+        pre_time_updated=1000,
+        transport=_recovering_transport,
+        sleeper=sleeps.append,
+    )
+    assert sleeps == [3.0, 6.0]
+    assert polled.status == "verified"
+    assert polled.verified is True
+    assert polled.attempts == 3
+    assert polled.post_time_updated == 1080
 
 
 def test_run_post_upload_smoke_probe_non_retryable_errors_fail_fast() -> None:

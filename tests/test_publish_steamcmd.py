@@ -6,6 +6,7 @@ import ast
 import base64
 import concurrent.futures
 import hashlib
+import http.client
 import math
 import os
 import re
@@ -4743,3 +4744,166 @@ def test_run_steamcmd_publish_rejects_strict_smoke_probe_when_disabled(tmp_path:
         )
 
     assert list(temp_root.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "exc_factory",
+    [
+        lambda: http.client.IncompleteRead(b'{"response":'),
+        lambda: http.client.BadStatusLine("HTTP/1.1"),
+    ],
+)
+def test_run_steamcmd_publish_smoke_probe_handles_http_client_exceptions(
+    tmp_path: Path,
+    exc_factory: Any,
+) -> None:
+    """CR-01: Hook A never aborts on HTTPException; Hook B warn-only keeps ok=True & advances."""
+    from ets2_realism.publish.ledger import (
+        PublishedEditionState,
+        PublishedLedger,
+        finalize_published_ledger,
+    )
+    from ets2_realism.publish.smoke_probe import SteamWebApiResponse
+
+    vdf_path = _write_minimal_test_vdf(tmp_path, 3123456789)
+    fake_steamcmd = tmp_path / "steamcmd.sh"
+    fake_steamcmd.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    prior_state = PublishedEditionState(
+        anchor_date="2026-12-20",
+        baseline_game_version="1.62",
+        country_count=35,
+        file_count=37,
+        package_version="1.62-2026.51",
+        payload_sha256="1" * 64,
+        snapshot_sha256="2" * 64,
+    )
+    candidate_state = PublishedEditionState(
+        anchor_date="2026-12-27",
+        baseline_game_version="1.62",
+        country_count=35,
+        file_count=37,
+        package_version="1.62-2026.52",
+        payload_sha256="3" * 64,
+        snapshot_sha256="4" * 64,
+    )
+    existing_ledger = PublishedLedger(editions={"summer": prior_state})
+
+    def _ok_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (capture_output, text, encoding, errors, timeout, env, check)
+        argv = list(args)
+        if argv == [str(fake_steamcmd), "+quit"]:
+            return subprocess.CompletedProcess(args=argv, returncode=0, stdout="", stderr="")
+        return subprocess.CompletedProcess(
+            args=argv,
+            returncode=0,
+            stdout="PublishedFileID: 3123456789\nCommitting update...Success.\n",
+            stderr="",
+        )
+
+    # 1. Hook A raises HTTPException -> upload still runs and Hook B verifies via clock-skew
+    hook_a_calls = 0
+
+    def _hook_a_fail_transport(
+        url: str,
+        body: bytes,
+        headers: Mapping[str, str],
+        timeout_seconds: float,
+    ) -> SteamWebApiResponse:
+        nonlocal hook_a_calls
+        _ = (url, body, headers, timeout_seconds)
+        hook_a_calls += 1
+        if hook_a_calls == 1:
+            raise exc_factory()
+        return SteamWebApiResponse(
+            status_code=200,
+            headers={},
+            body=_steam_api_item_json(3123456789, time_updated=1700001000),
+        )
+
+    receipt_a = run_steamcmd_publish(
+        steamcmd_executable=fake_steamcmd,
+        vdf_path=vdf_path,
+        edition="summer",
+        publishedfileid=3123456789,
+        auth_mode="cached_login",
+        credentials=SteamCmdCredentials(username="hook_a_user"),
+        temp_root=tmp_path / "rt_http_exc_a",
+        payload_sha256=candidate_state.payload_sha256,
+        package_version=candidate_state.package_version,
+        runner=_ok_runner,
+        clock=lambda: 1700001000.0,
+        sleeper=lambda _: None,
+        smoke_probe=True,
+        strict_smoke_probe=False,
+        smoke_probe_transport=_hook_a_fail_transport,
+    )
+    assert hook_a_calls == 2
+    assert receipt_a.ok is True
+    assert receipt_a.smoke_probe is not None
+    assert receipt_a.smoke_probe.status == "verified"
+    assert receipt_a.smoke_probe.pre_time_updated is None
+
+    # 2. Hook B raises HTTPException on all attempts in warn-only -> ok=True & ledger advances
+    hook_b_calls = 0
+
+    def _hook_b_fail_transport(
+        url: str,
+        body: bytes,
+        headers: Mapping[str, str],
+        timeout_seconds: float,
+    ) -> SteamWebApiResponse:
+        nonlocal hook_b_calls
+        _ = (url, body, headers, timeout_seconds)
+        hook_b_calls += 1
+        if hook_b_calls == 1:
+            return SteamWebApiResponse(
+                status_code=200,
+                headers={},
+                body=_steam_api_item_json(3123456789, time_updated=1700000500),
+            )
+        raise exc_factory()
+
+    receipt_b = run_steamcmd_publish(
+        steamcmd_executable=fake_steamcmd,
+        vdf_path=vdf_path,
+        edition="summer",
+        publishedfileid=3123456789,
+        auth_mode="cached_login",
+        credentials=SteamCmdCredentials(username="hook_b_user"),
+        temp_root=tmp_path / "rt_http_exc_b",
+        payload_sha256=candidate_state.payload_sha256,
+        package_version=candidate_state.package_version,
+        runner=_ok_runner,
+        clock=lambda: 1700001000.0,
+        sleeper=lambda _: None,
+        smoke_probe=True,
+        strict_smoke_probe=False,
+        smoke_probe_transport=_hook_b_fail_transport,
+    )
+    assert hook_b_calls == 6  # 1 pre + 5 post
+    assert receipt_b.ok is True
+    assert receipt_b.smoke_probe is not None
+    assert receipt_b.smoke_probe.status == "api_error"
+    assert receipt_b.smoke_probe.verified is False
+    assert receipt_b.smoke_probe.attempts == 5
+
+    fin = finalize_published_ledger(
+        existing_ledger,
+        {"summer": candidate_state},
+        [receipt_b],
+        changed_editions=["summer"],
+    )
+    assert fin.advanced_editions == ["summer"]
+    assert fin.failed_editions == []
+    assert fin.ledger.editions["summer"] == candidate_state

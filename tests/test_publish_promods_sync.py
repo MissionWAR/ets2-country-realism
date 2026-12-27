@@ -1007,3 +1007,510 @@ def test_synthesize_promods_changenote_order_highlights_utf8_bounds_and_zero_lea
     over_bytes = over_note.encode("utf-8")
     assert len(over_bytes) <= 8_000
     assert over_bytes.decode("utf-8") == over_note
+
+
+def _stamp_manifest_for_test(workshop_dir: Path, package_version: str) -> None:
+    """Helper for test builders to set initial package_version in universal/manifest.sii."""
+    from ets2_realism.sii.document import SiiDocument
+
+    manifest_path = workshop_dir / "universal" / "manifest.sii"
+    doc = SiiDocument.parse(manifest_path.read_bytes(), require_siinunit=True)
+    mod_unit = doc.get_unit(class_name="mod_package")
+    assert mod_unit is not None
+    attr = mod_unit.get_scalar("package_version")
+    assert attr is not None
+    doc.update_attribute_value(attr, f'"{package_version}"')
+    manifest_path.write_bytes(doc.to_bytes())
+
+
+def _make_steam_web_api_payload(publishedfileid: int, time_updated: int) -> bytes:
+    payload = {
+        "response": {
+            "result": 1,
+            "resultcount": 1,
+            "publishedfiledetails": [
+                {
+                    "publishedfileid": str(publishedfileid),
+                    "result": 1,
+                    "time_updated": time_updated,
+                    "visibility": 0,
+                }
+            ],
+        }
+    }
+    return json.dumps(payload).encode("utf-8")
+
+
+def test_restamp_promods_manifest_version_invariance_and_guards(
+    session_core_editions: dict[str, BuiltEditionPaths],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PMSYNC-03 (D-12): surgical SiiDocument restamp keeps canonical SHA-256 invariant & guarded."""
+    from ets2_realism.publish.promods_sync import restamp_promods_manifest_version
+
+    workshop_dir, _ = _create_synthetic_promods_workshop_tree(
+        session_core_editions["summer"].workshop_dir,
+        tmp_path / "workshop_restamp",
+    )
+    _stamp_manifest_for_test(workshop_dir, "1.62-2026.51")
+    before_sha = compute_workshop_canonical_sha256(workshop_dir)
+
+    # Restamp to new week, then .2, .3, .10 — canonical SHA-256 must stay identical
+    for new_ver in ("1.62-2026.52", "1.62-2026.52.2", "1.62-2026.52.3", "1.62-2026.52.10"):
+        restamp_promods_manifest_version(
+            workshop_dir,
+            new_ver,
+            expected_canonical_sha256=before_sha,
+            baseline_dir=BASELINE_DIR,
+        )
+        manifest_text = (workshop_dir / "universal" / "manifest.sii").read_text("utf-8")
+        assert f'package_version: "{new_ver}"' in manifest_text
+        assert compute_workshop_canonical_sha256(workshop_dir) == before_sha
+
+    # Wrong expected canonical SHA-256 fails closed
+    with pytest.raises(ValueError, match="canonical SHA-256"):
+        restamp_promods_manifest_version(
+            workshop_dir,
+            "1.62-2026.52.11",
+            expected_canonical_sha256="0" * 64,
+            baseline_dir=BASELINE_DIR,
+        )
+
+    # Control chars / quotes / empty package_version rejected before touching manifest
+    for bad_ver in ("", "   ", '1.62-"bad"', "1.62\n2026.52", "1.62\r2026.52", "1.62\x00bad"):
+        with pytest.raises(ValueError, match="package_version"):
+            restamp_promods_manifest_version(
+                workshop_dir,
+                bad_ver,
+                expected_canonical_sha256=before_sha,
+                baseline_dir=BASELINE_DIR,
+            )
+
+    # Symlink / junction guard on manifest.sii
+    manifest_path = workshop_dir / "universal" / "manifest.sii"
+
+    def _match_manifest(p: Path) -> bool:
+        return p == manifest_path
+
+    def _match_none(_p: Path) -> bool:
+        return False
+
+    monkeypatch.setattr(promods_sync_mod, "is_dir_junction", _match_manifest)
+    with pytest.raises(ValueError, match="symlink or junction"):
+        restamp_promods_manifest_version(
+            workshop_dir,
+            "1.62-2026.52.12",
+            expected_canonical_sha256=before_sha,
+            baseline_dir=BASELINE_DIR,
+        )
+    monkeypatch.setattr(promods_sync_mod, "is_dir_junction", _match_none)
+
+    # Missing manifest.sii rejected cleanly
+    empty_dir = tmp_path / "missing_manifest"
+    empty_dir.mkdir()
+    with pytest.raises(ValueError, match="manifest\\.sii"):
+        restamp_promods_manifest_version(
+            empty_dir,
+            "1.62-2026.52",
+            expected_canonical_sha256=before_sha,
+            baseline_dir=BASELINE_DIR,
+        )
+
+
+def test_run_local_promods_sync_single_build_weekly_restamp_and_build_date(
+    session_core_editions: dict[str, BuiltEditionPaths],
+    tmp_path: Path,
+) -> None:
+    """PMSYNC-03 (D-12): single build + restamp on version bump, build_date precedence, dry-run."""
+    from ets2_realism.publish.promods_sync import (
+        LocalProModsLedger,
+        ProModsBuildOutput,
+        load_local_promods_ledger,
+        run_local_promods_sync,
+        write_local_promods_ledger,
+    )
+
+    snapshots_dir, _ = _write_multi_edition_snapshot_dir(
+        tmp_path / "bundle_snapshots",
+        editions=("summer", "winter"),
+    )
+    changelogs_dir = tmp_path / "bundle_changelogs"
+    changelogs_dir.mkdir()
+    (changelogs_dir / "CHANGELOG_SUMMER.md").write_bytes(
+        b"# ETS2 Country Realism\n\n## Changes Since Previous Snapshot\n\n"
+        b"- **`DE` (`germany`)**: weekly fuel update\n"
+    )
+
+    promods_state_path = tmp_path / "state" / "promods_published.local.json"
+    # Seed week 2026.51 with a DIFFERENT payload_sha256 so week 2026.52 triggers restamp
+    write_local_promods_ledger(
+        LocalProModsLedger(
+            editions={
+                "summer": _sample_promods_edition_state(
+                    payload_sha256="f" * 64,
+                    package_version="1.62-2026.51",
+                )
+            }
+        ),
+        promods_state_path,
+    )
+
+    fake_steamcmd = tmp_path / "steamcmd" / "steamcmd.exe"
+    fake_steamcmd.parent.mkdir(parents=True, exist_ok=True)
+    fake_steamcmd.write_bytes(b"fake")
+
+    build_invocations: list[tuple[Season, str | None, bool]] = []
+    observed_vdf_texts: list[str] = []
+    observed_manifest_versions: list[str] = []
+
+    def single_build_spy(
+        edition: Season,
+        *,
+        out_dir: Path,
+        mod_dir: Path | None = None,
+        snapshot_path: Path | None = None,
+        checksums_path: Path | None = None,
+        require_all_packs: bool = True,
+        baseline_dir: Path | None = None,
+        package_version: str | None = None,
+    ) -> ProModsBuildOutput:
+        del mod_dir, snapshot_path, checksums_path, baseline_dir
+        build_invocations.append((edition, package_version, require_all_packs))
+        workshop_dir, file_count = _create_synthetic_promods_workshop_tree(
+            session_core_editions[edition].workshop_dir,
+            out_dir / f"workshop_{edition}",
+        )
+        effective_ver = package_version or "1.62-2026.51"
+        _stamp_manifest_for_test(workshop_dir, effective_ver)
+        return ProModsBuildOutput(
+            edition=edition,
+            package_version=effective_ver,
+            packs_discovered=[
+                "promods_eu_def",
+                "promods_tgs_defmap",
+                "promods_me_defmap",
+                "promods_ma_defmap",
+            ],
+            countries_patched=37,
+            vanilla_countries_emitted=36,
+            promods_countries_emitted=1,
+            pm_fuel_modules_emitted=["pm_fuel", "pm_me_fuel", "pm_tgs_fuel"],
+            workshop_dir=workshop_dir,
+            workshop_file_count=file_count,
+            validation_ok=True,
+        )
+
+    def capturing_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = None,
+        errors: str | None = None,
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        cwd: str | Path | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        del capture_output, text, encoding, errors, timeout, env, cwd, check
+        cmd = [str(a) for a in args]
+        if "+quit" in cmd:
+            return subprocess.CompletedProcess(
+                args=cmd, returncode=0, stdout="Steam Console Client\n", stderr=""
+            )
+        # Inspect runscript -> VDF -> staged manifest.sii while ephemeral dir is alive
+        rs_idx = cmd.index("+runscript") + 1
+        rs_text = Path(cmd[rs_idx]).read_text("utf-8")
+        for line in rs_text.splitlines():
+            if line.startswith("workshop_build_item "):
+                vdf_str = line.split(" ", 1)[1].strip().strip('"')
+                vdf_text = Path(vdf_str).read_text("utf-8")
+                observed_vdf_texts.append(vdf_text)
+                for vline in vdf_text.splitlines():
+                    if '"contentfolder"' in vline:
+                        cf = vline.split('"')[-2].replace("\\\\", "\\")
+                        m_text = (Path(cf) / "universal" / "manifest.sii").read_text("utf-8")
+                        observed_manifest_versions.append(m_text)
+        return subprocess.CompletedProcess(
+            args=cmd,
+            returncode=0,
+            stdout=(
+                "Logging in user 'maintainer_user'...\n"
+                "Logged in OK\n"
+                "Committing update...Success.\n"
+                "PublishedFileID 3846827813\n"
+            ),
+            stderr="",
+        )
+
+    # Clock is in 2027-01-01 (2026-W53), but release_summary_build_date is 2026-12-25 (2026-W52):
+    # Bundle build_date MUST win over clock() so Core & ProMods ISO weeks match.
+    jan_1_2027_epoch = 1798761600.0
+    ephemeral_parent = tmp_path / "ephemeral_parent"
+    outcomes, finalization = run_local_promods_sync(
+        ephemeral_root=ephemeral_parent,
+        targeted_editions=("summer",),
+        promods_builder=single_build_spy,
+        item_ids={"summer": 3846827813},
+        allow_gh_snapshot_fallback=False,
+        bundle_snapshots_dir=snapshots_dir,
+        bundle_changelogs_dir=changelogs_dir,
+        release_summary_build_date="2026-12-25",
+        promods_state_path=promods_state_path,
+        core_state_path=tmp_path / "state" / "published.json",
+        receipts_dir=tmp_path / "receipts",
+        baseline_dir=BASELINE_DIR,
+        steamcmd_executable=fake_steamcmd,
+        steam_username="maintainer_user",
+        layout="dir",
+        require_all_packs=True,
+        runner=capturing_runner,
+        clock=lambda: jan_1_2027_epoch,
+    )
+
+    assert outcomes["summer"].status == "uploaded", outcomes["summer"].error_summary
+    assert outcomes["summer"].package_version == "1.62-2026.52"
+    # Single build only (initial version was 1.62-2026.51, surgically restamped to 1.62-2026.52)
+    assert build_invocations == [("summer", "1.62-2026.51", True)]
+    assert len(observed_manifest_versions) == 1
+    assert 'package_version: "1.62-2026.52"' in observed_manifest_versions[0]
+    assert len(observed_vdf_texts) == 1
+    assert "Packs: EU, TGS, ME, MA" in observed_vdf_texts[0]
+    assert "weekly fuel update" in observed_vdf_texts[0]
+    assert finalization.wrote_ledger is True
+    # Ephemeral per-run directory cleaned up in finally:
+    assert list(ephemeral_parent.iterdir()) == []
+
+    # Standalone --promods-only dry-run without release_summary_build_date uses clock() -> 2026.53
+    # and performs zero SteamCMD calls and zero ledger writes.
+    before_ledger = load_local_promods_ledger(promods_state_path, missing_ok=False)
+    dry_outcomes, dry_final = run_local_promods_sync(
+        ephemeral_root=ephemeral_parent,
+        targeted_editions=("summer",),
+        promods_builder=single_build_spy,
+        item_ids={"summer": 3846827813},
+        allow_gh_snapshot_fallback=False,
+        snapshots_dir=snapshots_dir,
+        release_summary_build_date=None,
+        promods_state_path=promods_state_path,
+        core_state_path=tmp_path / "state" / "published.json",
+        receipts_dir=tmp_path / "receipts",
+        baseline_dir=BASELINE_DIR,
+        steamcmd_executable=fake_steamcmd,
+        steam_username="maintainer_user",
+        layout="dir",
+        require_all_packs=False,
+        force=True,
+        dry_run=True,
+        runner=capturing_runner,
+        clock=lambda: jan_1_2027_epoch,
+    )
+    assert dry_outcomes["summer"].status == "dry_run_prepared"
+    assert dry_outcomes["summer"].package_version == "1.62-2026.52"
+    assert build_invocations[-1] == ("summer", "1.62-2026.52", False)
+    assert dry_final.wrote_ledger is False
+    assert len(observed_vdf_texts) == 1  # zero new SteamCMD invocations
+    assert load_local_promods_ledger(promods_state_path, missing_ok=False) == before_ledger
+
+
+def test_run_local_promods_sync_failure_isolation_selective_ledger_and_smoke_probe(
+    session_core_editions: dict[str, BuiltEditionPaths],
+    tmp_path: Path,
+) -> None:
+    """PMSYNC-03 (D-06, D-09): pre-flight & per-edition isolation, selective ledger, smoke probe."""
+    from ets2_realism.publish.promods_sync import (
+        ProModsBuildOutput,
+        load_local_promods_ledger,
+        run_local_promods_sync,
+    )
+    from ets2_realism.publish.smoke_probe import SteamWebApiResponse
+
+    promods_state_path = tmp_path / "state" / "promods_published.local.json"
+    core_state_path = tmp_path / "state" / "published.json"
+    fake_steamcmd = tmp_path / "steamcmd" / "steamcmd.exe"
+    fake_steamcmd.parent.mkdir(parents=True, exist_ok=True)
+    fake_steamcmd.write_bytes(b"fake")
+
+    def unused_builder(
+        edition: Season,
+        *,
+        out_dir: Path,
+        mod_dir: Path | None = None,
+        snapshot_path: Path | None = None,
+        checksums_path: Path | None = None,
+        require_all_packs: bool = True,
+        baseline_dir: Path | None = None,
+        package_version: str | None = None,
+    ) -> ProModsBuildOutput:
+        del edition, out_dir, mod_dir, snapshot_path, checksums_path
+        del require_all_packs, baseline_dir, package_version
+        raise AssertionError("Builder must not be called on pre-flight snapshot failure")
+
+    # 1. Pre-flight snapshot failure returns structured status="failed" + sanitized error_summary
+    #    (never raises unhandled exception, never leaks local path or steam_username)
+    missing_dir = tmp_path / "Users" / "AliceDev" / "missing_snaps"
+    pf_outcomes, pf_final = run_local_promods_sync(
+        ephemeral_root=tmp_path / "eph_pf",
+        targeted_editions=("summer", "winter"),
+        promods_builder=unused_builder,
+        item_ids={"summer": 3846827813, "winter": 3846828948},
+        allow_gh_snapshot_fallback=False,
+        snapshots_dir=missing_dir,
+        promods_state_path=promods_state_path,
+        core_state_path=core_state_path,
+        baseline_dir=BASELINE_DIR,
+        steamcmd_executable=fake_steamcmd,
+        steam_username="AliceDev",
+    )
+    assert pf_outcomes["summer"].status == "failed"
+    assert pf_outcomes["winter"].status == "failed"
+    assert pf_outcomes["summer"].error_summary is not None
+    assert "alicedev" not in pf_outcomes["summer"].error_summary.lower()
+    assert ":\\" not in pf_outcomes["summer"].error_summary
+    assert pf_final.wrote_ledger is False
+    assert pf_final.failed_editions == ["summer", "winter"]
+
+    # 2. Summer upload + smoke probe succeeds while Winter fails strict_smoke_probe (stale ts):
+    #    Summer selectively advances state/promods_published.local.json; Winter stays absent.
+    snapshots_dir, _ = _write_multi_edition_snapshot_dir(
+        tmp_path / "snaps_selective", editions=("summer", "winter")
+    )
+    probe_calls: list[int] = []
+    summer_probe_count = 0
+
+    def fake_smoke_transport(
+        url: str,
+        body: bytes,
+        headers: Mapping[str, str],
+        timeout_seconds: float,
+        /,
+    ) -> SteamWebApiResponse:
+        nonlocal summer_probe_count
+        del url, headers, timeout_seconds
+        body_text = body.decode("utf-8")
+        if "3846827813" in body_text:
+            probe_calls.append(3846827813)
+            summer_probe_count += 1
+            # First call is pre-upload baseline (1000), second call is post-upload (1050)
+            ts = 1000 if summer_probe_count == 1 else 1050
+            return SteamWebApiResponse(
+                status_code=200,
+                headers={"Content-Type": "application/json"},
+                body=_make_steam_web_api_payload(3846827813, ts),
+            )
+        probe_calls.append(3846828948)
+        # Winter timestamp stays stale at 2000 -> strict_smoke_probe fails Winter!
+        return SteamWebApiResponse(
+            status_code=200,
+            headers={"Content-Type": "application/json"},
+            body=_make_steam_web_api_payload(3846828948, 2000),
+        )
+
+    def dual_builder(
+        edition: Season,
+        *,
+        out_dir: Path,
+        mod_dir: Path | None = None,
+        snapshot_path: Path | None = None,
+        checksums_path: Path | None = None,
+        require_all_packs: bool = True,
+        baseline_dir: Path | None = None,
+        package_version: str | None = None,
+    ) -> ProModsBuildOutput:
+        del mod_dir, snapshot_path, checksums_path, baseline_dir
+        assert require_all_packs is True
+        workshop_dir, file_count = _create_synthetic_promods_workshop_tree(
+            session_core_editions[edition].workshop_dir,
+            out_dir / f"workshop_{edition}",
+        )
+        ver = package_version or "1.62-2026.52"
+        _stamp_manifest_for_test(workshop_dir, ver)
+        return ProModsBuildOutput(
+            edition=edition,
+            package_version=ver,
+            packs_discovered=["promods_eu_def", "promods_tgs_defmap"],
+            countries_patched=37,
+            vanilla_countries_emitted=36,
+            promods_countries_emitted=1,
+            pm_fuel_modules_emitted=["pm_fuel", "pm_tgs_fuel"],
+            workshop_dir=workshop_dir,
+            workshop_file_count=file_count,
+            validation_ok=True,
+        )
+
+    def ok_steamcmd_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = None,
+        errors: str | None = None,
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        cwd: str | Path | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        del capture_output, text, encoding, errors, timeout, env, cwd, check
+        cmd = [str(a) for a in args]
+        if "+quit" in cmd:
+            return subprocess.CompletedProcess(
+                args=cmd, returncode=0, stdout="Steam Console Client\n", stderr=""
+            )
+        rs_idx = cmd.index("+runscript") + 1
+        rs_text = Path(cmd[rs_idx]).read_text("utf-8")
+        item_id = "3846827813" if "promods_summer" in rs_text else "3846828948"
+        return subprocess.CompletedProcess(
+            args=cmd,
+            returncode=0,
+            stdout=(
+                "Logging in user 'AliceDev'...\n"
+                "Logged in OK\n"
+                "Committing update...Success.\n"
+                f"PublishedFileID {item_id}\n"
+            ),
+            stderr="",
+        )
+
+    sel_outcomes, sel_final = run_local_promods_sync(
+        ephemeral_root=tmp_path / "eph_sel",
+        targeted_editions=("summer", "winter"),
+        promods_builder=dual_builder,
+        item_ids={"summer": 3846827813, "winter": 3846828948},
+        allow_gh_snapshot_fallback=False,
+        snapshots_dir=snapshots_dir,
+        release_summary_build_date="2026-12-25",
+        promods_state_path=promods_state_path,
+        core_state_path=core_state_path,
+        receipts_dir=tmp_path / "receipts_sel",
+        baseline_dir=BASELINE_DIR,
+        steamcmd_executable=fake_steamcmd,
+        steam_username="AliceDev",
+        layout="dir",
+        require_all_packs=True,
+        smoke_probe=True,
+        strict_smoke_probe=True,
+        smoke_probe_transport=fake_smoke_transport,
+        runner=ok_steamcmd_runner,
+        sleeper=lambda _s: None,
+    )
+
+    assert sel_outcomes["summer"].status == "uploaded", sel_outcomes["summer"].error_summary
+    assert sel_outcomes["summer"].receipt is not None
+    assert sel_outcomes["summer"].receipt.smoke_probe is not None
+    assert sel_outcomes["summer"].receipt.smoke_probe.status == "verified"
+
+    assert sel_outcomes["winter"].status == "failed"
+    assert sel_outcomes["winter"].receipt is not None
+    assert sel_outcomes["winter"].receipt.smoke_probe is not None
+    assert sel_outcomes["winter"].receipt.smoke_probe.status == "stale_timestamp"
+
+    assert sel_final.wrote_ledger is True
+    assert sel_final.advanced_editions == ["summer"]
+    assert sel_final.failed_editions == ["winter"]
+    ledger = load_local_promods_ledger(promods_state_path, missing_ok=False)
+    assert "summer" in ledger.editions
+    assert "winter" not in ledger.editions
+    assert 3846827813 in probe_calls
+    assert 3846828948 in probe_calls
+

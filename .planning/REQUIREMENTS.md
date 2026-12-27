@@ -18,7 +18,7 @@ Requirements for milestone v2.1. Each maps to exactly one roadmap phase (continu
 ### Post-Upload Steam Web API Smoke Probe (`PROBE`)
 
 - [x] **PROBE-01**: Pure stdlib leaf `src/ets2_realism/publish/smoke_probe.py` (`urllib.request` + `ssl.create_default_context()`, no-redirect handler, strict `https://api.steampowered.com/` allowlist, bounded response read, injectable transport/sleeper, zero new PyPI deps, preserving `publish/ -/-> {httpx, fetch}` AST DAG wall) queries `ISteamRemoteStorage/GetPublishedFileDetails/v1/` without API keys to capture pre-upload `time_updated` and poll post-upload with bounded backoff until `post_time_updated > pre_time_updated` (handling `result == 9` hidden items, HTTP `429`/5xx, timeouts, and clock-skew fallback cleanly)
-- [ ] **PROBE-02**: `publish/steamcmd.py` captures pre-upload `time_updated` before `steamcmd +quit` and 30s TOTP minting, runs post-upload polling only after a confirmed 5-part SteamCMD receipt (skipping on `--dry-run` / `skipped_unchanged`), attaches optional `smoke_probe: SmokeProbeResult | None = None` to `SteamCmdPublishReceipt` (`schema_version: 1` backward-compatible), warns by default without rolling back confirmed uploads, and hard-fails edition/exit code `1` only when `--strict-smoke-probe` is set
+- [x] **PROBE-02**: `publish/steamcmd.py` captures pre-upload `time_updated` before `steamcmd +quit` and 30s TOTP minting, runs post-upload polling only after a confirmed 5-part SteamCMD receipt (skipping on `--dry-run` / `skipped_unchanged`), attaches optional `smoke_probe: SmokeProbeResult | None = None` to `SteamCmdPublishReceipt` (`schema_version: 1` backward-compatible), warns by default without rolling back confirmed uploads, and hard-fails edition/exit code `1` only when `--strict-smoke-probe` is set
 - [ ] **PROBE-03**: Sanitized smoke-probe telemetry renders in `publish/workflow_summary.py` and `publish/local_sync.py` text/JSON/Markdown summaries; operators can run standalone `ets2-realism publish smoke-probe`, pass `--smoke-probe`/`--no-smoke-probe` and `--strict-smoke-probe` to `publish local-sync` and `publish steamcmd-run`, and opt-in Cloud Phase B (`phase-a-release.yml` / `workshop-spike.yml`) forwards `--smoke-probe` cleanly
 
 ### 4-Edition Local ProMods Auto-Sync (`PMSYNC`)
@@ -72,7 +72,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 | COACH-07 | Phase 15 | Complete |
 | COACH-08 | Phase 15 | Complete |
 | PROBE-01 | Phase 16 | Complete |
-| PROBE-02 | Phase 16 | Pending |
+| PROBE-02 | Phase 16 | Complete |
 | PROBE-03 | Phase 16 | Pending |
 | PMSYNC-01 | Phase 17 | Pending |
 | PMSYNC-02 | Phase 17 | Pending |

@@ -766,7 +766,7 @@ def test_resolve_promods_snapshots_three_tier_precedence_and_fail_closed(tmp_pat
     # Empty SHA256SUMS.txt fails closed
     empty_sums_dir, _ = _write_multi_edition_snapshot_dir(tmp_path / "empty_sums")
     (empty_sums_dir / "SHA256SUMS.txt").write_bytes(b"")
-    with pytest.raises(ValueError, match="verification failed|empty|SHA256SUMS"):
+    with pytest.raises(ValueError, match=r"verification failed|empty|SHA256SUMS"):
         resolve_promods_snapshots(
             targeted_editions=("summer",),
             allow_gh_fallback=False,
@@ -777,7 +777,7 @@ def test_resolve_promods_snapshots_three_tier_precedence_and_fail_closed(tmp_pat
     tampered_dir, _ = _write_multi_edition_snapshot_dir(tmp_path / "tampered")
     snap_file = tampered_dir / "realism-snapshot-summer.json"
     snap_file.write_bytes(snap_file.read_bytes().replace(b"1.65", b"1.99"))
-    with pytest.raises(ValueError, match="SHA-256 mismatch|verification failed"):
+    with pytest.raises(ValueError, match=r"SHA-256 mismatch|verification failed"):
         resolve_promods_snapshots(
             targeted_editions=("summer",),
             allow_gh_fallback=False,
@@ -830,7 +830,7 @@ def test_resolve_promods_snapshots_strict_all_parity_and_symlink_guards(
     bundle_both_dir, _ = _write_multi_edition_snapshot_dir(
         tmp_path / "bundle_both", editions=("summer", "winter")
     )
-    with pytest.raises(ValueError, match="winter|Missing"):
+    with pytest.raises(ValueError, match=r"winter|Missing"):
         resolve_promods_snapshots(
             targeted_editions=("summer", "winter"),
             allow_gh_fallback=False,
@@ -843,11 +843,20 @@ def test_resolve_promods_snapshots_strict_all_parity_and_symlink_guards(
     sums_path = valid_dir / "SHA256SUMS.txt"
     snap_path = valid_dir / "realism-snapshot-summer.json"
 
+    def _make_junction_matcher(target: Path) -> object:
+        def _matcher(p: Path) -> bool:
+            return p == target
+
+        return _matcher
+
+    def _never_junction(_p: Path) -> bool:
+        return False
+
     for bad_target in (valid_dir, sums_path, snap_path):
         monkeypatch.setattr(
             promods_sync_mod,
             "is_dir_junction",
-            lambda p, target=bad_target: p == target,
+            _make_junction_matcher(bad_target),
         )
         with pytest.raises(ValueError, match="symlink or junction"):
             resolve_promods_snapshots(
@@ -855,7 +864,7 @@ def test_resolve_promods_snapshots_strict_all_parity_and_symlink_guards(
                 allow_gh_fallback=False,
                 explicit_snapshots_dir=valid_dir,
             )
-    monkeypatch.setattr(promods_sync_mod, "is_dir_junction", lambda _p: False)
+    monkeypatch.setattr(promods_sync_mod, "is_dir_junction", _never_junction)
 
     # Real OS symlink check when host allows creating symlinks
     outside_sums = tmp_path / "outside_sums.txt"
@@ -998,4 +1007,3 @@ def test_synthesize_promods_changenote_order_highlights_utf8_bounds_and_zero_lea
     over_bytes = over_note.encode("utf-8")
     assert len(over_bytes) <= 8_000
     assert over_bytes.decode("utf-8") == over_note
-

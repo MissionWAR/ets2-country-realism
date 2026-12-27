@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
+import re
 import subprocess
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Final, Literal, Protocol
+from typing import Final, Literal, Protocol, cast
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -30,9 +32,18 @@ from ets2_realism.publish.steamcmd import (
     run_steamcmd_publish,
     write_publish_receipt,
 )
-from ets2_realism.publish.vdf import StagingLayout, prepare_steamcmd_upload
+from ets2_realism.publish.vdf import (
+    MAX_CHANGENOTE_UTF8_BYTES,
+    StagingLayout,
+    format_plain_text_changenote,
+    prepare_steamcmd_upload,
+)
 from ets2_realism.registry.models import Season
-from ets2_realism.registry.snapshot import load_realism_snapshot, verify_snapshot_file
+from ets2_realism.registry.snapshot import (
+    RealismSnapshot,
+    load_realism_snapshot,
+    verify_snapshot_file,
+)
 
 ProModsEditionStatus = Literal[
     "uploaded",
@@ -44,11 +55,37 @@ ProModsEditionStatus = Literal[
 
 DEFAULT_PROMODS_STATE_PATH: Final[Path] = Path("state/promods_published.local.json")
 DEFAULT_SNAPSHOTS_RELEASE_TAG: Final[str] = "snapshots-latest"
+DEFAULT_GH_SNAPSHOT_TIMEOUT_SECONDS: Final[float] = 120.0
 
 _CANONICAL_EDITIONS: Final[tuple[Season, ...]] = ("summer", "winter")
 _SHA256_PATTERN: Final[str] = r"^[0-9a-f]{64}$"
 _ISO_DATE_PATTERN: Final[str] = r"^\d{4}-\d{2}-\d{2}$"
 _FORBIDDEN_LEDGER_FILENAME: Final[str] = "published.json"
+_MAX_HIGHLIGHT_BULLETS: Final[int] = 25
+
+_PACK_LAYER_TO_LABEL: Final[dict[str, str]] = {
+    "promods_eu_def": "EU",
+    "promods_eu_assets": "EU",
+    "promods_tgs_defmap": "TGS",
+    "promods_tgs_assets": "TGS",
+    "promods_me_defmap": "ME",
+    "promods_me_assets": "ME",
+    "promods_ma_defmap": "MA",
+    "promods_ma_assets": "MA",
+}
+_CANONICAL_PACK_LABEL_ORDER: Final[tuple[str, ...]] = ("EU", "TGS", "ME", "MA")
+_SAFE_FUEL_MODULE_RE: Final[re.Pattern[str]] = re.compile(r"^[a-z0-9_]{1,64}$")
+
+_WINDOWS_SCS_PATH_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?i)(?<![A-Za-z0-9_])[A-Za-z]:[\\/][^\r\n\"'<>|;,)\]]*\.scs\b"
+)
+_WINDOWS_DRIVE_PATH_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?<![A-Za-z0-9_])[A-Za-z]:[\\/][^\s\"'<>|;,)\]]+"
+)
+_UNC_PATH_RE: Final[re.Pattern[str]] = re.compile(r"\\\\[^\s\"'<>|;,)\]]+")
+_WINDOWS_USERS_REL_RE: Final[re.Pattern[str]] = re.compile(r"(?i)\\Users\\[^\s\"'<>|;,)\]]+")
+_POSIX_HOME_PATH_RE: Final[re.Pattern[str]] = re.compile(r"(?:/Users/|/home/)[^\s\"'<>|;,)\]]+")
+_SCS_FILENAME_RE: Final[re.Pattern[str]] = re.compile(r"(?i)[^\s\"'<>|/\\,;()\[\]]+\.scs\b")
 
 __all__ = [
     "DEFAULT_PROMODS_STATE_PATH",
@@ -61,10 +98,13 @@ __all__ = [
     "ProModsBuildOutput",
     "ProModsEditionStatus",
     "ProModsSyncConfig",
+    "ResolvedProModsSnapshots",
     "assert_promods_state_isolated",
     "load_local_promods_ledger",
+    "resolve_promods_snapshots",
     "run_local_promods_sync",
     "serialize_local_promods_ledger_bytes",
+    "synthesize_promods_changenote",
     "write_local_promods_ledger",
 ]
 
@@ -187,6 +227,316 @@ class ProModsSyncConfig(BaseModel):
     ephemeral_root: Path | None = None
     allow_gh_snapshots_fallback: bool = False
     gh_executable: str = "gh"
+
+
+class ResolvedProModsSnapshots(BaseModel):
+    """Fail-closed 3-tier resolved and SHA256SUMS-verified ProMods snapshots (D-10, D-11)."""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
+
+    source: Literal["explicit_dir", "bundle", "gh_release"]
+    snapshots_dir: Path
+    checksums_path: Path
+    snapshot_paths: dict[Season, Path]
+    snapshot_sha256s: dict[Season, str]
+    snapshots: dict[Season, RealismSnapshot]
+
+
+def _invoke_command(
+    runner: SubprocessRunner | SubprocessRunnerWithCwd,
+    args: Sequence[str],
+    *,
+    timeout: float,
+    cwd: Path | None = None,
+) -> subprocess.CompletedProcess[str]:
+    if cwd is not None:
+        cwd_runner = cast(SubprocessRunnerWithCwd, runner)
+        return cwd_runner(
+            args,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            env=dict(os.environ),
+            cwd=str(cwd),
+            check=False,
+        )
+    return runner(
+        args,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+        env=dict(os.environ),
+        check=False,
+    )
+
+
+def _scrub_sensitive_text(
+    text: str,
+    *,
+    steam_username: str | None = None,
+) -> str:
+    """Scrub local filesystem paths, ``.scs`` archive names, and Steam username."""
+    cleaned = _WINDOWS_SCS_PATH_RE.sub("[REDACTED_PATH]", text)
+    cleaned = _WINDOWS_DRIVE_PATH_RE.sub("[REDACTED_PATH]", cleaned)
+    cleaned = _UNC_PATH_RE.sub("[REDACTED_PATH]", cleaned)
+    cleaned = _WINDOWS_USERS_REL_RE.sub("[REDACTED_PATH]", cleaned)
+    cleaned = _POSIX_HOME_PATH_RE.sub("[REDACTED_PATH]", cleaned)
+    cleaned = _SCS_FILENAME_RE.sub("[REDACTED_ARCHIVE]", cleaned)
+    if steam_username is not None:
+        clean_user = steam_username.strip()
+        if len(clean_user) >= 3:
+            cleaned = re.compile(re.escape(clean_user), re.IGNORECASE).sub(
+                "[REDACTED_USER]",
+                cleaned,
+            )
+    return cleaned
+
+
+def resolve_promods_snapshots(
+    *,
+    targeted_editions: Sequence[Season],
+    allow_gh_fallback: bool,
+    explicit_snapshots_dir: Path | None = None,
+    bundle_snapshots_dir: Path | None = None,
+    download_dir: Path | None = None,
+    gh_executable: str = "gh",
+    runner: SubprocessRunner | SubprocessRunnerWithCwd = subprocess.run,
+    cwd: Path | None = None,
+    timeout: float = DEFAULT_GH_SNAPSHOT_TIMEOUT_SECONDS,
+) -> ResolvedProModsSnapshots:
+    """Resolve and fail-closed verify ProMods snapshots across 3 strict tiers (D-10, D-11)."""
+    ordered_editions: list[Season] = []
+    for ed in targeted_editions:
+        if ed not in ordered_editions:
+            ordered_editions.append(ed)
+    if not ordered_editions:
+        raise ValueError("At least one targeted edition is required to resolve ProMods snapshots")
+
+    source: Literal["explicit_dir", "bundle", "gh_release"]
+    active_dir: Path
+    if explicit_snapshots_dir is not None:
+        source = "explicit_dir"
+        active_dir = explicit_snapshots_dir
+    elif bundle_snapshots_dir is not None:
+        source = "bundle"
+        active_dir = bundle_snapshots_dir
+    else:
+        if not allow_gh_fallback:
+            raise ValueError(
+                "No ProMods snapshots directory available: Phase A bundle is missing "
+                "dist/snapshots/ and --snapshots-dir was not provided (gh release download "
+                "snapshots-latest fallback is disabled to enforce strict Core-ProMods parity)"
+            )
+        if download_dir is None:
+            raise ValueError(
+                "download_dir is required for standalone gh release download snapshots-latest"
+            )
+        if download_dir.is_symlink() or is_dir_junction(download_dir):
+            raise ValueError(
+                f"Snapshot download directory must not be a symlink or junction: {download_dir}"
+            )
+        if download_dir.parent.is_symlink() or is_dir_junction(download_dir.parent):
+            raise ValueError(
+                "Snapshot download parent directory must not be a symlink or junction: "
+                f"{download_dir.parent}"
+            )
+        download_dir.mkdir(parents=True, exist_ok=True)
+        cmd = [
+            gh_executable,
+            "release",
+            "download",
+            DEFAULT_SNAPSHOTS_RELEASE_TAG,
+            "--pattern",
+            "realism-snapshot-*.json",
+            "--pattern",
+            "SHA256SUMS.txt",
+            "--dir",
+            str(download_dir),
+            "--clobber",
+        ]
+        try:
+            proc = _invoke_command(runner, cmd, timeout=timeout, cwd=cwd)
+        except FileNotFoundError as exc:
+            raise ValueError(
+                f"GitHub CLI {gh_executable!r} not found while downloading "
+                f"{DEFAULT_SNAPSHOTS_RELEASE_TAG}"
+            ) from exc
+        except subprocess.TimeoutExpired as exc:
+            raise ValueError(
+                f"Timed out downloading {DEFAULT_SNAPSHOTS_RELEASE_TAG} snapshots via gh"
+            ) from exc
+        except OSError as exc:
+            raise ValueError(
+                f"Failed executing gh release download {DEFAULT_SNAPSHOTS_RELEASE_TAG}: "
+                f"{_scrub_sensitive_text(str(exc))}"
+            ) from exc
+        if proc.returncode != 0:
+            err_detail = _scrub_sensitive_text((proc.stderr or proc.stdout or "").strip())
+            raise ValueError(
+                f"gh release download {DEFAULT_SNAPSHOTS_RELEASE_TAG} exited with code "
+                f"{proc.returncode}: {err_detail or 'no output'}"
+            )
+        source = "gh_release"
+        active_dir = download_dir
+
+    if active_dir.is_symlink() or is_dir_junction(active_dir):
+        raise ValueError(f"Snapshots directory must not be a symlink or junction: {active_dir}")
+    if not active_dir.is_dir():
+        raise ValueError(f"Snapshots directory does not exist: {active_dir}")
+
+    resolved_dir = active_dir.resolve()
+    checksums_path = active_dir / "SHA256SUMS.txt"
+    if checksums_path.is_symlink() or is_dir_junction(checksums_path):
+        raise ValueError(f"SHA256SUMS.txt must not be a symlink or junction: {checksums_path}")
+    if not checksums_path.is_file():
+        raise ValueError(f"Missing required SHA256SUMS.txt in snapshots directory ({source})")
+    resolved_checksums = checksums_path.resolve()
+    if not resolved_checksums.is_relative_to(resolved_dir):
+        raise ValueError("SHA256SUMS.txt resolves outside snapshots directory")
+
+    snapshot_paths: dict[Season, Path] = {}
+    snapshot_sha256s: dict[Season, str] = {}
+    snapshots: dict[Season, RealismSnapshot] = {}
+
+    for edition in ordered_editions:
+        snap_path = active_dir / f"realism-snapshot-{edition}.json"
+        if snap_path.is_symlink() or is_dir_junction(snap_path):
+            raise ValueError(f"Snapshot file must not be a symlink or junction: {snap_path}")
+        if not snap_path.is_file():
+            raise ValueError(
+                f"Missing required snapshot file realism-snapshot-{edition}.json ({source})"
+            )
+        resolved_snap = snap_path.resolve()
+        if not resolved_snap.is_relative_to(resolved_dir):
+            raise ValueError(
+                f"Snapshot file realism-snapshot-{edition}.json resolves outside snapshots dir"
+            )
+
+        verification = verify_snapshot_file(
+            snap_path,
+            checksums_path=checksums_path,
+            expected_edition=edition,
+        )
+        if not verification.ok or not verification.checksum_verified or verification.sha256 is None:
+            detail = _scrub_sensitive_text(
+                "; ".join(verification.issues) or "checksum verification failed"
+            )
+            raise ValueError(f"Snapshot verification failed for {edition}: {detail}")
+
+        snapshot = load_realism_snapshot(snap_path)
+        snapshot_paths[edition] = resolved_snap
+        snapshot_sha256s[edition] = verification.sha256
+        snapshots[edition] = snapshot
+
+    return ResolvedProModsSnapshots(
+        source=source,
+        snapshots_dir=resolved_dir,
+        checksums_path=resolved_checksums,
+        snapshot_paths=snapshot_paths,
+        snapshot_sha256s=snapshot_sha256s,
+        snapshots=snapshots,
+    )
+
+
+def _canonical_pack_labels(packs_discovered: Sequence[str]) -> list[str]:
+    present = {
+        label
+        for raw_pack in packs_discovered
+        if (label := _PACK_LAYER_TO_LABEL.get(raw_pack.strip().lower())) is not None
+    }
+    return [label for label in _CANONICAL_PACK_LABEL_ORDER if label in present]
+
+
+def _sanitize_fuel_modules(pm_fuel_modules_emitted: Sequence[str]) -> list[str]:
+    result: list[str] = []
+    for raw_mod in pm_fuel_modules_emitted:
+        token = raw_mod.strip()
+        if _SAFE_FUEL_MODULE_RE.fullmatch(token) and token not in result:
+            result.append(token)
+    return result
+
+
+def _extract_changelog_highlights(
+    bundle_changelog_markdown: str | None,
+    *,
+    edition: Season,
+) -> list[str]:
+    if not bundle_changelog_markdown or not bundle_changelog_markdown.strip():
+        return []
+    season_title = "Summer" if edition == "summer" else "Winter"
+    normalized = bundle_changelog_markdown.replace("\r\n", "\n").replace("\r", "\n")
+    lines = normalized.split("\n")
+
+    for target_heading in (
+        "## Changes Since Previous Snapshot",
+        f"## {season_title} Edition Highlights",
+    ):
+        bullets: list[str] = []
+        in_section = False
+        for raw_line in lines:
+            stripped = raw_line.strip()
+            if stripped == target_heading:
+                in_section = True
+                continue
+            if not in_section:
+                continue
+            if stripped.startswith("## "):
+                break
+            if stripped.startswith("- "):
+                bullets.append(stripped)
+                if len(bullets) >= _MAX_HIGHLIGHT_BULLETS:
+                    break
+        if bullets:
+            return bullets
+    return []
+
+
+def synthesize_promods_changenote(
+    *,
+    edition: Season,
+    package_version: str,
+    build_date: str,
+    packs_discovered: Sequence[str],
+    countries_patched: int,
+    vanilla_countries_emitted: int,
+    promods_countries_emitted: int,
+    pm_fuel_modules_emitted: Sequence[str],
+    snapshot_sha256: str,
+    bundle_changelog_markdown: str | None = None,
+    steam_username: str | None = None,
+    max_bytes: int = MAX_CHANGENOTE_UTF8_BYTES,
+) -> tuple[str, bool]:
+    """Synthesize a leak-free plain-text ProMods Workshop changenote capped at 8,000 UTF-8 B."""
+    season_title = "Summer" if edition == "summer" else "Winter"
+    pack_labels = _canonical_pack_labels(packs_discovered)
+    packs_text = ", ".join(pack_labels) if pack_labels else "none"
+    fuel_modules = _sanitize_fuel_modules(pm_fuel_modules_emitted)
+    modules_text = ", ".join(fuel_modules) if fuel_modules else "none"
+    short_sha = snapshot_sha256.strip()[:12]
+
+    lines: list[str] = [
+        f"ETS2 Country Realism - ProMods {season_title} Edition {package_version} ({build_date})",
+        f"Packs: {packs_text}",
+        (
+            f"Countries Patched: {countries_patched} "
+            f"({vanilla_countries_emitted} Vanilla+DLC + {promods_countries_emitted} ProMods)"
+        ),
+        f"ProMods Fuel Modules: {modules_text}",
+        f"Snapshot SHA-256: {short_sha}",
+    ]
+
+    highlights = _extract_changelog_highlights(bundle_changelog_markdown, edition=edition)
+    if highlights:
+        lines.append("")
+        lines.append("Weekly Highlights:")
+        lines.extend(highlights)
+
+    raw_text = _scrub_sensitive_text("\n".join(lines), steam_username=steam_username)
+    return format_plain_text_changenote(raw_text, max_bytes=max_bytes)
 
 
 def assert_promods_state_isolated(

@@ -100,7 +100,23 @@ Plans:
   3. Operators can invoke standalone `ets2-realism publish smoke-probe`, pass `--smoke-probe` / `--no-smoke-probe` and `--strict-smoke-probe` to `publish local-sync` and `publish steamcmd-run`, and inspect sanitized smoke-probe telemetry in `publish/workflow_summary.py` and `publish/local_sync.py` text, JSON, and Markdown summaries.
   4. Opt-in Cloud Phase B workflows (`.github/workflows/phase-a-release.yml` and `.github/workflows/workshop-spike.yml`) forward `--smoke-probe` cleanly while continuing to pass all `tests/test_publish_workflow.py` security and contract gates.
 
-**Plans**: TBD
+**Plans**: 5 plans
+
+Plans:
+**Wave 1**
+- [ ] 16-01-PLAN.md — Pure stdlib `publish/smoke_probe.py` leaf (`urllib.request` + `ssl`, `_NoRedirectHandler`, `<= 256 KiB` bounded reader, `SmokeProbeResult` DTO, post-upload retry/backoff & clock-skew fallback, AST purity) (`PROBE-01`)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 16-02-PLAN.md — `SteamCmdPublishReceipt.smoke_probe` schema & `_validate_ok_invariants()`, RUF022 `publish/__init__.py` exports, pre-TOTP capture & post-shred polling in `publish/steamcmd.py`, warn vs strict ledger semantics (`PROBE-02`)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 16-03-PLAN.md — Sanitized allowlisted smoke-probe telemetry in `publish/workflow_summary.py` (`receipt-summary`, `pr-body`, `alert-issue`) and `publish/local_sync.py` orchestration, `LocalSyncSummary` & text renderer (`PROBE-02`, `PROBE-03`)
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [ ] 16-04-PLAN.md — Standalone `publish smoke-probe` CLI, tri-state `--smoke-probe`/`--no-smoke-probe` & `--strict-smoke-probe` flags on `publish local-sync` / `publish steamcmd-run`, and `docs/CLI_REFERENCE.md` sync (`PROBE-03`)
+
+**Wave 5** *(blocked on Wave 4 completion)*
+- [ ] 16-05-PLAN.md — Warn-only `--smoke-probe` forwarding in `.github/workflows/phase-a-release.yml` & `.github/workflows/workshop-spike.yml` with alert-isolation contract tests (`PROBE-03`)
 
 ### Phase 17: 4-Edition Local ProMods Workshop Auto-Sync
 

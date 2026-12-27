@@ -729,6 +729,16 @@ def run_steamcmd_publish(
         pre_time_updated = pre_probe.post_time_updated if pre_probe.verified else None
         upload_started_epoch = int(clock())
 
+    skipped_probe: SmokeProbeResult | None = (
+        _make_skipped_smoke_probe(
+            publishedfileid,
+            strict=strict_smoke_probe,
+            pre_time_updated=pre_time_updated,
+        )
+        if smoke_probe
+        else None
+    )
+
     base_temp = _resolve_temp_base(temp_root)
     base_temp.mkdir(parents=True, exist_ok=True)
     work_dir = Path(tempfile.mkdtemp(prefix="ets2r-steamcmd-", dir=base_temp))
@@ -797,15 +807,7 @@ def run_steamcmd_publish(
                 payload_sha256=payload_sha256,
                 package_version=package_version,
                 diagnostics=extract_allowlisted_diagnostics(partial_out),
-                smoke_probe=(
-                    _make_skipped_smoke_probe(
-                        publishedfileid,
-                        strict=strict_smoke_probe,
-                        pre_time_updated=pre_time_updated,
-                    )
-                    if smoke_probe
-                    else None
-                ),
+                smoke_probe=skipped_probe,
             )
         except OSError as exc:
             msg = scrub_steamcmd_output(
@@ -829,15 +831,7 @@ def run_steamcmd_publish(
                 payload_sha256=payload_sha256,
                 package_version=package_version,
                 diagnostics=[],
-                smoke_probe=(
-                    _make_skipped_smoke_probe(
-                        publishedfileid,
-                        strict=strict_smoke_probe,
-                        pre_time_updated=pre_time_updated,
-                    )
-                    if smoke_probe
-                    else None
-                ),
+                smoke_probe=skipped_probe,
             )
 
         if bootstrap_proc.returncode != 0:
@@ -868,15 +862,7 @@ def run_steamcmd_publish(
                 payload_sha256=payload_sha256,
                 package_version=package_version,
                 diagnostics=extract_allowlisted_diagnostics(boot_combined),
-                smoke_probe=(
-                    _make_skipped_smoke_probe(
-                        publishedfileid,
-                        strict=strict_smoke_probe,
-                        pre_time_updated=pre_time_updated,
-                    )
-                    if smoke_probe
-                    else None
-                ),
+                smoke_probe=skipped_probe,
             )
 
         totp_code: str | None = None
@@ -934,15 +920,7 @@ def run_steamcmd_publish(
                 payload_sha256=payload_sha256,
                 package_version=package_version,
                 diagnostics=extract_allowlisted_diagnostics(partial_out),
-                smoke_probe=(
-                    _make_skipped_smoke_probe(
-                        publishedfileid,
-                        strict=strict_smoke_probe,
-                        pre_time_updated=pre_time_updated,
-                    )
-                    if smoke_probe
-                    else None
-                ),
+                smoke_probe=skipped_probe,
             )
         except OSError as exc:
             msg = scrub_steamcmd_output(
@@ -966,15 +944,7 @@ def run_steamcmd_publish(
                 payload_sha256=payload_sha256,
                 package_version=package_version,
                 diagnostics=[],
-                smoke_probe=(
-                    _make_skipped_smoke_probe(
-                        publishedfileid,
-                        strict=strict_smoke_probe,
-                        pre_time_updated=pre_time_updated,
-                    )
-                    if smoke_probe
-                    else None
-                ),
+                smoke_probe=skipped_probe,
             )
 
         scrubbed_stdout = scrub_steamcmd_output(
@@ -1035,11 +1005,7 @@ def run_steamcmd_publish(
 
     if smoke_probe:
         if not steamcmd_ok:
-            probe_result = _make_skipped_smoke_probe(
-                publishedfileid,
-                strict=strict_smoke_probe,
-                pre_time_updated=pre_time_updated,
-            )
+            probe_result = skipped_probe
         else:
             probe_result = run_post_upload_smoke_probe(
                 publishedfileid,

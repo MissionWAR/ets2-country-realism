@@ -503,3 +503,432 @@ def test_publish_smoke_probe_ast_purity_and_ruf022_all() -> None:
     assert exported == expected_sorted, f"__all__ not in RUF022 3-group order: {exported}"
     for symbol in exported:
         assert hasattr(smoke_probe_module, symbol), f"Missing exported symbol {symbol}"
+
+
+# ---------------------------------------------------------------------------
+# Task 2 (Expansion): Polling state machine, Retry-After clamping & edges
+# ---------------------------------------------------------------------------
+
+
+def test_run_post_upload_smoke_probe_happy_retry_advances_timestamp() -> None:
+    """D-06: Stale attempts 1-2 sleep [3.0, 6.0], attempt 3 updated timestamp verifies."""
+    from ets2_realism.publish.smoke_probe import (
+        SteamWebApiResponse,
+        run_post_upload_smoke_probe,
+    )
+
+    timestamps = iter([1000, 1000, 1050])
+    sleeps: list[float] = []
+
+    def fake_transport(
+        url: str,
+        body: bytes,
+        headers: Mapping[str, str],
+        timeout_seconds: float,
+    ) -> SteamWebApiResponse:
+        _ = (url, body, headers, timeout_seconds)
+        ts = next(timestamps)
+        return SteamWebApiResponse(
+            200,
+            {},
+            _make_details_body(
+                [{"publishedfileid": str(SAMPLE_ITEM_ID), "result": 1, "time_updated": ts}]
+            ),
+        )
+
+    result = run_post_upload_smoke_probe(
+        SAMPLE_ITEM_ID,
+        pre_time_updated=1000,
+        transport=fake_transport,
+        sleeper=sleeps.append,
+    )
+
+    assert sleeps == [3.0, 6.0]
+    assert result.status == "verified"
+    assert result.verified is True
+    assert result.strict is False
+    assert result.attempts == 3
+    assert result.pre_time_updated == 1000
+    assert result.post_time_updated == 1050
+    assert result.http_status == 200
+    assert result.steam_result == 1
+
+
+def test_run_post_upload_smoke_probe_equal_timestamp_exhausts_as_stale() -> None:
+    """PROBE-01 adjacency: post == pre is NOT verified and resolves to stale_timestamp."""
+    from ets2_realism.publish.smoke_probe import (
+        SteamWebApiResponse,
+        run_post_upload_smoke_probe,
+    )
+
+    sleeps: list[float] = []
+    result = run_post_upload_smoke_probe(
+        SAMPLE_ITEM_ID,
+        pre_time_updated=1000,
+        strict=True,
+        transport=lambda u, b, h, t: SteamWebApiResponse(
+            200,
+            {},
+            _make_details_body(
+                [{"publishedfileid": str(SAMPLE_ITEM_ID), "result": 1, "time_updated": 1000}]
+            ),
+        ),
+        sleeper=sleeps.append,
+    )
+
+    assert sleeps == [3.0, 6.0, 12.0, 24.0]
+    assert sum(sleeps) == 45.0
+    assert result.status == "stale_timestamp"
+    assert result.verified is False
+    assert result.strict is True
+    assert result.attempts == 5
+    assert result.pre_time_updated == 1000
+    assert result.post_time_updated == 1000
+
+
+def test_run_post_upload_smoke_probe_clock_skew_fallback_exact_boundaries() -> None:
+    """D-07: pre=None uses inclusive upload_started_epoch - 120; clock captured once pre-loop."""
+    from ets2_realism.publish.smoke_probe import (
+        SteamWebApiResponse,
+        run_post_upload_smoke_probe,
+    )
+
+    # Exact inclusive boundary: 2000 - 120 == 1880 -> verified on attempt 1
+    sleeps_ok: list[float] = []
+    res_ok = run_post_upload_smoke_probe(
+        SAMPLE_ITEM_ID,
+        pre_time_updated=None,
+        upload_started_epoch=2000,
+        transport=lambda u, b, h, t: SteamWebApiResponse(
+            200,
+            {},
+            _make_details_body(
+                [{"publishedfileid": str(SAMPLE_ITEM_ID), "result": 1, "time_updated": 1880}]
+            ),
+        ),
+        sleeper=sleeps_ok.append,
+    )
+    assert sleeps_ok == []
+    assert res_ok.status == "verified"
+    assert res_ok.verified is True
+    assert res_ok.attempts == 1
+    assert res_ok.post_time_updated == 1880
+
+    # Boundary - 1: 2000 - 121 == 1879 -> retries 5 attempts, resolves to baseline_unavailable
+    sleeps_fail: list[float] = []
+    res_fail = run_post_upload_smoke_probe(
+        SAMPLE_ITEM_ID,
+        pre_time_updated=None,
+        upload_started_epoch=2000,
+        transport=lambda u, b, h, t: SteamWebApiResponse(
+            200,
+            {},
+            _make_details_body(
+                [{"publishedfileid": str(SAMPLE_ITEM_ID), "result": 1, "time_updated": 1879}]
+            ),
+        ),
+        sleeper=sleeps_fail.append,
+    )
+    assert sleeps_fail == [3.0, 6.0, 12.0, 24.0]
+    assert res_fail.status == "baseline_unavailable"
+    assert res_fail.verified is False
+    assert res_fail.attempts == 5
+    assert res_fail.post_time_updated == 1879
+
+    # upload_started_epoch omitted -> clock() captured ONCE before retry loop
+    clock_ticks = iter([2000.0, 5000.0, 9000.0])
+    clock_calls = 0
+
+    def advancing_clock() -> float:
+        nonlocal clock_calls
+        clock_calls += 1
+        return next(clock_ticks)
+
+    ts_seq = iter([1879, 1880])
+    sleeps_clock: list[float] = []
+    res_clock = run_post_upload_smoke_probe(
+        SAMPLE_ITEM_ID,
+        pre_time_updated=None,
+        upload_started_epoch=None,
+        clock=advancing_clock,
+        sleeper=sleeps_clock.append,
+        transport=lambda u, b, h, t: SteamWebApiResponse(
+            200,
+            {},
+            _make_details_body(
+                [
+                    {
+                        "publishedfileid": str(SAMPLE_ITEM_ID),
+                        "result": 1,
+                        "time_updated": next(ts_seq),
+                    }
+                ]
+            ),
+        ),
+    )
+    assert clock_calls == 1
+    assert sleeps_clock == [3.0]
+    assert res_clock.status == "verified"
+    assert res_clock.verified is True
+    assert res_clock.attempts == 2
+
+
+def test_run_post_upload_smoke_probe_hidden_or_missing_timestamp_fails_fast() -> None:
+    """D-08: HTTP 200 result==9 or missing/null time_updated fails fast on attempt 1."""
+    from ets2_realism.publish.smoke_probe import (
+        SteamWebApiResponse,
+        run_post_upload_smoke_probe,
+    )
+
+    for item_payload, expected_steam_result in (
+        ({"publishedfileid": str(SAMPLE_ITEM_ID), "result": 9}, 9),
+        ({"publishedfileid": str(SAMPLE_ITEM_ID), "result": 1, "time_updated": None}, 1),
+        ({"publishedfileid": str(SAMPLE_ITEM_ID), "result": 1}, 1),
+    ):
+        sleeps: list[float] = []
+        result = run_post_upload_smoke_probe(
+            SAMPLE_ITEM_ID,
+            pre_time_updated=1000,
+            transport=lambda u, b, h, t, item=item_payload: SteamWebApiResponse(
+                200,
+                {},
+                _make_details_body([item]),
+            ),
+            sleeper=sleeps.append,
+        )
+        assert sleeps == []
+        assert result.status == "inaccessible_or_private"
+        assert result.verified is False
+        assert result.attempts == 1
+        assert result.steam_result == expected_steam_result
+        assert result.pre_time_updated == 1000
+
+
+def test_run_post_upload_smoke_probe_transient_retries_and_retry_after_clamping() -> None:
+    """D-09: Retries 429/5xx/timeouts/URLError while clamping hostile Retry-After <= 45.0s."""
+    from ets2_realism.publish.smoke_probe import (
+        SteamWebApiResponse,
+        run_post_upload_smoke_probe,
+    )
+
+    # 1. Hostile Retry-After: 86400 on 429 is strictly clamped to 45.0s total budget
+    sleeps_hostile: list[float] = []
+    res_hostile = run_post_upload_smoke_probe(
+        SAMPLE_ITEM_ID,
+        pre_time_updated=1000,
+        transport=lambda u, b, h, t: SteamWebApiResponse(
+            429,
+            {"Retry-After": "86400"},
+            b"<html>rate limited</html>",
+        ),
+        sleeper=sleeps_hostile.append,
+    )
+    assert sum(sleeps_hostile) <= 45.0
+    assert sleeps_hostile == [45.0]
+    assert res_hostile.status == "api_error"
+    assert res_hostile.verified is False
+    assert res_hostile.attempts == 5
+    assert res_hostile.http_status == 429
+    assert res_hostile.detail is not None
+    assert "<html" not in res_hostile.detail.lower()
+
+    # 2. Mixed 503 (Retry-After: 10) -> TimeoutError -> URLError -> 500 -> 200 verified
+    outcomes: list[SteamWebApiResponse | Exception] = [
+        SteamWebApiResponse(503, {"retry-after": "10"}, b"<html>unavailable</html>"),
+        TimeoutError("timed out"),
+        urllib.error.URLError("temporary dns failure"),
+        SteamWebApiResponse(500, {}, b"<html><script>bad</script></html>"),
+        SteamWebApiResponse(
+            200,
+            {},
+            _make_details_body(
+                [{"publishedfileid": str(SAMPLE_ITEM_ID), "result": 1, "time_updated": 1050}]
+            ),
+        ),
+    ]
+    idx = 0
+
+    def mixed_transport(
+        url: str,
+        body: bytes,
+        headers: Mapping[str, str],
+        timeout_seconds: float,
+    ) -> SteamWebApiResponse:
+        nonlocal idx
+        _ = (url, body, headers, timeout_seconds)
+        event = outcomes[idx]
+        idx += 1
+        if isinstance(event, Exception):
+            raise event
+        return event
+
+    sleeps_mixed: list[float] = []
+    res_mixed = run_post_upload_smoke_probe(
+        SAMPLE_ITEM_ID,
+        pre_time_updated=1000,
+        transport=mixed_transport,
+        sleeper=sleeps_mixed.append,
+    )
+    # Budget: 45.0 -> 10.0 (rem 35) -> 6.0 (rem 29) -> 12.0 (rem 17) -> min(24.0, 17.0)=17.0
+    assert sleeps_mixed == [10.0, 6.0, 12.0, 17.0]
+    assert sum(sleeps_mixed) == 45.0
+    assert res_mixed.status == "verified"
+    assert res_mixed.verified is True
+    assert res_mixed.attempts == 5
+    assert res_mixed.post_time_updated == 1050
+
+    # 3. Garbage / negative / non-finite Retry-After falls back to scheduled backoff
+    bad_retry_headers = iter(["not-a-number", "-5", "nan", "inf"])
+    sleeps_fallback: list[float] = []
+    res_fallback = run_post_upload_smoke_probe(
+        SAMPLE_ITEM_ID,
+        pre_time_updated=1000,
+        transport=lambda u, b, h, t: SteamWebApiResponse(
+            429,
+            {"Retry-After": next(bad_retry_headers, "bad")},
+            b"",
+        ),
+        sleeper=sleeps_fallback.append,
+    )
+    assert sleeps_fallback == [3.0, 6.0, 12.0, 24.0]
+    assert res_fallback.status == "api_error"
+    assert res_fallback.attempts == 5
+
+
+def test_run_post_upload_smoke_probe_non_retryable_errors_fail_fast() -> None:
+    """Non-429 4xx, 3xx, >256 KiB, bad JSON, empty body/list, and ID mismatch fail on attempt 1."""
+    from ets2_realism.publish.smoke_probe import (
+        MAX_SMOKE_PROBE_RESPONSE_BYTES,
+        SteamWebApiResponse,
+        run_post_upload_smoke_probe,
+    )
+
+    fail_fast_responses: list[SteamWebApiResponse] = [
+        SteamWebApiResponse(400, {}, b"<html><script>x</script>bad request</html>"),
+        SteamWebApiResponse(403, {}, b"<html>forbidden</html>"),
+        SteamWebApiResponse(404, {}, b"<html>not found</html>"),
+        SteamWebApiResponse(302, {"Location": "https://evil.example/"}, b""),
+        SteamWebApiResponse(200, {}, b"x" * (MAX_SMOKE_PROBE_RESPONSE_BYTES + 1)),
+        SteamWebApiResponse(200, {}, b""),
+        SteamWebApiResponse(200, {}, b"{malformed"),
+        SteamWebApiResponse(200, {}, _make_details_body([])),
+        SteamWebApiResponse(
+            200,
+            {},
+            _make_details_body(
+                [{"publishedfileid": "999999999", "result": 1, "time_updated": 1050}]
+            ),
+        ),
+    ]
+
+    for resp in fail_fast_responses:
+        sleeps: list[float] = []
+        result = run_post_upload_smoke_probe(
+            SAMPLE_ITEM_ID,
+            pre_time_updated=1000,
+            transport=lambda u, b, h, t, r=resp: r,
+            sleeper=sleeps.append,
+        )
+        assert sleeps == []
+        assert result.status == "api_error"
+        assert result.verified is False
+        assert result.attempts == 1
+        assert result.detail is not None
+        assert "<html" not in result.detail.lower()
+        assert "<script" not in result.detail.lower()
+
+
+def test_run_post_upload_smoke_probe_ordering_concurrency_and_keyboard_interrupt() -> None:
+    """Multi-entry deterministic first-match, thread-isolated runs, KeyboardInterrupt propagation."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from ets2_realism.publish.smoke_probe import (
+        SteamWebApiResponse,
+        run_post_upload_smoke_probe,
+    )
+
+    # 1. Deterministic first matching entry selection
+    multi_body = _make_details_body(
+        [
+            {"publishedfileid": "111111", "result": 1, "time_updated": 9999},
+            {"publishedfileid": str(SAMPLE_ITEM_ID), "result": 1, "time_updated": 1500},
+            {"publishedfileid": str(SAMPLE_ITEM_ID), "result": 1, "time_updated": 2500},
+        ]
+    )
+    ordered = run_post_upload_smoke_probe(
+        SAMPLE_ITEM_ID,
+        pre_time_updated=1000,
+        transport=lambda u, b, h, t: SteamWebApiResponse(200, {}, multi_body),
+    )
+    assert ordered.status == "verified"
+    assert ordered.post_time_updated == 1500
+
+    # 2. Parallel invocations share zero mutable module state
+    def _worker(idx: int) -> tuple[int, int | None]:
+        item_id = SAMPLE_ITEM_ID + idx
+        target_ts = 2000 + idx
+        res = run_post_upload_smoke_probe(
+            item_id,
+            pre_time_updated=1500,
+            transport=lambda u, b, h, t: SteamWebApiResponse(
+                200,
+                {},
+                _make_details_body(
+                    [{"publishedfileid": str(item_id), "result": 1, "time_updated": target_ts}]
+                ),
+            ),
+        )
+        return res.publishedfileid, res.post_time_updated
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(_worker, range(8)))
+    assert results == [(SAMPLE_ITEM_ID + i, 2000 + i) for i in range(8)]
+
+    # 3. KeyboardInterrupt inside sleeper must propagate cleanly (never swallowed as api_error)
+    def interrupting_sleeper(seconds: float) -> None:
+        _ = seconds
+        raise KeyboardInterrupt("user interrupted")
+
+    with pytest.raises(KeyboardInterrupt):
+        run_post_upload_smoke_probe(
+            SAMPLE_ITEM_ID,
+            pre_time_updated=1000,
+            transport=lambda u, b, h, t: SteamWebApiResponse(
+                200,
+                {},
+                _make_details_body(
+                    [{"publishedfileid": str(SAMPLE_ITEM_ID), "result": 1, "time_updated": 1000}]
+                ),
+            ),
+            sleeper=interrupting_sleeper,
+        )
+
+
+def test_run_post_upload_smoke_probe_validates_numeric_arguments() -> None:
+    """Rejects booleans, <=0 max_attempts/timeout, negative epochs/skew/backoffs, and non-finite."""
+    from ets2_realism.publish.smoke_probe import run_post_upload_smoke_probe
+
+    with pytest.raises(ValueError, match="max_attempts"):
+        run_post_upload_smoke_probe(SAMPLE_ITEM_ID, max_attempts=0)
+    with pytest.raises(ValueError, match="max_attempts"):
+        run_post_upload_smoke_probe(SAMPLE_ITEM_ID, max_attempts=True)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="pre_time_updated"):
+        run_post_upload_smoke_probe(SAMPLE_ITEM_ID, pre_time_updated=-1)
+    with pytest.raises(ValueError, match="pre_time_updated"):
+        run_post_upload_smoke_probe(SAMPLE_ITEM_ID, pre_time_updated=True)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="upload_started_epoch"):
+        run_post_upload_smoke_probe(SAMPLE_ITEM_ID, upload_started_epoch=-10)
+    with pytest.raises(ValueError, match="upload_started_epoch"):
+        run_post_upload_smoke_probe(
+            SAMPLE_ITEM_ID,
+            upload_started_epoch=False,  # type: ignore[arg-type]
+        )
+    with pytest.raises(ValueError, match="clock_skew"):
+        run_post_upload_smoke_probe(SAMPLE_ITEM_ID, clock_skew_tolerance_seconds=-1)
+    with pytest.raises(ValueError, match="backoff"):
+        run_post_upload_smoke_probe(SAMPLE_ITEM_ID, backoff_seconds=(-1.0,))
+    with pytest.raises(ValueError, match="backoff"):
+        run_post_upload_smoke_probe(SAMPLE_ITEM_ID, backoff_seconds=(float("inf"),))
+    with pytest.raises(ValueError, match="timeout"):
+        run_post_upload_smoke_probe(SAMPLE_ITEM_ID, timeout_seconds=float("nan"))
+

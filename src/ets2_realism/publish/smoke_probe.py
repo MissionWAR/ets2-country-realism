@@ -374,7 +374,11 @@ def _default_steam_web_api_post(
         content_length_raw = _lookup_header_ci(resp_headers, "Content-Length")
         if content_length_raw is not None:
             stripped_len = content_length_raw.strip()
-            if stripped_len.isdigit() and int(stripped_len) > MAX_SMOKE_PROBE_RESPONSE_BYTES:
+            if (
+                stripped_len.isascii()
+                and stripped_len.isdigit()
+                and int(stripped_len) > MAX_SMOKE_PROBE_RESPONSE_BYTES
+            ):
                 raise _ResponseTooLargeError(
                     "Steam Web API Content-Length exceeded "
                     f"{MAX_SMOKE_PROBE_RESPONSE_BYTES} byte safety limit"

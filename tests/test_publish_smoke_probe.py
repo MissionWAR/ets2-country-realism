@@ -448,6 +448,31 @@ def test_smoke_probe_default_transport_rejects_oversized_content_length_and_sani
     assert "<html" not in res_http_err.detail.lower()
     assert "<script" not in res_http_err.detail.lower()
 
+    # WR-03: Non-ASCII Latin-1 superscript Content-Length ("\u00b2") must not raise ValueError
+    latin1_len_body = _make_details_body(
+        [{"publishedfileid": str(SAMPLE_ITEM_ID), "result": 1, "time_updated": 1770000777}]
+    )
+    latin1_len_resp = _FakeResponse(
+        200,
+        {"Content-Length": "\u00b2"},
+        latin1_len_body,
+    )
+
+    class _Latin1LenOpener:
+        def open(self, req: urllib.request.Request, timeout: float = 0.0) -> _FakeResponse:
+            _ = (req, timeout)
+            return latin1_len_resp
+
+    def _build_latin1_len_opener(*_handlers: object) -> _Latin1LenOpener:
+        return _Latin1LenOpener()
+
+    monkeypatch.setattr(urllib.request, "build_opener", _build_latin1_len_opener)
+    res_latin1 = sp.query_published_file_details(SAMPLE_ITEM_ID)
+    assert latin1_len_resp.read_called is True
+    assert res_latin1.status == "verified"
+    assert res_latin1.verified is True
+    assert res_latin1.post_time_updated == 1770000777
+
 
 def test_smoke_probe_one_shot_inaccessible_and_empty_malformed_inputs() -> None:
     """Empty/malformed JSON -> api_error; result==9 or missing time_updated -> inaccessible."""

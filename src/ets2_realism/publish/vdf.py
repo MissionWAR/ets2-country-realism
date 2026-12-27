@@ -14,6 +14,7 @@ from ets2_realism.package.builder import write_deterministic_zip
 from ets2_realism.paths import DEFAULT_BASELINE_REL, resolve_bundled_path
 from ets2_realism.publish._io import is_dir_junction, write_bytes_atomic
 from ets2_realism.registry.models import Season
+from ets2_realism.validate.models import PackageProfile
 from ets2_realism.validate.workshop import validate_workshop_package
 from ets2_realism.vfs.types import normalize_vfs_path
 
@@ -30,6 +31,8 @@ ALLOWED_UPDATE_VDF_KEYS: Final[tuple[str, str, str, str]] = (
 FORBIDDEN_UPDATE_VDF_KEYS: Final[frozenset[str]] = frozenset(
     {"title", "description", "previewfile", "visibility"}
 )
+
+_VALID_PACKAGE_PROFILES: Final[frozenset[str]] = frozenset({"core", "promods", "combo"})
 
 _SHA256_PATTERN: Final[str] = r"^[0-9a-f]{64}$"
 _MD_LINK_RE: Final[re.Pattern[str]] = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
@@ -130,6 +133,7 @@ class PreparedSteamCmdUpload(BaseModel):
 
     edition: Season
     layout: StagingLayout
+    profile: PackageProfile = "core"
     publishedfileid: int = Field(gt=0)
     contentfolder: Path
     vdf_path: Path
@@ -433,10 +437,16 @@ def prepare_steamcmd_upload(
     changenote_markdown: str,
     layout: StagingLayout = "dir",
     baseline_dir: Path | None = None,
+    profile: PackageProfile = "core",
 ) -> PreparedSteamCmdUpload:
     """Stage, Offline-SCS-Validate, and emit a strict 4-key SteamCMD update VDF."""
     if isinstance(publishedfileid, bool) or publishedfileid <= 0:
         raise ValueError(f"publishedfileid must be a positive integer, got {publishedfileid!r}")
+    if profile not in _VALID_PACKAGE_PROFILES:
+        raise ValueError(
+            f"Unsupported package profile {profile!r}; expected one of "
+            f"{sorted(_VALID_PACKAGE_PROFILES)}"
+        )
 
     assert_vdf_outside_contentfolder(vdf_path, staging_dir)
     changenote, truncated = format_plain_text_changenote(changenote_markdown)
@@ -450,7 +460,7 @@ def prepare_steamcmd_upload(
     report = validate_workshop_package(
         resolved_contentfolder,
         baseline_dir=resolved_baseline_dir,
-        profile="core",
+        profile=profile,
     )
     if not report.ok or report.error_count > 0 or report.warning_count > 0 or report.issues:
         summary = "; ".join(
@@ -459,7 +469,8 @@ def prepare_steamcmd_upload(
         )
         raise ValueError(
             f"Staged Workshop contentfolder failed Offline SCS Validation "
-            f"({report.error_count} errors, {report.warning_count} warnings): {summary}"
+            f"(profile={profile!r}, {report.error_count} errors, "
+            f"{report.warning_count} warnings): {summary}"
         )
 
     spec = WorkshopUpdateVdfSpec(
@@ -472,6 +483,7 @@ def prepare_steamcmd_upload(
     return PreparedSteamCmdUpload(
         edition=edition,
         layout=layout,
+        profile=profile,
         publishedfileid=publishedfileid,
         contentfolder=resolved_contentfolder,
         vdf_path=written_vdf,

@@ -47,10 +47,21 @@ def _create_synthetic_promods_workshop_tree(
     base_core_workshop_dir: Path,
     dest_dir: Path,
 ) -> tuple[Path, int]:
-    """Clone a valid Core Workshop tree and add a synthetic ProMods country (Georgia)."""
+    """Clone a valid Core Workshop tree and add ProMods UK regions + synthetic Georgia."""
     workshop_dir = clone_workshop(base_core_workshop_dir, dest_dir)
     country_dir = workshop_dir / "universal" / "def" / "country"
-    (country_dir / "georgia.sui").write_bytes(_SYNTHETIC_GEORGIA_SUI.encode("utf-8"))
+    uk_sui_path = country_dir / "uk.sui"
+    uk_text = uk_sui_path.read_text("utf-8")
+    assert uk_text.rstrip().endswith("}")
+    insert_idx = uk_text.rfind("}")
+    uk_patched = (
+        uk_text[:insert_idx]
+        + '\tregions[]: "scotland"\n'
+        + '\tregions[]: "wales"\n'
+        + uk_text[insert_idx:]
+    )
+    uk_sui_path.write_bytes(uk_patched.encode())
+    (country_dir / "georgia.sui").write_bytes(_SYNTHETIC_GEORGIA_SUI.encode())
     georgia_spd_dir = country_dir / "georgia"
     georgia_spd_dir.mkdir(parents=True, exist_ok=True)
     germany_spd_bytes = (country_dir / "germany" / "speed_limits.sii").read_bytes()
@@ -111,7 +122,7 @@ def _write_synthetic_snapshot_dir(
     snap_path.write_bytes(raw)
     digest = hashlib.sha256(raw).hexdigest()
     checksums_path = snapshots_dir / "SHA256SUMS.txt"
-    checksums_path.write_bytes(f"{digest}  {snap_name}\n".encode("utf-8"))
+    checksums_path.write_bytes(f"{digest}  {snap_name}\n".encode())
     return snapshots_dir, digest
 
 
@@ -238,7 +249,7 @@ def test_tracer_local_promods_sync_end_to_end_and_idempotent(
         runner=fake_runner,
     )
 
-    assert outcomes["summer"].status == "uploaded"
+    assert outcomes["summer"].status == "uploaded", outcomes["summer"].error_summary
     assert outcomes["summer"].publishedfileid == 3846827813
     assert outcomes["summer"].package_version == "1.62-2026.52"
     assert outcomes["summer"].snapshot_sha256 == expected_snap_sha

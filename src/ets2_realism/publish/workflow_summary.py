@@ -209,11 +209,7 @@ def _format_gate_finding_bullet(label: str, finding: GateFinding) -> str:
     return f"- **[{safe_label}] `{safe_code}` (`{safe_scope}`):** {safe_detail}"
 
 
-def _format_smoke_probe_inline(
-    probe: SmokeProbeResult,
-    *,
-    include_detail: bool = True,
-) -> str:
+def _format_smoke_probe_inline(probe: SmokeProbeResult) -> str:
     """Format allowlisted, Markdown-sanitized smoke-probe telemetry."""
     safe_status = _sanitize_markdown_inline(probe.status, max_len=_MAX_RECEIPT_FIELD_LEN)
     pre_str = str(probe.pre_time_updated) if probe.pre_time_updated is not None else "none"
@@ -224,7 +220,7 @@ def _format_smoke_probe_inline(
         f"attempts=`{probe.attempts}`, "
         f"strict=`{str(probe.strict).lower()}`)"
     )
-    if include_detail and probe.detail is not None:
+    if probe.detail is not None:
         safe_detail = _sanitize_markdown_inline(
             probe.detail,
             max_len=_MAX_DIAGNOSTIC_LINE_LEN,
@@ -248,9 +244,7 @@ def _format_receipt_summary_bullet(receipt: SteamCmdPublishReceipt) -> str:
         f"exit=`{receipt.bootstrap_exit_code}/{receipt.exit_code}`",
     ]
     if receipt.smoke_probe is not None:
-        parts.append(
-            f"smoke_probe={_format_smoke_probe_inline(receipt.smoke_probe, include_detail=True)}"
-        )
+        parts.append(f"smoke_probe={_format_smoke_probe_inline(receipt.smoke_probe)}")
     if receipt.auth_failure_reason is not None:
         safe_reason = _sanitize_markdown_inline(
             receipt.auth_failure_reason,
@@ -655,10 +649,7 @@ def render_publish_receipt_step_summary_markdown(receipt: SteamCmdPublishReceipt
         lines.append(f"- **Payload SHA-256:** `{safe_sha}`")
 
     if receipt.smoke_probe is not None:
-        lines.append(
-            "- **Smoke Probe:** "
-            f"{_format_smoke_probe_inline(receipt.smoke_probe, include_detail=True)}"
-        )
+        lines.append(f"- **Smoke Probe:** {_format_smoke_probe_inline(receipt.smoke_probe)}")
 
     if receipt.auth_failure_reason is not None:
         safe_reason = _sanitize_markdown_inline(

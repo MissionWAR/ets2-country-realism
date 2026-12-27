@@ -229,7 +229,7 @@ def test_smoke_probe_rejects_disallowed_endpoint_before_transport(bad_url: str) 
         calls += 1
         raise AssertionError("Transport must not be invoked for disallowed endpoint")
 
-    with pytest.raises(ValueError, match="allowlist|endpoint"):
+    with pytest.raises(ValueError, match=r"allowlist|endpoint"):
         query_published_file_details(
             SAMPLE_ITEM_ID,
             endpoint_url=bad_url,
@@ -244,8 +244,8 @@ def test_smoke_probe_no_redirect_handler_blocks_3xx(status_code: int) -> None:
     from ets2_realism.publish.smoke_probe import (
         STEAM_WEB_API_PUBLISHED_FILE_DETAILS_URL,
         SteamWebApiResponse,
-        _NoRedirectHandler,
-        _RedirectBlockedError,
+        _NoRedirectHandler,  # pyright: ignore[reportPrivateUsage]
+        _RedirectBlockedError,  # pyright: ignore[reportPrivateUsage]
         query_published_file_details,
     )
 
@@ -288,8 +288,8 @@ def test_smoke_probe_bounded_response_size_exact_boundary() -> None:
     from ets2_realism.publish.smoke_probe import (
         MAX_SMOKE_PROBE_RESPONSE_BYTES,
         SteamWebApiResponse,
-        _read_bounded_http_body,
-        _ResponseTooLargeError,
+        _read_bounded_http_body,  # pyright: ignore[reportPrivateUsage]
+        _ResponseTooLargeError,  # pyright: ignore[reportPrivateUsage]
         query_published_file_details,
     )
 
@@ -374,7 +374,10 @@ def test_smoke_probe_default_transport_rejects_oversized_content_length_and_sani
             assert timeout == 10.0
             return oversized_resp
 
-    monkeypatch.setattr(urllib.request, "build_opener", lambda *handlers: _OversizedOpener())
+    def _build_oversized_opener(*_handlers: object) -> _OversizedOpener:
+        return _OversizedOpener()
+
+    monkeypatch.setattr(urllib.request, "build_opener", _build_oversized_opener)
     res_oversized = sp.query_published_file_details(SAMPLE_ITEM_ID)
     assert res_oversized.status == "api_error"
     assert res_oversized.verified is False
@@ -391,7 +394,10 @@ def test_smoke_probe_default_transport_rejects_oversized_content_length_and_sani
                 io.BytesIO(b"<html><body><script>alert(1)</script>secret</body></html>"),
             )
 
-    monkeypatch.setattr(urllib.request, "build_opener", lambda *handlers: _HtmlErrorOpener())
+    def _build_html_error_opener(*_handlers: object) -> _HtmlErrorOpener:
+        return _HtmlErrorOpener()
+
+    monkeypatch.setattr(urllib.request, "build_opener", _build_html_error_opener)
     res_http_err = sp.query_published_file_details(SAMPLE_ITEM_ID)
     assert res_http_err.status == "api_error"
     assert res_http_err.http_status == 502
@@ -463,7 +469,7 @@ def test_smoke_probe_input_validation_rejects_booleans_and_bad_numbers() -> None
 
 
 def test_publish_smoke_probe_ast_purity_and_ruf022_all() -> None:
-    """Enforce zero internal ets2_realism imports, no httpx/openpyxl/logging/print, RUF022 __all__."""
+    """Enforce zero internal imports, no httpx/openpyxl/logging/print, and RUF022 __all__."""
     from ets2_realism.publish import smoke_probe as smoke_probe_module
 
     rel_path = Path("src/ets2_realism/publish/smoke_probe.py")

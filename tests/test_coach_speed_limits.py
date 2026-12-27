@@ -468,16 +468,21 @@ def _collect_coach_invariant_violations(records: Mapping[str, CountryLawRecord])
                             f"{iso2} {season} bus.{lsc}: bus.max_limit={bus_lane.max_limit} "
                             f"!= bus.limit={bus_lane.limit}"
                         )
-                    if car_lane.limit > 0 and (
-                        bus_lane.limit == 0 or bus_lane.limit > car_lane.limit
-                    ):
+                    if bus_lane.limit == 0:
+                        violations.append(
+                            f"{iso2} {season} {lsc}: bus.limit=0 (unlimited bus ceiling is invalid)"
+                        )
+                    elif car_lane.limit > 0 and bus_lane.limit > car_lane.limit:
                         violations.append(
                             f"{iso2} {season} {lsc}: bus.limit={bus_lane.limit} "
                             f"> car.limit={car_lane.limit}"
                         )
-                    if car_lane.urban_limit > 0 and (
-                        bus_lane.urban_limit == 0 or bus_lane.urban_limit > car_lane.urban_limit
-                    ):
+                    if bus_lane.urban_limit == 0:
+                        violations.append(
+                            f"{iso2} {season} {lsc}: bus.urban_limit=0 "
+                            "(unlimited urban bus ceiling is invalid)"
+                        )
+                    elif car_lane.urban_limit > 0 and bus_lane.urban_limit > car_lane.urban_limit:
                         violations.append(
                             f"{iso2} {season} {lsc}: bus.urban_limit={bus_lane.urban_limit} "
                             f"> car.urban_limit={car_lane.urban_limit}"
@@ -625,6 +630,20 @@ def test_global_225_country_coach_structural_invariants(
     )
     v_bus_unlimited = _collect_coach_invariant_violations({"FI": bad_bus_unlimited})
     assert any("bus.limit=0" in msg for msg in v_bus_unlimited), v_bus_unlimited
+
+    # WR-02: unlimited bus == 0 must also be rejected when car.limit == 0 (DE Autobahn)
+    de_rec = laws["DE"]
+    de_bus_mw = de_rec.summer.speed_limits["bus"][2]
+    assert de_rec.summer.speed_limits["car"][2].limit == 0
+    bad_de_bus_unlimited = _replace_lane(
+        de_rec,
+        season="summer",
+        vehicle_class="bus",
+        lane_index=2,
+        new_lane=de_bus_mw.model_copy(update={"limit": 0, "max_limit": 0}),
+    )
+    v_de_bus_unlimited = _collect_coach_invariant_violations({"DE": bad_de_bus_unlimited})
+    assert any("bus.limit=0" in msg for msg in v_de_bus_unlimited), v_de_bus_unlimited
 
     bad_bus_urban_unlimited = _replace_lane(
         fi_rec,

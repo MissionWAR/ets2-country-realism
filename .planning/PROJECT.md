@@ -74,11 +74,12 @@ Candidate items deferred to future milestones:
 - ✓ **PUB-06 / PUB-07:** Secret-isolated 4-job opt-in Friday `06:00 UTC` Phase A→B workflow (`.github/workflows/phase-a-release.yml` gated on `vars.ENABLE_CLOUD_PHASE_B`) with fallback Release PR + deduplicated `workshop-publish-alert` issue, Core-vs-Validator override separation (`publish/gate.py`), zero-cloud-secret `cached_login` + 1-command `ets2-realism publish local-sync` + Windows Task Scheduler launchers (`scripts/local_workshop_sync.{ps1,cmd}`), and job-scoped workflow security contract tests — v2.0
 - ✓ **v2.0 Tech Debt & Release Hygiene (`Phase 14.1`, `D-01`–`D-14`):** Stdlib-only `publish/_io.py` consolidation across `publish/`, all 9 Phase 13–14 `info` code-review findings closed (`0` open across 26 findings), hardened `totp.py` float-coerced 64-bit counter guard (`WR-01`), mode-aware `classify_auth_failure()`, bounded `workshop-spike.yml` `curl` retries, stabilized non-interactive temp-file Windows `pwsh` tests, v2.0 `README.md`/`docs/ARCHITECTURE.md`/`CONTRIBUTING.md` sync + `docs/WORKSHOP_PUBLISHING.md` `USER_DOCS` guard, gitignored `.planning/state.json`, and reconciled audit dispositions — v2.0
 
+- ✓ **COACH-05 / COACH-06 / COACH-07 / COACH-08:** Clean-room primary-statute Summer & Winter M3 Class III touring-coach (`bus`) speed limits audited across all `170` remaining non-European territories (`22` ProMods ME/MA/TGS/EU-fringe + `148` Global Rest = `225/225` total), 20-country ProMods non-EU 3-class `motorway.urban_limit` parity (`GL`/`PS` preserved at `50`), full 3-dict `225/225` regression pins + `130`-entry clean-room `speed_audit_allowlist.json` (`0` unacknowledged live `bus` alerts, `0` taint violations), synced ProMods/Combo `description.txt` (Core untouched), and `docs/USER_GUIDE.md` §7 + `README.md` `225/225` policy — Phase 15
+
 ### Active
 
 - [ ] **Local ProMods Auto-Sync (4-Edition Automation):** Extend `ets2-realism publish local-sync` and `scripts/local_workshop_sync.{ps1,cmd}` to rebuild, offline-validate, locally diff-gate (`state/promods_published.local.json`), and upload ProMods Summer (`3846827813`) & Winter (`3846828948`) alongside Core editions via native SteamCMD `cached_login`
 - [ ] **Post-Upload Steam Web API Smoke Probe (`PUB-V2X-01`):** Read-only `ISteamRemoteStorage/GetPublishedFileDetails` probe confirming `time_updated` advanced post-upload with bounded retries, warn-by-default reporting, and `--strict-smoke-probe`
-- [ ] **Full 225/225 Global Coach (`bus`) Speed-Limit Audit:** Verified Summer & Winter M3 Class III touring-coach speed limits, `motorway.urban_limit` parity, regression tests, and clean-room allowlist rationales across all 169 remaining non-European countries/territories
 - [ ] **Python 3.14 `sysmon` Branch Coverage & v2.1.0 Polish:** Primary CI on Python 3.14 with `--cov-branch` (`>= 85%`) + Python 3.12 compatibility CI job (`requires-python = ">=3.12"`), closure of the 3 minor v2.0 advisory items (`_io.py`, `vdf.py`, `phase-a-release.yml`), and `pyproject.toml` version bump to `2.1.0`
 
 ### Out of Scope
@@ -114,6 +115,7 @@ Candidate items deferred to future milestones:
 | `TYPE_CHECKING`-guarded `publish/workflow_summary.py` + allowlisted receipt alerts | Keeps `publish/gate.py` ↔ `publish/workflow_summary.py` cycle-free and prevents raw SteamCMD logs or secrets from entering public PRs or `workshop-publish-alert` issues | ✓ Good |
 | Stdlib-only internal leaf `src/ets2_realism/publish/_io.py` + non-interactive `_run_pwsh_redirected()` | Deduplicates atomic writes, junction checks, and single-read BOM-checked JSON across `publish/` while preserving `ledger.os.replace` monkeypatching and eliminating Windows `pwsh` pipe-EOF hangs | ✓ Good |
 | Structural `docs/ARCHITECTURE.md` inventory (`12 subpackages + paths.py`) + 6-doc `USER_DOCS` guard | Eliminates hardcoded module-count drift and extends UTF-8 no-BOM LF, link/anchor, and clean-room taint gates to `docs/WORKSHOP_PUBLISHING.md` | ✓ Good |
+| Global 225/225 Coach (`bus`) 3-dict pin architecture (`55 + 22 + 148`) + Core `render_description_txt()` non-mutation | Covers all 170 non-European territories with regional national ceilings (`KZ/IR/PK 110`, `US 70 mph`, `AU ADR 65/00`, `IN MoRTH`, French DOM parity), zero artificial EU cap or invented non-EU winter drops, and zero Core Workshop SHA-256 churn | ✓ Good |
 
 ## Locked Architecture & Scope Decisions
 
@@ -156,4 +158,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-12-26 after v2.1 milestone start*
+*Last updated: 2026-12-27 after Phase 15*

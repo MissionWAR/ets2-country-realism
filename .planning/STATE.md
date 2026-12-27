@@ -2,17 +2,17 @@
 gsd_state_version: "1.0"
 milestone: v2.1
 milestone_name: Local ProMods Sync, Global 225-Country Coach Realism & Python 3.14 Branch Coverage
-current_phase: 15
-current_phase_name: Global 225/225 Coach (`bus`) Speed-Limit Audit
-status: executing
-stopped_at: Completed 15-06-PLAN.md
-last_updated: "2026-12-26T23:35:59.124Z"
-last_activity: 2026-12-26
-last_activity_desc: Phase ETS2R-15 execution started
-state_head: 8dd461dcdc8ca949e34945822f3adee06027cb64
+current_phase: 16
+current_phase_name: Post-Upload Steam Web API Smoke Probe (`PUB-V2X-01`)
+status: planning
+stopped_at: Phase ETS2R-15 complete, ready to plan Phase 16
+last_updated: "2026-12-27T00:18:24.848Z"
+last_activity: 2026-12-27
+last_activity_desc: Phase ETS2R-15 complete, transitioned to Phase 16
+state_head: 848373d8481b3b53487caa9d7c7464b0df3052dd
 progress:
   total_phases: 4
-  completed_phases: 0
+  completed_phases: 1
   total_plans: 6
   completed_plans: 6
   percent: 25
@@ -22,26 +22,26 @@ progress:
 
 ## Project Reference
 
-See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-12-26), [.planning/ROADMAP.md](ROADMAP.md), [.planning/REQUIREMENTS.md](REQUIREMENTS.md), and [.planning/MILESTONES.md](MILESTONES.md)
+See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-12-27), [.planning/ROADMAP.md](ROADMAP.md), [.planning/REQUIREMENTS.md](REQUIREMENTS.md), and [.planning/MILESTONES.md](MILESTONES.md)
 
 **Core value:** One public, open-source (`MIT` / `CC BY 4.0`), reproducible pipeline generating bug-free **Summer** and **Winter** ETS2 `1.62+` country realism mods and Zero-DDS multi-currency gas-station totems — preserving map-mod geometry, zones, and regions cleanly across Vanilla+DLC, ProMods (`EU + ME + MA + TGS`), and arbitrary global map combos via `ets2-realism compose-local`.
-**Current focus:** Phase ETS2R-15 — Global 225/225 Coach (`bus`) Speed-Limit Audit
+**Current focus:** Phase 16 — Post-Upload Steam Web API Smoke Probe (`PUB-V2X-01`)
 
 ## Current Position
 
-Phase: ETS2R-15 (Global 225/225 Coach (`bus`) Speed-Limit Audit) — EXECUTING
-Plan: 6 of 6
-Status: Executing Phase ETS2R-15
-Last activity: 2026-12-26 — Phase ETS2R-15 execution started
+Phase: 16 — Post-Upload Steam Web API Smoke Probe (`PUB-V2X-01`)
+Plan: Not started
+Status: Ready to plan
+Last activity: 2026-12-27 — Phase ETS2R-15 complete, transitioned to Phase 16
 
 Progress: [███░░░░░░░] 25%
 
 ## Performance Metrics
 
 ### v2.1 Velocity
-- Total plans completed: 0
-- Average duration: —
-- Total execution time: 0.0 hours
+- Total plans completed: 6
+- Average duration: ~7 min active (~13 min wall)
+- Total execution time: ~0.7 hours active (~1.3 hours wall)
 
 ### Shipped Baselines (Archived)
 - **v2.0:** 27 plans (`61` tasks, `15/15` reqs, `~6.8h`, `~15 min`/plan across Phases 11–14.1)
@@ -95,7 +95,7 @@ Key v2.1 architectural decisions locked during research/roadmapping:
 
 ## Session Continuity
 
-Last session: 2026-12-26T23:35:59.024Z
-Stopped at: Completed 15-06-PLAN.md
+Last session: 2026-12-27T00:19:00Z
+Stopped at: Phase ETS2R-15 complete, ready to plan Phase 16
 Resume file: None
-Next action: /gsd-discuss-phase 15
+Next action: /gsd-discuss-phase 16

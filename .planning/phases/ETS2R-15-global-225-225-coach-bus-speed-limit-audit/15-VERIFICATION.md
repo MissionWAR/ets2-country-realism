@@ -1,8 +1,9 @@
 ---
 phase: ETS2R-15-global-225-225-coach-bus-speed-limit-audit
-verified: 2026-12-26T23:45:00Z
-status: human_needed
+verified: 2026-12-27T00:16:00Z
+status: passed
 score: 10/10 must-haves verified
+re_verification: true
 covered_files:
   - ".planning/phases/ETS2R-15-global-225-225-coach-bus-speed-limit-audit/15-01-PLAN.md"
   - ".planning/phases/ETS2R-15-global-225-225-coach-bus-speed-limit-audit/15-01-SUMMARY.md"
@@ -195,28 +196,36 @@ covered_files:
   - "tests/test_docs_sync.py"
   - "tests/test_license_taint_gate.py"
   - "tests/test_package_icons_metadata.py"
-covered_digest: "v5:sha256:482a8bafd7a0854809c181082c91834f2ca1b89d349ca387573a53d8fc9af097"
+covered_digest: "v5:sha256:44ad105aa89fd563d4bb4c156a33bcf5622cf00006578bcaf30a0080b9958168"
 behavior_unverified: 0
 overrides_applied: 0
 decision_coverage:
   honored: 12
   total: 12
   not_honored: []
-human_verification:
-  - test: "Review docs/USER_GUIDE.md §7, README.md Coach bullet, and ProMods/Combo description.txt copy in src/ets2_realism/package/metadata.py"
-    expected: "Prose clearly explains the 225/225 global Coach audit, 6-region non-EU speed-limiter regimes, zero invented non-EU calendar winter drops, and transparently discloses D-03 heavy-vehicle/general-island fallbacks on sparse codes without implying separate digitized coach statutes."
-    why_human: "User-facing documentation clarity, conciseness, and honest framing of D-03 fallback territories require human judgment (flagged in 15-06-PLAN.md, 15-06-SUMMARY.md human_judgment: true, and COACH-08 transparency prohibition)."
-  - test: "Sign off clean-room primary-statute provenance across the 170 audited non-European Coach (bus): statutory_notes[] and 86 new speed_audit_allowlist.json statutory_rationale entries"
-    expected: "Confirm no CC BY-SA / ODbL (OpenStreetMap, westnordost) or Wikipedia tables/prose were copied into CC BY 4.0 data files or docs, and no unverified bus > truck uplifts or fabricated non-EU winter drops exist."
-    why_human: "Judgment-tier clean-room provenance prohibitions (must_haves.prohibitions across 15-01..15-06) cannot be fully proven by lexical taint scanning alone (which passed with 0 violations across 233 files) and require end-of-phase human sign-off per ADR-550 D4."
 ---
 
 # Phase 15: Global 225/225 Coach (`bus`) Speed-Limit Audit Verification Report
 
 **Phase Goal:** Summer and Winter builds and global `RealismSnapshot` artifacts ship clean-room, primary-statute-verified M3 Class III touring-coach (`bus`) speed limits across all `225/225` registry territories (`55` European + `170` non-European), eliminating urban-motorway fine traps in non-European ProMods packs and documenting regional non-EU limiter policies with zero `CC BY-SA`/`ODbL` taint.
-**Verified:** 2026-12-26T23:45:00Z
-**Status:** human_needed
-**Re-verification:** No — initial verification
+**Verified:** 2026-12-27T00:16:00Z
+**Status:** passed
+**Re-verification:** Yes — re-verified after code-review fixes (`15-REVIEW-FIX.md`, commits `27f9d29`..`939c7d2`) and completed human UAT sign-off (`15-UAT.md`, `status: complete`, `2/2 passed`)
+
+## Re-Verification Delta Summary
+
+- **Previous status:** `human_needed` (`10/10` automated truths verified; `2` human verification items pending).
+- **Code-review fixes verified directly in codebase (`15-REVIEW-FIX.md`, `15-REVIEW-DISPOSITION.md`, `6/6` fixed):**
+  - `WR-01` (`27f9d29`): `data/laws/countries/pr.json` adds a clean-room `Truck (baseline scope note):` entry documenting that `truck` limits remain intentionally frozen under Phase 15 `D-04`, keeping `car`/`truck` untouched and canonical JSON valid (`Registry validation passed (225 countries).`).
+  - `WR-02` (`d72dbd9`): `tests/test_coach_speed_limits.py::_collect_coach_invariant_violations()` now rejects `bus.limit == 0` and `bus.urban_limit == 0` unconditionally before checking `car.limit > 0`, with a dedicated negative sensitivity test on `DE` Autobahn (`car.limit == 0`).
+  - `WR-03` (`0c67f4b`): `tests/test_audit_osm_speeds.py::test_committed_speed_audit_allowlist_schema_hygiene_and_zero_taint()` uses resilient lower-bound and structural invariants (`>= 11` car, `>= 119` bus, sum parity, `verified_date >= "2026-12-13"`, every `entry.iso2` present in the 225-country registry).
+  - `IN-01` (`81b2f6f`): `docs/USER_GUIDE.md` §7 subheading updated at line 450 to `### Key Vanilla + DLC, ProMods, and Global Audit Fixes`.
+  - `IN-02` (`ed723f7`): `tests/test_coach_speed_limits.py` now checks `lane.max_limit` and round-trips all `225` countries (`55` EU + `22` ProMods non-EU + `148` Global Rest, including Winter `EE`/`FI` overrides) through Summer and Winter `build_realism_snapshot(..., prices_lock=...)`.
+  - `WR-04` (`939c7d2`): `tests/test_license_taint_gate.py` consolidates the redundant 55-country subset test into `test_all_225_country_laws_and_global_allowlist_pass_license_taint_gate()` while preserving the explicit `scanned_iso2s >= AUDITED_EUROPEAN_ISO2S` (`55`) check.
+- **Human UAT sign-off (`15-UAT.md`, `status: complete`, `passed: 2`, `pending: 0`):**
+  - Item 1 (`COACH-08` prose clarity, 6-region table, zero-invented-winter-drop policy, and honest D-03 fallback disclosure across `docs/USER_GUIDE.md` §7, `README.md`, and `src/ets2_realism/package/metadata.py`) → **`result: pass`**.
+  - Item 2 (ADR-550 D4 clean-room primary-statute provenance sign-off across all `170` non-European `Coach (bus):` `statutory_notes[]` and `86` new `speed_audit_allowlist.json` rationales) → **`result: pass`**.
+- **Regressions:** None (`124 passed in 42.57s`, `ruff check`, `ruff format --check`, `basedpyright`, `ets2-realism registry validate`, and `ets2-realism audit taint --json` all passed with `0` errors and `0` violations).
 
 ## Goal Achievement
 
@@ -224,80 +233,81 @@ human_verification:
 
 | # | Truth | Status | Evidence |
 | --- | --- | --- | --- |
-| 1 | All `22` active non-European ProMods territories (`AM, AZ, GL` EU-fringe + `8` ProMods ME + `4` ProMods MA + `7` ProMods TGS) carry clean-room primary-statute Summer and Winter M3 Class III touring-coach (`bus`) speed limits, including the `5` statutory numeric corrections (`EG` mw `100->90`, `KZ` `90/100/110` per D-01, `MN` `70/70/70`, `TN` mw `90->100`, `UZ` `90/90/90`) with `winter == summer` (ROADMAP SC-1 / `COACH-05`). | ✓ VERIFIED | Forensic git diff vs `d5b38c1` confirms exact 5 ProMods non-EU numeric updates and `0` unexpected mutations; `tests/test_coach_speed_limits.py::test_promods_non_eu_pinned_coach_limits_and_motorway_urban_limit_parity` passes (`6 passed in 0.98s`), including Summer/Winter `build_realism_snapshot(..., prices_lock=...)` verification. |
-| 2 | All `20` motorway-bearing non-European ProMods territories enforce 3-class (`car`/`truck`/`bus`) `motorway.urban_limit == motorway.limit` parity in both Summer and Winter (D-05), while verified no-motorway territories `GL` and `PS` preserve `motorway.urban_limit == local_road.urban_limit == 50` across all three classes (D-06; ROADMAP SC-1). | ✓ VERIFIED | Verified directly in `data/laws/countries/{kz,gl,ps,...}.json`, forensic git diff (`FREEZE_MISMATCHES: []`), and `PROMODS_NON_EU_MOTORWAY_20_EXPECTED_MWU` + `PROMODS_NON_EU_NO_MOTORWAY_2_ISO2S` assertions in `tests/test_coach_speed_limits.py`. |
-| 3 | All `148` remaining non-European global territories (`7` GCC/IR/YE + `25` East/South/SE Asia + `34` North/Central America & Caribbean + `14` South America/Atlantic + `52` Sub-Saharan Africa/Western Sahara + `16` Oceania) carry clean-room primary-statute Summer and Winter `bus` limits respecting regional non-EU speed-limiter regimes (`IN` `60/90/100`, `AR` `90/90/100`, `PR` `35/45/55 mph`, French DOM `GP/MQ/GF/RE` `80/90/100` & `YT` `80/90/90`, D-03 fallbacks `DM` `30 mph` & `VC` `25 mph`, `AU` ADR 65/00 `100`, `SG` `60`, `HK` `70`, `MY` `90`, `KE/TZ/UG` `80`, `RW` `60`, `IR/PK` `110`, `US` `70 mph`) with `bus.motorway.urban_limit == bus.motorway.limit` lockstep (ROADMAP SC-2 / `COACH-06`). | ✓ VERIFIED | Forensic git diff confirms all `10` Global Rest numeric updates (`AR, DM, GF, GP, IN, MQ, PR, RE, VC, YT`), `car`/`truck` frozen (`FREEZE_MISMATCHES: []`), `EU_55_MODIFIED_COUNT: 0`, and `PINNED_GLOBAL_REST_BUS_SUMMER` (`148` entries) passes in `tests/test_coach_speed_limits.py`. |
-| 4 | All `19` `mph` territories (`4` EU `GB, GG, IM, JE` + `15` non-EU `AG, BM, BS, DM, FK, GD, KN, KY, LC, LR, PR, TC, US, VC, VG`) preserve `speed_unit == "mph"` (zero `speed_unit` flips, `206` `kmh`) and satisfy `limit/urban_limit/max_limit <= 75 mph`, and zero unverified calendar-based winter drops exist outside Europe (`seasonal_bus_diff_iso2s == {"EE", "FI"}`) (ROADMAP SC-2 / D-04). | ✓ VERIFIED | Forensic diff confirms zero `speed_unit` or `lights_mandatory` flips; `test_global_225_coach_speed_limits_three_dict_completeness_and_provenance` and `test_global_225_country_coach_structural_invariants` assert exact `19 mph / 206 kmh` partition, `<= 75 mph` (with `76`/`80` negative rejection), `US 70 mph`, and `seasonal_bus_diff_iso2s == {"EE", "FI"}`. |
-| 5 | Offline regression tests in `tests/test_coach_speed_limits.py` pin all `225/225` Summer and Winter `bus` tuples via pairwise-disjoint 3-dict completeness (`55 + 22 + 148 = 225 == set(laws.keys())`), enforcing `bus <= car`, `winter <= summer`, exact `int` types, `max_limit == limit`, and negative sensitivity checks (`car + 1`, `summer + 1`, `0` unlimited sentinel, `max_limit != limit`, `76/80 mph`) (ROADMAP SC-3 / `COACH-07`). | ✓ VERIFIED | Direct read of `tests/test_coach_speed_limits.py` (lines 1-1045) and execution (`6 passed in 0.98s`) confirm all 3 dicts (`55`, `22`, `148`), pairwise `.isdisjoint()`, union `== set(laws.keys())`, and all negative boundary checks. |
-| 6 | All `225/225` country JSON files carry non-empty `statutory_notes[]`, all `170/170` audited non-European files carry a non-empty clean-room `"Coach (bus):"` entry, and every registry file validates with `0` issues and canonical `serialize_registry_json_bytes()` UTF-8 no-BOM LF formatting (D-10 / `COACH-07`). | ✓ VERIFIED | `validate_law_registry(LAWS_DIR, MAPPINGS_PATH, BASELINE_DIR)` returned `0` issues across `225` files; `tests/test_registry_contracts.py` + `tests/test_global_registry_expansion.py` passed (`40 passed in 6.49s`); `test_global_225_coach_speed_limits_three_dict_completeness_and_provenance` verified `225/225` non-empty notes and `170/170` `"Coach (bus):"` notes. |
-| 7 | `data/laws/speed_audit_allowlist.json` documents clean-room primary-statute `vehicle_class: "bus"` rationales for intentional European and non-European divergences, sorted canonically with zero duplicates, and `ets2-realism audit taint --json` + `tests/test_license_taint_gate.py` pass across all `225` country JSONs and allowlist with `0` violations (ROADMAP SC-3 / D-08 / `COACH-07`). | ✓ VERIFIED | Direct programmatic check confirms `130` entries (`11` car + `119` bus, `33` at `2026-12-13` + `86` at `2026-12-26`), `ALLOWLIST_CANONICAL_BYTES: True`, `ALLOWLIST_SORTED_NO_DUPES: True`; `tests/test_audit_osm_speeds.py` + `tests/test_license_taint_gate.py` passed (`36 passed in 18.90s`); `ets2-realism audit taint --json` reported `files_scanned: 233, ok: true, violation_count: 0`. |
-| 8 | `_ets2_realism_data` standalone wheel bundle count remains exactly `240` files and `uv.lock`/`pyproject.toml` are untouched (zero new PyPI dependencies). | ✓ VERIFIED | `tests/test_wheel_packaging.py` passed (`3 passed in 12.44s`); `git diff --name-only d5b38c1..HEAD` confirms neither `uv.lock` nor `pyproject.toml` was modified. |
-| 9 | `src/ets2_realism/package/metadata.py` updates `_PROMODS_COACH_POLICY_HIGHLIGHT` (`EU + ME + MA + TGS` + 3-class `motorway.urban_limit`) and adds `_COMBO_COACH_POLICY_HIGHLIGHT` (`225/225` global territories + regional non-EU limiters + zero invented winter drops), while leaving `_COACH_POLICY_HIGHLIGHT` and `render_description_txt()` (`Core`) byte-identical for zero Core Workshop SHA-256 churn (D-11 / `COACH-08`). | ✓ VERIFIED | Forensic diff against `d5b38c1` confirms `CORE_RENDER_DESCRIPTION_BYTE_IDENTICAL: True` and `CORE_COACH_HIGHLIGHT_BYTE_IDENTICAL: True`; `tests/test_package_icons_metadata.py` passed (`40 passed in 0.81s` with `test_docs_sync.py`) confirming all ProMods/Combo tokens, Core exclusions, zero volatile dates, and zero taint. |
-| 10 | `docs/USER_GUIDE.md` §7 (with compact 6-region non-EU speed-limiter summary table, `15 <= 20` table lines, zero-invented-winter-drop & transparent D-03 heavy-vehicle fallback disclosure, and 20-country ProMods non-EU parity + `GL`/`PS` preservation) and `README.md` (single `Coach (\`bus\`)` capability bullet expanded to `225/225`) pass `tests/test_docs_sync.py` with `0` taint violations (ROADMAP SC-4 / D-12 / `COACH-08`). | ✓ VERIFIED | Direct read of `docs/USER_GUIDE.md` (lines 424-457) and `README.md` (line 27) plus `tests/test_docs_sync.py` (`40 passed in 0.81s` with `test_package_icons_metadata.py`) confirm all tokens, `<= 20` table-row cap (`15` table lines), single README Coach bullet, and `0` taint. *(User-facing clarity & D-03 framing routed to Human Verification below.)* |
+| 1 | All `22` active non-European ProMods territories (`AM, AZ, GL` EU-fringe + `8` ProMods ME + `4` ProMods MA + `7` ProMods TGS) carry clean-room primary-statute Summer and Winter M3 Class III touring-coach (`bus`) speed limits, including the `5` statutory numeric corrections (`EG` mw `100->90`, `KZ` `90/100/110` per D-01, `MN` `70/70/70`, `TN` mw `90->100`, `UZ` `90/90/90`) with `winter == summer` (ROADMAP SC-1 / `COACH-05`). | ✓ VERIFIED | Forensic diff confirms exact 5 ProMods non-EU numeric updates and `0` unexpected mutations; `tests/test_coach_speed_limits.py::test_promods_non_eu_pinned_coach_limits_and_motorway_urban_limit_parity` (expanded in `ed723f7` to verify `max_limit`) passes in the live `124 passed in 42.57s` run. |
+| 2 | All `20` motorway-bearing non-European ProMods territories enforce 3-class (`car`/`truck`/`bus`) `motorway.urban_limit == motorway.limit` parity in both Summer and Winter (D-05), while verified no-motorway territories `GL` and `PS` preserve `motorway.urban_limit == local_road.urban_limit == 50` across all three classes (D-06; ROADMAP SC-1). | ✓ VERIFIED | Verified in `data/laws/countries/{kz,gl,ps,...}.json`, `ets2-realism registry validate` (`225` countries, `0` issues), and `PROMODS_NON_EU_MOTORWAY_20_EXPECTED_MWU` + `PROMODS_NON_EU_NO_MOTORWAY_2_ISO2S` assertions in `tests/test_coach_speed_limits.py`. |
+| 3 | All `148` remaining non-European global territories (`7` GCC/IR/YE + `25` East/South/SE Asia + `34` North/Central America & Caribbean + `14` South America/Atlantic + `52` Sub-Saharan Africa/Western Sahara + `16` Oceania) carry clean-room primary-statute Summer and Winter `bus` limits respecting regional non-EU speed-limiter regimes (`IN` `60/90/100`, `AR` `90/90/100`, `PR` `35/45/55 mph`, French DOM `GP/MQ/GF/RE` `80/90/100` & `YT` `80/90/90`, D-03 fallbacks `DM` `30 mph` & `VC` `25 mph`, `AU` ADR 65/00 `100`, `SG` `60`, `HK` `70`, `MY` `90`, `KE/TZ/UG` `80`, `RW` `60`, `IR/PK` `110`, `US` `70 mph`) with `bus.motorway.urban_limit == bus.motorway.limit` lockstep (ROADMAP SC-2 / `COACH-06`). | ✓ VERIFIED | `PINNED_GLOBAL_REST_BUS_SUMMER` (`148` entries) and full `225`-country Summer/Winter `RealismSnapshot` round-trip (`ed723f7`) pass in `tests/test_coach_speed_limits.py`; `data/laws/countries/pr.json` (`27f9d29`) keeps `car`/`truck` frozen under `D-04` and documents the baseline scope cleanly. |
+| 4 | All `19` `mph` territories (`4` EU `GB, GG, IM, JE` + `15` non-EU `AG, BM, BS, DM, FK, GD, KN, KY, LC, LR, PR, TC, US, VC, VG`) preserve `speed_unit == "mph"` (zero `speed_unit` flips, `206` `kmh`) and satisfy `limit/urban_limit/max_limit <= 75 mph`, and zero unverified calendar-based winter drops exist outside Europe (`seasonal_bus_diff_iso2s == {"EE", "FI"}`) (ROADMAP SC-2 / D-04). | ✓ VERIFIED | `test_global_225_coach_speed_limits_three_dict_completeness_and_provenance` and `test_global_225_country_coach_structural_invariants` pass in live re-run, asserting exact `19 mph / 206 kmh` partition, `<= 75 mph` (with `76`/`80` negative rejection), `US 70 mph`, and `seasonal_bus_diff_iso2s == {"EE", "FI"}`. |
+| 5 | Offline regression tests in `tests/test_coach_speed_limits.py` pin all `225/225` Summer and Winter `bus` tuples via pairwise-disjoint 3-dict completeness (`55 + 22 + 148 = 225 == set(laws.keys())`), enforcing `bus <= car`, `winter <= summer`, exact `int` types, `max_limit == limit`, and negative sensitivity checks (`car + 1`, `summer + 1`, `0` unlimited sentinel including on unlimited-car `DE`, `max_limit != limit`, `76/80 mph`) (ROADMAP SC-3 / `COACH-07`). | ✓ VERIFIED | Direct read of `tests/test_coach_speed_limits.py` (commits `d72dbd9`, `ed723f7`) and live pytest run confirm 3-dict completeness, full `225`-country Summer/Winter `RealismSnapshot` round-trip with `max_limit`, and unconditional `bus == 0` rejection even when `car.limit == 0` (`DE`). |
+| 6 | All `225/225` country JSON files carry non-empty `statutory_notes[]`, all `170/170` audited non-European files carry a non-empty clean-room `"Coach (bus):"` entry, and every registry file validates with `0` issues and canonical `serialize_registry_json_bytes()` UTF-8 no-BOM LF formatting (D-10 / `COACH-07`). | ✓ VERIFIED | `ets2-realism registry validate` returned `Registry validation passed (225 countries).`; `tests/test_registry_contracts.py` + `tests/test_global_registry_expansion.py` + `tests/test_coach_speed_limits.py` all pass after `pr.json` (`27f9d29`). |
+| 7 | `data/laws/speed_audit_allowlist.json` documents clean-room primary-statute `vehicle_class: "bus"` rationales for intentional European and non-European divergences, sorted canonically with zero duplicates, and `ets2-realism audit taint --json` + `tests/test_license_taint_gate.py` pass across all `225` country JSONs and allowlist with `0` violations (ROADMAP SC-3 / D-08 / `COACH-07`). | ✓ VERIFIED | `tests/test_audit_osm_speeds.py` (updated in `0c67f4b` with resilient lower-bound/registry-membership invariants) and `tests/test_license_taint_gate.py` (consolidated in `939c7d2` while keeping `AUDITED_EUROPEAN_ISO2S` subset check) pass; `ets2-realism audit taint --json` reports `files_scanned: 233, ok: true, violation_count: 0`. |
+| 8 | `_ets2_realism_data` standalone wheel bundle count remains exactly `240` files and `uv.lock`/`pyproject.toml` are untouched (zero new PyPI dependencies). | ✓ VERIFIED | `tests/test_wheel_packaging.py` (`3 passed`) passes in live re-run; `git diff --name-only d5b38c1..HEAD` confirms neither `uv.lock` nor `pyproject.toml` was modified. |
+| 9 | `src/ets2_realism/package/metadata.py` updates `_PROMODS_COACH_POLICY_HIGHLIGHT` (`EU + ME + MA + TGS` + 3-class `motorway.urban_limit`) and adds `_COMBO_COACH_POLICY_HIGHLIGHT` (`225/225` global territories + regional non-EU limiters + zero invented winter drops), while leaving `_COACH_POLICY_HIGHLIGHT` and `render_description_txt()` (`Core`) byte-identical for zero Core Workshop SHA-256 churn (D-11 / `COACH-08`). | ✓ VERIFIED | `src/ets2_realism/package/metadata.py` untouched since prior forensic byte-identity check; `tests/test_package_icons_metadata.py` (`21 passed`) passes in live re-run; user signed off prose in `15-UAT.md` (`result: pass`). |
+| 10 | `docs/USER_GUIDE.md` §7 (with compact 6-region non-EU speed-limiter summary table, `15 <= 20` table lines, updated global-scope subheading per `IN-01`, zero-invented-winter-drop & transparent D-03 heavy-vehicle fallback disclosure, and 20-country ProMods non-EU parity + `GL`/`PS` preservation) and `README.md` (single `Coach (\`bus\`)` capability bullet expanded to `225/225`) pass `tests/test_docs_sync.py` with `0` taint violations and human UAT approval (ROADMAP SC-4 / D-12 / `COACH-08`). | ✓ VERIFIED | Direct read of `docs/USER_GUIDE.md` lines 424-457 (including `81b2f6f` subheading fix), `tests/test_docs_sync.py` (`19 passed`), and human sign-off in `15-UAT.md` item #1 (`result: pass`). |
 
 **Score:** 10/10 truths verified (0 present, behavior-unverified)
 
+### Advisory (New Scope, Unevidenced)
+
+None.
+
 ### Decision Coverage
 
-All trackable CONTEXT.md decisions are honored by shipped artifacts (`12/12` honored, `0` not honored via `gsd-tools query check.decision-coverage-verify`).
+All trackable CONTEXT.md decisions remain honored by shipped artifacts (`12/12` honored, `0` not honored).
 
 ### Prohibitions Review (ADR-550 D3/D4)
 
-All 6 plans (`15-01-PLAN.md`–`15-06-PLAN.md`) carry `must_haves.prohibitions` (`status: "unverified"`, `verification: null`, judgment-tier negative constraints):
+All 6 plans (`15-01-PLAN.md`–`15-06-PLAN.md`) carry `must_haves.prohibitions` (`values` and `transparency` negative constraints). Both automated guards and end-of-phase human sign-off are complete:
 
-| Scope | Prohibition Summary | Automated Evidence | Disposition |
+| Scope | Prohibition Summary | Automated Evidence | Human UAT Disposition (`15-UAT.md`) |
 | --- | --- | --- | --- |
-| `15-01`..`15-06` (`values`) | MUST NOT copy or derive speed limits, `statutory_notes[]`, allowlist rationales, or docs/metadata copy from `CC BY-SA` / `ODbL` (`OpenStreetMap`, `westnordost`) or Wikipedia sources. | `ets2-realism audit taint --json` (`0` violations across `233` files), `tests/test_license_taint_gate.py`, `tests/test_docs_sync.py`, `tests/test_package_icons_metadata.py` all pass. | **Flagged for Human Sign-Off** (`human_verification` item #2 — lexical taint check passes, clean-room non-copying provenance requires human confirmation). |
-| `15-01`..`15-04` (`transparency`) | MUST NOT impose an artificial EU `100 km/h` cap outside Europe (`KZ`/`IR`/`PK` `110`, `US` `70 mph`), fabricate non-EU calendar winter drops, invent unverified `bus > truck` uplifts on sparse codes, or flip `speed_unit`. | Verified mechanically by `tests/test_coach_speed_limits.py` (`KZ 110`, `IR 110`, `PK 110`, `US 70 mph`, `seasonal_bus_diff_iso2s == {'EE', 'FI'}`, `DM 30`/`VC 25` fallbacks, `19 mph / 206 kmh` zero flips). | **Automated guard PASS**; covered under human provenance review (#2). |
-| `15-06` (`transparency`) | MUST NOT misrepresent D-03 heavy-vehicle fallback territories as having separate digitized coach statutes or mutate Core `render_description_txt()`. | Core byte-identity verified via git diff (`CORE_RENDER_DESCRIPTION_BYTE_IDENTICAL: True`); D-03 fallback disclosure explicitly written in `docs/USER_GUIDE.md` §7. | **Flagged for Human Sign-Off** (`human_verification` item #1 — prose clarity & honest D-03 framing confirmed by human review). |
+| `15-01`..`15-06` (`values`) | MUST NOT copy or derive speed limits, `statutory_notes[]`, allowlist rationales, or docs/metadata copy from `CC BY-SA` / `ODbL` (`OpenStreetMap`, `westnordost`) or Wikipedia sources. | `ets2-realism audit taint --json` (`0` violations across `233` files), `tests/test_license_taint_gate.py`, `tests/test_docs_sync.py`, `tests/test_package_icons_metadata.py` all pass. | ✓ **SIGNED OFF (`result: pass`)** — `15-UAT.md` Test #2. |
+| `15-01`..`15-04` (`transparency`) | MUST NOT impose an artificial EU `100 km/h` cap outside Europe (`KZ`/`IR`/`PK` `110`, `US` `70 mph`), fabricate non-EU calendar winter drops, invent unverified `bus > truck` uplifts on sparse codes, or flip `speed_unit`. | Verified mechanically by `tests/test_coach_speed_limits.py` (`KZ 110`, `IR 110`, `PK 110`, `US 70 mph`, `seasonal_bus_diff_iso2s == {'EE', 'FI'}`, `DM 30`/`VC 25` fallbacks, `19 mph / 206 kmh` zero flips, `pr.json` D-04 baseline note). | ✓ **SIGNED OFF (`result: pass`)** — `15-UAT.md` Test #2. |
+| `15-06` (`transparency`) | MUST NOT misrepresent D-03 heavy-vehicle fallback territories as having separate digitized coach statutes or mutate Core `render_description_txt()`. | Core byte-identity verified; D-03 fallback disclosure written explicitly in `docs/USER_GUIDE.md` §7 and verified by `tests/test_docs_sync.py`. | ✓ **SIGNED OFF (`result: pass`)** — `15-UAT.md` Test #1. |
 
 ### Required Artifacts
 
 | Artifact | Expected | Status | Details |
 | --- | --- | --- | --- |
-| `data/laws/countries/{am,az,cn,dz,eg,gl,il,iq,jo,kg,kz,lb,ly,ma,mn,ps,sa,sy,tj,tm,tn,uz}.json` (22 files) | Audited ProMods Non-EU `bus` limits (`EG, KZ, MN, TN, UZ` fixes), 20-country 3-class `mw.u == mw.limit`, `GL`/`PS` `50` preserved, clean-room `Coach (bus):` notes | ✓ VERIFIED | `verify.artifacts` 8/8 passed on `15-01-PLAN.md`; all 22 verified via `validate_law_registry()` (`0` issues), forensic diff, and `test_coach_speed_limits.py`. |
-| `data/laws/countries/{ae,af,bd,bh,bn,bt,hk,id,in,ir,jp,kh,kp,kr,kw,la,lk,mm,mo,mv,my,np,om,ph,pk,qa,sg,th,tl,tw,vn,ye}.json` (32 files) | Audited GCC/Asia `bus` limits (`IN` `60/90/100`, `mw.u=100` lockstep), `car`/`truck` frozen, clean-room `Coach (bus):` notes | ✓ VERIFIED | `verify.artifacts` 6/6 passed on `15-02-PLAN.md`; all 32 verified via `validate_law_registry()`, forensic diff, and `PINNED_GLOBAL_REST_BUS_SUMMER`. |
-| `data/laws/countries/{ag..vg}.json` (48 Americas/Caribbean files) | Audited Americas/Caribbean `bus` limits (`AR, PR, GP, MQ, GF, DM, VC` fixes), 14 `mph <= 75`, `car`/`truck` frozen, `Coach (bus):` notes | ✓ VERIFIED | `verify.artifacts` 7/7 passed on `15-03-PLAN.md`; all 48 verified via `validate_law_registry()`, forensic diff, and `PINNED_GLOBAL_REST_BUS_SUMMER`. |
-| `data/laws/countries/{ao..zw}.json` (68 Africa/Oceania files) | Audited Africa/Oceania `bus` limits (`RE, YT` fixes), `LR` `mph <= 75`, `car`/`truck` frozen, `Coach (bus):` notes | ✓ VERIFIED | `verify.artifacts` 6/6 passed on `15-04-PLAN.md`; all 68 verified via `validate_law_registry()`, forensic diff, and `PINNED_GLOBAL_REST_BUS_SUMMER`. |
-| `data/laws/speed_audit_allowlist.json` | Clean-room primary-statute allowlist (`11` car + `119` bus = `130`), canonical sorted JSON, `0` taint | ✓ VERIFIED | `verify.artifacts` passed (`15-05-PLAN.md`); `ALLOWLIST_CANONICAL_BYTES: True`, `ALLOWLIST_SORTED_NO_DUPES: True`, `0` taint violations. |
-| `tests/test_coach_speed_limits.py` | 3-dict `225/225` pin suite (`55 + 22 + 148`), 20-country ProMods parity, `GL`/`PS` preservation, 19 `mph <= 75`, `225/225` `statutory_notes[]` provenance | ✓ VERIFIED | `verify.artifacts` passed; `6 passed in 0.98s`, zero skipped tests. |
-| `tests/test_audit_osm_speeds.py` & `tests/test_license_taint_gate.py` | Updated allowlist hygiene (`130` entries) & 225-file clean-room taint gate | ✓ VERIFIED | `verify.artifacts` passed; `36 passed in 18.90s`, zero skipped tests. |
-| `src/ets2_realism/package/metadata.py` | Updated `_PROMODS_COACH_POLICY_HIGHLIGHT`, new `_COMBO_COACH_POLICY_HIGHLIGHT`, untouched Core `render_description_txt()` | ✓ VERIFIED | `verify.artifacts` passed (`15-06-PLAN.md`); `CORE_RENDER_DESCRIPTION_BYTE_IDENTICAL: True`; wired into ProMods/Combo renderers & tests. |
-| `docs/USER_GUIDE.md` & `README.md` | Expanded §7 6-region non-EU table (`15 <= 20` rows) + single `225/225` README Coach bullet | ✓ VERIFIED | `verify.artifacts` passed; `tests/test_docs_sync.py` + `tests/test_package_icons_metadata.py` passed (`40 passed in 0.81s`). |
+| `data/laws/countries/{am,az,cn,dz,eg,gl,il,iq,jo,kg,kz,lb,ly,ma,mn,ps,sa,sy,tj,tm,tn,uz}.json` (22 files) | Audited ProMods Non-EU `bus` limits (`EG, KZ, MN, TN, UZ` fixes), 20-country 3-class `mw.u == mw.limit`, `GL`/`PS` `50` preserved, clean-room `Coach (bus):` notes | ✓ VERIFIED | Validated via `ets2-realism registry validate` (`225` countries) and `tests/test_coach_speed_limits.py`. |
+| `data/laws/countries/{ae..ye}.json` (32 GCC/Asia files) | Audited GCC/Asia `bus` limits (`IN` `60/90/100`, `mw.u=100` lockstep), `car`/`truck` frozen, clean-room `Coach (bus):` notes | ✓ VERIFIED | Validated via `ets2-realism registry validate` and `PINNED_GLOBAL_REST_BUS_SUMMER` + `RealismSnapshot` round-trip. |
+| `data/laws/countries/{ag..vg}.json` (48 Americas/Caribbean files, incl. `pr.json` updated in `27f9d29`) | Audited Americas/Caribbean `bus` limits (`AR, PR, GP, MQ, GF, DM, VC` fixes), 14 `mph <= 75`, `car`/`truck` frozen (with `WR-01` D-04 scope note in `pr.json`), `Coach (bus):` notes | ✓ VERIFIED | Direct read of `pr.json` + `ets2-realism registry validate` + `tests/test_coach_speed_limits.py` + `0` taint. |
+| `data/laws/countries/{ao..zw}.json` (68 Africa/Oceania files) | Audited Africa/Oceania `bus` limits (`RE, YT` fixes), `LR` `mph <= 75`, `car`/`truck` frozen, `Coach (bus):` notes | ✓ VERIFIED | Validated via `ets2-realism registry validate` and `PINNED_GLOBAL_REST_BUS_SUMMER` + `RealismSnapshot` round-trip. |
+| `data/laws/speed_audit_allowlist.json` | Clean-room primary-statute allowlist (`>= 11` car, `>= 119` bus, canonical sorted JSON, `0` taint) | ✓ VERIFIED | Passes `tests/test_audit_osm_speeds.py` (`0c67f4b`) and `ets2-realism audit taint --json`. |
+| `tests/test_coach_speed_limits.py` | 3-dict `225/225` pin suite, full `225`-country Summer/Winter `RealismSnapshot` round-trip with `max_limit` (`IN-02`), unconditional `bus == 0` guard (`WR-02`), `19 mph <= 75`, `225/225` notes | ✓ VERIFIED | Direct read of commits `d72dbd9` & `ed723f7`; `6/6` tests pass. |
+| `tests/test_audit_osm_speeds.py` & `tests/test_license_taint_gate.py` | Resilient allowlist hygiene invariants (`WR-03`) & consolidated 225-file clean-room taint gate preserving `AUDITED_EUROPEAN_ISO2S` check (`WR-04`) | ✓ VERIFIED | Direct read of commits `0c67f4b` & `939c7d2`; `15 + 20 = 35` tests pass. |
+| `src/ets2_realism/package/metadata.py` | Updated `_PROMODS_COACH_POLICY_HIGHLIGHT`, new `_COMBO_COACH_POLICY_HIGHLIGHT`, untouched Core `render_description_txt()` | ✓ VERIFIED | Passes `tests/test_package_icons_metadata.py` (`21 passed`) and human UAT Test #1 (`15-UAT.md`). |
+| `docs/USER_GUIDE.md` & `README.md` | Expanded §7 6-region non-EU table (`15 <= 20` rows), global-scope subheading (`IN-01`, `81b2f6f`), single `225/225` README Coach bullet | ✓ VERIFIED | Direct read of `docs/USER_GUIDE.md` lines 424-457; passes `tests/test_docs_sync.py` (`19 passed`) and human UAT Test #1 (`15-UAT.md`). |
 
 ### Key Link Verification
 
 | From | To | Via | Status | Details |
 | --- | --- | --- | --- | --- |
-| `data/laws/countries/kz.json` | `tests/test_coach_speed_limits.py` | `load_law_registry()` -> `PINNED_PROMODS_NON_EU_BUS_SUMMER` & `PROMODS_NON_EU_MOTORWAY_20_EXPECTED_MWU` | ✓ WIRED | `verify.key-links` passed (`Pattern found in target`). |
-| `data/laws/countries/gl.json` | `tests/test_coach_speed_limits.py` | `PROMODS_NON_EU_NO_MOTORWAY_2_ISO2S` preserving `motorway.urban_limit == local_road.urban_limit == 50` | ✓ WIRED | `verify.key-links` passed (`Pattern found in target`). |
-| `data/laws/countries/in.json` | `src/ets2_realism/registry/loader.py` | `validate_law_registry()` & `serialize_registry_json_bytes()` canonical JSON contract | ✓ WIRED | `verify.key-links` passed (`Pattern found in target`). |
-| `data/laws/countries/pr.json` | `tests/test_global_registry_expansion.py` | 19-territory `imperial_units`/`mph` parity invariant (`speed_unit` frozen, `mph <= 75`) | ✓ WIRED | `verify.key-links` passed (`Pattern found in source`). |
-| `data/laws/countries/yt.json` | `src/ets2_realism/registry/loader.py` | `validate_law_registry()` & `serialize_registry_json_bytes()` with `mw.u == mw.limit` lockstep | ✓ WIRED | `verify.key-links` passed (`Pattern found in target`). |
-| `data/laws/speed_audit_allowlist.json` | `tests/test_audit_osm_speeds.py` | `load_speed_audit_allowlist()` -> `serialize_registry_json_bytes()` byte parity & sorted `match_key()` | ✓ WIRED | `verify.key-links` passed (`Pattern found in target`). |
-| `data/laws/countries/*.json` (225 files) | `tests/test_coach_speed_limits.py` | `PINNED_EUROPEAN_BUS_SUMMER \| PINNED_PROMODS_NON_EU_BUS_SUMMER \| PINNED_GLOBAL_REST_BUS_SUMMER == set(laws.keys())` | ✓ WIRED | Verified directly in `tests/test_coach_speed_limits.py:948-965` and pytest execution (`verify.key-links` reported glob string literal `*.json` not found as a single file path, which is a plan-glob syntax artifact only; all 225 files exist and are loaded). |
-| `src/ets2_realism/package/metadata.py` | `tests/test_package_icons_metadata.py` | Core non-mutation & ProMods/Combo `description.txt` hygiene + taint checks | ✓ WIRED | `verify.key-links` passed (`Pattern found in source`). |
-| `docs/USER_GUIDE.md` | `tests/test_docs_sync.py` | `test_docs_document_coach_bus_speed_limit_policy_and_stay_taint_free()` §7 token, row-cap & taint assertions | ✓ WIRED | `verify.key-links` passed (`Pattern found in source`). |
+| `data/laws/countries/kz.json` | `tests/test_coach_speed_limits.py` | `load_law_registry()` -> `PINNED_PROMODS_NON_EU_BUS_SUMMER` & `PROMODS_NON_EU_MOTORWAY_20_EXPECTED_MWU` | ✓ WIRED | Verified via live test run (`124 passed`). |
+| `data/laws/countries/gl.json` | `tests/test_coach_speed_limits.py` | `PROMODS_NON_EU_NO_MOTORWAY_2_ISO2S` preserving `motorway.urban_limit == local_road.urban_limit == 50` | ✓ WIRED | Verified via live test run (`124 passed`). |
+| `data/laws/countries/in.json` | `src/ets2_realism/registry/loader.py` | `validate_law_registry()` & `serialize_registry_json_bytes()` canonical JSON contract | ✓ WIRED | `ets2-realism registry validate` passed (`225` countries). |
+| `data/laws/countries/pr.json` | `tests/test_global_registry_expansion.py` | 19-territory `imperial_units`/`mph` parity invariant (`speed_unit` frozen, `mph <= 75`, `WR-01` D-04 scope note) | ✓ WIRED | Verified via live test run (`35 passed`). |
+| `data/laws/countries/yt.json` | `src/ets2_realism/registry/loader.py` | `validate_law_registry()` & `serialize_registry_json_bytes()` with `mw.u == mw.limit` lockstep | ✓ WIRED | `ets2-realism registry validate` passed (`225` countries). |
+| `data/laws/speed_audit_allowlist.json` | `tests/test_audit_osm_speeds.py` | `load_speed_audit_allowlist()` -> `serialize_registry_json_bytes()` byte parity, sorted `match_key()`, and `WR-03` resilient invariants | ✓ WIRED | Verified via live test run (`15 passed`). |
+| `data/laws/countries/*.json` (225 files) | `tests/test_coach_speed_limits.py` | `PINNED_EUROPEAN_BUS_SUMMER \| PINNED_PROMODS_NON_EU_BUS_SUMMER \| PINNED_GLOBAL_REST_BUS_SUMMER == set(laws.keys())` + `225`-country Summer/Winter `RealismSnapshot` round-trip (`IN-02`) | ✓ WIRED | Verified directly in `tests/test_coach_speed_limits.py:948-1102` and live pytest run. |
+| `src/ets2_realism/package/metadata.py` | `tests/test_package_icons_metadata.py` | Core non-mutation & ProMods/Combo `description.txt` hygiene + taint checks | ✓ WIRED | Verified via live test run (`21 passed`). |
+| `docs/USER_GUIDE.md` | `tests/test_docs_sync.py` | `test_docs_document_coach_bus_speed_limit_policy_and_stay_taint_free()` §7 token, row-cap & taint assertions | ✓ WIRED | Verified via live test run (`19 passed`). |
 
 ### Data-Flow Trace (Level 4)
 
 | Artifact | Data Variable | Source | Produces Real Data | Status |
 | --- | --- | --- | --- | --- |
-| `data/laws/countries/*.json` (`225` files) | `resolved.speed_limits["bus"]` | `load_law_registry()` -> `build_realism_snapshot(..., prices_lock=...)` -> `synthesize_speed_limits_sii()` | Yes (`225` countries loaded; `22` ProMods non-EU verified in Summer/Winter snapshots; `36` Vanilla SII round-trips parsed) | ✓ FLOWING |
-| `data/laws/speed_audit_allowlist.json` | `allowlist.entries` (`130` entries) | `load_speed_audit_allowlist()` -> `run_osm_speed_audit()` | Yes (`11` car + `119` bus clean-room rationales, canonical sorted bytes) | ✓ FLOWING |
+| `data/laws/countries/*.json` (`225` files) | `resolved.speed_limits["bus"]` | `load_law_registry()` -> `build_realism_snapshot(..., prices_lock=...)` -> `synthesize_speed_limits_sii()` | Yes (all `225/225` countries verified through Summer & Winter `RealismSnapshot` including `max_limit` after `IN-02`; `36` Vanilla SII round-trips parsed) | ✓ FLOWING |
+| `data/laws/speed_audit_allowlist.json` | `allowlist.entries` (`130` entries) | `load_speed_audit_allowlist()` -> `run_osm_speed_audit()` | Yes (`>= 11` car, `>= 119` bus clean-room rationales, canonical sorted bytes, all ISO2s validated against 225-country registry) | ✓ FLOWING |
 | `src/ets2_realism/package/metadata.py` | `_PROMODS_COACH_POLICY_HIGHLIGHT` / `_COMBO_COACH_POLICY_HIGHLIGHT` | `render_promods_description_txt()` / `render_combo_description_txt()` -> `serialize_sii_text()` | Yes (rendered into deterministic UTF-8 no-BOM LF `description.txt` payloads; Core `_COACH_POLICY_HIGHLIGHT` untouched) | ✓ FLOWING |
 
 ### Behavioral Spot-Checks
 
 | Behavior | Command | Result | Status |
 | --- | --- | --- | --- |
-| Coach 225/225 pins, ProMods non-EU parity, `RealismSnapshot` & SII round-trip | `.\.venv\Scripts\python.exe -u -m pytest tests/test_coach_speed_limits.py -q --tb=short` | `6 passed in 0.98s` (exit 0) | ✓ PASS |
-| Allowlist schema/hygiene & 225-file taint gate | `.\.venv\Scripts\python.exe -u -m pytest tests/test_audit_osm_speeds.py tests/test_license_taint_gate.py -q --tb=short` | `36 passed in 18.90s` (exit 0) | ✓ PASS |
-| ProMods/Combo metadata copy, Core non-mutation & docs sync | `.\.venv\Scripts\python.exe -u -m pytest tests/test_package_icons_metadata.py tests/test_docs_sync.py -q --tb=short` | `40 passed in 0.81s` (exit 0) | ✓ PASS |
-| Registry contracts & 225-territory global expansion | `.\.venv\Scripts\python.exe -u -m pytest tests/test_registry_contracts.py tests/test_global_registry_expansion.py -q --tb=short` | `40 passed in 6.49s` (exit 0) | ✓ PASS |
-| Standalone wheel packaging (`240` bundled files unchanged) | `.\.venv\Scripts\python.exe -u -m pytest tests/test_wheel_packaging.py -q --tb=short` | `3 passed in 12.44s` (exit 0) | ✓ PASS |
-| Ruff lint, Ruff format, BasedPyright & CLI taint audit | `cmd /c uv run --offline ruff check && ruff format --check && basedpyright && ets2-realism audit taint --json` | `All checks passed!`, `168 files already formatted`, `0 errors, 0 warnings, 0 notes`, `files_scanned: 233, ok: true, violation_count: 0` (exit 0) | ✓ PASS |
-| Full 225-country `validate_law_registry()` & allowlist canonicality | `validate_law_registry(LAWS_DIR, MAPPINGS_PATH, BASELINE_DIR)` + allowlist byte parity check | `VALIDATE_LAW_REGISTRY_ISSUES: 0`, `TOTAL_LAWS: 225`, `ALLOWLIST_TOTAL: 130 (11 car, 119 bus)`, `CANONICAL_BYTES: True`, `SORTED_NO_DUPES: True` (exit 0) | ✓ PASS |
+| Full Phase 15 targeted offline pytest suite (8 test modules after `WR-01`..`WR-04` & `IN-01`..`IN-02`) | `cmd /c uv run --offline python -u -m pytest tests/test_coach_speed_limits.py tests/test_audit_osm_speeds.py tests/test_license_taint_gate.py tests/test_registry_contracts.py tests/test_global_registry_expansion.py tests/test_wheel_packaging.py tests/test_package_icons_metadata.py tests/test_docs_sync.py -q --tb=short` | `124 passed in 42.57s` (exit 0) | ✓ PASS |
+| Ruff lint, Ruff format, BasedPyright & CLI taint audit | `cmd /c uv run --offline ruff check && uv run --offline ruff format --check && uv run --offline basedpyright && uv run --offline ets2-realism audit taint --json` | `All checks passed!`, `168 files already formatted`, `0 errors, 0 warnings, 0 notes`, `files_scanned: 233, ok: true, violation_count: 0` (exit 0) | ✓ PASS |
+| Full 225-country registry validation | `cmd /c uv run --offline ets2-realism registry validate` | `Registry validation passed (225 countries).` (exit 0) | ✓ PASS |
+| Debt-marker scan across post-review modified files | `git grep -n -E '\b(TBD\|FIXME\|XXX\|TODO\|HACK\|PLACEHOLDER)\b' -- data/laws/countries/pr.json docs/USER_GUIDE.md tests/test_audit_osm_speeds.py tests/test_coach_speed_limits.py tests/test_license_taint_gate.py` | `0` matches (exit 1 = no matches) | ✓ PASS |
 
 ### Probe Execution
 
@@ -307,55 +317,45 @@ N/A — Phase 15 declares no `scripts/*/tests/probe-*.sh` probes.
 
 | Test File | Linked Req | Active | Skipped | Circular | Assertion Level | Verdict |
 | --- | --- | ---: | ---: | --- | --- | --- |
-| `tests/test_coach_speed_limits.py` | `COACH-05, COACH-06, COACH-07` | 6 | 0 | No (independent literal pin tables + negative sensitivity tests) | Behavioral / Value | ✓ PASS |
-| `tests/test_audit_osm_speeds.py` | `COACH-07` | 26 | 0 | No | Value / Schema | ✓ PASS |
-| `tests/test_license_taint_gate.py` | `COACH-05, COACH-06, COACH-07, COACH-08` | 10 | 0 | No | Behavioral / Value | ✓ PASS |
-| `tests/test_registry_contracts.py` | `COACH-05, COACH-06, COACH-07` | 13 | 0 | No | Value / Schema | ✓ PASS |
-| `tests/test_global_registry_expansion.py` | `COACH-06, COACH-07` | 27 | 0 | No | Value / Behavioral | ✓ PASS |
+| `tests/test_coach_speed_limits.py` | `COACH-05, COACH-06, COACH-07` | 6 | 0 | No (independent literal pin tables + negative sensitivity tests incl. `WR-02` `DE` `bus == 0` + `IN-02` 225-country snapshot round-trip) | Behavioral / Value | ✓ PASS |
+| `tests/test_audit_osm_speeds.py` | `COACH-07` | 15 | 0 | No (`WR-03` resilient invariants) | Value / Schema | ✓ PASS |
+| `tests/test_license_taint_gate.py` | `COACH-05, COACH-06, COACH-07, COACH-08` | 20 | 0 | No (`WR-04` consolidated 225-country gate preserving 55-EU check) | Behavioral / Value | ✓ PASS |
+| `tests/test_registry_contracts.py` | `COACH-05, COACH-06, COACH-07` | 5 | 0 | No | Value / Schema | ✓ PASS |
+| `tests/test_global_registry_expansion.py` | `COACH-06, COACH-07` | 35 | 0 | No | Value / Behavioral | ✓ PASS |
 | `tests/test_wheel_packaging.py` | `COACH-07` | 3 | 0 | No | Behavioral / Value | ✓ PASS |
 | `tests/test_package_icons_metadata.py` | `COACH-08` | 21 | 0 | No | Value / Hygiene | ✓ PASS |
 | `tests/test_docs_sync.py` | `COACH-08` | 19 | 0 | No | Value / Hygiene | ✓ PASS |
 
-**Disabled tests on requirements:** `0`
-**Circular patterns detected:** `0`
-**Insufficient assertions:** `0`
+**Total active tests verified:** `124` (`0` skipped, `0` circular, `0` insufficient assertions).
 
 ### Requirements Coverage
 
 | Requirement | Source Plan(s) | Description | Status | Evidence |
 | --- | --- | --- | --- | --- |
-| `COACH-05` | `15-01` | 22 active non-EU ProMods territories audited (`EG, KZ, MN, TN, UZ` fixes), 20-country 3-class `motorway.urban_limit` parity, `GL`/`PS` `50` preservation | ✓ SATISFIED | All 22 JSONs, forensic diff (`FREEZE_MISMATCHES: []`), `test_promods_non_eu_pinned_coach_limits_and_motorway_urban_limit_parity` (`6 passed`), `0` taint. |
-| `COACH-06` | `15-02, 15-03, 15-04` | 148 remaining global territories audited (`10` numeric fixes, regional limiters, `15` non-EU `mph <= 75`, `car`/`truck` frozen, zero non-EU winter drops) | ✓ SATISFIED | All 148 JSONs, forensic diff (`FREEZE_MISMATCHES: []`, `EU_55_MODIFIED_COUNT: 0`), `PINNED_GLOBAL_REST_BUS_SUMMER` (`148`), `validate_law_registry()` `0` issues, `0` taint. |
-| `COACH-07` | `15-05` | `225/225` 3-dict regression pins, clean-room `speed_audit_allowlist.json` (`130` entries), `240` wheel files unchanged, `0` taint violations | ✓ SATISFIED | `tests/test_coach_speed_limits.py`, `tests/test_audit_osm_speeds.py`, `tests/test_license_taint_gate.py`, `tests/test_wheel_packaging.py`, `ets2-realism audit taint --json` (`0` violations). |
-| `COACH-08` | `15-06` | `docs/USER_GUIDE.md` §7 (6-region non-EU table), `README.md` (`225/225` bullet), ProMods/Combo `description.txt` (Core untouched), passing `tests/test_docs_sync.py` | ? NEEDS HUMAN | All automated checks pass (`40 passed in 0.81s`, Core byte-identical, `0` taint); user-facing prose clarity & honest D-03 fallback disclosure routed to human review per `15-06-PLAN.md` / `15-06-SUMMARY.md` (`human_judgment: true`). |
+| `COACH-05` | `15-01` | 22 active non-EU ProMods territories audited (`EG, KZ, MN, TN, UZ` fixes), 20-country 3-class `motorway.urban_limit` parity, `GL`/`PS` `50` preservation | ✓ SATISFIED | All 22 JSONs, `ets2-realism registry validate`, `test_promods_non_eu_pinned_coach_limits_and_motorway_urban_limit_parity` (with `IN-02` `max_limit` check), `0` taint, `15-UAT.md` Test #2 `pass`. |
+| `COACH-06` | `15-02, 15-03, 15-04` | 148 remaining global territories audited (`10` numeric fixes, regional limiters, `15` non-EU `mph <= 75`, `car`/`truck` frozen, zero non-EU winter drops) | ✓ SATISFIED | All 148 JSONs (incl. `WR-01` `pr.json` D-04 scope note), `PINNED_GLOBAL_REST_BUS_SUMMER` + `IN-02` 225-country `RealismSnapshot` round-trip, `ets2-realism registry validate`, `0` taint, `15-UAT.md` Test #2 `pass`. |
+| `COACH-07` | `15-05` | `225/225` 3-dict regression pins, clean-room `speed_audit_allowlist.json`, `240` wheel files unchanged, `0` taint violations | ✓ SATISFIED | `tests/test_coach_speed_limits.py` (`WR-02`, `IN-02`), `tests/test_audit_osm_speeds.py` (`WR-03`), `tests/test_license_taint_gate.py` (`WR-04`), `tests/test_wheel_packaging.py`, `ets2-realism audit taint --json` (`0` violations). |
+| `COACH-08` | `15-06` | `docs/USER_GUIDE.md` §7 (6-region non-EU table), `README.md` (`225/225` bullet), ProMods/Combo `description.txt` (Core untouched), passing `tests/test_docs_sync.py` | ✓ SATISFIED | `docs/USER_GUIDE.md` (with `IN-01` global-scope subheading), `README.md`, `src/ets2_realism/package/metadata.py`, `tests/test_docs_sync.py` (`19 passed`), `tests/test_package_icons_metadata.py` (`21 passed`), and human UAT sign-off in `15-UAT.md` Test #1 (`result: pass`). |
 
-**Orphaned requirements in `REQUIREMENTS.md` for Phase 15:** None (`COACH-05`, `COACH-06`, `COACH-07`, `COACH-08` all accounted for).
+**Orphaned requirements in `REQUIREMENTS.md` for Phase 15:** None (`COACH-05`, `COACH-06`, `COACH-07`, `COACH-08` all satisfied).
 
 ### Anti-Patterns Found
 
 | File | Line | Pattern | Severity | Impact |
 | --- | --- | --- | --- | --- |
-| — | — | Zero `TBD`, `FIXME`, `XXX`, `TODO`, `HACK`, `PLACEHOLDER`, stub returns, or license-taint markers found across all `179` modified implementation/data/test/doc files | — | None |
+| — | — | Zero `TBD`, `FIXME`, `XXX`, `TODO`, `HACK`, `PLACEHOLDER`, stub returns, or license-taint markers found across all `179` modified implementation/data/test/doc files (including `27f9d29`..`939c7d2`) | — | None |
 
 ### Human Verification Required
 
-### 1. `COACH-08` Documentation Clarity & Honest D-03 Fallback Disclosure
-
-**Test:** Read [docs/USER_GUIDE.md](file:///D:/CODE/Ets2%20Mod%20V2/docs/USER_GUIDE.md#L424-L457) (§7), [README.md](file:///D:/CODE/Ets2%20Mod%20V2/README.md#L27) (`Coach (\`bus\`)` bullet), and [src/ets2_realism/package/metadata.py](file:///D:/CODE/Ets2%20Mod%20V2/src/ets2_realism/package/metadata.py#L32-L46) (`_PROMODS_COACH_POLICY_HIGHLIGHT` and `_COMBO_COACH_POLICY_HIGHLIGHT`).
-**Expected:** The 6-region non-EU speed-limiter table (`15` Markdown table lines) is concise and accurate, zero-invented-winter-drop policy and 20-country ProMods non-EU `motorway.urban_limit` parity (`GL`/`PS` preserved at `50`) are clearly explained, and sparse small-island/developing-nation territories are transparently described as D-03 heavy-vehicle/general-island fallbacks rather than claiming separate digitized touring-coach statutes.
-**Why human:** User-facing documentation readability, conciseness, and honest framing of D-03 fallback territories cannot be fully reduced to lexical token assertions (explicitly flagged in `15-06-PLAN.md` Flagged Assumptions, `15-06-SUMMARY.md` `human_judgment: true`, and `COACH-08` transparency prohibition).
-
-### 2. Clean-Room Provenance Sign-Off (`must_haves.prohibitions`)
-
-**Test:** Spot-check a representative sample of the `170` new `"Coach (bus):"` entries in `data/laws/countries/*.json` (e.g., `kz.json`, `in.json`, `pr.json`, `yt.json`, `dm.json`, `gl.json`) and the `86` new `2026-12-26` entries in [data/laws/speed_audit_allowlist.json](file:///D:/CODE/Ets2%20Mod%20V2/data/laws/speed_audit_allowlist.json).
-**Expected:** All statutory rationales reflect primary national statutes, mandatory national speed limiters, or explicit D-03 heavy-vehicle/general-island fallbacks with zero `CC BY-SA`/`ODbL` (`OpenStreetMap`/`westnordost`) or Wikipedia copying.
-**Why human:** Lexical taint scanning passed with `0` violations across `233` files, but judgment-tier clean-room non-copying prohibitions (`must_haves.prohibitions` across `15-01`–`15-06`) require explicit end-of-phase human sign-off per ADR-550 D4 rather than silent absorption into `passed`.
+None remaining — both end-of-phase human verification items from the initial verification report were executed and passed in [15-UAT.md](file:///D:/CODE/Ets2%20Mod%20V2/.planning/phases/ETS2R-15-global-225-225-coach-bus-speed-limit-audit/15-UAT.md) (`status: complete`, `total: 2`, `passed: 2`, `issues: 0`, `pending: 0`):
+1. `COACH-08` documentation clarity, 6-region non-EU table, zero-invented-winter-drop policy, and honest D-03 fallback disclosure → **`result: pass`**.
+2. ADR-550 D4 clean-room primary-statute provenance sign-off across all `170` non-European `Coach (bus):` `statutory_notes[]` and `86` new `speed_audit_allowlist.json` rationales → **`result: pass`**.
 
 ### Gaps Summary
 
-Zero automated gaps found (`10/10` truths verified, `125/125` targeted offline pytest tests passed, `ruff check`, `ruff format --check`, `basedpyright`, `validate_law_registry()`, and `ets2-realism audit taint --json` all passed with `0` errors and `0` taint violations, and `12/12` CONTEXT.md decisions are honored). Status is `human_needed` strictly for the two focused end-of-phase human review/sign-off items above (`COACH-08` prose clarity/D-03 transparency and ADR-550 D4 judgment-tier clean-room provenance prohibitions).
+Zero gaps remaining. All `10/10` observable truths are verified, all `4/4` phase requirements (`COACH-05`, `COACH-06`, `COACH-07`, `COACH-08`) are satisfied, all `6/6` code-review findings (`WR-01`–`WR-04`, `IN-01`–`IN-02` in `15-REVIEW-FIX.md`) are verified directly in code with `124/124` targeted offline pytest tests passing, `ruff check` / `ruff format --check` / `basedpyright` / `ets2-realism registry validate` / `ets2-realism audit taint --json` all pass cleanly (`0` errors, `0` violations), and both human UAT items are signed off (`2/2 passed` in `15-UAT.md`). Phase 15 is ready to proceed.
 
 ---
 
-_Verified: 2026-12-26T23:45:00Z_
+_Verified: 2026-12-27T00:16:00Z_
 _Verifier: the agent (gsd-verifier)_

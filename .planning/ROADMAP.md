@@ -50,7 +50,7 @@ Full phase details archived in [milestones/v2.0-ROADMAP.md](milestones/v2.0-ROAD
 
 ### 🚧 v2.1 — Local ProMods Sync, Global 225-Country Coach Realism & Python 3.14 Branch Coverage
 
-- [ ] **Phase 15: Global 225/225 Coach (`bus`) Speed-Limit Audit** - Clean-room primary-statute Summer & Winter M3 Class III touring-coach (`bus`) speed limits across all 170 remaining non-European territories (`22` ProMods ME/MA/TGS/EU-fringe + `148` global), 3-class `motorway.urban_limit` parity, `225/225` regression pins, allowlist rationales, and synced Coach policy docs.
+- [x] **Phase 15: Global 225/225 Coach (`bus`) Speed-Limit Audit** - Clean-room primary-statute Summer & Winter M3 Class III touring-coach (`bus`) speed limits across all 170 remaining non-European territories (`22` ProMods ME/MA/TGS/EU-fringe + `148` global), 3-class `motorway.urban_limit` parity, `225/225` regression pins, allowlist rationales, and synced Coach policy docs. (completed 2026-12-27)
 - [ ] **Phase 16: Post-Upload Steam Web API Smoke Probe (`PUB-V2X-01`)** - Pure stdlib `publish/smoke_probe.py` verifying post-upload `time_updated` via unauthenticated `ISteamRemoteStorage/GetPublishedFileDetails/v1/` with pre-TOTP capture, bounded retries, warn-by-default receipt/summary telemetry, `--strict-smoke-probe` hard-fail option, and standalone + CLI/workflow wiring.
 - [ ] **Phase 17: 4-Edition Local ProMods Workshop Auto-Sync** - Zero-cloud-secret sequential 4-edition `publish local-sync` (`Core Summer/Winter` + `ProMods Summer 3846827813` & `ProMods Winter 3846828948`) with `profile="promods"` validation, gitignored `state/promods_published.local.json`, DI-injected `ProModsBuildCallback`, `SHA256SUMS.txt`-verified snapshot resolution, changenote synthesis, and PS 5.1-compatible Windows launchers.
 - [ ] **Phase 18: Python 3.14 `sysmon` Branch Coverage, v2.0 Advisories & `2.1.0` Release Polish** - Primary CI upgraded to Python `3.14` with fast `sysmon` `--cov-branch --cov-fail-under=85` (`>= 87%` target), lightweight un-instrumented `compat-py312` job, closure of all 3 minor v2.0 advisory items (`is_junction()`, glob-italic regex, `curl` retries), and atomic `2.1.0` version + doc synchronization.
@@ -71,7 +71,7 @@ Phases execute in numeric order: 15 → 16 → 17 → 18
   3. Offline regression tests in `tests/test_coach_speed_limits.py` pin all `225/225` Summer and Winter `bus` tuples (`55` European + `170` Global = `225`, enforcing `bus <= car`, `winter <= summer`, `max_limit == limit`, `mph` bounds, and 3-class `motorway.urban_limit` parity), `data/laws/speed_audit_allowlist.json` documents clean-room statutory rationales for intentional non-EU `bus` divergences, and `ets2-realism audit taint` passes with `0` violations.
   4. Project and Workshop documentation (`docs/USER_GUIDE.md` §7, `README.md`, and package metadata where applicable) clearly explains the `225/225` global Coach statutory audit, regional non-EU speed-limiter regimes, and zero-invented-winter-drop policy, passing `tests/test_docs_sync.py`.
 
-**Plans**: 6/6 plans executed
+**Plans**: 6/6 plans complete
 
 Plans:
 **Wave 1**
@@ -150,7 +150,7 @@ Plans:
 | 13. Phase B Publishing Primitives & Multi-Day Hidden-Item Verification Spike | v2.0 | 6/6 | Complete | 2026-12-20 |
 | 14. Live Friday Phase B Auto-Publish Cutover & Fallback Hardening | v2.0 | 5/5 | Complete | 2026-12-25 |
 | 14.1. Address v2.0 tech debt: Phase 13-14 info review items, README/ARCHITECTURE sync & release hygiene | v2.0 | 5/5 | Complete | 2026-12-25 |
-| 15. Global 225/225 Coach (`bus`) Speed-Limit Audit | v2.1 | 6/6 | In Progress | - |
+| 15. Global 225/225 Coach (`bus`) Speed-Limit Audit | v2.1 | 6/6 | Complete    | 2026-12-27 |
 | 16. Post-Upload Steam Web API Smoke Probe (`PUB-V2X-01`) | v2.1 | 0/TBD | Not started | - |
 | 17. 4-Edition Local ProMods Workshop Auto-Sync | v2.1 | 0/TBD | Not started | - |
 | 18. Python 3.14 `sysmon` Branch Coverage, v2.0 Advisories & `2.1.0` Release Polish | v2.1 | 0/TBD | Not started | - |

@@ -4,18 +4,18 @@ milestone: v2.1
 milestone_name: Local ProMods Sync, Global 225-Country Coach Realism & Python 3.14 Branch Coverage
 current_phase: 16
 current_phase_name: Post-Upload Steam Web API Smoke Probe (`PUB-V2X-01`)
-status: planned
-stopped_at: Phase 16 context gathered
-last_updated: "2026-12-27T12:18:18.761Z"
+status: executing
+stopped_at: Completed 16-01-PLAN.md
+last_updated: "2026-12-27T12:38:00.000Z"
 last_activity: 2026-12-27
-last_activity_desc: Phase ETS2R-15 complete, transitioned to Phase 16
-state_head: 9ff557ef87f4da4212b4d226167fb70de241f692
+last_activity_desc: Completed 16-01-PLAN.md (pure stdlib publish/smoke_probe.py leaf)
+state_head: 1134b500ee08537c4de195e96e9c802a278d7f69
 progress:
   total_phases: 4
   completed_phases: 1
   total_plans: 11
-  completed_plans: 6
-  percent: 25
+  completed_plans: 7
+  percent: 64
 ---
 
 # Project State
@@ -25,23 +25,23 @@ progress:
 See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-12-27), [.planning/ROADMAP.md](ROADMAP.md), [.planning/REQUIREMENTS.md](REQUIREMENTS.md), and [.planning/MILESTONES.md](MILESTONES.md)
 
 **Core value:** One public, open-source (`MIT` / `CC BY 4.0`), reproducible pipeline generating bug-free **Summer** and **Winter** ETS2 `1.62+` country realism mods and Zero-DDS multi-currency gas-station totems — preserving map-mod geometry, zones, and regions cleanly across Vanilla+DLC, ProMods (`EU + ME + MA + TGS`), and arbitrary global map combos via `ets2-realism compose-local`.
-**Current focus:** Phase 16 — Post-Upload Steam Web API Smoke Probe (`PUB-V2X-01`)
+**Current focus:** Phase ETS2R-16 — Post-Upload Steam Web API Smoke Probe (`PUB-V2X-01`)
 
 ## Current Position
 
-Phase: ETS2R-16 (Post-Upload Steam Web API Smoke Probe (`PUB-V2X-01`)) — READY TO EXECUTE
-Plan: Not started
-Status: Ready to execute
-Last activity: 2026-12-27 — Phase ETS2R-15 complete, transitioned to Phase 16
+Phase: ETS2R-16 (Post-Upload Steam Web API Smoke Probe (`PUB-V2X-01`)) — EXECUTING
+Plan: 2 of 5
+Status: Executing Phase ETS2R-16
+Last activity: 2026-12-27 — Completed 16-01-PLAN.md
 
-Progress: [███░░░░░░░] 25%
+Progress: [██████░░░░] 64%
 
 ## Performance Metrics
 
 ### v2.1 Velocity
-- Total plans completed: 6
-- Average duration: ~7 min active (~13 min wall)
-- Total execution time: ~0.7 hours active (~1.3 hours wall)
+- Total plans completed: 7
+- Average duration: ~7 min active (~12 min wall)
+- Total execution time: ~0.9 hours active (~1.5 hours wall)
 
 ### Shipped Baselines (Archived)
 - **v2.0:** 27 plans (`61` tasks, `15/15` reqs, `~6.8h`, `~15 min`/plan across Phases 11–14.1)
@@ -58,6 +58,7 @@ Progress: [███░░░░░░░] 25%
 | Phase 15 P04 | 5min | 2 tasks | 68 files |
 | Phase 15 P05 | 11min | 2 tasks | 4 files |
 | Phase 15 P06 | 44min | 2 tasks | 5 files |
+| Phase 16 P01 | 9min | 2 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -78,6 +79,7 @@ Key v2.1 architectural decisions locked during research/roadmapping:
 - [Phase 15]: Completed 3-dict 225/225 Coach pin architecture (55 EU + 22 ProMods non-EU + 148 Global Rest) and exact boundary negative checks in tests/test_coach_speed_limits.py
 - [Phase 15]: Kept Core _COACH_POLICY_HIGHLIGHT and render_description_txt() byte-identical (D-11) while updating ProMods (EU + ME + MA + TGS) and Combo (225/225) description.txt highlights
 - [Phase 15]: Expanded docs/USER_GUIDE.md §7 with a compact 6-region non-EU speed-limiter summary table (15 rows <= 20) and transparent D-03 fallback disclosure plus 225/225 README Coach bullet (D-12)
+- [Phase 16]: Implemented pure stdlib + pydantic leaf src/ets2_realism/publish/smoke_probe.py with positional-only SteamWebApiPostTransport, shared _execute_single_probe_attempt(), _NoRedirectHandler 3xx blocking, 256 KiB bounded reads, and Retry-After budget clamping <= 45.0s (16-01)
 
 ### Pending Todos
 
@@ -95,7 +97,7 @@ Key v2.1 architectural decisions locked during research/roadmapping:
 
 ## Session Continuity
 
-Last session: 2026-12-27T00:35:33.990Z
-Stopped at: Phase 16 context gathered
+Last session: 2026-12-27T12:38:00.000Z
+Stopped at: Completed 16-01-PLAN.md
 Resume file: None
-Next action: /gsd-discuss-phase 16
+Next action: Execute 16-02-PLAN.md

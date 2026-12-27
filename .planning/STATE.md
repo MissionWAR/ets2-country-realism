@@ -4,18 +4,18 @@ milestone: v2.1
 milestone_name: Local ProMods Sync, Global 225-Country Coach Realism & Python 3.14 Branch Coverage
 current_phase: 17
 current_phase_name: 4-Edition Local ProMods Workshop Auto-Sync
-status: planned
-stopped_at: Phase 17 context gathered
-last_updated: "2026-12-27T18:56:04.343Z"
-last_activity: 2026-12-27
-last_activity_desc: Phase 16 complete, transitioned to Phase 17
-state_head: 16f3e186a6d3724914f7cac69af1c4a75a1932f5
+status: executing
+stopped_at: Completed 17-01-PLAN.md
+last_updated: "2026-12-27T23:28:07.942Z"
+last_activity: 2026-12-28
+last_activity_desc: Phase ETS2R-17 execution started
+state_head: 15f11853d8500d186814ccefa86c01dbbf6cec69
 progress:
   total_phases: 4
   completed_phases: 2
   total_plans: 16
-  completed_plans: 11
-  percent: 50
+  completed_plans: 12
+  percent: 55
 ---
 
 # Project State
@@ -25,16 +25,16 @@ progress:
 See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-12-27), [.planning/ROADMAP.md](ROADMAP.md), [.planning/REQUIREMENTS.md](REQUIREMENTS.md), and [.planning/MILESTONES.md](MILESTONES.md)
 
 **Core value:** One public, open-source (`MIT` / `CC BY 4.0`), reproducible pipeline generating bug-free **Summer** and **Winter** ETS2 `1.62+` country realism mods and Zero-DDS multi-currency gas-station totems — preserving map-mod geometry, zones, and regions cleanly across Vanilla+DLC, ProMods (`EU + ME + MA + TGS`), and arbitrary global map combos via `ets2-realism compose-local`.
-**Current focus:** Phase 17 — 4-Edition Local ProMods Workshop Auto-Sync
+**Current focus:** Phase ETS2R-17 — 4-Edition Local ProMods Workshop Auto-Sync
 
 ## Current Position
 
-Phase: ETS2R-17 (4-Edition Local ProMods Workshop Auto-Sync) — READY TO EXECUTE
-Plan: Not started
-Status: Ready to execute
-Last activity: 2026-12-27 — Phase 16 complete, transitioned to Phase 17
+Phase: ETS2R-17 (4-Edition Local ProMods Workshop Auto-Sync) — EXECUTING
+Plan: 2 of 5
+Status: Executing Phase ETS2R-17
+Last activity: 2026-12-28 — Phase ETS2R-17 execution started
 
-Progress: [█████░░░░░] 50%
+Progress: [██████░░░░] 55%
 
 ## Performance Metrics
 
@@ -63,6 +63,7 @@ Progress: [█████░░░░░] 50%
 | Phase 16 P03 | 16min | 2 tasks | 4 files |
 | Phase 16 P04 | 9min | 2 tasks | 3 files |
 | Phase 16 P05 | 4min | 2 tasks | 3 files |
+| Phase ETS2R-17 P01 | 18min | 2 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -88,6 +89,8 @@ Key v2.1 architectural decisions locked during research/roadmapping:
 - [Phase 16]: Wired sanitized allowlisted smoke_probe Markdown telemetry across receipt-summary, pr-body, and alert-issue in workflow_summary.py and integrated offline-by-default smoke_probe orchestration, zero-HTTP dry-run/skip bypasses, strict partial-edition isolation, and text/JSON telemetry into local_sync.py (16-03)
 - [Phase 16]: Added standalone publish smoke-probe CLI subcommand, tri-state --smoke-probe/--no-smoke-probe/--strict-smoke-probe flags on publish local-sync (default enabled) and steamcmd-run (default disabled), and 100% live-parser-synced docs/CLI_REFERENCE.md (16-04)
 - [Phase 16]: Forwarded warn-only --smoke-probe to publish steamcmd-run in phase-a-release.yml (Summer/Winter) and workshop-spike.yml (publish-sandbox) with zero --strict-smoke-probe, zero STEAM_WEB_API_KEY, and untouched hard-failure workshop-publish-alert gating locked by workflow contract tests (16-05)
+- [Phase ETS2R-17]: Defined ProModsEditionStatus in publish/promods_sync.py so local_sync.py imports promods_sync.py unidirectionally with zero circular imports
+- [Phase ETS2R-17]: Kept _VersionedEditionState private in publish/ledger.py so ledger.__all__ remains lexicographically sorted while LocalProModsEditionState reuses resolve_next_package_version()
 
 ### Pending Todos
 
@@ -105,7 +108,7 @@ Key v2.1 architectural decisions locked during research/roadmapping:
 
 ## Session Continuity
 
-Last session: 2026-12-27T18:18:54.823Z
-Stopped at: Phase 17 context gathered
+Last session: 2026-12-27T23:28:07.500Z
+Stopped at: Completed 17-01-PLAN.md
 Resume file: None
 Next action: /gsd-discuss-phase 17

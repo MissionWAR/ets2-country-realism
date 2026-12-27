@@ -131,11 +131,11 @@ Plans:
   4. ProMods local sync resolves snapshots via `--snapshots-dir` → Phase A bundle `dist/snapshots/` → `--promods-only` fallback downloading rolling `snapshots-latest` via `gh release download` (all verified via `SHA256SUMS.txt` / `verify_snapshot_file()`), and synthesizes concise plain-text ProMods changenotes (packs discovered, patched country count, weekly changes, `<= 8,000` UTF-8 bytes, zero local path or username leakage).
   5. Windows Task Scheduler / double-click launchers (`scripts/local_workshop_sync.ps1` [PS 5.1 compatible], `scripts/local_workshop_sync.cmd`) and gitignored `scripts/local_workshop_sync.local.json` support ProMods sync and strict smoke-probe settings (`-IncludeProMods` / `-SyncScope`, `-ProModsSummerItemId`, `-ProModsWinterItemId`, `-ModDir`, `-AllowPartialPacks`, `-StrictSmokeProbe`, plus env vars & JSON keys) while preserving `$forbiddenKeys` secret-rejection guards, documented in `docs/WORKSHOP_PUBLISHING.md` and `docs/CLI_REFERENCE.md`.
 
-**Plans**: 5 plans
+**Plans**: 1/5 plans executed
 
 Plans:
 **Wave 1**
-- [ ] 17-01-PLAN.md — Vertical tracer (`profile="promods"` VDF staging in `vdf.py`, `.gitignore` local ledger rule, structural `ledger.py` `_VersionedEditionState` Protocol, AST-pure `promods_sync.py` ledger & tracer + `PMSYNC-01`/`PMSYNC-02` TDD suite)
+- [x] 17-01-PLAN.md — Vertical tracer (`profile="promods"` VDF staging in `vdf.py`, `.gitignore` local ledger rule, structural `ledger.py` `_VersionedEditionState` Protocol, AST-pure `promods_sync.py` ledger & tracer + `PMSYNC-01`/`PMSYNC-02` TDD suite)
 
 **Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 17-02-PLAN.md — 3-tier fail-closed `SHA256SUMS.txt` snapshot resolver (`resolve_promods_snapshots`), strict `all` parity, single-build `SiiDocument` weekly `manifest.sii` restamping (`restamp_promods_manifest_version`), leak-free ProMods changenote synthesis & `run_local_promods_sync()` engine (`PMSYNC-03`, `PMSYNC-04`)
@@ -184,5 +184,5 @@ Plans:
 | 14.1. Address v2.0 tech debt: Phase 13-14 info review items, README/ARCHITECTURE sync & release hygiene | v2.0 | 5/5 | Complete | 2026-12-25 |
 | 15. Global 225/225 Coach (`bus`) Speed-Limit Audit | v2.1 | 6/6 | Complete    | 2026-12-27 |
 | 16. Post-Upload Steam Web API Smoke Probe (`PUB-V2X-01`) | v2.1 | 5/5 | Complete | 2026-12-27 |
-| 17. 4-Edition Local ProMods Workshop Auto-Sync | v2.1 | 0/5 | Planned | - |
+| 17. 4-Edition Local ProMods Workshop Auto-Sync | v2.1 | 1/5 | In Progress | - |
 | 18. Python 3.14 `sysmon` Branch Coverage, v2.0 Advisories & `2.1.0` Release Polish | v2.1 | 0/TBD | Not started | - |

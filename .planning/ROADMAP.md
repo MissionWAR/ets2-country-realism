@@ -100,14 +100,14 @@ Plans:
   3. Operators can invoke standalone `ets2-realism publish smoke-probe`, pass `--smoke-probe` / `--no-smoke-probe` and `--strict-smoke-probe` to `publish local-sync` and `publish steamcmd-run`, and inspect sanitized smoke-probe telemetry in `publish/workflow_summary.py` and `publish/local_sync.py` text, JSON, and Markdown summaries.
   4. Opt-in Cloud Phase B workflows (`.github/workflows/phase-a-release.yml` and `.github/workflows/workshop-spike.yml`) forward `--smoke-probe` cleanly while continuing to pass all `tests/test_publish_workflow.py` security and contract gates.
 
-**Plans**: 1/5 plans complete
+**Plans**: 2/5 plans complete
 
 Plans:
 **Wave 1**
 - [x] 16-01-PLAN.md — Pure stdlib `publish/smoke_probe.py` leaf (`urllib.request` + `ssl`, `_NoRedirectHandler`, `<= 256 KiB` bounded reader, `SmokeProbeResult` DTO, post-upload retry/backoff & clock-skew fallback, AST purity) (`PROBE-01`)
 
 **Wave 2** *(blocked on Wave 1 completion)*
-- [ ] 16-02-PLAN.md — `SteamCmdPublishReceipt.smoke_probe` schema & `_validate_ok_invariants()`, RUF022 `publish/__init__.py` exports, pre-TOTP capture & post-shred polling in `publish/steamcmd.py`, warn vs strict ledger semantics (`PROBE-02`)
+- [x] 16-02-PLAN.md — `SteamCmdPublishReceipt.smoke_probe` schema & `_validate_ok_invariants()`, RUF022 `publish/__init__.py` exports, pre-TOTP capture & post-shred polling in `publish/steamcmd.py`, warn vs strict ledger semantics (`PROBE-02`)
 
 **Wave 3** *(blocked on Wave 2 completion)*
 - [ ] 16-03-PLAN.md — Sanitized allowlisted smoke-probe telemetry in `publish/workflow_summary.py` (`receipt-summary`, `pr-body`, `alert-issue`) and `publish/local_sync.py` orchestration, `LocalSyncSummary` & text renderer (`PROBE-02`, `PROBE-03`)
@@ -167,6 +167,6 @@ Plans:
 | 14. Live Friday Phase B Auto-Publish Cutover & Fallback Hardening | v2.0 | 5/5 | Complete | 2026-12-25 |
 | 14.1. Address v2.0 tech debt: Phase 13-14 info review items, README/ARCHITECTURE sync & release hygiene | v2.0 | 5/5 | Complete | 2026-12-25 |
 | 15. Global 225/225 Coach (`bus`) Speed-Limit Audit | v2.1 | 6/6 | Complete    | 2026-12-27 |
-| 16. Post-Upload Steam Web API Smoke Probe (`PUB-V2X-01`) | v2.1 | 1/5 | In Progress | - |
+| 16. Post-Upload Steam Web API Smoke Probe (`PUB-V2X-01`) | v2.1 | 2/5 | In Progress | - |
 | 17. 4-Edition Local ProMods Workshop Auto-Sync | v2.1 | 0/TBD | Not started | - |
 | 18. Python 3.14 `sysmon` Branch Coverage, v2.0 Advisories & `2.1.0` Release Polish | v2.1 | 0/TBD | Not started | - |

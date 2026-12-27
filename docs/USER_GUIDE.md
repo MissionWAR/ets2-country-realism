@@ -447,7 +447,7 @@ ETS2 Country Realism models the `bus` vehicle class consistently as a modern **M
 | **Sub-Saharan Africa & Western Sahara** | `52` | EAC PSV governors (`KE`/`TZ`/`UG` `80`, `RW` `60`), SADC `100` (`ZA`/`BW`/`NA`/`MZ`/`SZ`/`ZM`), French DOM parity (`RE` `80/90/100`, `YT` `80/90/90`), `LR` `mph`, and strict heavy-vehicle fallback on sparse codes. |
 | **Oceania** | `16` | `AU` Federal **ADR 65/00** `100 km/h` limiter, `NZ` `90 km/h` heavy-vehicle cap, autonomous `NC`/`PF` codes, and Pacific island heavy-vehicle fallback. |
 
-### Key Vanilla + DLC and European ProMods Fixes
+### Key Vanilla + DLC, ProMods, and Global Audit Fixes
 
 - **Zero `bus > car` inversions:** Resolved all live Vanilla + DLC inversions strictly within `bus` without mutating `car` — clamping `ES` expressway `100 -> 90` (*RGC Art. 48*), clamping motorway `urban_limit` in `CZ` (`130 -> 80`), `FI` (`100 -> 80`), `GR` (`100 -> 80`), and `SK` (`100 -> 90`), and correcting `LV` (`50 / 90 / 90 / 90`) and `RO` (`50 / 80 / 90 / 100`, preserving `slow_road: 30`).
 - **Additional statutory corrections:** Updated Belgium (`BE` `70 / 90 / 100`), Kosovo (`XK` `120 -> 100` motorway), Cyprus (`CY` `100` motorway), and Moldova (`MD` `90` touring coach) directly from primary national road-traffic statutes.

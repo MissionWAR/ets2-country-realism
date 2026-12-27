@@ -34,6 +34,7 @@ Complete reference for the `ets2-realism` command-line interface (`ets2_realism.
   - [`publish steamcmd-run`](#publish-steamcmd-run)
   - [`publish finalize-ledger`](#publish-finalize-ledger)
   - [`publish local-sync`](#publish-local-sync)
+  - [`publish smoke-probe`](#publish-smoke-probe)
 - [`fetch`](#fetch)
 - [`compose-local`](#compose-local)
 - [`audit`](#audit)
@@ -111,7 +112,7 @@ Invoking `ets2-realism` (or any command group without a subcommand) prints usage
 | `registry` | `validate`, `snapshot`, `snapshot-verify` | Validate law registries and export/verify v1 realism snapshots | Offline |
 | `package` | `icons`, `promods-icons`, `build`, `promods` | Generate 276×162 icons and build Core or ProMods editions | Offline |
 | `validate` | `workshop`, `local` | Run Offline SCS Workshop Validator and 1.62 realism invariants | Offline |
-| `publish` | `release`, `format-summary`, `gate`, `steamcmd-prep`, `steamcmd-run`, `finalize-ledger`, `local-sync` | Build, validate, anomaly-gate, stage, publish via SteamCMD, locally sync bundles, finalize selective ledgers, and render workflow summaries | Offline (`steamcmd-run` / `local-sync` invoke local `steamcmd` and optional `gh`) |
+| `publish` | `release`, `format-summary`, `gate`, `steamcmd-prep`, `steamcmd-run`, `finalize-ledger`, `local-sync`, `smoke-probe` | Build, validate, anomaly-gate, stage, publish via SteamCMD, locally sync bundles, run read-only Steam Web API smoke probes, finalize selective ledgers, and render workflow summaries | Offline (`steamcmd-run` / `local-sync` invoke local `steamcmd` and optional `gh`; `smoke-probe` and optional `--smoke-probe` perform read-only unauthenticated HTTPS lookups against `api.steampowered.com`) |
 | `fetch` | *(direct)* | Collect multi-provider FX rates and Tier 1/Tier 2 fuel prices concurrently | Online (offline with `--seed-offline`) |
 | `compose-local` | *(direct)* | Compose an offline `zz_ETS2_Realism_ComboPatch_{Summer\|Winter}.scs` | Offline |
 | `audit` | `osm-speeds`, `taint`, `format-summary` | Run quarantined OSM speed-limit drift audits, taint scans, and audit workflow summaries | Online (`osm-speeds`) / Offline (`taint`, `format-summary`) |
@@ -733,9 +734,12 @@ ets2-realism publish steamcmd-run --steamcmd PATH --vdf PATH --edition {summer,w
 | `--package-version` | `str` | `None` | Optional `package_version` recorded on the receipt. |
 | `--bootstrap-timeout` | `float` | `180.0` | Timeout in seconds for `steamcmd +quit` self-update bootstrap. |
 | `--upload-timeout` | `float` | `300.0` | Timeout in seconds for `steamcmd +runscript` upload. |
+| `--smoke-probe` | flag | `False` *(disabled)* | Opt-in read-only unauthenticated Steam Web API post-upload smoke probe (`api.steampowered.com`) confirming live `time_updated` advanced after a confirmed upload (warn-only by default; zero API keys). |
+| `--no-smoke-probe` | flag | `True` *(default disabled)* | Explicitly disable the post-upload Steam Web API smoke probe (zero outbound HTTPS requests; incompatible with `--strict-smoke-probe`). |
+| `--strict-smoke-probe` | flag | `False` | Hard-fail the publish receipt (`ok=False`, exit `1`) if the post-upload smoke probe is not verified. Implicitly enables `--smoke-probe`; incompatible with `--no-smoke-probe`. |
 | `--json` | flag | `False` | Print sanitized `SteamCmdPublishReceipt` JSON to stdout. |
 
-**Exit behavior:** Returns `0` strictly when `receipt.ok is True` (`bootstrap_exit_code == 0`, `exit_code == 0`, explicit `Success.`, non-command-echo `publishedfileid` confirmation, and post-run VDF parity); returns `1` on missing required `STEAM_*` environment variables, invalid inputs, or any failed upload (while still persisting `--receipt-out` when SteamCMD was invoked).
+**Exit behavior:** Returns `0` strictly when `receipt.ok is True` (`bootstrap_exit_code == 0`, `exit_code == 0`, explicit `Success.`, non-command-echo `publishedfileid` confirmation, post-run VDF parity, and verified smoke probe when `--strict-smoke-probe` is active); returns `1` on missing required `STEAM_*` environment variables, invalid inputs (including combining `--no-smoke-probe` with `--strict-smoke-probe`), or any failed upload / strict smoke-probe failure (while still persisting `--receipt-out` when SteamCMD was invoked).
 
 **Examples:**
 
@@ -827,10 +831,13 @@ ets2-realism publish local-sync [OPTIONS]
 | `--dry-run` | flag | `False` | Run fresh local Offline SCS Validation, anomaly gate, and (when item IDs are supplied) `steamcmd-prep` staging preview without invoking SteamCMD upload, writing local state/changelogs, or running git commands. |
 | `--git-commit` | flag | `False` | Opt-in: stage strictly allowlisted release files (`state/published.json`, `state/prices.lock.json`, `CHANGELOG_SUMMER.md`, `CHANGELOG_WINTER.md`) and create a local git commit. |
 | `--git-push` | flag | `False` | Opt-in: run plain `git push` (never `--force`) after `--git-commit`. **Requires `--git-commit`.** |
+| `--smoke-probe` | flag | `True` *(enabled warn-only)* | Run read-only unauthenticated Steam Web API post-upload smoke probe confirming live `time_updated` advanced after confirmed uploads (warn-only by default; zero HTTP requests on `--dry-run`, blocked gate, or skipped editions). |
+| `--no-smoke-probe` | flag | `False` | Disable the post-upload Steam Web API smoke probe (zero Steam Web API HTTPS requests; incompatible with `--strict-smoke-probe`). |
+| `--strict-smoke-probe` | flag | `False` | Hard-fail each edition (exit `1` and block advancing its `state/published.json` entry) if its post-upload smoke probe is not verified. Implicitly enables `--smoke-probe`; incompatible with `--no-smoke-probe`. |
 | `--out` | `Path` | `None` *(stdout)* | Optional atomic output file path for text summary or `--json` payload. |
 | `--json` | flag | `False` | Emit `LocalSyncSummary` as deterministic sorted JSON. |
 
-**Exit behavior:** Returns `0` when all targeted editions succeed, skip idempotently, or pass `--dry-run`; returns `2` when paused by `publish gate` (zero uploads and zero state mutations); returns `1` on `gh` auth/download failures, missing credentials/IDs, invalid flag combinations (`--git-push` without `--git-commit`), SteamCMD auth/upload failure, or git failure.
+**Exit behavior:** Returns `0` when all targeted editions succeed, skip idempotently, or pass `--dry-run`; returns `2` when paused by `publish gate` (zero uploads and zero state mutations); returns `1` on `gh` auth/download failures, missing credentials/IDs, invalid flag combinations (`--git-push` without `--git-commit`, or `--no-smoke-probe` with `--strict-smoke-probe`), SteamCMD auth/upload failure, strict smoke-probe failure, or git failure.
 
 **Examples:**
 
@@ -847,6 +854,44 @@ ets2-realism publish local-sync \
   --winter-item-id 3123456790 \
   --receipts-dir dist/receipts \
   --json
+```
+
+### `publish smoke-probe`
+
+Run a read-only, zero-credential Steam Web API Workshop lookup (`POST https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/` using Python stdlib `urllib.request` with TLS verification, strict endpoint allowlist, no-redirect enforcement, and a `<= 256 KiB` bounded response cap) to verify live Workshop visibility and optionally poll with bounded exponential backoff until `post_time_updated > pre_time_updated`.
+
+**Security contract:** This subcommand requires **zero Steam credentials or Web API keys** and defines zero secret CLI flags; only sanitized allowlisted fields (`publishedfileid`, `status`, `verified`, `pre_time_updated`, `post_time_updated`, `attempts`, `http_status`, `steam_result`, and bounded sanitized `detail`) are emitted.
+
+```bash
+ets2-realism publish smoke-probe --publishedfileid ID [OPTIONS]
+```
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--publishedfileid` | `int` (`> 0`) | *(required)* | Target Steam Workshop `PublishedFileID` to query. |
+| `--pre-time-updated` | `int` (`>= 0`) | `None` | Optional pre-upload Unix epoch `time_updated` baseline. When omitted, performs a one-shot lookup (`result == 1` and `time_updated > 0`); when supplied, polls with bounded backoff until `post_time_updated > pre_time_updated`. |
+| `--max-attempts` | `int` (`> 0`) | `5` | Maximum Steam Web API probe attempts when polling with `--pre-time-updated` (default backoff schedule: `3s`, `6s`, `12s`, `24s` = `45s` total sleep budget). |
+| `--timeout` | `float` (`> 0.0`) | `10.0` | Per-request HTTPS socket timeout in seconds (must be finite and positive). |
+| `--out` | `Path` | `None` *(stdout)* | Optional atomic output file path for probe text summary or `--json` payload (UTF-8 no-BOM LF). |
+| `--json` | flag | `False` | Emit `SmokeProbeResult` as deterministic sorted JSON. |
+
+**Exit behavior:** Returns `0` when verified (`result == 1` and `time_updated > 0` in one-shot mode, or `post_time_updated > pre_time_updated` when `--pre-time-updated` is supplied); returns `1` on stale timestamp (`stale_timestamp`), hidden/private/not-found item (`result == 9` -> `inaccessible_or_private`), API/network/redirect/oversized-response errors (`api_error`), or invalid CLI arguments (`--publishedfileid <= 0`, `--max-attempts <= 0`, non-positive/non-finite `--timeout`, or `--pre-time-updated < 0`).
+
+**Examples:**
+
+```bash
+# One-shot read-only visibility check writing canonical sorted JSON
+ets2-realism publish smoke-probe \
+  --publishedfileid 3123456789 \
+  --json \
+  --out dist/receipts/summer-smoke-probe.json
+
+# Bounded post-upload polling confirming live time_updated advanced past a baseline
+ets2-realism publish smoke-probe \
+  --publishedfileid 3123456789 \
+  --pre-time-updated 1770000000 \
+  --max-attempts 5 \
+  --timeout 10.0
 ```
 
 ---

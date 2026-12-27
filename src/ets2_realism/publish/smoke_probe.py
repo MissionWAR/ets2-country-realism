@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import json
 import math
@@ -12,7 +13,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Final, Literal, Protocol, cast
+from typing import Final, Literal, NoReturn, Protocol, cast
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -129,6 +130,14 @@ class _ReadableBinaryStream(Protocol):
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
     """Reject all HTTP 3xx redirects without following Location headers."""
 
+    @staticmethod
+    def _reject_redirect(fp: object, code: int) -> NoReturn:
+        close_fn = getattr(fp, "close", None)
+        if callable(close_fn):
+            with contextlib.suppress(OSError):
+                close_fn()
+        raise _RedirectBlockedError(code)
+
     def redirect_request(  # type: ignore[override]
         self,
         req: urllib.request.Request,
@@ -138,8 +147,8 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
         headers: Mapping[str, str],
         newurl: str,
     ) -> urllib.request.Request | None:
-        _ = (req, fp, msg, headers, newurl)
-        raise _RedirectBlockedError(code)
+        _ = (req, msg, headers, newurl)
+        self._reject_redirect(fp, code)
 
     def http_error_301(  # type: ignore[override]
         self,
@@ -149,52 +158,13 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
         msg: str,
         headers: Mapping[str, str],
     ) -> object:
-        _ = (req, fp, msg, headers)
-        raise _RedirectBlockedError(code)
+        _ = (req, msg, headers)
+        self._reject_redirect(fp, code)
 
-    def http_error_302(  # type: ignore[override]
-        self,
-        req: urllib.request.Request,
-        fp: object,
-        code: int,
-        msg: str,
-        headers: Mapping[str, str],
-    ) -> object:
-        _ = (req, fp, msg, headers)
-        raise _RedirectBlockedError(code)
-
-    def http_error_303(  # type: ignore[override]
-        self,
-        req: urllib.request.Request,
-        fp: object,
-        code: int,
-        msg: str,
-        headers: Mapping[str, str],
-    ) -> object:
-        _ = (req, fp, msg, headers)
-        raise _RedirectBlockedError(code)
-
-    def http_error_307(  # type: ignore[override]
-        self,
-        req: urllib.request.Request,
-        fp: object,
-        code: int,
-        msg: str,
-        headers: Mapping[str, str],
-    ) -> object:
-        _ = (req, fp, msg, headers)
-        raise _RedirectBlockedError(code)
-
-    def http_error_308(  # type: ignore[override]
-        self,
-        req: urllib.request.Request,
-        fp: object,
-        code: int,
-        msg: str,
-        headers: Mapping[str, str],
-    ) -> object:
-        _ = (req, fp, msg, headers)
-        raise _RedirectBlockedError(code)
+    http_error_302 = http_error_301  # type: ignore[assignment]
+    http_error_303 = http_error_301  # type: ignore[assignment]
+    http_error_307 = http_error_301  # type: ignore[assignment]
+    http_error_308 = http_error_301  # type: ignore[assignment]
 
 
 @dataclass(frozen=True, slots=True)

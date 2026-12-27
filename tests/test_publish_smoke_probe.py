@@ -294,16 +294,31 @@ def test_smoke_probe_no_redirect_handler_blocks_3xx(status_code: int) -> None:
 
     handler = _NoRedirectHandler()
     req = urllib.request.Request(STEAM_WEB_API_PUBLISHED_FILE_DETAILS_URL, method="POST")
+    fp_redirect = io.BytesIO(b"")
     with pytest.raises(_RedirectBlockedError) as exc_info:
         handler.redirect_request(
             req,
-            io.BytesIO(b""),
+            fp_redirect,
             status_code,
             "Redirect",
             {"Location": "http://169.254.169.254/latest/meta-data/"},  # type: ignore[arg-type]
             "http://169.254.169.254/latest/meta-data/",
         )
     assert exc_info.value.status_code == status_code
+    assert fp_redirect.closed is True
+
+    fp_http_err = io.BytesIO(b"")
+    http_error_method = getattr(handler, f"http_error_{status_code}")
+    with pytest.raises(_RedirectBlockedError) as err_exc_info:
+        http_error_method(
+            req,
+            fp_http_err,
+            status_code,
+            "Redirect",
+            {"Location": "http://169.254.169.254/latest/meta-data/"},
+        )
+    assert err_exc_info.value.status_code == status_code
+    assert fp_http_err.closed is True
 
     def transport_3xx(
         url: str,

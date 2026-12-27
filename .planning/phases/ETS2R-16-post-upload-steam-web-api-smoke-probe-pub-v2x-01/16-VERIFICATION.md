@@ -1,7 +1,7 @@
 ---
 phase: ETS2R-16-post-upload-steam-web-api-smoke-probe-pub-v2x-01
-verified: 2026-12-27T17:44:00Z
-status: human_needed
+verified: 2026-12-27T17:56:00Z
+status: passed
 score: 12/12 must-haves verified
 covered_files:
   - ".github/workflows/phase-a-release.yml"
@@ -18,6 +18,7 @@ covered_files:
   - ".planning/phases/ETS2R-16-post-upload-steam-web-api-smoke-probe-pub-v2x-01/16-05-SUMMARY.md"
   - ".planning/phases/ETS2R-16-post-upload-steam-web-api-smoke-probe-pub-v2x-01/16-REVIEW-FIX.md"
   - ".planning/phases/ETS2R-16-post-upload-steam-web-api-smoke-probe-pub-v2x-01/16-SECURITY.md"
+  - ".planning/phases/ETS2R-16-post-upload-steam-web-api-smoke-probe-pub-v2x-01/16-UAT.md"
   - "docs/CLI_REFERENCE.md"
   - "src/ets2_realism/cli/publish_cmd.py"
   - "src/ets2_realism/publish/__init__.py"
@@ -30,41 +31,22 @@ covered_files:
   - "tests/test_publish_steamcmd.py"
   - "tests/test_publish_workflow.py"
   - "tests/test_workflow_summary.py"
-covered_digest: "v5:sha256:044798ebc11587e44c4d6dac3fa2eb8de0b9ffc2014fa82818a30331e03b8c02"
+covered_digest: "v5:sha256:8793957f7f0e67bda2bf12222c37becbf806fd1ac21ca9ce7991c426def9c674"
 behavior_unverified: 0
 overrides_applied: 0
 decision_coverage:
   honored: 17
   total: 17
   not_honored: []
-re_verification:
-  previous_status: gaps_found
-  previous_score: 8/12
-  gaps_closed:
-    - "run_post_upload_smoke_probe() handles transient HTTP 429/5xx/timeouts/connection/HTTP-protocol errors cleanly within the 5-attempt retry budget without crashing, and classifies non-1 Steam item error codes cleanly as api_error (CR-01 commit b06ae0c, WR-01 commit c119357)."
-    - "run_steamcmd_publish() never aborts uploads on pre-upload probe errors (Hook A) and never loses confirmed receipts or blocks state/published.json advancement on transient Steam Web API errors in warn-by-default mode (Hook B) (CR-01 commit b06ae0c, WR-03 commit ebddf5d, IN-02 commit a07cfdd)."
-    - "query_published_file_details() enforces an exact allowlist for https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/, blocks HTTP 3xx redirects without leaking sockets, and caps response reads safely at <= 256 KiB (WR-02 commit f259882, WR-03 commit ebddf5d, WR-05 commit b8837b2)."
-    - "SteamCmdPublishReceipt._validate_ok_invariants() prevents tampered strict-mode receipts (including mismatched publishedfileid) from passing validation and advancing state/published.json (WR-04 commit b569ceb)."
-  gaps_remaining: []
-  regressions: []
-human_verification:
-  - test: "On a network-enabled host, run `uv run --offline ets2-realism publish smoke-probe --publishedfileid 3677355841 --json` (and optionally against Winter `3677360442`)."
-    expected: "Exits 0, emits canonical sorted UTF-8 no-BOM LF JSON with `status: \"verified\"`, `verified: true`, `http_status: 200`, `steam_result: 1`, `post_time_updated > 0`, and zero credentials or API keys required."
-    why_human: "Offline pytest defaults to `-m \"not live_network\"` with injectable transports; verifying live Valve `api.steampowered.com` HTTPS response parsing requires a real outbound network request (`16-VALIDATION.md` Manual-Only Verifications)."
-  - test: "Review and sign off all 6 ADR-550 D4 judgment-tier prohibitions across `16-01-PLAN.md`..`16-05-PLAN.md` (zero API keys/auth headers, warn-by-default non-rollback after CR-01/WR-03 fix, zero HTTP on `smoke_probe=False`/failed upload/`--dry-run`/skips, zero credential CLI flags, and zero warn-only `workshop-publish-alert` spam)."
-    expected: "Confirm every prohibition holds cleanly in code and workflow configuration."
-    why_human: "ADR-550 D4 requires explicit end-of-phase human sign-off on `verification: judgment` prohibitions before marking the phase `passed`."
-  - test: "Confirm `WR-06` necessity sign-off (`16-REVIEW-FIX.md`, commit `0bc12d1`): removing the unused `include_detail: bool = True` parameter from `_format_smoke_probe_inline()` in `src/ets2_realism/publish/workflow_summary.py` matches intended telemetry behavior (always including sanitized `detail` when non-empty across `receipt-summary`, `pr-body`, and `alert-issue`)."
-    expected: "Confirm the simplified signature `_format_smoke_probe_inline(probe: SmokeProbeResult) -> str` is appropriate and no future caller needs a `detail`-omitting toggle."
-    why_human: "`16-REVIEW-FIX.md` flagged `WR-06` as `fixed: requires human verification (Category: necessity)`."
+re_verification: true
 ---
 
 # Phase 16: Post-Upload Steam Web API Smoke Probe (`PUB-V2X-01`) Verification Report
 
 **Phase Goal:** Maintainer and automated workflows receive read-only, zero-dependency post-upload Steam Workshop visibility confirmation proving live `time_updated` advanced after `workshop_build_item` without risking TOTP expiry, weakening AST DAG isolation walls, or rolling back confirmed uploads on transient CDN lag.
-**Verified:** 2026-12-27T17:44:00Z
-**Status:** human_needed
-**Re-verification:** Yes — after code-review fixes (`16-REVIEW-FIX.md`, commits `b06ae0c`..`0bc12d1`, `9/9` fixed) and ASVS Level 2 security verification (`16-SECURITY.md`, `14/14` closed, `threats_open: 0`)
+**Verified:** 2026-12-27T17:56:00Z
+**Status:** passed
+**Re-verification:** Yes — after code-review fixes (`16-REVIEW-FIX.md`, commits `b06ae0c`..`0bc12d1`, `9/9` fixed), ASVS Level 2 security verification (`16-SECURITY.md`, `14/14` closed, `threats_open: 0`), live Valve Steam Web API probe confirmation, and completed human UAT sign-off (`16-UAT.md`, `status: complete`, `3/3 passed`)
 
 ## Re-Verification Delta Summary
 
@@ -81,7 +63,10 @@ human_verification:
   - **`IN-02` (`a07cfdd`):** `run_steamcmd_publish()` computes `skipped_probe` once after Hook A (`steamcmd.py:732-740`) and reuses it across all 5 early-return failure paths and the post-`finally` failed-upload branch (`L805, 829, 862, 916, 940, 1005`).
 - **ASVS Level 2 security verification (`16-SECURITY.md`):** `14/14` threats closed (`T-16-01`..`T-16-13`, `T-16-SC`), `threats_open: 0`, `status: verified`.
 - **Regressions:** None (`256 passed in 92.62s` across 7 core test suites + `5 passed` in `tests/test_publish_local_sync.py -k "smoke_probe or barrel"` = `261` passing tests; `ruff check`, `ruff format --check`, `basedpyright`, and `ets2-realism audit taint --json` all passed with `0` errors and `0` violations).
-- **Remaining gate before `passed`:** `3` end-of-phase human verification items (live Steam Web API public item smoke probe, ADR-550 D4 judgment-tier prohibitions sign-off, and `WR-06` necessity sign-off).
+- **Human UAT sign-off (`16-UAT.md`, `status: complete`, `3/3 passed`, `0` pending):**
+  - Item 1 (Live Steam Web API read-only probe): `3846827813` (`post_time_updated=1795799387`) & `3846828948` (`post_time_updated=1795799507`) exited `0` (`status="verified"`, `http_status=200`, `steam_result=1`, `attempts=1`); non-public IDs `3677355841` & `3677360442` exited `1` fail-fast on attempt `1` (`status="inaccessible_or_private"`, `steam_result=9`) -> **`result: pass`**.
+  - Item 2 (ADR-550 D4 judgment-tier prohibitions sign-off across `16-01`..`16-05`) -> **`result: pass`**.
+  - Item 3 (`WR-06` necessity sign-off for commit `0bc12d1`) -> **`result: pass`**.
 
 ## Goal Achievement
 
@@ -102,7 +87,7 @@ human_verification:
 | 11 | `docs/CLI_REFERENCE.md` documents `publish smoke-probe` (TOC, Command Overview, options, exit behavior, examples) plus `--smoke-probe`, `--no-smoke-probe`, and `--strict-smoke-probe` on both `publish steamcmd-run` and `publish local-sync` in UTF-8 no-BOM LF-only encoding, passing `tests/test_docs_sync.py` and `tests/test_license_taint_gate.py` (ROADMAP SC-3 / PROBE-03). | ✓ VERIFIED | Direct inspection of [CLI_REFERENCE.md](file:///D:/CODE/Ets2%20Mod%20V2/docs/CLI_REFERENCE.md#L834-L895); `tests/test_docs_sync.py`, `tests/test_license_taint_gate.py`, and `ets2-realism audit taint --json` (`233 files, 0 violations`) all pass. |
 | 12 | `.github/workflows/phase-a-release.yml` (`publish-workshop-summer`, `publish-workshop-winter`) and `.github/workflows/workshop-spike.yml` (`publish-sandbox`) forward warn-only `--smoke-probe` (never `--strict-smoke-probe`, zero `STEAM_WEB_API_KEY`), keeping `finalize-release` `workshop-publish-alert` triggers strictly on hard failures and passing all `tests/test_publish_workflow.py` security/contract gates (ROADMAP SC-4 / D-16, D-17). | ✓ VERIFIED | Direct inspection of [phase-a-release.yml](file:///D:/CODE/Ets2%20Mod%20V2/.github/workflows/phase-a-release.yml#L375-L386), [phase-a-release.yml](file:///D:/CODE/Ets2%20Mod%20V2/.github/workflows/phase-a-release.yml#L528-L539), [phase-a-release.yml](file:///D:/CODE/Ets2%20Mod%20V2/.github/workflows/phase-a-release.yml#L738-L746), and [workshop-spike.yml](file:///D:/CODE/Ets2%20Mod%20V2/.github/workflows/workshop-spike.yml#L186-L196); `tests/test_publish_workflow.py` passes and indirect `CR-01` crash risk is eliminated by `b06ae0c`. |
 
-**Score:** 12/12 truths verified (0 present, behavior-unverified; 3 human verification items pending)
+**Score:** 12/12 truths verified (0 present, behavior-unverified; 3/3 human UAT items passed in `16-UAT.md`)
 
 ### Advisory (New Scope, Unevidenced)
 
@@ -118,12 +103,12 @@ All 6 `must_haves.prohibitions` across `16-01-PLAN.md`–`16-05-PLAN.md` are `ve
 
 | Plan / Req | Category | Prohibition Statement | Verification Status |
 | --- | --- | --- | --- |
-| `16-01` (`PROBE-01`) | `values` | MUST NOT require or transmit Steam Web API keys (`STEAM_WEB_API_KEY`), `Authorization` headers, or cookies. | ⚠️ **unverified-prohibition — human review recommended** (automated checks pass: `_build_request_payload()` sends only `Content-Type`/`Accept`/`User-Agent`, zero `STEAM_WEB_API_KEY` across codebase/workflows). |
-| `16-02` (`PROBE-02`) | `safety` | MUST NOT roll back confirmed SteamCMD uploads or block `state/published.json` advancement on transient Steam Web API lag in default warn-only mode (`strict_smoke_probe=False`). | ⚠️ **unverified-prohibition — human review recommended** (`CR-01`/`WR-03` closed: automated checks including `test_run_steamcmd_publish_smoke_probe_handles_http_client_exceptions` and `test_run_steamcmd_publish_smoke_probe_warn_vs_strict_and_ledger_finalization` pass). |
-| `16-02` (`PROBE-02`) | `safety` | MUST NOT dispatch any outbound HTTP requests to `api.steampowered.com` when `smoke_probe=False` or after a failed SteamCMD upload. | ⚠️ **unverified-prohibition — human review recommended** (automated checks pass across `smoke_probe=False` and all 7 SteamCMD failure modes in `tests/test_publish_steamcmd.py`). |
-| `16-03` (`PROBE-02`) | `safety` | MUST NOT dispatch any outbound HTTP requests to `api.steampowered.com` during `--dry-run`, gate-blocked, `skipped_unchanged`, or `skipped_not_targeted` runs in `run_local_workshop_sync()`. | ⚠️ **unverified-prohibition — human review recommended** (automated checks pass in `test_local_sync_smoke_probe_zero_http_bypasses_dry_run_gate_and_skips`). |
-| `16-04` (`PROBE-03`) | `values` | MUST NOT add any credential or Steam Web API key CLI flags (`--api-key`, `--password`, `--shared-secret`, `--token`) to `publish smoke-probe`, `publish steamcmd-run`, or `publish local-sync`. | ⚠️ **unverified-prohibition — human review recommended** (automated live `build_parser()` introspection passes). |
-| `16-05` (`PROBE-03`) | `transparency` | MUST NOT open or retain the `workshop-publish-alert` GitHub issue solely because of a warn-only smoke-probe warning in `.github/workflows/phase-a-release.yml`. | ⚠️ **unverified-prohibition — human review recommended** (`CR-01` closed + YAML `if:` triggers in `finalize-release` verified strictly hard-failure-gated by `test_phase_a_and_spike_workflows_forward_warn_only_smoke_probe_without_alert_spam`). |
+| `16-01` (`PROBE-01`) | `values` | MUST NOT require or transmit Steam Web API keys (`STEAM_WEB_API_KEY`), `Authorization` headers, or cookies. | ✓ **SIGNED OFF (`result: pass`)** — `16-UAT.md` Test #2 (automated checks pass + live unauthenticated Valve probe confirmed). |
+| `16-02` (`PROBE-02`) | `safety` | MUST NOT roll back confirmed SteamCMD uploads or block `state/published.json` advancement on transient Steam Web API lag in default warn-only mode (`strict_smoke_probe=False`). | ✓ **SIGNED OFF (`result: pass`)** — `16-UAT.md` Test #2 (`CR-01`/`WR-03` closed + `test_run_steamcmd_publish_smoke_probe_handles_http_client_exceptions` & warn/strict ledger tests pass). |
+| `16-02` (`PROBE-02`) | `safety` | MUST NOT dispatch any outbound HTTP requests to `api.steampowered.com` when `smoke_probe=False` or after a failed SteamCMD upload. | ✓ **SIGNED OFF (`result: pass`)** — `16-UAT.md` Test #2 (automated checks pass across `smoke_probe=False` and all 7 SteamCMD failure modes). |
+| `16-03` (`PROBE-02`) | `safety` | MUST NOT dispatch any outbound HTTP requests to `api.steampowered.com` during `--dry-run`, gate-blocked, `skipped_unchanged`, or `skipped_not_targeted` runs in `run_local_workshop_sync()`. | ✓ **SIGNED OFF (`result: pass`)** — `16-UAT.md` Test #2 (`test_local_sync_smoke_probe_zero_http_bypasses_dry_run_gate_and_skips` passes). |
+| `16-04` (`PROBE-03`) | `values` | MUST NOT add any credential or Steam Web API key CLI flags (`--api-key`, `--password`, `--shared-secret`, `--token`) to `publish smoke-probe`, `publish steamcmd-run`, or `publish local-sync`. | ✓ **SIGNED OFF (`result: pass`)** — `16-UAT.md` Test #2 (live `build_parser()` introspection passes). |
+| `16-05` (`PROBE-03`) | `transparency` | MUST NOT open or retain the `workshop-publish-alert` GitHub issue solely because of a warn-only smoke-probe warning in `.github/workflows/phase-a-release.yml`. | ✓ **SIGNED OFF (`result: pass`)** — `16-UAT.md` Test #2 (`CR-01` closed + `test_phase_a_and_spike_workflows_forward_warn_only_smoke_probe_without_alert_spam` passes). |
 
 ### Required Artifacts
 
@@ -170,7 +155,7 @@ All 6 `must_haves.prohibitions` across `16-01-PLAN.md`–`16-05-PLAN.md` are `ve
 | Debt-marker scan across all 14 Phase 16 files | `git grep -n -E '\b(TBD\|FIXME\|XXX\|TODO\|HACK\|PLACEHOLDER)\b' -- ...` | `0` matches (exit 1) | ✓ PASS |
 | Zero dependency drift (`pyproject.toml`, `uv.lock`) | `git diff --name-only 5fe044aa..HEAD -- pyproject.toml uv.lock` | Empty output (exit 0) | ✓ PASS |
 | Empirical re-verification of all fixed defects (`CR-01`, `WR-01`–`WR-06`, `IN-01`) | `uv run --offline python -u -` running targeted probes against `smoke_probe.py`, `steamcmd.py`, and `workflow_summary.py` | `CR01: api_error False`, `WR01: api_error 2`, `WR02: REJECTED` + canonical URL, `WR03: verified True 1770000100`, `WR04: REJECTED`, `WR05: BLOCKED fp.closed=True code=302`, `WR06_SIG: ['probe']`, `IN01: has_cr=False detail_line=['Detail: foo bar']` (exit 0) | ✓ PASS |
-| Live Steam Web API read-only lookup (`3677355841`) | `uv run --offline ets2-realism publish smoke-probe --publishedfileid 3677355841 --json` | Deferred to end-of-phase human UAT (requires real outbound HTTPS to `api.steampowered.com`) | ? SKIP |
+| Live Steam Web API read-only lookup (`3846827813`, `3846828948` & `3677355841`, `3677360442`) | `uv run --offline ets2-realism publish smoke-probe --publishedfileid 3846827813 --json` (+ `3846828948`, `3677355841`, `3677360442`) | Public items `3846827813` (`1795799387`) & `3846828948` (`1795799507`) exited `0` (`verified`, `http_status=200`, `steam_result=1`, `attempts=1`); non-public IDs `3677355841` & `3677360442` exited `1` fail-fast on attempt `1` (`inaccessible_or_private`, `steam_result=9`) | ✓ PASS |
 
 ### Probe Execution
 
@@ -180,9 +165,9 @@ N/A — Phase 16 declares no `scripts/*/tests/probe-*.sh` shell probes.
 
 | Requirement | Source Plan(s) | Description | Status | Evidence |
 | --- | --- | --- | --- | --- |
-| `PROBE-01` | `16-01` | Pure stdlib `publish/smoke_probe.py` leaf (`urllib.request` + `ssl`, no-redirect, strict allowlist, bounded read, injectable transport/sleeper, zero new deps, AST wall, bounded polling & error handling) | ? NEEDS HUMAN (automated ✓ SATISFIED) | All automated unit, security (`T-16-01`..`T-16-04`), AST purity, and `CR-01`/`WR-01`–`WR-03`/`WR-05`/`IN-01` regression checks pass; awaiting live `api.steampowered.com` lookup & ADR-550 D4 sign-off in UAT. |
-| `PROBE-02` | `16-02, 16-03` | Pre-TOTP capture & post-shred polling in `publish/steamcmd.py`, backward-compatible `SteamCmdPublishReceipt.smoke_probe`, warn-by-default non-rollback, strict-mode hard-fail, zero-HTTP dry-run/skip bypasses | ? NEEDS HUMAN (automated ✓ SATISFIED) | All automated integration, ordering, shredding (`T-16-05`–`T-16-07`, `T-16-09`), and `CR-01`/`WR-04`/`IN-02` regression checks pass; awaiting ADR-550 D4 prohibition sign-off in UAT. |
-| `PROBE-03` | `16-03, 16-04, 16-05` | Sanitized telemetry in `workflow_summary.py` & `local_sync.py`, standalone `publish smoke-probe`, tri-state CLI flags, synced `docs/CLI_REFERENCE.md`, warn-only `--smoke-probe` in `phase-a-release.yml` & `workshop-spike.yml` | ? NEEDS HUMAN (automated ✓ SATISFIED) | All CLI, docs-sync, telemetry, security (`T-16-08`, `T-16-10`–`T-16-13`), and workflow contract checks pass; awaiting live `publish smoke-probe`, `WR-06` necessity, and ADR-550 D4 sign-off in UAT. |
+| `PROBE-01` | `16-01` | Pure stdlib `publish/smoke_probe.py` leaf (`urllib.request` + `ssl`, no-redirect, strict allowlist, bounded read, injectable transport/sleeper, zero new deps, AST wall, bounded polling & error handling) | ✓ SATISFIED | All automated unit, security (`T-16-01`..`T-16-04`), AST purity, and `CR-01`/`WR-01`–`WR-03`/`WR-05`/`IN-01` checks pass; live Valve `api.steampowered.com` lookup & ADR-550 D4 sign-off passed in `16-UAT.md`. |
+| `PROBE-02` | `16-02, 16-03` | Pre-TOTP capture & post-shred polling in `publish/steamcmd.py`, backward-compatible `SteamCmdPublishReceipt.smoke_probe`, warn-by-default non-rollback, strict-mode hard-fail, zero-HTTP dry-run/skip bypasses | ✓ SATISFIED | All automated integration, ordering, shredding (`T-16-05`–`T-16-07`, `T-16-09`), and `CR-01`/`WR-04`/`IN-02` checks pass; ADR-550 D4 prohibitions passed in `16-UAT.md`. |
+| `PROBE-03` | `16-03, 16-04, 16-05` | Sanitized telemetry in `workflow_summary.py` & `local_sync.py`, standalone `publish smoke-probe`, tri-state CLI flags, synced `docs/CLI_REFERENCE.md`, warn-only `--smoke-probe` in `phase-a-release.yml` & `workshop-spike.yml` | ✓ SATISFIED | All CLI, docs-sync, telemetry, security (`T-16-08`, `T-16-10`–`T-16-13`), workflow contracts, live `publish smoke-probe`, `WR-06` necessity, and ADR-550 D4 sign-off passed in `16-UAT.md`. |
 
 **Orphaned requirements in `REQUIREMENTS.md` for Phase 16:** None (`PROBE-01`, `PROBE-02`, `PROBE-03` are all claimed and verified).
 
@@ -194,31 +179,16 @@ N/A — Phase 16 declares no `scripts/*/tests/probe-*.sh` shell probes.
 
 ### Human Verification Required
 
-### 1. Live Steam Web API Public Workshop Item Smoke Probe (`PROBE-01` / `PROBE-03`)
-
-**Test:** On a network-enabled host, run `uv run --offline ets2-realism publish smoke-probe --publishedfileid 3677355841 --json` (and optionally against Winter `3677360442`).
-**Expected:** Exits `0`, emits canonical sorted UTF-8 no-BOM LF JSON with `status: "verified"`, `verified: true`, `http_status: 200`, `steam_result: 1`, `post_time_updated > 0`, and zero credentials or API keys required.
-**Why human:** Offline `pytest` runs with `-m "not live_network"` and injectable fake transports; verifying live Valve `api.steampowered.com` response parsing requires a real outbound HTTPS request (`16-VALIDATION.md` Manual-Only Verifications).
-
-### 2. ADR-550 D4 Judgment-Tier Prohibitions Sign-Off (`PROBE-01`, `PROBE-02`, `PROBE-03`)
-
-**Test:** Review all 6 judgment-tier prohibitions across `16-01-PLAN.md`–`16-05-PLAN.md` (unauthenticated zero-API-key probe, warn-by-default non-rollback semantics after `CR-01`/`WR-03` closure, zero HTTP on `smoke_probe=False`/failed upload/`--dry-run`/skips, zero credential CLI flags, and zero warn-only `workshop-publish-alert` spam).
-**Expected:** Confirm every prohibition holds cleanly in code and workflow configuration.
-**Why human:** ADR-550 D4 requires explicit human sign-off on `verification: judgment` prohibitions before marking the phase `passed`.
-
-### 3. `WR-06` Necessity Sign-Off (`16-REVIEW-FIX.md`, commit `0bc12d1`)
-
-**Test:** Review the removal of the unused `include_detail: bool = True` parameter from `_format_smoke_probe_inline(probe: SmokeProbeResult) -> str` in [workflow_summary.py](file:///D:/CODE/Ets2%20Mod%20V2/src/ets2_realism/publish/workflow_summary.py#L211-L230).
-**Expected:** Confirm always rendering sanitized `detail` (when non-empty) across `receipt-summary`, `pr-body`, and `alert-issue` matches intended telemetry behavior and no caller requires a `detail`-suppression parameter.
-**Why human:** `16-REVIEW-FIX.md` marked `WR-06` as `fixed: requires human verification (Category: necessity)`.
+None remaining — all 3 end-of-phase human verification items were executed and passed in [16-UAT.md](file:///D:/CODE/Ets2%20Mod%20V2/.planning/phases/ETS2R-16-post-upload-steam-web-api-smoke-probe-pub-v2x-01/16-UAT.md) (`status: complete`, `total: 3`, `passed: 3`, `issues: 0`, `pending: 0`):
+1. Live Steam Web API read-only probe (`3846827813`, `3846828948` verified + `3677355841`, `3677360442` fail-fast `result=9`) -> **`result: pass`**.
+2. ADR-550 D4 judgment-tier prohibitions sign-off (`16-01`–`16-05`) -> **`result: pass`**.
+3. `WR-06` necessity sign-off (`16-REVIEW-FIX.md`, commit `0bc12d1`) -> **`result: pass`**.
 
 ### Gaps Summary
 
-Zero automated code or security gaps remain. All 4 previously failed gaps (`CR-01`, `WR-01`–`WR-05`) plus `WR-06`, `IN-01`, and `IN-02` are verified fixed directly in code, via live offline empirical spot-checks, and by `261` passing offline tests (`256 + 5`), `ruff check`, `ruff format --check`, `basedpyright` (`0` errors), and `ets2-realism audit taint --json` (`0` violations across `233` files), with `14/14` ASVS Level 2 security threats closed (`threats_open: 0` in `16-SECURITY.md`).
-
-The report resolves to **`status: human_needed`** (`12/12` automated must-haves verified) pending end-of-phase human UAT sign-off on the 3 items above (following the same workflow standard as Phase 15 before `15-UAT.md` completion).
+Zero gaps remaining. All `12/12` observable truths are verified, all `3/3` phase requirements (`PROBE-01`, `PROBE-02`, `PROBE-03`) are satisfied, all `9/9` code-review findings (`CR-01`, `WR-01`–`WR-06`, `IN-01`–`IN-02` in `16-REVIEW-FIX.md`) are verified fixed with `261` passing offline tests, `ruff check` / `ruff format --check` / `basedpyright` / `ets2-realism audit taint --json` all pass cleanly (`0` errors, `0` violations), `14/14` ASVS Level 2 security threats are closed (`threats_open: 0` in `16-SECURITY.md`), and all `3/3` human UAT items are signed off in `16-UAT.md`. Phase 16 is ready to complete and transition to Phase 17.
 
 ---
 
-_Verified: 2026-12-27T17:44:00Z_
+_Verified: 2026-12-27T17:56:00Z_
 _Verifier: the agent (gsd-verifier)_

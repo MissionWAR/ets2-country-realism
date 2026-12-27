@@ -100,7 +100,7 @@ Plans:
   3. Operators can invoke standalone `ets2-realism publish smoke-probe`, pass `--smoke-probe` / `--no-smoke-probe` and `--strict-smoke-probe` to `publish local-sync` and `publish steamcmd-run`, and inspect sanitized smoke-probe telemetry in `publish/workflow_summary.py` and `publish/local_sync.py` text, JSON, and Markdown summaries.
   4. Opt-in Cloud Phase B workflows (`.github/workflows/phase-a-release.yml` and `.github/workflows/workshop-spike.yml`) forward `--smoke-probe` cleanly while continuing to pass all `tests/test_publish_workflow.py` security and contract gates.
 
-**Plans**: 4/5 plans complete
+**Plans**: 5/5 plans complete
 
 Plans:
 **Wave 1**
@@ -116,7 +116,7 @@ Plans:
 - [x] 16-04-PLAN.md — Standalone `publish smoke-probe` CLI, tri-state `--smoke-probe`/`--no-smoke-probe` & `--strict-smoke-probe` flags on `publish local-sync` / `publish steamcmd-run`, and `docs/CLI_REFERENCE.md` sync (`PROBE-03`)
 
 **Wave 5** *(blocked on Wave 4 completion)*
-- [ ] 16-05-PLAN.md — Warn-only `--smoke-probe` forwarding in `.github/workflows/phase-a-release.yml` & `.github/workflows/workshop-spike.yml` with alert-isolation contract tests (`PROBE-03`)
+- [x] 16-05-PLAN.md — Warn-only `--smoke-probe` forwarding in `.github/workflows/phase-a-release.yml` & `.github/workflows/workshop-spike.yml` with alert-isolation contract tests (`PROBE-03`)
 
 ### Phase 17: 4-Edition Local ProMods Workshop Auto-Sync
 
@@ -167,6 +167,6 @@ Plans:
 | 14. Live Friday Phase B Auto-Publish Cutover & Fallback Hardening | v2.0 | 5/5 | Complete | 2026-12-25 |
 | 14.1. Address v2.0 tech debt: Phase 13-14 info review items, README/ARCHITECTURE sync & release hygiene | v2.0 | 5/5 | Complete | 2026-12-25 |
 | 15. Global 225/225 Coach (`bus`) Speed-Limit Audit | v2.1 | 6/6 | Complete    | 2026-12-27 |
-| 16. Post-Upload Steam Web API Smoke Probe (`PUB-V2X-01`) | v2.1 | 4/5 | In Progress | - |
+| 16. Post-Upload Steam Web API Smoke Probe (`PUB-V2X-01`) | v2.1 | 5/5 | Complete | 2026-12-27 |
 | 17. 4-Edition Local ProMods Workshop Auto-Sync | v2.1 | 0/TBD | Not started | - |
 | 18. Python 3.14 `sysmon` Branch Coverage, v2.0 Advisories & `2.1.0` Release Polish | v2.1 | 0/TBD | Not started | - |

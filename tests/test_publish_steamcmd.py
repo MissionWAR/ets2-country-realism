@@ -3749,3 +3749,247 @@ def test_run_steamcmd_publish_totp_threads_auth_mode_for_invalid_password(
     assert receipt.auth_failure_reason == "invalid_password"
     assert receipt.error_summary is not None
     assert "steamcmd.exe +login <user>" not in receipt.error_summary
+
+
+# ---------------------------------------------------------------------------
+# Phase 16 (Plan 16-02): SteamCmdPublishReceipt smoke_probe & barrel exports
+# ---------------------------------------------------------------------------
+
+
+def test_receipt_v20_backward_compat_omitting_smoke_probe(tmp_path: Path) -> None:
+    """D-11/D-12: Legacy v2.0 receipt JSON lacking 'smoke_probe' loads with smoke_probe=None."""
+    import json
+
+    from ets2_realism.publish.smoke_probe import SmokeProbeResult
+
+    legacy_payload = {
+        "auth_failure_reason": None,
+        "auth_mode": "totp",
+        "bootstrap_exit_code": 0,
+        "diagnostics": ["Committing update...Success."],
+        "edition": "summer",
+        "error_summary": None,
+        "exit_code": 0,
+        "layout": "dir",
+        "ok": True,
+        "package_version": "1.62-2026.51",
+        "payload_sha256": "a" * 64,
+        "publishedfileid": 3123456789,
+        "publishedfileid_confirmed": True,
+        "schema_version": 1,
+        "success_confirmed": True,
+        "vdf_publishedfileid_matched": True,
+    }
+    raw_json = json.dumps(legacy_payload, indent=2, sort_keys=True) + "\n"
+
+    parsed = SteamCmdPublishReceipt.model_validate_json(raw_json)
+    assert parsed.schema_version == 1
+    assert parsed.ok is True
+    assert parsed.smoke_probe is None
+
+    legacy_path = tmp_path / "legacy_v20_receipt.json"
+    legacy_path.write_bytes(raw_json.encode("utf-8"))
+    loaded = load_publish_receipt(legacy_path)
+    assert loaded == parsed
+    assert loaded.smoke_probe is None
+
+    probe = SmokeProbeResult(
+        publishedfileid=3123456789,
+        status="verified",
+        verified=True,
+        strict=False,
+        pre_time_updated=1700000000,
+        post_time_updated=1700000120,
+        attempts=2,
+        http_status=200,
+        steam_result=1,
+        detail=None,
+    )
+    with_probe = SteamCmdPublishReceipt(
+        edition="summer",
+        auth_mode="totp",
+        layout="dir",
+        publishedfileid=3123456789,
+        ok=True,
+        exit_code=0,
+        bootstrap_exit_code=0,
+        success_confirmed=True,
+        publishedfileid_confirmed=True,
+        vdf_publishedfileid_matched=True,
+        smoke_probe=probe,
+    )
+    probe_path = tmp_path / "receipt_with_probe.json"
+    write_publish_receipt(with_probe, probe_path)
+    assert load_publish_receipt(probe_path) == with_probe
+
+
+def test_receipt_strict_smoke_probe_ok_invariants(tmp_path: Path) -> None:
+    """D-13/D-14: Strict unverified smoke_probe rejects ok=True while warn-only allows ok=True."""
+    import json
+
+    from ets2_realism.publish.smoke_probe import SmokeProbeResult, SmokeProbeStatus
+
+    non_verified_statuses: tuple[SmokeProbeStatus, ...] = (
+        "stale_timestamp",
+        "inaccessible_or_private",
+        "baseline_unavailable",
+        "api_error",
+        "skipped",
+    )
+
+    for status in non_verified_statuses:
+        strict_failed_probe = SmokeProbeResult(
+            publishedfileid=3123456789,
+            status=status,
+            verified=False,
+            strict=True,
+            pre_time_updated=1700000000,
+            post_time_updated=1700000000 if status == "stale_timestamp" else None,
+            attempts=0 if status == "skipped" else 5,
+            http_status=None if status == "skipped" else 200,
+            steam_result=1 if status == "stale_timestamp" else None,
+            detail=f"probe status {status}",
+        )
+        # Direct construction with ok=True MUST fail.
+        with pytest.raises(ValidationError, match="smoke_probe"):
+            SteamCmdPublishReceipt(
+                edition="summer",
+                auth_mode="totp",
+                layout="dir",
+                publishedfileid=3123456789,
+                ok=True,
+                exit_code=0,
+                bootstrap_exit_code=0,
+                success_confirmed=True,
+                publishedfileid_confirmed=True,
+                vdf_publishedfileid_matched=True,
+                smoke_probe=strict_failed_probe,
+            )
+
+        # Forged JSON on disk with ok=True MUST also fail via load_publish_receipt().
+        forged_payload = {
+            "auth_failure_reason": None,
+            "auth_mode": "totp",
+            "bootstrap_exit_code": 0,
+            "diagnostics": [],
+            "edition": "summer",
+            "error_summary": None,
+            "exit_code": 0,
+            "layout": "dir",
+            "ok": True,
+            "package_version": "1.62-2026.51",
+            "payload_sha256": "b" * 64,
+            "publishedfileid": 3123456789,
+            "publishedfileid_confirmed": True,
+            "schema_version": 1,
+            "smoke_probe": strict_failed_probe.model_dump(mode="json"),
+            "success_confirmed": True,
+            "vdf_publishedfileid_matched": True,
+        }
+        forged_path = tmp_path / f"forged_{status}.json"
+        forged_path.write_bytes((json.dumps(forged_payload, indent=2) + "\n").encode("utf-8"))
+        with pytest.raises(ValidationError, match="smoke_probe"):
+            load_publish_receipt(forged_path)
+
+        # Valid strict failure receipt: ok=False with all 5 SteamCMD proof flags True.
+        strict_fail_receipt = SteamCmdPublishReceipt(
+            edition="summer",
+            auth_mode="totp",
+            layout="dir",
+            publishedfileid=3123456789,
+            ok=False,
+            exit_code=0,
+            bootstrap_exit_code=0,
+            success_confirmed=True,
+            publishedfileid_confirmed=True,
+            vdf_publishedfileid_matched=True,
+            auth_failure_reason=None,
+            error_summary=f"Strict smoke probe failed ({status}): probe status {status}",
+            smoke_probe=strict_failed_probe,
+        )
+        assert strict_fail_receipt.ok is False
+        assert strict_fail_receipt.success_confirmed is True
+        assert strict_fail_receipt.publishedfileid_confirmed is True
+        assert strict_fail_receipt.vdf_publishedfileid_matched is True
+
+        # Warn-only mode: strict=False with verified=False keeps ok=True valid (D-13).
+        warn_probe = strict_failed_probe.model_copy(update={"strict": False})
+        warn_receipt = SteamCmdPublishReceipt(
+            edition="summer",
+            auth_mode="totp",
+            layout="dir",
+            publishedfileid=3123456789,
+            ok=True,
+            exit_code=0,
+            bootstrap_exit_code=0,
+            success_confirmed=True,
+            publishedfileid_confirmed=True,
+            vdf_publishedfileid_matched=True,
+            smoke_probe=warn_probe,
+        )
+        assert warn_receipt.ok is True
+        assert warn_receipt.smoke_probe == warn_probe
+
+    # Strict + verified=True keeps ok=True valid.
+    strict_ok_probe = SmokeProbeResult(
+        publishedfileid=3123456789,
+        status="verified",
+        verified=True,
+        strict=True,
+        pre_time_updated=1700000000,
+        post_time_updated=1700000050,
+        attempts=1,
+        http_status=200,
+        steam_result=1,
+        detail=None,
+    )
+    strict_ok_receipt = SteamCmdPublishReceipt(
+        edition="winter",
+        auth_mode="cached_login",
+        layout="dir",
+        publishedfileid=3123456789,
+        ok=True,
+        exit_code=0,
+        bootstrap_exit_code=0,
+        success_confirmed=True,
+        publishedfileid_confirmed=True,
+        vdf_publishedfileid_matched=True,
+        smoke_probe=strict_ok_probe,
+    )
+    assert strict_ok_receipt.ok is True
+    assert strict_ok_receipt.smoke_probe == strict_ok_probe
+
+
+def test_publish_barrel_exports_phase16_smoke_probe_symbols_in_ruf022_order() -> None:
+    """Verify ets2_realism.publish exports all 15 smoke_probe symbols in strict RUF022 order."""
+    import ets2_realism.publish as publish_pkg
+    from ets2_realism.publish import smoke_probe as smoke_probe_module
+
+    expected_phase16 = {
+        "DEFAULT_SMOKE_PROBE_BACKOFF_SECONDS",
+        "DEFAULT_SMOKE_PROBE_CLOCK_SKEW_SECONDS",
+        "DEFAULT_SMOKE_PROBE_MAX_ATTEMPTS",
+        "DEFAULT_SMOKE_PROBE_TIMEOUT_SECONDS",
+        "MAX_SMOKE_PROBE_DETAIL_LEN",
+        "MAX_SMOKE_PROBE_RESPONSE_BYTES",
+        "STEAM_WEB_API_PUBLISHED_FILE_DETAILS_URL",
+        "SmokeProbeResult",
+        "SmokeProbeStatus",
+        "SteamWebApiPostTransport",
+        "SteamWebApiResponse",
+        "query_published_file_details",
+        "render_smoke_probe_result_text",
+        "run_post_upload_smoke_probe",
+        "serialize_smoke_probe_result_bytes",
+    }
+    assert expected_phase16 == set(smoke_probe_module.__all__)
+    assert expected_phase16 <= set(publish_pkg.__all__)
+    assert len(publish_pkg.__all__) == len(set(publish_pkg.__all__))
+    assert publish_pkg.__all__ == sorted(
+        publish_pkg.__all__,
+        key=lambda name: (0 if name.isupper() else (1 if name[:1].isupper() else 2), name),
+    )
+    for name in expected_phase16:
+        assert hasattr(publish_pkg, name), f"Missing barrel attribute {name!r}"
+        assert getattr(publish_pkg, name) is getattr(smoke_probe_module, name)
+    assert steamcmd_module.__all__ == sorted(steamcmd_module.__all__)

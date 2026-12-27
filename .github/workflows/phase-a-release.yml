@@ -381,7 +381,8 @@ jobs:
             --layout "$WORKSHOP_LAYOUT" \
             --release-summary dist/release_summary.json \
             --receipt-out dist/receipts/summer-receipt.json \
-            --temp-root "$RUNNER_TEMP"
+            --temp-root "$RUNNER_TEMP" \
+            --smoke-probe
 
       - name: Publish sanitized Summer receipt summary to step summary
         if: always()
@@ -534,7 +535,8 @@ jobs:
             --layout "$WORKSHOP_LAYOUT" \
             --release-summary dist/release_summary.json \
             --receipt-out dist/receipts/winter-receipt.json \
-            --temp-root "$RUNNER_TEMP"
+            --temp-root "$RUNNER_TEMP" \
+            --smoke-probe
 
       - name: Publish sanitized Winter receipt summary to step summary
         if: always()

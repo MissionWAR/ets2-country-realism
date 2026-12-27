@@ -17,7 +17,8 @@
   "speed_unit": "mph",
   "statutory_notes": [
     "Puerto Rico Ley 22 de Vehiculos y Transito: imperial mph limits (25 urban, 45 rural, 65 autopista).",
-    "Coach (bus): Puerto Rico Ley 22-2000 Art. 5.02(f) requires heavy vehicles and public/private buses to operate 10 mph below the posted highway zone limit: 25 mph urban, 35 mph rural, 45 mph expressway, and 55 mph autopista (autonomous territorial code, imperial mph; year-round, winter == summer)."
+    "Coach (bus): Puerto Rico Ley 22-2000 Art. 5.02(f) requires heavy vehicles and public/private buses to operate 10 mph below the posted highway zone limit: 25 mph urban, 35 mph rural, 45 mph expressway, and 55 mph autopista (autonomous territorial code, imperial mph; year-round, winter == summer).",
+    "Truck (baseline scope note): Existing truck limits (40 mph local_road, 50 mph expressway, 55 mph motorway) remain intentionally frozen at pre-Phase-15 baseline values under Phase 15 D-04 scope; the resulting bus < truck difference on local_road and expressway is a baseline-freeze artifact, not a statutory rule under Ley 22-2000 Art. 5.02(f)."
   ],
   "summer": {
     "lights_mandatory": false,

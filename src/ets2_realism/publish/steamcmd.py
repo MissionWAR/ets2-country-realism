@@ -253,6 +253,15 @@ class SteamCmdPublishReceipt(BaseModel):
             raise ValueError(
                 "SteamCmdPublishReceipt with ok=True cannot have a strict unverified smoke_probe"
             )
+        if (
+            self.smoke_probe is not None
+            and self.smoke_probe.publishedfileid != self.publishedfileid
+        ):
+            raise ValueError(
+                f"SteamCmdPublishReceipt.smoke_probe.publishedfileid "
+                f"({self.smoke_probe.publishedfileid}) does not match "
+                f"receipt.publishedfileid ({self.publishedfileid})"
+            )
         return self
 
 

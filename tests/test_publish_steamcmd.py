@@ -4907,3 +4907,95 @@ def test_run_steamcmd_publish_smoke_probe_handles_http_client_exceptions(
     assert fin.advanced_editions == ["summer"]
     assert fin.failed_editions == []
     assert fin.ledger.editions["summer"] == candidate_state
+
+
+def test_steamcmd_publish_receipt_rejects_mismatched_smoke_probe_publishedfileid(
+    tmp_path: Path,
+) -> None:
+    """WR-04: SteamCmdPublishReceipt enforces smoke_probe.publishedfileid parity."""
+    from ets2_realism.publish.smoke_probe import SmokeProbeResult
+
+    mismatched_probe = SmokeProbeResult(
+        publishedfileid=3999999999,
+        status="verified",
+        verified=True,
+        strict=True,
+        pre_time_updated=1700000000,
+        post_time_updated=1700000100,
+        attempts=1,
+        http_status=200,
+        steam_result=1,
+    )
+
+    with pytest.raises(ValidationError, match="publishedfileid"):
+        SteamCmdPublishReceipt(
+            edition="summer",
+            auth_mode="cached_login",
+            layout="dir",
+            publishedfileid=3123456789,
+            ok=True,
+            exit_code=0,
+            bootstrap_exit_code=0,
+            success_confirmed=True,
+            publishedfileid_confirmed=True,
+            vdf_publishedfileid_matched=True,
+            smoke_probe=mismatched_probe,
+        )
+
+    # Also rejected for ok=False receipts and JSON deserialization via load_publish_receipt()
+    with pytest.raises(ValidationError, match="publishedfileid"):
+        SteamCmdPublishReceipt(
+            edition="winter",
+            auth_mode="cached_login",
+            layout="dir",
+            publishedfileid=3123456789,
+            ok=False,
+            exit_code=1,
+            bootstrap_exit_code=0,
+            success_confirmed=False,
+            publishedfileid_confirmed=False,
+            vdf_publishedfileid_matched=True,
+            smoke_probe=SmokeProbeResult(
+                publishedfileid=3999999999,
+                status="skipped",
+                verified=False,
+                strict=False,
+                attempts=0,
+            ),
+        )
+
+    tampered_path = tmp_path / "tampered_receipt.json"
+    tampered_path.write_bytes(
+        b"{\n"
+        b'  "auth_failure_reason": null,\n'
+        b'  "auth_mode": "cached_login",\n'
+        b'  "bootstrap_exit_code": 0,\n'
+        b'  "diagnostics": [],\n'
+        b'  "edition": "summer",\n'
+        b'  "error_summary": null,\n'
+        b'  "exit_code": 0,\n'
+        b'  "layout": "dir",\n'
+        b'  "ok": true,\n'
+        b'  "package_version": null,\n'
+        b'  "payload_sha256": null,\n'
+        b'  "publishedfileid": 3123456789,\n'
+        b'  "publishedfileid_confirmed": true,\n'
+        b'  "schema_version": 1,\n'
+        b'  "smoke_probe": {\n'
+        b'    "attempts": 1,\n'
+        b'    "detail": null,\n'
+        b'    "http_status": 200,\n'
+        b'    "post_time_updated": 1700000100,\n'
+        b'    "pre_time_updated": 1700000000,\n'
+        b'    "publishedfileid": 3999999999,\n'
+        b'    "status": "verified",\n'
+        b'    "steam_result": 1,\n'
+        b'    "strict": true,\n'
+        b'    "verified": true\n'
+        b"  },\n"
+        b'  "success_confirmed": true,\n'
+        b'  "vdf_publishedfileid_matched": true\n'
+        b"}\n"
+    )
+    with pytest.raises(ValidationError, match="publishedfileid"):
+        load_publish_receipt(tampered_path)

@@ -2,14 +2,24 @@
 
 from __future__ import annotations
 
+import ast
 import hashlib
+import json
+import os
 import subprocess
 from collections.abc import Mapping, Sequence
 from datetime import date
 from pathlib import Path
 
+import pytest
+from pydantic import ValidationError
+
 from ets2_realism.package import BuiltEditionPaths
-from ets2_realism.publish.ledger import compute_workshop_canonical_sha256
+from ets2_realism.publish import promods_sync as promods_sync_mod
+from ets2_realism.publish.ledger import (
+    compute_workshop_canonical_sha256,
+    resolve_next_package_version,
+)
 from ets2_realism.registry.loader import serialize_registry_json_bytes
 from ets2_realism.registry.models import LaneSpeedOverride, Season
 from ets2_realism.registry.snapshot import (
@@ -334,3 +344,219 @@ def test_tracer_local_promods_sync_end_to_end_and_idempotent(
         check=False,
     )
     assert chk.returncode == 0
+
+
+def _sample_promods_edition_state(
+    *,
+    payload_sha256: str = "a" * 64,
+    snapshot_sha256: str = "b" * 64,
+    package_version: str = "1.62-2026.52",
+) -> promods_sync_mod.LocalProModsEditionState:
+    return promods_sync_mod.LocalProModsEditionState(
+        anchor_date="2026-07-01",
+        baseline_game_version="1.62.3.3s",
+        country_count=78,
+        vanilla_country_count=36,
+        promods_country_count=42,
+        file_count=512,
+        package_version=package_version,
+        payload_sha256=payload_sha256,
+        snapshot_sha256=snapshot_sha256,
+        packs_discovered=[
+            "promods_eu_def",
+            "promods_eu_assets",
+            "promods_tgs_defmap",
+            "promods_me_defmap",
+            "promods_ma_defmap",
+        ],
+        pm_fuel_modules_emitted=["pm_fuel", "pm_me_fuel", "pm_tgs_fuel"],
+    )
+
+
+def test_local_promods_ledger_round_trip_and_strict_hygiene(tmp_path: Path) -> None:
+    """PMSYNC-02: LocalProModsLedger v1 round-trips LF no-BOM JSON and rejects corrupt inputs."""
+    ledger_path = tmp_path / "state" / "promods_published.local.json"
+    assert promods_sync_mod.load_local_promods_ledger(ledger_path, missing_ok=True) == (
+        promods_sync_mod.LocalProModsLedger()
+    )
+    with pytest.raises(FileNotFoundError):
+        promods_sync_mod.load_local_promods_ledger(ledger_path, missing_ok=False)
+
+    ledger = promods_sync_mod.LocalProModsLedger(
+        editions={"summer": _sample_promods_edition_state()}
+    )
+    raw = promods_sync_mod.write_local_promods_ledger(ledger, ledger_path)
+    assert not raw.startswith(b"\xef\xbb\xbf")
+    assert b"\r" not in raw
+    assert raw.endswith(b"\n")
+    assert ledger_path.read_bytes() == raw
+
+    loaded = promods_sync_mod.load_local_promods_ledger(ledger_path, missing_ok=False)
+    assert loaded == ledger
+    assert loaded.schema_version == 1
+
+    # Reject UTF-8 BOM
+    bom_path = tmp_path / "bom.local.json"
+    bom_path.write_bytes(b"\xef\xbb\xbf" + raw)
+    with pytest.raises(ValueError, match="UTF-8 BOM"):
+        promods_sync_mod.load_local_promods_ledger(bom_path, missing_ok=False)
+
+    # Reject CRLF
+    crlf_path = tmp_path / "crlf.local.json"
+    crlf_path.write_bytes(raw.replace(b"\n", b"\r\n"))
+    with pytest.raises(ValueError, match="LF line endings"):
+        promods_sync_mod.load_local_promods_ledger(crlf_path, missing_ok=False)
+
+    # Reject extra unknown top-level keys (extra="forbid")
+    extra_payload = json.loads(raw.decode("utf-8"))
+    extra_payload["unexpected_key"] = True
+    extra_path = tmp_path / "extra.local.json"
+    extra_path.write_bytes((json.dumps(extra_payload, indent=2) + "\n").encode())
+    with pytest.raises(ValidationError):
+        promods_sync_mod.load_local_promods_ledger(extra_path, missing_ok=False)
+
+    # Reject invalid hex SHA-256
+    with pytest.raises(ValidationError):
+        _sample_promods_edition_state(payload_sha256="not-a-sha256")
+
+    # Reject writing onto a directory target cleanly with ValueError
+    dir_target = tmp_path / "promods_dir_target"
+    dir_target.mkdir()
+    with pytest.raises(ValueError, match=r"regular file|directory"):
+        promods_sync_mod.write_local_promods_ledger(ledger, dir_target)
+
+
+def test_assert_promods_state_isolated_and_symlink_guards(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PMSYNC-02: refuse published.json, resolved Core collisions, and symlinks/junctions."""
+    core_path = tmp_path / "state" / "published.json"
+    custom_core = tmp_path / "custom_core_ledger.json"
+
+    # Case-insensitive published.json filename always refused, even in arbitrary dirs
+    with pytest.raises(ValueError, match="published\\.json"):
+        promods_sync_mod.assert_promods_state_isolated(tmp_path / "published.json")
+    with pytest.raises(ValueError, match="published\\.json"):
+        promods_sync_mod.assert_promods_state_isolated(tmp_path / "Published.JSON")
+
+    # Resolved-path equality with custom core_state_path refused
+    with pytest.raises(ValueError, match="Core ledger path"):
+        promods_sync_mod.assert_promods_state_isolated(custom_core, core_state_path=custom_core)
+
+    # Distinct local path allowed
+    local_path = tmp_path / "state" / "promods_published.local.json"
+    promods_sync_mod.assert_promods_state_isolated(local_path, core_state_path=core_path)
+
+    # Symlink / junction guard on ledger path and parent directory (deterministic via monkeypatch)
+    monkeypatch.setattr(
+        promods_sync_mod,
+        "is_dir_junction",
+        lambda p: p == local_path,
+    )
+    with pytest.raises(ValueError, match="symlink or junction"):
+        promods_sync_mod.assert_promods_state_isolated(local_path, core_state_path=core_path)
+
+    monkeypatch.setattr(
+        promods_sync_mod,
+        "is_dir_junction",
+        lambda p: p == local_path.parent,
+    )
+    with pytest.raises(ValueError, match="parent directory must not be a symlink or junction"):
+        promods_sync_mod.assert_promods_state_isolated(local_path, core_state_path=core_path)
+    monkeypatch.setattr(promods_sync_mod, "is_dir_junction", lambda _p: False)
+
+    # Exercise real OS symlink when host permits symlink creation
+    real_target = tmp_path / "real_target.json"
+    real_target.write_bytes(b"{}\n")
+    link_path = tmp_path / "symlink_promods.local.json"
+    try:
+        os.symlink(real_target, link_path)
+    except OSError:
+        pass
+    else:
+        with pytest.raises(ValueError, match="symlink or junction"):
+            promods_sync_mod.assert_promods_state_isolated(link_path, core_state_path=core_path)
+
+
+def test_resolve_next_package_version_structural_compatibility_with_local_promods_state() -> None:
+    """PMSYNC-02: resolve_next_package_version() accepts LocalProModsEditionState directly."""
+    build_day = date(2026, 12, 25)  # ISO week 2026-W52
+    sha_v1 = "1" * 64
+    sha_v2 = "2" * 64
+
+    v_initial, changed_initial = resolve_next_package_version(None, sha_v1, build_day)
+    assert (v_initial, changed_initial) == ("1.62-2026.52", True)
+
+    state_v1 = _sample_promods_edition_state(payload_sha256=sha_v1, package_version=v_initial)
+    assert resolve_next_package_version(state_v1, sha_v1, build_day) == ("1.62-2026.52", False)
+
+    v_bump2, changed_2 = resolve_next_package_version(state_v1, sha_v2, build_day)
+    assert (v_bump2, changed_2) == ("1.62-2026.52.2", True)
+
+    state_v2 = _sample_promods_edition_state(
+        payload_sha256=sha_v1,
+        package_version="1.62-2026.52.2",
+    )
+    assert resolve_next_package_version(state_v2, sha_v2, build_day) == ("1.62-2026.52.3", True)
+
+    state_v9 = _sample_promods_edition_state(
+        payload_sha256=sha_v1,
+        package_version="1.62-2026.52.9",
+    )
+    assert resolve_next_package_version(state_v9, sha_v2, build_day) == ("1.62-2026.52.10", True)
+
+    # Next ISO week resets suffix cleanly
+    next_week = date(2027, 1, 1)  # 2026-W53
+    assert resolve_next_package_version(state_v9, sha_v2, next_week) == ("1.62-2026.53", True)
+
+
+def test_publish_promods_sync_ast_purity_and_ruf022_all() -> None:
+    """PMSYNC-02: publish/promods_sync.py obeys AST walls, zero print(), and RUF022 __all__."""
+    src_path = REPO_ROOT / "src" / "ets2_realism" / "publish" / "promods_sync.py"
+    tree = ast.parse(src_path.read_text("utf-8"), filename=str(src_path))
+    forbidden_roots = {"logging", "httpx", "openpyxl"}
+    forbidden_subpkgs = {"fetch", "merge", "audit", "cli"}
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                parts = alias.name.split(".")
+                assert parts[0] not in forbidden_roots, f"Forbidden import: {alias.name}"
+                if parts[0] == "ets2_realism" and len(parts) > 1:
+                    assert parts[1] not in forbidden_subpkgs, f"Forbidden import: {alias.name}"
+        elif isinstance(node, ast.ImportFrom) and node.module is not None:
+            parts = node.module.split(".")
+            assert parts[0] not in forbidden_roots, f"Forbidden import: {node.module}"
+            if parts[0] == "ets2_realism" and len(parts) > 1:
+                assert parts[1] not in forbidden_subpkgs, f"Forbidden import: {node.module}"
+        elif (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "print"
+        ):
+            raise AssertionError("publish/promods_sync.py must never call print()")
+
+    exported = promods_sync_mod.__all__
+    assert len(exported) == len(set(exported)), "Duplicate entries in promods_sync.__all__"
+    assert exported == sorted(
+        exported,
+        key=lambda name: (0 if name.isupper() else (1 if name[:1].isupper() else 2), name),
+    )
+
+
+def test_gitignore_ignores_local_promods_ledger() -> None:
+    """PMSYNC-02: .gitignore protects state/promods_published.local.json from Git tracking."""
+    gitignore_lines = (REPO_ROOT / ".gitignore").read_text("utf-8").splitlines()
+    assert "state/promods_published.local.json" in gitignore_lines
+
+    result = subprocess.run(
+        ["git", "check-ignore", "-v", "state/promods_published.local.json"],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0
+    assert ".gitignore" in result.stdout
+    assert "state/promods_published.local.json" in result.stdout

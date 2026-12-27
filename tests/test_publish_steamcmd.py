@@ -4999,3 +4999,253 @@ def test_steamcmd_publish_receipt_rejects_mismatched_smoke_probe_publishedfileid
     )
     with pytest.raises(ValidationError, match="publishedfileid"):
         load_publish_receipt(tampered_path)
+
+
+# ---------------------------------------------------------------------------
+# Phase 17 (Plan 17-01, PMSYNC-01): Profile-aware VDF staging (profile="promods")
+# ---------------------------------------------------------------------------
+
+_PROMODS_SYNTHETIC_GEORGIA_SUI = (
+    "country_data : country.data.georgia\n"
+    "{\n"
+    "\tcountry_id: 245\n"
+    '\tname: "Georgia"\n'
+    '\tname_localized: "@@georgia@@"\n'
+    '\tcountry_code: "GE"\n'
+    '\tiso_country_code: "ge"\n'
+    "\tpos: (50000, 0, 20000)\n"
+    "\tfuel_price: 1.05\n"
+    "\tlights_mandatory: false\n"
+    "\timperial_units: false\n"
+    "\tdriving_tired_offence: true\n"
+    "\ttime_zone: 180\n"
+    '\ttime_zone_name: "@@tz_eest@@"\n'
+    "\tmass_limit_per_axle_count[]: 18000\n"
+    "\tmass_limit_per_axle_count[]: 26000\n"
+    "\tmass_limit_per_axle_count[]: 36000\n"
+    "\tmass_limit_per_axle_count[]: 40000\n"
+    "\tmass_limit_per_axle_count[]: 44000\n"
+    "}\n"
+)
+
+
+def _clone_as_synthetic_promods_workshop(
+    base_core_workshop: Path,
+    dest_dir: Path,
+) -> Path:
+    """Clone a Core Workshop root and add ProMods UK regions[] + synthetic Georgia."""
+    workshop_dir = clone_workshop(base_core_workshop, dest_dir)
+    country_dir = workshop_dir / "universal" / "def" / "country"
+    uk_path = country_dir / "uk.sui"
+    uk_text = uk_path.read_text("utf-8")
+    insert_idx = uk_text.rfind("}")
+    assert insert_idx > 0
+    uk_path.write_bytes(
+        (
+            uk_text[:insert_idx]
+            + '\tregions[]: "scotland"\n'
+            + '\tregions[]: "wales"\n'
+            + uk_text[insert_idx:]
+        ).encode()
+    )
+    (country_dir / "georgia.sui").write_bytes(_PROMODS_SYNTHETIC_GEORGIA_SUI.encode())
+    georgia_spd_dir = country_dir / "georgia"
+    georgia_spd_dir.mkdir(parents=True, exist_ok=True)
+    (georgia_spd_dir / "speed_limits.sii").write_bytes(
+        (country_dir / "germany" / "speed_limits.sii").read_bytes()
+    )
+    return workshop_dir
+
+
+def test_prepare_steamcmd_upload_promods_profile_dir_and_zip_idempotent(
+    session_core_editions: dict[str, BuiltEditionPaths],
+    tmp_path: Path,
+) -> None:
+    """PMSYNC-01: profile='promods' validates 0 err/0 warn, emits 4-key VDF, idempotent & safe."""
+    source_promods = _clone_as_synthetic_promods_workshop(
+        session_core_editions["summer"].workshop_dir,
+        tmp_path / "source_promods_summer",
+    )
+    changenote = "# ProMods Summer Update\n\n- Synced **EU, TGS, ME, MA** fuel prices.\n"
+
+    # 1. Dir layout + repeated idempotency with stale residue cleanup
+    staging_dir = tmp_path / "staged_promods_dir"
+    vdf_dir = tmp_path / "vdf_dir" / "promods_summer.vdf"
+    first_dir = prepare_steamcmd_upload(
+        edition="summer",
+        publishedfileid=3846827813,
+        source_workshop_dir=source_promods,
+        staging_dir=staging_dir,
+        vdf_path=vdf_dir,
+        changenote_markdown=changenote,
+        layout="dir",
+        baseline_dir=BASELINE_DIR,
+        profile="promods",
+    )
+    assert first_dir.profile == "promods"
+    assert first_dir.layout == "dir"
+    assert first_dir.validation_ok is True
+    assert first_dir.universal_zip_sha256 is None
+    assert not first_dir.vdf_path.is_relative_to(first_dir.contentfolder)
+
+    vdf_dir_bytes_first = vdf_dir.read_bytes()
+    vdf_dir_text = vdf_dir_bytes_first.decode("utf-8")
+    emitted_keys = [
+        match.group(1)
+        for line in vdf_dir_text.splitlines()
+        if (match := _VDF_KEY_RE.match(line)) is not None
+    ]
+    assert emitted_keys == ["appid", "publishedfileid", "contentfolder", "changenote"]
+    for forbidden in FORBIDDEN_UPDATE_VDF_KEYS:
+        assert f'"{forbidden}"' not in vdf_dir_text
+
+    (staging_dir / "stale_residue.tmp").write_bytes(b"stale")
+    second_dir = prepare_steamcmd_upload(
+        edition="summer",
+        publishedfileid=3846827813,
+        source_workshop_dir=source_promods,
+        staging_dir=staging_dir,
+        vdf_path=vdf_dir,
+        changenote_markdown=changenote,
+        layout="dir",
+        baseline_dir=BASELINE_DIR,
+        profile="promods",
+    )
+    assert second_dir == first_dir
+    assert vdf_dir.read_bytes() == vdf_dir_bytes_first
+    assert not (staging_dir / "stale_residue.tmp").exists()
+
+    # 2. Zip layout + repeated idempotency with stale residue cleanup
+    staging_zip = tmp_path / "staged_promods_zip"
+    vdf_zip = tmp_path / "vdf_zip" / "promods_summer_zip.vdf"
+    first_zip = prepare_steamcmd_upload(
+        edition="summer",
+        publishedfileid=3846827813,
+        source_workshop_dir=source_promods,
+        staging_dir=staging_zip,
+        vdf_path=vdf_zip,
+        changenote_markdown=changenote,
+        layout="zip",
+        baseline_dir=BASELINE_DIR,
+        profile="promods",
+    )
+    assert first_zip.profile == "promods"
+    assert first_zip.layout == "zip"
+    assert first_zip.staged_file_count == 2
+    assert first_zip.universal_zip_sha256 is not None
+    vdf_zip_bytes_first = vdf_zip.read_bytes()
+
+    (staging_zip / "stale_zip_residue.tmp").write_bytes(b"stale")
+    second_zip = prepare_steamcmd_upload(
+        edition="summer",
+        publishedfileid=3846827813,
+        source_workshop_dir=source_promods,
+        staging_dir=staging_zip,
+        vdf_path=vdf_zip,
+        changenote_markdown=changenote,
+        layout="zip",
+        baseline_dir=BASELINE_DIR,
+        profile="promods",
+    )
+    assert second_zip == first_zip
+    assert second_zip.universal_zip_sha256 == first_zip.universal_zip_sha256
+    assert vdf_zip.read_bytes() == vdf_zip_bytes_first
+    assert not (staging_zip / "stale_zip_residue.tmp").exists()
+
+    # 3. Concurrency edge: concurrent calls targeting distinct staging/VDF dirs never collide
+    def _stage_worker(item_id: int, tag: str) -> tuple[int, bytes, Path]:
+        worker_stage = tmp_path / f"concurrent_stage_{tag}"
+        worker_vdf = tmp_path / f"concurrent_vdf_{tag}" / f"{tag}.vdf"
+        res = prepare_steamcmd_upload(
+            edition="summer",
+            publishedfileid=item_id,
+            source_workshop_dir=source_promods,
+            staging_dir=worker_stage,
+            vdf_path=worker_vdf,
+            changenote_markdown=f"Concurrent ProMods build {tag}",
+            layout="dir",
+            baseline_dir=BASELINE_DIR,
+            profile="promods",
+        )
+        assert res.profile == "promods"
+        assert not res.vdf_path.is_relative_to(res.contentfolder)
+        return res.publishedfileid, worker_vdf.read_bytes(), res.contentfolder
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        fut_a = pool.submit(_stage_worker, 3846827813, "a")
+        fut_b = pool.submit(_stage_worker, 3846828948, "b")
+        id_a, bytes_a, content_a = fut_a.result()
+        id_b, bytes_b, content_b = fut_b.result()
+
+    assert id_a == 3846827813
+    assert id_b == 3846828948
+    assert content_a != content_b
+    assert parse_vdf_publishedfileid(bytes_a.decode("utf-8")) == 3846827813
+    assert parse_vdf_publishedfileid(bytes_b.decode("utf-8")) == 3846828948
+
+
+def test_prepare_steamcmd_upload_core_profile_rejects_promods_tree_and_invalid_profile(
+    session_core_editions: dict[str, BuiltEditionPaths],
+    tmp_path: Path,
+) -> None:
+    """PMSYNC-01: default profile='core' rejects ProMods trees; invalid profiles fail fast."""
+    source_promods = _clone_as_synthetic_promods_workshop(
+        session_core_editions["summer"].workshop_dir,
+        tmp_path / "source_promods_rejected",
+    )
+
+    with pytest.raises(ValueError, match="Offline SCS Validation"):
+        prepare_steamcmd_upload(
+            edition="summer",
+            publishedfileid=3846827813,
+            source_workshop_dir=source_promods,
+            staging_dir=tmp_path / "staged_core_fail",
+            vdf_path=tmp_path / "vdf_fail" / "core_fail.vdf",
+            changenote_markdown="ProMods package wrongly staged as core",
+            layout="dir",
+            baseline_dir=BASELINE_DIR,
+        )
+
+    with pytest.raises(ValueError, match="Unsupported package profile"):
+        prepare_steamcmd_upload(
+            edition="summer",
+            publishedfileid=3846827813,
+            source_workshop_dir=source_promods,
+            staging_dir=tmp_path / "staged_bad_profile",
+            vdf_path=tmp_path / "vdf_bad" / "bad_profile.vdf",
+            changenote_markdown="Invalid profile string",
+            layout="dir",
+            baseline_dir=BASELINE_DIR,
+            profile=cast(Any, "invalid_profile"),
+        )
+
+    with pytest.raises(ValueError, match="Unsupported package profile"):
+        prepare_steamcmd_upload(
+            edition="summer",
+            publishedfileid=3846827813,
+            source_workshop_dir=source_promods,
+            staging_dir=tmp_path / "staged_non_str_profile",
+            vdf_path=tmp_path / "vdf_non_str" / "non_str.vdf",
+            changenote_markdown="Non-string profile",
+            layout="dir",
+            baseline_dir=BASELINE_DIR,
+            profile=cast(Any, 123),
+        )
+
+    # Confirm default profile on Core package records profile == "core".
+    core_source = clone_workshop(
+        session_core_editions["summer"].workshop_dir,
+        tmp_path / "source_core_ok",
+    )
+    core_prepared = prepare_steamcmd_upload(
+        edition="summer",
+        publishedfileid=3123456789,
+        source_workshop_dir=core_source,
+        staging_dir=tmp_path / "staged_core_ok",
+        vdf_path=tmp_path / "vdf_core_ok" / "core.vdf",
+        changenote_markdown="Core package default profile check",
+        layout="dir",
+        baseline_dir=BASELINE_DIR,
+    )
+    assert core_prepared.profile == "core"
+    assert core_prepared.validation_ok is True

@@ -857,5 +857,7 @@ def render_smoke_probe_result_text(result: SmokeProbeResult) -> str:
         steam_part = str(result.steam_result) if result.steam_result is not None else "none"
         lines.append(f"HTTP status: {http_part} | Steam result: {steam_part}")
     if result.detail is not None:
-        lines.append(f"Detail: {result.detail}")
+        safe_detail = _sanitize_probe_detail(result.detail)
+        if safe_detail:
+            lines.append(f"Detail: {safe_detail}")
     return "\n".join(lines) + "\n"

@@ -122,6 +122,41 @@ def test_smoke_probe_tracer_one_shot_happy_path_and_formatters() -> None:
     assert "1770000100" in rendered
 
 
+def test_render_smoke_probe_result_text_sanitizes_control_chars_in_detail() -> None:
+    """IN-01: Deserialized SmokeProbeResult.detail with CR/LF/controls stays single-line LF."""
+    from ets2_realism.publish.smoke_probe import SmokeProbeResult, render_smoke_probe_result_text
+
+    deserialized = SmokeProbeResult.model_validate_json(
+        json.dumps(
+            {
+                "publishedfileid": SAMPLE_ITEM_ID,
+                "status": "api_error",
+                "verified": False,
+                "attempts": 1,
+                "detail": "First line\r\nSecond\tline\x00\x1b\x7fEnd",
+            }
+        )
+    )
+    rendered = render_smoke_probe_result_text(deserialized)
+    assert "\r" not in rendered
+    assert rendered.endswith("\n")
+    assert all(ch == "\n" or (ord(ch) >= 32 and ord(ch) != 127) for ch in rendered)
+    detail_lines = [line for line in rendered.splitlines() if line.startswith("Detail: ")]
+    assert detail_lines == ["Detail: First line Second line End"]
+
+    # Control-only detail omits blank Detail line cleanly
+    blank_detail = SmokeProbeResult(
+        publishedfileid=SAMPLE_ITEM_ID,
+        status="api_error",
+        verified=False,
+        attempts=1,
+        detail="\r\n\t\x00\x7f",
+    )
+    rendered_blank = render_smoke_probe_result_text(blank_detail)
+    assert "\r" not in rendered_blank
+    assert "Detail:" not in rendered_blank
+
+
 def test_smoke_probe_result_dto_strict_validation_and_invariants() -> None:
     """SmokeProbeResult enforces frozen strict schema, verified==status, and <=200 char detail."""
     from ets2_realism.publish.smoke_probe import MAX_SMOKE_PROBE_DETAIL_LEN, SmokeProbeResult

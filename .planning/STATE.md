@@ -5,17 +5,17 @@ milestone_name: Local ProMods Sync, Global 225-Country Coach Realism & Python 3.
 current_phase: 16
 current_phase_name: Post-Upload Steam Web API Smoke Probe (`PUB-V2X-01`)
 status: executing
-stopped_at: Completed 16-03-PLAN.md
-last_updated: "2026-12-27T13:53:30.000Z"
+stopped_at: Completed 16-04-PLAN.md
+last_updated: "2026-12-27T14:07:00.000Z"
 last_activity: 2026-12-27
-last_activity_desc: Completed 16-03-PLAN.md (sanitized smoke_probe Markdown telemetry in workflow_summary.py and local_sync.py orchestration & text/JSON reporting)
-state_head: f819bf15f694c7a0c02ea77e74d82b4e694717b0
+last_activity_desc: Completed 16-04-PLAN.md (standalone publish smoke-probe CLI, tri-state smoke-probe flags on local-sync/steamcmd-run, and CLI_REFERENCE.md sync)
+state_head: cffde5ffec7a8699871befe83428f70b8e37e24d
 progress:
   total_phases: 4
   completed_phases: 1
   total_plans: 11
-  completed_plans: 9
-  percent: 82
+  completed_plans: 10
+  percent: 91
 ---
 
 # Project State
@@ -30,18 +30,18 @@ See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-12-27), [.planning/ROADMAP
 ## Current Position
 
 Phase: ETS2R-16 (Post-Upload Steam Web API Smoke Probe (`PUB-V2X-01`)) — EXECUTING
-Plan: 4 of 5
+Plan: 5 of 5
 Status: Executing Phase ETS2R-16
-Last activity: 2026-12-27 — Completed 16-03-PLAN.md
+Last activity: 2026-12-27 — Completed 16-04-PLAN.md
 
-Progress: [████████░░] 82%
+Progress: [█████████░] 91%
 
 ## Performance Metrics
 
 ### v2.1 Velocity
-- Total plans completed: 9
+- Total plans completed: 10
 - Average duration: ~10 min active (~14 min wall)
-- Total execution time: ~1.5 hours active (~2.1 hours wall)
+- Total execution time: ~1.6 hours active (~2.2 hours wall)
 
 ### Shipped Baselines (Archived)
 - **v2.0:** 27 plans (`61` tasks, `15/15` reqs, `~6.8h`, `~15 min`/plan across Phases 11–14.1)
@@ -61,6 +61,7 @@ Progress: [████████░░] 82%
 | Phase 16 P01 | 9min | 2 tasks | 2 files |
 | Phase 16 P02 | 22min | 2 tasks | 3 files |
 | Phase 16 P03 | 16min | 2 tasks | 4 files |
+| Phase 16 P04 | 9min | 2 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -84,6 +85,7 @@ Key v2.1 architectural decisions locked during research/roadmapping:
 - [Phase 16]: Implemented pure stdlib + pydantic leaf src/ets2_realism/publish/smoke_probe.py with positional-only SteamWebApiPostTransport, shared _execute_single_probe_attempt(), _NoRedirectHandler 3xx blocking, 256 KiB bounded reads, and Retry-After budget clamping <= 45.0s (16-01)
 - [Phase 16]: Extended SteamCmdPublishReceipt (schema_version 1) with optional smoke_probe and strict-probe ok invariant, exported all 15 smoke_probe symbols in RUF022 order from publish/__init__.py, and wired pre-TOTP baseline capture + post-shred bounded polling into run_steamcmd_publish() (16-02)
 - [Phase 16]: Wired sanitized allowlisted smoke_probe Markdown telemetry across receipt-summary, pr-body, and alert-issue in workflow_summary.py and integrated offline-by-default smoke_probe orchestration, zero-HTTP dry-run/skip bypasses, strict partial-edition isolation, and text/JSON telemetry into local_sync.py (16-03)
+- [Phase 16]: Added standalone publish smoke-probe CLI subcommand, tri-state --smoke-probe/--no-smoke-probe/--strict-smoke-probe flags on publish local-sync (default enabled) and steamcmd-run (default disabled), and 100% live-parser-synced docs/CLI_REFERENCE.md (16-04)
 
 ### Pending Todos
 
@@ -101,7 +103,7 @@ Key v2.1 architectural decisions locked during research/roadmapping:
 
 ## Session Continuity
 
-Last session: 2026-12-27T13:53:30.000Z
-Stopped at: Completed 16-03-PLAN.md
+Last session: 2026-12-27T14:07:00.000Z
+Stopped at: Completed 16-04-PLAN.md
 Resume file: None
-Next action: Execute 16-04-PLAN.md
+Next action: Execute 16-05-PLAN.md

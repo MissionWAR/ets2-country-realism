@@ -8,7 +8,7 @@ import json
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -931,3 +931,659 @@ def test_run_post_upload_smoke_probe_validates_numeric_arguments() -> None:
         run_post_upload_smoke_probe(SAMPLE_ITEM_ID, backoff_seconds=(float("inf"),))
     with pytest.raises(ValueError, match="timeout"):
         run_post_upload_smoke_probe(SAMPLE_ITEM_ID, timeout_seconds=float("nan"))
+
+
+# ---------------------------------------------------------------------------
+# Phase 16 Plan 04 (CLI): Standalone publish smoke-probe & tri-state flags
+# ---------------------------------------------------------------------------
+
+
+def test_cli_publish_smoke_probe_standalone_and_flag_matrix(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """D-01..D-04: Standalone publish smoke-probe (one-shot/polling) & tri-state flag matrix."""
+    import ets2_realism.cli.publish_cmd as publish_cmd_mod
+    from ets2_realism.cli import main
+    from ets2_realism.publish import smoke_probe as sp
+    from ets2_realism.publish.gate import AnomalyGateReport
+    from ets2_realism.publish.local_sync import LocalSyncEditionOutcome, LocalSyncSummary
+    from ets2_realism.publish.smoke_probe import SmokeProbeResult, SteamWebApiResponse
+    from ets2_realism.publish.steamcmd import SteamCmdPublishReceipt
+
+    # --- 1. Standalone `publish smoke-probe` one-shot mode ---
+    transport_calls: list[tuple[str, bytes, float]] = []
+    next_responses: list[SteamWebApiResponse] = []
+
+    def fake_default_post(
+        url: str,
+        body: bytes,
+        headers: Mapping[str, str],
+        timeout_seconds: float,
+    ) -> SteamWebApiResponse:
+        _ = headers
+        transport_calls.append((url, body, timeout_seconds))
+        assert next_responses, "Unexpected transport call with empty fake response queue"
+        return next_responses.pop(0)
+
+    monkeypatch.setattr(sp, "_default_steam_web_api_post", fake_default_post)
+
+    # 1a. One-shot --json --out -> exit 0, canonical UTF-8 no-BOM LF sorted JSON
+    out_json = tmp_path / "probe.json"
+    next_responses.append(
+        SteamWebApiResponse(
+            200,
+            {"Content-Type": "application/json"},
+            _make_details_body(
+                [{"publishedfileid": str(SAMPLE_ITEM_ID), "result": 1, "time_updated": 1770001234}]
+            ),
+        )
+    )
+    rc_ok_json = main(
+        [
+            "publish",
+            "smoke-probe",
+            "--publishedfileid",
+            str(SAMPLE_ITEM_ID),
+            "--json",
+            "--out",
+            str(out_json),
+        ]
+    )
+    cap_ok_json = capsys.readouterr()
+    assert rc_ok_json == 0, cap_ok_json.err
+    assert cap_ok_json.out == ""
+    raw_out = out_json.read_bytes()
+    assert not raw_out.startswith(b"\xef\xbb\xbf")
+    assert b"\r" not in raw_out
+    assert raw_out.endswith(b"\n")
+    parsed_json = json.loads(raw_out.decode("utf-8"))
+    assert list(parsed_json.keys()) == sorted(parsed_json.keys())
+    validated = SmokeProbeResult.model_validate_json(raw_out)
+    assert validated.verified is True
+    assert validated.status == "verified"
+    assert validated.post_time_updated == 1770001234
+
+    # 1b. One-shot text stdout -> exit 0
+    next_responses.append(
+        SteamWebApiResponse(
+            200,
+            {},
+            _make_details_body(
+                [{"publishedfileid": str(SAMPLE_ITEM_ID), "result": 1, "time_updated": 1770001235}]
+            ),
+        )
+    )
+    rc_ok_text = main(["publish", "smoke-probe", "--publishedfileid", str(SAMPLE_ITEM_ID)])
+    cap_ok_text = capsys.readouterr()
+    assert rc_ok_text == 0, cap_ok_text.err
+    assert "Steam Workshop smoke probe: verified" in cap_ok_text.out
+    assert str(SAMPLE_ITEM_ID) in cap_ok_text.out
+    assert "1770001235" in cap_ok_text.out
+
+    # 1c. One-shot result == 9 (inaccessible_or_private) -> exit 1
+    next_responses.append(
+        SteamWebApiResponse(
+            200,
+            {},
+            _make_details_body([{"publishedfileid": str(SAMPLE_ITEM_ID), "result": 9}]),
+        )
+    )
+    rc_hidden = main(["publish", "smoke-probe", "--publishedfileid", str(SAMPLE_ITEM_ID), "--json"])
+    cap_hidden = capsys.readouterr()
+    assert rc_hidden == 1
+    hidden_payload = json.loads(cap_hidden.out)
+    assert hidden_payload["status"] == "inaccessible_or_private"
+    assert hidden_payload["verified"] is False
+    assert hidden_payload["steam_result"] == 9
+
+    # 1d. One-shot api_error (HTTP 500) -> exit 1
+    next_responses.append(SteamWebApiResponse(500, {}, b"<html>err</html>"))
+    rc_api_err = main(
+        ["publish", "smoke-probe", "--publishedfileid", str(SAMPLE_ITEM_ID), "--json"]
+    )
+    cap_api_err = capsys.readouterr()
+    assert rc_api_err == 1
+    assert json.loads(cap_api_err.out)["status"] == "api_error"
+
+    # 1e. Invalid numeric CLI arguments fail fast with exit 1 and zero transport calls
+    calls_before_invalid = len(transport_calls)
+    for bad_argv in (
+        ["publish", "smoke-probe", "--publishedfileid", "0"],
+        ["publish", "smoke-probe", "--publishedfileid", "-5"],
+        ["publish", "smoke-probe", "--publishedfileid", str(SAMPLE_ITEM_ID), "--timeout", "0"],
+        ["publish", "smoke-probe", "--publishedfileid", str(SAMPLE_ITEM_ID), "--timeout", "nan"],
+        ["publish", "smoke-probe", "--publishedfileid", str(SAMPLE_ITEM_ID), "--timeout", "inf"],
+        [
+            "publish",
+            "smoke-probe",
+            "--publishedfileid",
+            str(SAMPLE_ITEM_ID),
+            "--max-attempts",
+            "0",
+        ],
+        [
+            "publish",
+            "smoke-probe",
+            "--publishedfileid",
+            str(SAMPLE_ITEM_ID),
+            "--pre-time-updated",
+            "-1",
+        ],
+    ):
+        rc_bad = main(bad_argv)
+        cap_bad = capsys.readouterr()
+        assert rc_bad == 1, f"Expected exit 1 for {bad_argv}, got {rc_bad}"
+        assert cap_bad.err.strip() != ""
+    assert len(transport_calls) == calls_before_invalid
+
+    # --- 2. Standalone `publish smoke-probe` polling mode (--pre-time-updated) ---
+    polling_calls: list[dict[str, object]] = []
+    real_run_post_upload = sp.run_post_upload_smoke_probe
+
+    def wrapped_run_post_upload(
+        publishedfileid: int,
+        *,
+        pre_time_updated: int | None = None,
+        max_attempts: int = sp.DEFAULT_SMOKE_PROBE_MAX_ATTEMPTS,
+        timeout_seconds: float = sp.DEFAULT_SMOKE_PROBE_TIMEOUT_SECONDS,
+    ) -> SmokeProbeResult:
+        polling_calls.append(
+            {
+                "publishedfileid": publishedfileid,
+                "pre_time_updated": pre_time_updated,
+                "max_attempts": max_attempts,
+                "timeout_seconds": timeout_seconds,
+            }
+        )
+        return real_run_post_upload(
+            publishedfileid,
+            pre_time_updated=pre_time_updated,
+            max_attempts=max_attempts,
+            timeout_seconds=timeout_seconds,
+            transport=fake_default_post,
+            sleeper=lambda _s: None,
+        )
+
+    monkeypatch.setattr(
+        publish_cmd_mod,
+        "run_post_upload_smoke_probe",
+        wrapped_run_post_upload,
+        raising=False,
+    )
+
+    # 2a. Polling succeeds on attempt 2 -> exit 0
+    next_responses.extend(
+        [
+            SteamWebApiResponse(
+                200,
+                {},
+                _make_details_body(
+                    [{"publishedfileid": str(SAMPLE_ITEM_ID), "result": 1, "time_updated": 1000}]
+                ),
+            ),
+            SteamWebApiResponse(
+                200,
+                {},
+                _make_details_body(
+                    [{"publishedfileid": str(SAMPLE_ITEM_ID), "result": 1, "time_updated": 1050}]
+                ),
+            ),
+        ]
+    )
+    rc_poll_ok = main(
+        [
+            "publish",
+            "smoke-probe",
+            "--publishedfileid",
+            str(SAMPLE_ITEM_ID),
+            "--pre-time-updated",
+            "1000",
+            "--max-attempts",
+            "3",
+            "--timeout",
+            "5.0",
+            "--json",
+        ]
+    )
+    cap_poll_ok = capsys.readouterr()
+    assert rc_poll_ok == 0, cap_poll_ok.err
+    assert polling_calls[-1] == {
+        "publishedfileid": SAMPLE_ITEM_ID,
+        "pre_time_updated": 1000,
+        "max_attempts": 3,
+        "timeout_seconds": 5.0,
+    }
+    poll_ok_data = json.loads(cap_poll_ok.out)
+    assert poll_ok_data["status"] == "verified"
+    assert poll_ok_data["verified"] is True
+    assert poll_ok_data["attempts"] == 2
+    assert poll_ok_data["pre_time_updated"] == 1000
+    assert poll_ok_data["post_time_updated"] == 1050
+
+    # 2b. Polling exhausts attempts on stale_timestamp -> exit 1
+    next_responses.extend(
+        [
+            SteamWebApiResponse(
+                200,
+                {},
+                _make_details_body(
+                    [{"publishedfileid": str(SAMPLE_ITEM_ID), "result": 1, "time_updated": 1000}]
+                ),
+            )
+            for _ in range(3)
+        ]
+    )
+    rc_poll_stale = main(
+        [
+            "publish",
+            "smoke-probe",
+            "--publishedfileid",
+            str(SAMPLE_ITEM_ID),
+            "--pre-time-updated",
+            "1000",
+            "--max-attempts",
+            "3",
+            "--timeout",
+            "5.0",
+            "--json",
+        ]
+    )
+    cap_poll_stale = capsys.readouterr()
+    assert rc_poll_stale == 1
+    stale_data = json.loads(cap_poll_stale.out)
+    assert stale_data["status"] == "stale_timestamp"
+    assert stale_data["verified"] is False
+    assert stale_data["attempts"] == 3
+
+    # --- 3. D-01 & D-02 tri-state flag matrix on `publish local-sync` ---
+    local_sync_calls: list[dict[str, object]] = []
+
+    def fake_run_local_sync(**kwargs: object) -> LocalSyncSummary:
+        local_sync_calls.append(dict(kwargs))
+        return LocalSyncSummary(
+            bundle_dir=tmp_path / "bundle",
+            downloaded_run_id=None,
+            target_edition="all",
+            layout="dir",
+            dry_run=bool(kwargs.get("dry_run")),
+            force=False,
+            allow_core_anomalies=False,
+            smoke_probe=bool(kwargs.get("smoke_probe")),
+            strict_smoke_probe=bool(kwargs.get("strict_smoke_probe")),
+            gate_report=AnomalyGateReport(
+                allow=True,
+                exit_code=0,
+                max_core_fallbacks=6,
+                core_runtime_fallback_count=0,
+                eu_tier1_feeds_succeeded=8,
+                validation_reports_checked=2,
+            ),
+            editions={
+                "summer": LocalSyncEditionOutcome(edition="summer", status="dry_run_prepared"),
+                "winter": LocalSyncEditionOutcome(edition="winter", status="dry_run_prepared"),
+            },
+            ok=True,
+            exit_code=0,
+        )
+
+    monkeypatch.setattr(publish_cmd_mod, "run_local_workshop_sync", fake_run_local_sync)
+
+    local_sync_matrix: list[tuple[list[str], bool, bool]] = [
+        ([], True, False),
+        (["--smoke-probe"], True, False),
+        (["--no-smoke-probe"], False, False),
+        (["--strict-smoke-probe"], True, True),
+        (["--smoke-probe", "--strict-smoke-probe"], True, True),
+    ]
+    for extra_flags, exp_probe, exp_strict in local_sync_matrix:
+        local_sync_calls.clear()
+        rc_ls = main(
+            [
+                "publish",
+                "local-sync",
+                "--bundle-dir",
+                str(tmp_path / "bundle"),
+                "--dry-run",
+                *extra_flags,
+            ]
+        )
+        cap_ls = capsys.readouterr()
+        assert rc_ls == 0, f"local-sync {extra_flags} failed: {cap_ls.err}"
+        assert len(local_sync_calls) == 1
+        assert local_sync_calls[0]["smoke_probe"] is exp_probe
+        assert local_sync_calls[0]["strict_smoke_probe"] is exp_strict
+
+    local_sync_calls.clear()
+    rc_ls_conflict = main(
+        [
+            "publish",
+            "local-sync",
+            "--bundle-dir",
+            str(tmp_path / "bundle"),
+            "--dry-run",
+            "--no-smoke-probe",
+            "--strict-smoke-probe",
+        ]
+    )
+    cap_ls_conflict = capsys.readouterr()
+    assert rc_ls_conflict == 1
+    assert "--no-smoke-probe" in cap_ls_conflict.err
+    assert "--strict-smoke-probe" in cap_ls_conflict.err
+    assert local_sync_calls == []
+
+    # --- 4. D-01 & D-02 tri-state flag matrix on `publish steamcmd-run` ---
+    steamcmd_calls: list[dict[str, object]] = []
+
+    def fake_run_steamcmd(**kwargs: object) -> SteamCmdPublishReceipt:
+        steamcmd_calls.append(dict(kwargs))
+        return SteamCmdPublishReceipt(
+            edition="summer",
+            auth_mode="cached_login",
+            layout="dir",
+            publishedfileid=SAMPLE_ITEM_ID,
+            ok=True,
+            exit_code=0,
+            bootstrap_exit_code=0,
+            success_confirmed=True,
+            publishedfileid_confirmed=True,
+            vdf_publishedfileid_matched=True,
+        )
+
+    monkeypatch.setattr(publish_cmd_mod, "run_steamcmd_publish", fake_run_steamcmd)
+    monkeypatch.setenv("STEAM_USERNAME", "test_user")
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+
+    fake_exe = tmp_path / "steamcmd.exe"
+    fake_exe.write_bytes(b"")
+    fake_vdf = tmp_path / "summer.vdf"
+    fake_vdf.write_text('"workshopitem" {}\n', encoding="utf-8")
+    receipt_out = tmp_path / "summer-receipt.json"
+
+    steamcmd_base = [
+        "publish",
+        "steamcmd-run",
+        "--steamcmd",
+        str(fake_exe),
+        "--vdf",
+        str(fake_vdf),
+        "--edition",
+        "summer",
+        "--publishedfileid",
+        str(SAMPLE_ITEM_ID),
+        "--auth-mode",
+        "cached_login",
+        "--receipt-out",
+        str(receipt_out),
+    ]
+    steamcmd_matrix: list[tuple[list[str], bool, bool]] = [
+        ([], False, False),
+        (["--smoke-probe"], True, False),
+        (["--no-smoke-probe"], False, False),
+        (["--strict-smoke-probe"], True, True),
+        (["--smoke-probe", "--strict-smoke-probe"], True, True),
+    ]
+    for extra_flags, exp_probe, exp_strict in steamcmd_matrix:
+        steamcmd_calls.clear()
+        rc_sc = main(steamcmd_base + extra_flags)
+        cap_sc = capsys.readouterr()
+        assert rc_sc == 0, f"steamcmd-run {extra_flags} failed: {cap_sc.err}"
+        assert len(steamcmd_calls) == 1
+        assert steamcmd_calls[0]["smoke_probe"] is exp_probe
+        assert steamcmd_calls[0]["strict_smoke_probe"] is exp_strict
+
+    steamcmd_calls.clear()
+    rc_sc_conflict = main([*steamcmd_base, "--no-smoke-probe", "--strict-smoke-probe"])
+    cap_sc_conflict = capsys.readouterr()
+    assert rc_sc_conflict == 1
+    assert "--no-smoke-probe" in cap_sc_conflict.err
+    assert "--strict-smoke-probe" in cap_sc_conflict.err
+    assert steamcmd_calls == []
+
+
+def test_cli_publish_smoke_probe_steamcmd_summary_github_guard_and_zero_secret_flags(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Verify steamcmd-run stdout smoke_probe summary, GHA JSON/totp guard, and zero API keys."""
+    import argparse
+    from typing import cast
+
+    import ets2_realism.cli.publish_cmd as publish_cmd_mod
+    from ets2_realism.cli import build_parser, main
+    from ets2_realism.publish.smoke_probe import SmokeProbeResult
+    from ets2_realism.publish.steamcmd import SteamCmdPublishReceipt
+
+    fake_exe = tmp_path / "steamcmd.exe"
+    fake_exe.write_bytes(b"")
+    fake_vdf = tmp_path / "summer.vdf"
+    fake_vdf.write_text('"workshopitem" {}\n', encoding="utf-8")
+    receipt_out = tmp_path / "receipt.json"
+
+    monkeypatch.setenv("STEAM_USERNAME", "test_user")
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+
+    base_argv = [
+        "publish",
+        "steamcmd-run",
+        "--steamcmd",
+        str(fake_exe),
+        "--vdf",
+        str(fake_vdf),
+        "--edition",
+        "summer",
+        "--publishedfileid",
+        str(SAMPLE_ITEM_ID),
+        "--auth-mode",
+        "cached_login",
+        "--receipt-out",
+        str(receipt_out),
+    ]
+
+    def _make_receipt_stub(
+        receipt: SteamCmdPublishReceipt,
+    ) -> Callable[..., SteamCmdPublishReceipt]:
+        def _stub(**_kw: object) -> SteamCmdPublishReceipt:
+            return receipt
+
+        return _stub
+
+    # 1. Non-JSON stdout omits smoke_probe= when receipt.smoke_probe is None
+    monkeypatch.setattr(
+        publish_cmd_mod,
+        "run_steamcmd_publish",
+        _make_receipt_stub(
+            SteamCmdPublishReceipt(
+                edition="summer",
+                auth_mode="cached_login",
+                layout="dir",
+                publishedfileid=SAMPLE_ITEM_ID,
+                ok=True,
+                exit_code=0,
+                bootstrap_exit_code=0,
+                success_confirmed=True,
+                publishedfileid_confirmed=True,
+                vdf_publishedfileid_matched=True,
+                smoke_probe=None,
+            )
+        ),
+    )
+    rc_none = main(base_argv)
+    cap_none = capsys.readouterr()
+    assert rc_none == 0, cap_none.err
+    assert "smoke_probe=" not in cap_none.out
+
+    # 2. Non-JSON stdout appends smoke_probe=<status> when receipt.smoke_probe is present
+    monkeypatch.setattr(
+        publish_cmd_mod,
+        "run_steamcmd_publish",
+        _make_receipt_stub(
+            SteamCmdPublishReceipt(
+                edition="summer",
+                auth_mode="cached_login",
+                layout="dir",
+                publishedfileid=SAMPLE_ITEM_ID,
+                ok=True,
+                exit_code=0,
+                bootstrap_exit_code=0,
+                success_confirmed=True,
+                publishedfileid_confirmed=True,
+                vdf_publishedfileid_matched=True,
+                smoke_probe=SmokeProbeResult(
+                    publishedfileid=SAMPLE_ITEM_ID,
+                    status="verified",
+                    verified=True,
+                    strict=False,
+                    pre_time_updated=1000,
+                    post_time_updated=1050,
+                    attempts=2,
+                    http_status=200,
+                    steam_result=1,
+                ),
+            )
+        ),
+    )
+    rc_verified = main([*base_argv, "--smoke-probe"])
+    cap_verified = capsys.readouterr()
+    assert rc_verified == 0, cap_verified.err
+    assert "smoke_probe=verified" in cap_verified.out
+
+    # 3. Strict probe failure returns exit 1 and prints FAILED + smoke_probe=stale_timestamp
+    monkeypatch.setattr(
+        publish_cmd_mod,
+        "run_steamcmd_publish",
+        _make_receipt_stub(
+            SteamCmdPublishReceipt(
+                edition="summer",
+                auth_mode="cached_login",
+                layout="dir",
+                publishedfileid=SAMPLE_ITEM_ID,
+                ok=False,
+                exit_code=0,
+                bootstrap_exit_code=0,
+                success_confirmed=True,
+                publishedfileid_confirmed=True,
+                vdf_publishedfileid_matched=True,
+                error_summary="Strict smoke probe failed (stale_timestamp)",
+                smoke_probe=SmokeProbeResult(
+                    publishedfileid=SAMPLE_ITEM_ID,
+                    status="stale_timestamp",
+                    verified=False,
+                    strict=True,
+                    pre_time_updated=1000,
+                    post_time_updated=1000,
+                    attempts=5,
+                    http_status=200,
+                    steam_result=1,
+                ),
+            )
+        ),
+    )
+    rc_strict_fail = main([*base_argv, "--strict-smoke-probe"])
+    cap_strict_fail = capsys.readouterr()
+    assert rc_strict_fail == 1
+    assert "SteamCMD publish FAILED:" in cap_strict_fail.out
+    assert "smoke_probe=stale_timestamp" in cap_strict_fail.out
+
+    # 4. GITHUB_ACTIONS=true + --json + totp guard remains intact with --smoke-probe
+    called_in_gha = False
+
+    def fail_if_called(**_kw: object) -> SteamCmdPublishReceipt:
+        nonlocal called_in_gha
+        called_in_gha = True
+        raise AssertionError("run_steamcmd_publish must not be called")
+
+    monkeypatch.setattr(publish_cmd_mod, "run_steamcmd_publish", fail_if_called)
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    rc_gha = main(
+        [
+            "publish",
+            "steamcmd-run",
+            "--steamcmd",
+            str(fake_exe),
+            "--vdf",
+            str(fake_vdf),
+            "--edition",
+            "summer",
+            "--publishedfileid",
+            str(SAMPLE_ITEM_ID),
+            "--auth-mode",
+            "totp",
+            "--receipt-out",
+            str(receipt_out),
+            "--smoke-probe",
+            "--json",
+        ]
+    )
+    cap_gha = capsys.readouterr()
+    assert rc_gha == 1
+    assert "GITHUB_ACTIONS=true" in cap_gha.err
+    assert called_in_gha is False
+
+    # 5. Live build_parser() introspection: expected flags & zero credential/API-key flags
+    parser = build_parser()
+
+    def _find_subparser(
+        root: argparse.ArgumentParser,
+        name: str,
+    ) -> argparse.ArgumentParser:
+        for action in root._actions:  # pyright: ignore[reportPrivateUsage]
+            choices = getattr(action, "choices", None)
+            if isinstance(choices, dict) and name in choices:
+                return cast(argparse.ArgumentParser, choices[name])
+        raise AssertionError(f"Subparser {name!r} not found")
+
+    def _long_flags(sub: argparse.ArgumentParser) -> set[str]:
+        return {
+            opt
+            for action in sub._actions  # pyright: ignore[reportPrivateUsage]
+            for opt in action.option_strings
+            if opt.startswith("--") and opt != "--help"
+        }
+
+    publish_parser = _find_subparser(parser, "publish")
+    smoke_probe_parser = _find_subparser(publish_parser, "smoke-probe")
+    steamcmd_run_parser = _find_subparser(publish_parser, "steamcmd-run")
+    local_sync_parser = _find_subparser(publish_parser, "local-sync")
+
+    sp_flags = _long_flags(smoke_probe_parser)
+    assert sp_flags == {
+        "--publishedfileid",
+        "--pre-time-updated",
+        "--max-attempts",
+        "--timeout",
+        "--out",
+        "--json",
+    }
+
+    for sub_name, flags in (
+        ("steamcmd-run", _long_flags(steamcmd_run_parser)),
+        ("local-sync", _long_flags(local_sync_parser)),
+    ):
+        assert {"--smoke-probe", "--no-smoke-probe", "--strict-smoke-probe"} <= flags, (
+            f"publish {sub_name} missing tri-state smoke-probe flags: {flags}"
+        )
+
+    forbidden_credential_flags = {
+        "--api-key",
+        "--steam-api-key",
+        "--web-api-key",
+        "--password",
+        "--steam-password",
+        "--shared-secret",
+        "--steam-shared-secret",
+        "--config-vdf",
+        "--token",
+        "--secret",
+    }
+    for sub_name, sub_flags in (
+        ("smoke-probe", sp_flags),
+        ("steamcmd-run", _long_flags(steamcmd_run_parser)),
+        ("local-sync", _long_flags(local_sync_parser)),
+    ):
+        overlap = sub_flags & forbidden_credential_flags
+        assert overlap == set(), (
+            f"publish {sub_name} must not expose credential/API-key flags: {overlap}"
+        )

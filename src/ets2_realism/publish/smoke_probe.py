@@ -496,13 +496,6 @@ def _parse_published_file_details_response(
             time_updated=None,
             detail="Steam Web API returned result=9 (item hidden, private, or not found)",
         )
-    if time_updated is None:
-        return _ParsedFileDetails(
-            outcome="inaccessible_or_private",
-            steam_result=steam_result,
-            time_updated=None,
-            detail="Steam Web API item response missing valid positive time_updated",
-        )
     if steam_result != 1:
         return _ParsedFileDetails(
             outcome="api_error",
@@ -511,6 +504,13 @@ def _parse_published_file_details_response(
             detail=_sanitize_probe_detail(
                 f"Steam Web API returned unexpected item result={steam_result}"
             ),
+        )
+    if time_updated is None:
+        return _ParsedFileDetails(
+            outcome="inaccessible_or_private",
+            steam_result=1,
+            time_updated=None,
+            detail="Steam Web API item response missing valid positive time_updated",
         )
 
     return _ParsedFileDetails(

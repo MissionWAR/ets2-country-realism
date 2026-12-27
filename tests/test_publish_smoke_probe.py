@@ -705,6 +705,50 @@ def test_run_post_upload_smoke_probe_hidden_or_missing_timestamp_fails_fast() ->
         assert result.pre_time_updated == 1000
 
 
+@pytest.mark.parametrize(
+    ("item_payload", "expected_steam_result"),
+    [
+        ({"publishedfileid": str(SAMPLE_ITEM_ID), "result": 2}, 2),
+        ({"publishedfileid": str(SAMPLE_ITEM_ID), "result": 20}, 20),
+        ({"publishedfileid": str(SAMPLE_ITEM_ID)}, None),
+    ],
+)
+def test_smoke_probe_non_one_or_missing_result_without_timestamp_classifies_as_api_error(
+    item_payload: dict[str, Any],
+    expected_steam_result: int | None,
+) -> None:
+    """WR-01: result=2/20 or missing result without time_updated classifies as api_error."""
+    from ets2_realism.publish.smoke_probe import (
+        SteamWebApiResponse,
+        query_published_file_details,
+        run_post_upload_smoke_probe,
+    )
+
+    body = _make_details_body([item_payload])
+
+    one_shot = query_published_file_details(
+        SAMPLE_ITEM_ID,
+        transport=lambda u, b, h, t: SteamWebApiResponse(200, {}, body),
+    )
+    assert one_shot.status == "api_error"
+    assert one_shot.verified is False
+    assert one_shot.attempts == 1
+    assert one_shot.steam_result == expected_steam_result
+
+    sleeps: list[float] = []
+    polled = run_post_upload_smoke_probe(
+        SAMPLE_ITEM_ID,
+        pre_time_updated=1000,
+        transport=lambda u, b, h, t: SteamWebApiResponse(200, {}, body),
+        sleeper=sleeps.append,
+    )
+    assert sleeps == []
+    assert polled.status == "api_error"
+    assert polled.verified is False
+    assert polled.attempts == 1
+    assert polled.steam_result == expected_steam_result
+
+
 def test_run_post_upload_smoke_probe_transient_retries_and_retry_after_clamping() -> None:
     """D-09: Retries 429/5xx/timeouts/URLError while clamping hostile Retry-After <= 45.0s."""
     from ets2_realism.publish.smoke_probe import (

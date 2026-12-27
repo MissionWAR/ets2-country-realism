@@ -1,0 +1,499 @@
+"""Offline unit, security, retry, boundary, and AST purity tests for publish/smoke_probe.py."""
+
+from __future__ import annotations
+
+import ast
+import io
+import json
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+import pytest
+from pydantic import ValidationError
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SAMPLE_ITEM_ID = 3677355841
+
+
+def _make_details_body(details: list[dict[str, Any]], *, top_result: int = 1) -> bytes:
+    payload = {
+        "response": {
+            "result": top_result,
+            "resultcount": len(details),
+            "publishedfiledetails": details,
+        }
+    }
+    return json.dumps(payload).encode("utf-8")
+
+
+# ---------------------------------------------------------------------------
+# Task 1 (Tracer): Pure stdlib leaf, DTO, transport hardening, formatters, AST
+# ---------------------------------------------------------------------------
+
+
+def test_smoke_probe_tracer_one_shot_happy_path_and_formatters() -> None:
+    """End-to-end tracer: one-shot lookup -> SmokeProbeResult -> canonical JSON & text."""
+    from ets2_realism.publish.smoke_probe import (
+        STEAM_WEB_API_PUBLISHED_FILE_DETAILS_URL,
+        SmokeProbeResult,
+        SteamWebApiResponse,
+        query_published_file_details,
+        render_smoke_probe_result_text,
+        serialize_smoke_probe_result_bytes,
+    )
+
+    captured: list[tuple[str, bytes, dict[str, str], float]] = []
+
+    def fake_transport(
+        url: str,
+        body: bytes,
+        headers: Mapping[str, str],
+        timeout_seconds: float,
+    ) -> SteamWebApiResponse:
+        captured.append((url, body, dict(headers), timeout_seconds))
+        return SteamWebApiResponse(
+            status_code=200,
+            headers={"Content-Type": "application/json"},
+            body=_make_details_body(
+                [
+                    {
+                        "publishedfileid": str(SAMPLE_ITEM_ID),
+                        "result": 1,
+                        "time_updated": 1770000100,
+                    }
+                ]
+            ),
+        )
+
+    result = query_published_file_details(
+        SAMPLE_ITEM_ID,
+        timeout_seconds=7.5,
+        transport=fake_transport,
+    )
+
+    assert len(captured) == 1
+    req_url, req_body, req_headers, req_timeout = captured[0]
+    assert req_url == STEAM_WEB_API_PUBLISHED_FILE_DETAILS_URL
+    assert req_body == f"itemcount=1&publishedfileids[0]={SAMPLE_ITEM_ID}".encode("ascii")
+    assert urllib.parse.parse_qs(req_body.decode("ascii")) == {
+        "itemcount": ["1"],
+        "publishedfileids[0]": [str(SAMPLE_ITEM_ID)],
+    }
+    lower_headers = {k.lower(): v for k, v in req_headers.items()}
+    assert lower_headers["content-type"] == "application/x-www-form-urlencoded"
+    assert lower_headers["accept"] == "application/json"
+    assert "authorization" not in lower_headers
+    assert "cookie" not in lower_headers
+    assert b"key=" not in req_body.lower()
+    assert req_timeout == 7.5
+
+    assert result == SmokeProbeResult(
+        publishedfileid=SAMPLE_ITEM_ID,
+        status="verified",
+        verified=True,
+        strict=False,
+        pre_time_updated=None,
+        post_time_updated=1770000100,
+        attempts=1,
+        http_status=200,
+        steam_result=1,
+        detail=result.detail,
+    )
+
+    raw_json = serialize_smoke_probe_result_bytes(result)
+    assert not raw_json.startswith(b"\xef\xbb\xbf")
+    assert b"\r" not in raw_json
+    assert raw_json.endswith(b"\n")
+    decoded_text = raw_json.decode("utf-8")
+    parsed = json.loads(decoded_text)
+    assert list(parsed.keys()) == sorted(parsed.keys())
+    assert SmokeProbeResult.model_validate_json(raw_json) == result
+
+    rendered = render_smoke_probe_result_text(result)
+    assert "\r" not in rendered
+    assert rendered.endswith("\n")
+    assert str(SAMPLE_ITEM_ID) in rendered
+    assert "verified" in rendered
+    assert "1770000100" in rendered
+
+
+def test_smoke_probe_result_dto_strict_validation_and_invariants() -> None:
+    """SmokeProbeResult enforces frozen strict schema, verified==status, and <=200 char detail."""
+    from ets2_realism.publish.smoke_probe import MAX_SMOKE_PROBE_DETAIL_LEN, SmokeProbeResult
+
+    assert MAX_SMOKE_PROBE_DETAIL_LEN == 200
+
+    valid_verified = SmokeProbeResult(
+        publishedfileid=SAMPLE_ITEM_ID,
+        status="verified",
+        verified=True,
+        attempts=1,
+        post_time_updated=1770000100,
+        http_status=200,
+        steam_result=1,
+        detail="x" * MAX_SMOKE_PROBE_DETAIL_LEN,
+    )
+    with pytest.raises(ValidationError):
+        valid_verified.verified = False  # type: ignore[misc]
+
+    for non_verified_status in (
+        "stale_timestamp",
+        "inaccessible_or_private",
+        "baseline_unavailable",
+        "api_error",
+        "skipped",
+    ):
+        ok_non_verified = SmokeProbeResult(
+            publishedfileid=SAMPLE_ITEM_ID,
+            status=non_verified_status,
+            verified=False,
+            attempts=0,
+        )
+        assert ok_non_verified.status == non_verified_status
+        with pytest.raises(ValidationError, match="inconsistent"):
+            SmokeProbeResult(
+                publishedfileid=SAMPLE_ITEM_ID,
+                status=non_verified_status,
+                verified=True,
+                attempts=1,
+            )
+
+    with pytest.raises(ValidationError, match="inconsistent"):
+        SmokeProbeResult(
+            publishedfileid=SAMPLE_ITEM_ID,
+            status="verified",
+            verified=False,
+            attempts=1,
+        )
+
+    with pytest.raises(ValidationError):
+        SmokeProbeResult.model_validate(
+            {
+                "publishedfileid": True,
+                "status": "verified",
+                "verified": True,
+                "attempts": 1,
+            }
+        )
+
+    with pytest.raises(ValidationError):
+        SmokeProbeResult.model_validate(
+            {
+                "publishedfileid": SAMPLE_ITEM_ID,
+                "status": "verified",
+                "verified": True,
+                "attempts": 1,
+                "unexpected_extra": "nope",
+            }
+        )
+
+    with pytest.raises(ValidationError):
+        SmokeProbeResult(
+            publishedfileid=SAMPLE_ITEM_ID,
+            status="api_error",
+            verified=False,
+            attempts=1,
+            detail="a" * (MAX_SMOKE_PROBE_DETAIL_LEN + 1),
+        )
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "http://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/",
+        "https://evil.example/ISteamRemoteStorage/GetPublishedFileDetails/v1/",
+        "https://api.steampowered.com:443/ISteamRemoteStorage/GetPublishedFileDetails/v1/",
+        "https://user:pass@api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/",
+        "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/?key=secret",
+        "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/#frag",
+        "https://api.steampowered.com/ISteamRemoteStorage/OtherEndpoint/v1/",
+    ],
+)
+def test_smoke_probe_rejects_disallowed_endpoint_before_transport(bad_url: str) -> None:
+    """Strict endpoint allowlist rejects any non-canonical URL prior to calling transport."""
+    from ets2_realism.publish.smoke_probe import SteamWebApiResponse, query_published_file_details
+
+    calls = 0
+
+    def fail_transport(
+        url: str,
+        body: bytes,
+        headers: Mapping[str, str],
+        timeout_seconds: float,
+    ) -> SteamWebApiResponse:
+        nonlocal calls
+        calls += 1
+        raise AssertionError("Transport must not be invoked for disallowed endpoint")
+
+    with pytest.raises(ValueError, match="allowlist|endpoint"):
+        query_published_file_details(
+            SAMPLE_ITEM_ID,
+            endpoint_url=bad_url,
+            transport=fail_transport,
+        )
+    assert calls == 0
+
+
+@pytest.mark.parametrize("status_code", [301, 302, 303, 307, 308])
+def test_smoke_probe_no_redirect_handler_blocks_3xx(status_code: int) -> None:
+    """_NoRedirectHandler and query_published_file_details both reject HTTP 3xx redirects."""
+    from ets2_realism.publish.smoke_probe import (
+        STEAM_WEB_API_PUBLISHED_FILE_DETAILS_URL,
+        SteamWebApiResponse,
+        _NoRedirectHandler,
+        _RedirectBlockedError,
+        query_published_file_details,
+    )
+
+    handler = _NoRedirectHandler()
+    req = urllib.request.Request(STEAM_WEB_API_PUBLISHED_FILE_DETAILS_URL, method="POST")
+    with pytest.raises(_RedirectBlockedError) as exc_info:
+        handler.redirect_request(
+            req,
+            io.BytesIO(b""),
+            status_code,
+            "Redirect",
+            {"Location": "http://169.254.169.254/latest/meta-data/"},  # type: ignore[arg-type]
+            "http://169.254.169.254/latest/meta-data/",
+        )
+    assert exc_info.value.status_code == status_code
+
+    def transport_3xx(
+        url: str,
+        body: bytes,
+        headers: Mapping[str, str],
+        timeout_seconds: float,
+    ) -> SteamWebApiResponse:
+        return SteamWebApiResponse(
+            status_code=status_code,
+            headers={"Location": "http://169.254.169.254/latest/meta-data/"},
+            body=b"",
+        )
+
+    result = query_published_file_details(SAMPLE_ITEM_ID, transport=transport_3xx)
+    assert result.status == "api_error"
+    assert result.verified is False
+    assert result.attempts == 1
+    assert result.http_status == status_code
+    assert result.detail is not None
+    assert "169.254.169.254" not in result.detail
+
+
+def test_smoke_probe_bounded_response_size_exact_boundary() -> None:
+    """Exactly 256 KiB succeeds while 256 KiB + 1 byte fails fast as api_error."""
+    from ets2_realism.publish.smoke_probe import (
+        MAX_SMOKE_PROBE_RESPONSE_BYTES,
+        SteamWebApiResponse,
+        _read_bounded_http_body,
+        _ResponseTooLargeError,
+        query_published_file_details,
+    )
+
+    assert MAX_SMOKE_PROBE_RESPONSE_BYTES == 256 * 1024
+
+    base = _make_details_body(
+        [{"publishedfileid": str(SAMPLE_ITEM_ID), "result": 1, "time_updated": 1770000100}]
+    )
+    pad_len = MAX_SMOKE_PROBE_RESPONSE_BYTES - len(base)
+    assert pad_len > 0
+    exact_body = base + (b" " * pad_len)
+    assert len(exact_body) == MAX_SMOKE_PROBE_RESPONSE_BYTES
+
+    over_body = exact_body + b" "
+    assert len(over_body) == MAX_SMOKE_PROBE_RESPONSE_BYTES + 1
+
+    # Direct bounded chunk reader boundary check
+    assert (
+        _read_bounded_http_body(io.BytesIO(exact_body), max_bytes=MAX_SMOKE_PROBE_RESPONSE_BYTES)
+        == exact_body
+    )
+    with pytest.raises(_ResponseTooLargeError):
+        _read_bounded_http_body(io.BytesIO(over_body), max_bytes=MAX_SMOKE_PROBE_RESPONSE_BYTES)
+
+    # Transport boundary check
+    ok_res = query_published_file_details(
+        SAMPLE_ITEM_ID,
+        transport=lambda u, b, h, t: SteamWebApiResponse(200, {}, exact_body),
+    )
+    assert ok_res.status == "verified"
+    assert ok_res.verified is True
+    assert ok_res.post_time_updated == 1770000100
+
+    fail_res = query_published_file_details(
+        SAMPLE_ITEM_ID,
+        transport=lambda u, b, h, t: SteamWebApiResponse(200, {}, over_body),
+    )
+    assert fail_res.status == "api_error"
+    assert fail_res.verified is False
+    assert fail_res.attempts == 1
+
+
+def test_smoke_probe_default_transport_rejects_oversized_content_length_and_sanitizes_http_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Default stdlib opener enforces Content-Length cap, no-redirect, and strips HTML errors."""
+    from ets2_realism.publish import smoke_probe as sp
+
+    class _FakeHeaderMap(dict[str, str]):
+        def items(self) -> Any:
+            return super().items()
+
+    class _FakeResponse:
+        def __init__(self, status: int, headers: dict[str, str], payload: bytes) -> None:
+            self.status = status
+            self.headers = _FakeHeaderMap(headers)
+            self._stream = io.BytesIO(payload)
+            self.read_called = False
+
+        def read(self, size: int = -1) -> bytes:
+            self.read_called = True
+            return self._stream.read(size)
+
+        def __enter__(self) -> _FakeResponse:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            self._stream.close()
+
+    oversized_resp = _FakeResponse(
+        200,
+        {"Content-Length": str(sp.MAX_SMOKE_PROBE_RESPONSE_BYTES + 1)},
+        b"should-never-be-read",
+    )
+
+    class _OversizedOpener:
+        def open(self, req: urllib.request.Request, timeout: float = 0.0) -> _FakeResponse:
+            assert req.get_method() == "POST"
+            assert req.full_url == sp.STEAM_WEB_API_PUBLISHED_FILE_DETAILS_URL
+            assert "Authorization" not in req.headers
+            assert "Cookie" not in req.headers
+            assert timeout == 10.0
+            return oversized_resp
+
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *handlers: _OversizedOpener())
+    res_oversized = sp.query_published_file_details(SAMPLE_ITEM_ID)
+    assert res_oversized.status == "api_error"
+    assert res_oversized.verified is False
+    assert oversized_resp.read_called is False
+
+    # HTTP error with raw HTML body must NOT leak HTML into detail
+    class _HtmlErrorOpener:
+        def open(self, req: urllib.request.Request, timeout: float = 0.0) -> Any:
+            raise urllib.error.HTTPError(
+                req.full_url,
+                502,
+                "Bad Gateway",
+                {"Content-Type": "text/html"},  # type: ignore[arg-type]
+                io.BytesIO(b"<html><body><script>alert(1)</script>secret</body></html>"),
+            )
+
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *handlers: _HtmlErrorOpener())
+    res_http_err = sp.query_published_file_details(SAMPLE_ITEM_ID)
+    assert res_http_err.status == "api_error"
+    assert res_http_err.http_status == 502
+    assert res_http_err.detail is not None
+    assert "<html" not in res_http_err.detail.lower()
+    assert "<script" not in res_http_err.detail.lower()
+
+
+def test_smoke_probe_one_shot_inaccessible_and_empty_malformed_inputs() -> None:
+    """Empty/malformed JSON -> api_error; result==9 or missing time_updated -> inaccessible."""
+    from ets2_realism.publish.smoke_probe import SteamWebApiResponse, query_published_file_details
+
+    # result == 9 -> inaccessible_or_private
+    hidden = query_published_file_details(
+        SAMPLE_ITEM_ID,
+        transport=lambda u, b, h, t: SteamWebApiResponse(
+            200,
+            {},
+            _make_details_body([{"publishedfileid": str(SAMPLE_ITEM_ID), "result": 9}]),
+        ),
+    )
+    assert hidden.status == "inaccessible_or_private"
+    assert hidden.verified is False
+    assert hidden.steam_result == 9
+    assert hidden.attempts == 1
+
+    # missing/null time_updated -> inaccessible_or_private
+    missing_ts = query_published_file_details(
+        SAMPLE_ITEM_ID,
+        transport=lambda u, b, h, t: SteamWebApiResponse(
+            200,
+            {},
+            _make_details_body(
+                [{"publishedfileid": str(SAMPLE_ITEM_ID), "result": 1, "time_updated": None}]
+            ),
+        ),
+    )
+    assert missing_ts.status == "inaccessible_or_private"
+    assert missing_ts.verified is False
+
+    # empty body, empty details list, missing response key, invalid JSON, mismatched ID -> api_error
+    for bad_body in (
+        b"",
+        b"{not json",
+        b"{}",
+        _make_details_body([]),
+        _make_details_body([{"publishedfileid": "999999", "result": 1, "time_updated": 1770000}]),
+    ):
+        err = query_published_file_details(
+            SAMPLE_ITEM_ID,
+            transport=lambda u, b, h, t, payload=bad_body: SteamWebApiResponse(200, {}, payload),
+        )
+        assert err.status == "api_error"
+        assert err.verified is False
+        assert err.attempts == 1
+
+
+def test_smoke_probe_input_validation_rejects_booleans_and_bad_numbers() -> None:
+    """publishedfileid and timeout_seconds reject booleans, <=0, and non-finite values."""
+    from ets2_realism.publish.smoke_probe import query_published_file_details
+
+    for bad_id in (True, False, 0, -42):
+        with pytest.raises(ValueError, match="publishedfileid"):
+            query_published_file_details(bad_id)  # type: ignore[arg-type]
+
+    for bad_timeout in (True, 0.0, -1.0, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="timeout"):
+            query_published_file_details(SAMPLE_ITEM_ID, timeout_seconds=bad_timeout)
+
+
+def test_publish_smoke_probe_ast_purity_and_ruf022_all() -> None:
+    """Enforce zero internal ets2_realism imports, no httpx/openpyxl/logging/print, RUF022 __all__."""
+    from ets2_realism.publish import smoke_probe as smoke_probe_module
+
+    rel_path = Path("src/ets2_realism/publish/smoke_probe.py")
+    source = (REPO_ROOT / rel_path).read_text("utf-8")
+    tree = ast.parse(source, filename=str(rel_path))
+
+    forbidden_roots = {"ets2_realism", "logging", "httpx", "openpyxl"}
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                root = alias.name.split(".", 1)[0]
+                assert root not in forbidden_roots, f"Forbidden import {alias.name}"
+        elif isinstance(node, ast.ImportFrom):
+            assert node.level == 0, f"Relative import forbidden in leaf module: {rel_path}"
+            if node.module is not None:
+                root = node.module.split(".", 1)[0]
+                assert root not in forbidden_roots, f"Forbidden import from {node.module}"
+        elif (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "print"
+        ):
+            pytest.fail(f"Domain module {rel_path} must not call print()")
+
+    exported = smoke_probe_module.__all__
+    expected_sorted = sorted(
+        exported,
+        key=lambda name: (0 if name.isupper() else (1 if name[:1].isupper() else 2), name),
+    )
+    assert exported == expected_sorted, f"__all__ not in RUF022 3-group order: {exported}"
+    for symbol in exported:
+        assert hasattr(smoke_probe_module, symbol), f"Missing exported symbol {symbol}"

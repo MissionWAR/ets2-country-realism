@@ -839,7 +839,7 @@ def test_run_post_upload_smoke_probe_non_retryable_errors_fail_fast() -> None:
 
 
 def test_run_post_upload_smoke_probe_ordering_concurrency_and_keyboard_interrupt() -> None:
-    """Multi-entry deterministic first-match, thread-isolated runs, KeyboardInterrupt propagation."""
+    """Multi-entry first-match, thread-isolated runs, and KeyboardInterrupt propagation."""
     from concurrent.futures import ThreadPoolExecutor
 
     from ets2_realism.publish.smoke_probe import (
@@ -931,4 +931,3 @@ def test_run_post_upload_smoke_probe_validates_numeric_arguments() -> None:
         run_post_upload_smoke_probe(SAMPLE_ITEM_ID, backoff_seconds=(float("inf"),))
     with pytest.raises(ValueError, match="timeout"):
         run_post_upload_smoke_probe(SAMPLE_ITEM_ID, timeout_seconds=float("nan"))
-

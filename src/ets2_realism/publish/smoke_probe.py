@@ -5,10 +5,11 @@ from __future__ import annotations
 import json
 import math
 import ssl
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final, Literal, Protocol, cast
 
@@ -52,6 +53,7 @@ __all__ = [
     "SteamWebApiResponse",
     "query_published_file_details",
     "render_smoke_probe_result_text",
+    "run_post_upload_smoke_probe",
     "serialize_smoke_probe_result_bytes",
 ]
 
@@ -202,10 +204,60 @@ class _ParsedFileDetails:
     detail: str | None
 
 
+@dataclass(frozen=True, slots=True)
+class _SingleAttemptOutcome:
+    kind: Literal["ok", "inaccessible_or_private", "retryable_error", "fatal_error"]
+    http_status: int | None
+    steam_result: int | None
+    time_updated: int | None
+    retry_after_seconds: float | None
+    detail: str | None
+
+
 def _validate_positive_int(value: int, *, name: str) -> int:
     if isinstance(value, bool) or value <= 0:
         raise ValueError(f"{name} must be a positive integer, got {value!r}")
     return value
+
+
+def _validate_non_negative_int(value: int, *, name: str) -> int:
+    if isinstance(value, bool) or value < 0:
+        raise ValueError(f"{name} must be a non-negative integer, got {value!r}")
+    return value
+
+
+def _validate_optional_non_negative_int(value: int | None, *, name: str) -> int | None:
+    if value is None:
+        return None
+    return _validate_non_negative_int(value, name=name)
+
+
+def _validate_backoff_seconds(backoff_seconds: Sequence[float]) -> tuple[float, ...]:
+    validated: list[float] = []
+    for raw in backoff_seconds:
+        if isinstance(raw, bool):
+            raise ValueError(f"backoff_seconds entries must be finite floats >= 0, got {raw!r}")
+        numeric = float(raw)
+        if not math.isfinite(numeric) or numeric < 0.0:
+            raise ValueError(f"backoff_seconds entries must be finite floats >= 0, got {raw!r}")
+        validated.append(numeric)
+    return tuple(validated)
+
+
+def _parse_retry_after_seconds(headers: Mapping[str, str]) -> float | None:
+    raw_value = _lookup_header_ci(headers, "Retry-After")
+    if raw_value is None:
+        return None
+    stripped = raw_value.strip()
+    if not stripped:
+        return None
+    try:
+        numeric = float(stripped)
+    except ValueError:
+        return None
+    if not math.isfinite(numeric) or numeric < 0.0:
+        return None
+    return numeric
 
 
 def _validate_timeout_seconds(value: float) -> float:
@@ -474,6 +526,109 @@ def _normalize_http_status(code: int | None) -> int | None:
     return code if 100 <= code <= 599 else None
 
 
+def _execute_single_probe_attempt(
+    *,
+    publishedfileid: int,
+    endpoint_url: str,
+    req_body: bytes,
+    req_headers: Mapping[str, str],
+    timeout_seconds: float,
+    post_fn: SteamWebApiPostTransport,
+) -> _SingleAttemptOutcome:
+    try:
+        response = post_fn(endpoint_url, req_body, req_headers, timeout_seconds)
+    except _RedirectBlockedError as exc:
+        return _SingleAttemptOutcome(
+            kind="fatal_error",
+            http_status=_normalize_http_status(exc.status_code),
+            steam_result=None,
+            time_updated=None,
+            retry_after_seconds=None,
+            detail=_sanitize_probe_detail(str(exc)),
+        )
+    except _ResponseTooLargeError as exc:
+        return _SingleAttemptOutcome(
+            kind="fatal_error",
+            http_status=None,
+            steam_result=None,
+            time_updated=None,
+            retry_after_seconds=None,
+            detail=_sanitize_probe_detail(str(exc)),
+        )
+    except (TimeoutError, urllib.error.URLError, OSError) as exc:
+        return _SingleAttemptOutcome(
+            kind="retryable_error",
+            http_status=None,
+            steam_result=None,
+            time_updated=None,
+            retry_after_seconds=None,
+            detail=_sanitize_probe_detail(
+                f"Network error querying Steam Web API: {type(exc).__name__}"
+            ),
+        )
+
+    status_code = response.status_code
+    norm_status = _normalize_http_status(status_code)
+    if 300 <= status_code <= 399:
+        return _SingleAttemptOutcome(
+            kind="fatal_error",
+            http_status=norm_status,
+            steam_result=None,
+            time_updated=None,
+            retry_after_seconds=None,
+            detail=f"HTTP {status_code} redirect rejected by smoke probe policy",
+        )
+    if status_code == 429 or 500 <= status_code <= 599:
+        retry_after = (
+            _parse_retry_after_seconds(response.headers) if status_code in (429, 503) else None
+        )
+        return _SingleAttemptOutcome(
+            kind="retryable_error",
+            http_status=norm_status,
+            steam_result=None,
+            time_updated=None,
+            retry_after_seconds=retry_after,
+            detail=f"HTTP {status_code} from Steam Web API",
+        )
+    if status_code != 200:
+        return _SingleAttemptOutcome(
+            kind="fatal_error",
+            http_status=norm_status,
+            steam_result=None,
+            time_updated=None,
+            retry_after_seconds=None,
+            detail=f"HTTP {status_code} from Steam Web API",
+        )
+
+    parsed = _parse_published_file_details_response(response.body, publishedfileid=publishedfileid)
+    if parsed.outcome == "ok":
+        return _SingleAttemptOutcome(
+            kind="ok",
+            http_status=200,
+            steam_result=parsed.steam_result,
+            time_updated=parsed.time_updated,
+            retry_after_seconds=None,
+            detail=None,
+        )
+    if parsed.outcome == "inaccessible_or_private":
+        return _SingleAttemptOutcome(
+            kind="inaccessible_or_private",
+            http_status=200,
+            steam_result=parsed.steam_result,
+            time_updated=None,
+            retry_after_seconds=None,
+            detail=parsed.detail,
+        )
+    return _SingleAttemptOutcome(
+        kind="fatal_error",
+        http_status=200,
+        steam_result=parsed.steam_result,
+        time_updated=None,
+        retry_after_seconds=None,
+        detail=parsed.detail,
+    )
+
+
 def query_published_file_details(
     publishedfileid: int,
     *,
@@ -488,87 +643,214 @@ def query_published_file_details(
     post_fn = _default_steam_web_api_post if transport is None else transport
     req_body, req_headers = _build_request_payload(valid_id)
 
-    try:
-        response = post_fn(valid_url, req_body, req_headers, valid_timeout)
-    except _RedirectBlockedError as exc:
-        return SmokeProbeResult(
-            publishedfileid=valid_id,
-            status="api_error",
-            verified=False,
-            attempts=1,
-            http_status=_normalize_http_status(exc.status_code),
-            detail=_sanitize_probe_detail(str(exc)),
-        )
-    except _ResponseTooLargeError as exc:
-        return SmokeProbeResult(
-            publishedfileid=valid_id,
-            status="api_error",
-            verified=False,
-            attempts=1,
-            detail=_sanitize_probe_detail(str(exc)),
-        )
-    except (TimeoutError, urllib.error.URLError, OSError) as exc:
-        return SmokeProbeResult(
-            publishedfileid=valid_id,
-            status="api_error",
-            verified=False,
-            attempts=1,
-            detail=_sanitize_probe_detail(
-                f"Network error querying Steam Web API: {type(exc).__name__}"
-            ),
-        )
-
-    status_code = response.status_code
-    norm_status = _normalize_http_status(status_code)
-    if 300 <= status_code <= 399:
-        return SmokeProbeResult(
-            publishedfileid=valid_id,
-            status="api_error",
-            verified=False,
-            attempts=1,
-            http_status=norm_status,
-            detail=f"HTTP {status_code} redirect rejected by smoke probe policy",
-        )
-    if status_code != 200:
-        return SmokeProbeResult(
-            publishedfileid=valid_id,
-            status="api_error",
-            verified=False,
-            attempts=1,
-            http_status=norm_status,
-            detail=f"HTTP {status_code} from Steam Web API",
-        )
-
-    parsed = _parse_published_file_details_response(response.body, publishedfileid=valid_id)
-    if parsed.outcome == "ok":
+    outcome = _execute_single_probe_attempt(
+        publishedfileid=valid_id,
+        endpoint_url=valid_url,
+        req_body=req_body,
+        req_headers=req_headers,
+        timeout_seconds=valid_timeout,
+        post_fn=post_fn,
+    )
+    if outcome.kind == "ok":
         return SmokeProbeResult(
             publishedfileid=valid_id,
             status="verified",
             verified=True,
             attempts=1,
-            http_status=200,
-            steam_result=parsed.steam_result,
-            post_time_updated=parsed.time_updated,
+            http_status=outcome.http_status,
+            steam_result=outcome.steam_result,
+            post_time_updated=outcome.time_updated,
             detail=None,
         )
-    if parsed.outcome == "inaccessible_or_private":
+    if outcome.kind == "inaccessible_or_private":
         return SmokeProbeResult(
             publishedfileid=valid_id,
             status="inaccessible_or_private",
             verified=False,
             attempts=1,
-            http_status=200,
-            steam_result=parsed.steam_result,
-            detail=parsed.detail,
+            http_status=outcome.http_status,
+            steam_result=outcome.steam_result,
+            detail=outcome.detail,
         )
     return SmokeProbeResult(
         publishedfileid=valid_id,
         status="api_error",
         verified=False,
         attempts=1,
-        http_status=200,
-        steam_result=parsed.steam_result,
-        detail=parsed.detail,
+        http_status=outcome.http_status,
+        steam_result=outcome.steam_result,
+        detail=outcome.detail,
+    )
+
+
+def run_post_upload_smoke_probe(
+    publishedfileid: int,
+    *,
+    pre_time_updated: int | None = None,
+    upload_started_epoch: int | None = None,
+    strict: bool = False,
+    max_attempts: int = DEFAULT_SMOKE_PROBE_MAX_ATTEMPTS,
+    backoff_seconds: Sequence[float] = DEFAULT_SMOKE_PROBE_BACKOFF_SECONDS,
+    timeout_seconds: float = DEFAULT_SMOKE_PROBE_TIMEOUT_SECONDS,
+    clock_skew_tolerance_seconds: int = DEFAULT_SMOKE_PROBE_CLOCK_SKEW_SECONDS,
+    endpoint_url: str = STEAM_WEB_API_PUBLISHED_FILE_DETAILS_URL,
+    transport: SteamWebApiPostTransport | None = None,
+    clock: Callable[[], float] = time.time,
+    sleeper: Callable[[float], None] = time.sleep,
+) -> SmokeProbeResult:
+    """Poll Steam Web API with bounded backoff to confirm live ``time_updated`` advanced."""
+    valid_id = _validate_positive_int(publishedfileid, name="publishedfileid")
+    valid_pre = _validate_optional_non_negative_int(pre_time_updated, name="pre_time_updated")
+    valid_start_arg = _validate_optional_non_negative_int(
+        upload_started_epoch,
+        name="upload_started_epoch",
+    )
+    valid_max_attempts = _validate_positive_int(max_attempts, name="max_attempts")
+    valid_backoffs = _validate_backoff_seconds(backoff_seconds)
+    valid_timeout = _validate_timeout_seconds(timeout_seconds)
+    valid_skew = _validate_non_negative_int(
+        clock_skew_tolerance_seconds,
+        name="clock_skew_tolerance_seconds",
+    )
+    valid_url = _validate_endpoint_url(endpoint_url)
+
+    effective_start: int | None = None
+    if valid_pre is None:
+        effective_start = valid_start_arg if valid_start_arg is not None else int(clock())
+
+    retry_gaps = valid_max_attempts - 1
+    if retry_gaps > 0 and valid_backoffs:
+        scheduled_delays = [
+            valid_backoffs[idx] if idx < len(valid_backoffs) else valid_backoffs[-1]
+            for idx in range(retry_gaps)
+        ]
+    else:
+        scheduled_delays = [0.0] * retry_gaps
+    remaining_budget = sum(scheduled_delays)
+
+    post_fn = _default_steam_web_api_post if transport is None else transport
+    req_body, req_headers = _build_request_payload(valid_id)
+
+    last_status: SmokeProbeStatus = "api_error"
+    last_http_status: int | None = None
+    last_steam_result: int | None = None
+    last_post_time_updated: int | None = None
+    last_detail: str | None = None
+
+    for attempt in range(1, valid_max_attempts + 1):
+        outcome = _execute_single_probe_attempt(
+            publishedfileid=valid_id,
+            endpoint_url=valid_url,
+            req_body=req_body,
+            req_headers=req_headers,
+            timeout_seconds=valid_timeout,
+            post_fn=post_fn,
+        )
+
+        if outcome.kind == "fatal_error":
+            return SmokeProbeResult(
+                publishedfileid=valid_id,
+                status="api_error",
+                verified=False,
+                strict=strict,
+                pre_time_updated=valid_pre,
+                post_time_updated=None,
+                attempts=attempt,
+                http_status=outcome.http_status,
+                steam_result=outcome.steam_result,
+                detail=outcome.detail,
+            )
+
+        if outcome.kind == "inaccessible_or_private":
+            return SmokeProbeResult(
+                publishedfileid=valid_id,
+                status="inaccessible_or_private",
+                verified=False,
+                strict=strict,
+                pre_time_updated=valid_pre,
+                post_time_updated=None,
+                attempts=attempt,
+                http_status=outcome.http_status,
+                steam_result=outcome.steam_result,
+                detail=outcome.detail,
+            )
+
+        if outcome.kind == "ok":
+            post_ts = outcome.time_updated
+            last_http_status = outcome.http_status
+            last_steam_result = outcome.steam_result
+            last_post_time_updated = post_ts
+
+            if valid_pre is not None:
+                if post_ts is not None and post_ts > valid_pre:
+                    return SmokeProbeResult(
+                        publishedfileid=valid_id,
+                        status="verified",
+                        verified=True,
+                        strict=strict,
+                        pre_time_updated=valid_pre,
+                        post_time_updated=post_ts,
+                        attempts=attempt,
+                        http_status=outcome.http_status,
+                        steam_result=outcome.steam_result,
+                        detail=None,
+                    )
+                last_status = "stale_timestamp"
+                last_detail = _sanitize_probe_detail(
+                    f"Steam Web API time_updated={post_ts} did not advance past "
+                    f"pre-upload baseline {valid_pre}"
+                )
+            else:
+                assert effective_start is not None
+                min_expected = effective_start - valid_skew
+                if post_ts is not None and post_ts >= min_expected:
+                    return SmokeProbeResult(
+                        publishedfileid=valid_id,
+                        status="verified",
+                        verified=True,
+                        strict=strict,
+                        pre_time_updated=None,
+                        post_time_updated=post_ts,
+                        attempts=attempt,
+                        http_status=outcome.http_status,
+                        steam_result=outcome.steam_result,
+                        detail=None,
+                    )
+                last_status = "baseline_unavailable"
+                last_detail = _sanitize_probe_detail(
+                    f"Pre-upload baseline unavailable and time_updated={post_ts} "
+                    f"precedes upload window ({min_expected})"
+                )
+        else:
+            last_status = "api_error"
+            last_http_status = outcome.http_status
+            last_steam_result = outcome.steam_result
+            last_post_time_updated = None
+            last_detail = outcome.detail
+
+        if attempt < valid_max_attempts:
+            scheduled = scheduled_delays[attempt - 1]
+            desired = (
+                scheduled
+                if outcome.retry_after_seconds is None
+                else max(scheduled, outcome.retry_after_seconds)
+            )
+            delay = min(desired, remaining_budget)
+            if delay > 0.0:
+                remaining_budget = max(0.0, remaining_budget - delay)
+                sleeper(delay)
+
+    return SmokeProbeResult(
+        publishedfileid=valid_id,
+        status=last_status,
+        verified=False,
+        strict=strict,
+        pre_time_updated=valid_pre,
+        post_time_updated=last_post_time_updated,
+        attempts=valid_max_attempts,
+        http_status=last_http_status,
+        steam_result=last_steam_result,
+        detail=last_detail,
     )
 
 

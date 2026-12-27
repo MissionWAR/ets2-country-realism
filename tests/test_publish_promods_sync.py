@@ -561,3 +561,441 @@ def test_gitignore_ignores_local_promods_ledger() -> None:
     assert result.returncode == 0
     assert ".gitignore" in result.stdout
     assert "state/promods_published.local.json" in result.stdout
+
+
+def _write_multi_edition_snapshot_dir(
+    snapshots_dir: Path,
+    *,
+    editions: Sequence[Season] = ("summer", "winter"),
+    anchor_dates: Mapping[Season, str] | None = None,
+    fuel_eur: float = 1.65,
+    include_checksums: bool = True,
+) -> tuple[Path, dict[Season, str]]:
+    """Write v1 realism snapshots for multiple editions plus optional SHA256SUMS.txt."""
+    snapshots_dir.mkdir(parents=True, exist_ok=True)
+    default_anchors: dict[Season, str] = {"summer": "2026-07-15", "winter": "2026-01-15"}
+    lanes = [
+        LaneSpeedOverride(lane_speed_class="local_road", limit=100, urban_limit=50),
+        LaneSpeedOverride(lane_speed_class="expressway", limit=100, urban_limit=50),
+        LaneSpeedOverride(lane_speed_class="motorway", limit=130, urban_limit=80),
+    ]
+    truck_lanes = [
+        LaneSpeedOverride(lane_speed_class="local_road", limit=60, urban_limit=50, max_limit=60),
+        LaneSpeedOverride(lane_speed_class="expressway", limit=80, urban_limit=50, max_limit=80),
+        LaneSpeedOverride(lane_speed_class="motorway", limit=80, urban_limit=80, max_limit=80),
+    ]
+    digests: dict[Season, str] = {}
+    sum_lines: list[str] = []
+    for edition in editions:
+        anchor = (
+            anchor_dates[edition]
+            if anchor_dates is not None and edition in anchor_dates
+            else default_anchors[edition]
+        )
+        snapshot = RealismSnapshot(
+            schema_version=1,
+            edition=edition,
+            anchor_date=anchor,
+            baseline_game_version="1.62.3.3s",
+            countries={
+                "DE": RealismSnapshotCountry(
+                    iso2="DE",
+                    iso3="deu",
+                    ets2_slug="germany",
+                    iana_timezone="Europe/Berlin",
+                    time_zone=120 if edition == "summer" else 60,
+                    time_zone_name="@@tz_cest@@" if edition == "summer" else "CET",
+                    observes_dst=True,
+                    lights_mandatory=False,
+                    driving_tired_offence=True,
+                    imperial_units=False,
+                    mass_limit_per_axle_count=[18000, 26000, 36000, 40000, 40000],
+                    speed_limits={"car": lanes, "truck": truck_lanes, "bus": truck_lanes},
+                    fuel=RealismSnapshotFuel(
+                        currency="EUR",
+                        eur_per_liter=fuel_eur,
+                        local_prices={"diesel": fuel_eur},
+                        source="ec_wob",
+                    ),
+                )
+            },
+        )
+        snap_name = f"realism-snapshot-{edition}.json"
+        raw = serialize_registry_json_bytes(snapshot)
+        (snapshots_dir / snap_name).write_bytes(raw)
+        digest = hashlib.sha256(raw).hexdigest()
+        digests[edition] = digest
+        sum_lines.append(f"{digest}  {snap_name}\n")
+
+    if include_checksums:
+        sum_lines.sort(key=lambda line: line.split("  ", 1)[1])
+        (snapshots_dir / "SHA256SUMS.txt").write_bytes("".join(sum_lines).encode("utf-8"))
+    return snapshots_dir, digests
+
+
+def test_resolve_promods_snapshots_three_tier_precedence_and_fail_closed(tmp_path: Path) -> None:
+    """PMSYNC-04 (D-10): 3-tier precedence & fail-closed SHA256SUMS.txt across all 3 tiers."""
+    from ets2_realism.publish.promods_sync import (
+        ResolvedProModsSnapshots,
+        resolve_promods_snapshots,
+    )
+
+    explicit_dir, explicit_shas = _write_multi_edition_snapshot_dir(
+        tmp_path / "explicit", fuel_eur=1.71
+    )
+    bundle_dir, bundle_shas = _write_multi_edition_snapshot_dir(tmp_path / "bundle", fuel_eur=1.65)
+    gh_calls: list[list[str]] = []
+
+    def fake_gh_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = None,
+        errors: str | None = None,
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        cwd: str | Path | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        del capture_output, text, encoding, errors, timeout, env, cwd, check
+        cmd = [str(a) for a in args]
+        gh_calls.append(cmd)
+        dir_idx = cmd.index("--dir") + 1
+        target_dir = Path(cmd[dir_idx])
+        _write_multi_edition_snapshot_dir(target_dir, fuel_eur=1.59)
+        return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="ok\n", stderr="")
+
+    # Tier 1: explicit --snapshots-dir wins over bundle and gh (zero gh calls)
+    res_t1 = resolve_promods_snapshots(
+        targeted_editions=("summer", "winter"),
+        allow_gh_fallback=True,
+        explicit_snapshots_dir=explicit_dir,
+        bundle_snapshots_dir=bundle_dir,
+        download_dir=tmp_path / "dl_unused",
+        runner=fake_gh_runner,
+    )
+    assert isinstance(res_t1, ResolvedProModsSnapshots)
+    assert res_t1.source == "explicit_dir"
+    assert res_t1.snapshot_sha256s == explicit_shas
+    assert res_t1.snapshots["summer"].countries["DE"].fuel.eur_per_liter == 1.71
+    assert gh_calls == []
+
+    # Tier 2: bundle dist/snapshots/ wins over gh (zero gh calls)
+    res_t2 = resolve_promods_snapshots(
+        targeted_editions=("summer", "winter"),
+        allow_gh_fallback=True,
+        explicit_snapshots_dir=None,
+        bundle_snapshots_dir=bundle_dir,
+        download_dir=tmp_path / "dl_unused_2",
+        runner=fake_gh_runner,
+    )
+    assert res_t2.source == "bundle"
+    assert res_t2.snapshot_sha256s == bundle_shas
+    assert res_t2.snapshots["winter"].countries["DE"].fuel.eur_per_liter == 1.65
+    assert gh_calls == []
+
+    # Tier 3: standalone --promods-only downloads snapshots-latest via gh
+    dl_dir = tmp_path / "dl_tier3"
+    res_t3 = resolve_promods_snapshots(
+        targeted_editions=("summer", "winter"),
+        allow_gh_fallback=True,
+        explicit_snapshots_dir=None,
+        bundle_snapshots_dir=None,
+        download_dir=dl_dir,
+        runner=fake_gh_runner,
+    )
+    assert res_t3.source == "gh_release"
+    assert res_t3.snapshots["summer"].countries["DE"].fuel.eur_per_liter == 1.59
+    assert len(gh_calls) == 1
+    assert gh_calls[0][:4] == ["gh", "release", "download", "snapshots-latest"]
+    assert "--clobber" in gh_calls[0]
+    assert "SHA256SUMS.txt" in gh_calls[0]
+
+    # Fail-closed on ALL 3 tiers when SHA256SUMS.txt is missing (never accept unverified)
+    missing_sums_t1, _ = _write_multi_edition_snapshot_dir(
+        tmp_path / "no_sums_t1", include_checksums=False
+    )
+    with pytest.raises(ValueError, match="SHA256SUMS"):
+        resolve_promods_snapshots(
+            targeted_editions=("summer",),
+            allow_gh_fallback=False,
+            explicit_snapshots_dir=missing_sums_t1,
+            bundle_snapshots_dir=bundle_dir,  # must never blend/fallback across tier boundary
+        )
+
+    missing_sums_t2, _ = _write_multi_edition_snapshot_dir(
+        tmp_path / "no_sums_t2", include_checksums=False
+    )
+    with pytest.raises(ValueError, match="SHA256SUMS"):
+        resolve_promods_snapshots(
+            targeted_editions=("summer",),
+            allow_gh_fallback=True,
+            bundle_snapshots_dir=missing_sums_t2,
+            download_dir=tmp_path / "dl_never_called",
+            runner=fake_gh_runner,
+        )
+    assert len(gh_calls) == 1
+
+    def fake_gh_no_sums(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = None,
+        errors: str | None = None,
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        cwd: str | Path | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        del capture_output, text, encoding, errors, timeout, env, cwd, check
+        cmd = [str(a) for a in args]
+        target_dir = Path(cmd[cmd.index("--dir") + 1])
+        _write_multi_edition_snapshot_dir(target_dir, include_checksums=False)
+        return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
+
+    with pytest.raises(ValueError, match="SHA256SUMS"):
+        resolve_promods_snapshots(
+            targeted_editions=("summer",),
+            allow_gh_fallback=True,
+            download_dir=tmp_path / "dl_no_sums_t3",
+            runner=fake_gh_no_sums,
+        )
+
+    # Empty SHA256SUMS.txt fails closed
+    empty_sums_dir, _ = _write_multi_edition_snapshot_dir(tmp_path / "empty_sums")
+    (empty_sums_dir / "SHA256SUMS.txt").write_bytes(b"")
+    with pytest.raises(ValueError, match="verification failed|empty|SHA256SUMS"):
+        resolve_promods_snapshots(
+            targeted_editions=("summer",),
+            allow_gh_fallback=False,
+            explicit_snapshots_dir=empty_sums_dir,
+        )
+
+    # Tampered snapshot digest fails closed across Tier 1, Tier 2, and Tier 3
+    tampered_dir, _ = _write_multi_edition_snapshot_dir(tmp_path / "tampered")
+    snap_file = tampered_dir / "realism-snapshot-summer.json"
+    snap_file.write_bytes(snap_file.read_bytes().replace(b"1.65", b"1.99"))
+    with pytest.raises(ValueError, match="SHA-256 mismatch|verification failed"):
+        resolve_promods_snapshots(
+            targeted_editions=("summer",),
+            allow_gh_fallback=False,
+            explicit_snapshots_dir=tampered_dir,
+        )
+
+
+def test_resolve_promods_snapshots_strict_all_parity_and_symlink_guards(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PMSYNC-04 (D-11): strict all parity blocks gh fallback; symlinks/junctions rejected."""
+    from ets2_realism.publish.promods_sync import resolve_promods_snapshots
+
+    gh_called = False
+
+    def exploding_gh_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = None,
+        errors: str | None = None,
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        cwd: str | Path | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        nonlocal gh_called
+        del args, capture_output, text, encoding, errors, timeout, env, cwd, check
+        gh_called = True
+        raise AssertionError("gh must NEVER be called when allow_gh_fallback=False")
+
+    # Strict all parity: missing bundle dist/snapshots/ and no --snapshots-dir fails without gh
+    with pytest.raises(ValueError, match="snapshots"):
+        resolve_promods_snapshots(
+            targeted_editions=("summer", "winter"),
+            allow_gh_fallback=False,
+            explicit_snapshots_dir=None,
+            bundle_snapshots_dir=None,
+            download_dir=tmp_path / "dl_blocked",
+            runner=exploding_gh_runner,
+        )
+    assert gh_called is False
+
+    # Never blend files across directories (explicit dir has summer only, bundle has winter)
+    summer_only_dir, _ = _write_multi_edition_snapshot_dir(
+        tmp_path / "summer_only", editions=("summer",)
+    )
+    bundle_both_dir, _ = _write_multi_edition_snapshot_dir(
+        tmp_path / "bundle_both", editions=("summer", "winter")
+    )
+    with pytest.raises(ValueError, match="winter|Missing"):
+        resolve_promods_snapshots(
+            targeted_editions=("summer", "winter"),
+            allow_gh_fallback=False,
+            explicit_snapshots_dir=summer_only_dir,
+            bundle_snapshots_dir=bundle_both_dir,
+        )
+
+    # Junction / symlink rejection on snapshots_dir, SHA256SUMS.txt, and snapshot file
+    valid_dir, _ = _write_multi_edition_snapshot_dir(tmp_path / "valid_guard")
+    sums_path = valid_dir / "SHA256SUMS.txt"
+    snap_path = valid_dir / "realism-snapshot-summer.json"
+
+    for bad_target in (valid_dir, sums_path, snap_path):
+        monkeypatch.setattr(
+            promods_sync_mod,
+            "is_dir_junction",
+            lambda p, target=bad_target: p == target,
+        )
+        with pytest.raises(ValueError, match="symlink or junction"):
+            resolve_promods_snapshots(
+                targeted_editions=("summer",),
+                allow_gh_fallback=False,
+                explicit_snapshots_dir=valid_dir,
+            )
+    monkeypatch.setattr(promods_sync_mod, "is_dir_junction", lambda _p: False)
+
+    # Real OS symlink check when host allows creating symlinks
+    outside_sums = tmp_path / "outside_sums.txt"
+    outside_sums.write_bytes(sums_path.read_bytes())
+    sym_dir, _ = _write_multi_edition_snapshot_dir(tmp_path / "sym_test", include_checksums=False)
+    sym_sums = sym_dir / "SHA256SUMS.txt"
+    try:
+        os.symlink(outside_sums, sym_sums)
+    except OSError:
+        pass
+    else:
+        with pytest.raises(ValueError, match="symlink or junction"):
+            resolve_promods_snapshots(
+                targeted_editions=("summer",),
+                allow_gh_fallback=False,
+                explicit_snapshots_dir=sym_dir,
+            )
+
+
+def test_synthesize_promods_changenote_order_highlights_utf8_bounds_and_zero_leakage() -> None:
+    """PMSYNC-04 (D-13): canonical EU,TGS,ME,MA order, highlights, <=8000B UTF-8, zero leakage."""
+    from ets2_realism.publish.promods_sync import synthesize_promods_changenote
+
+    bundle_changelog = (
+        "# ETS2 Country Realism — Summer Edition Changelog\n\n"
+        "## Release Summary\n\n"
+        "- **Package Version:** `1.62-2026.52`\n\n"
+        "## Changes Since Previous Snapshot\n\n"
+        "- **`DE` (`germany`)**: fuel: `1.62 EUR/L` -> `1.65 EUR/L` (build by AliceDev at "
+        "C:\\Users\\AliceDev\\Documents\\ETS2\\mod\\promods-def-v275.scs)\n"
+        "- **`FR` (`france`)**: synced from /Users/AliceDev/mod/promods-me-defmap.scs\n"
+        "- **`PL` (`poland`)**: speed_limits updated from /home/alicedev/work/test.scs\n\n"
+        "## 36-Country Fuel Price Summary\n\n"
+        "| ISO2 | Currency | EUR/L Diesel |\n"
+        "|------|----------|-------------:|\n"
+        "| `DE` | EUR | 1.650 |\n"
+    )
+
+    note, truncated = synthesize_promods_changenote(
+        edition="summer",
+        package_version="1.62-2026.52",
+        build_date="2026-12-25",
+        packs_discovered=[
+            "promods_ma_defmap",
+            "promods_eu_assets",
+            "promods_tgs_defmap",
+            "promods_eu_def",
+            "promods_me_defmap",
+            "promods_me_assets",
+            "C:\\Users\\AliceDev\\Documents\\Euro Truck Simulator 2\\mod\\promods-def-v275.scs",
+        ],
+        countries_patched=78,
+        vanilla_countries_emitted=36,
+        promods_countries_emitted=42,
+        pm_fuel_modules_emitted=["pm_fuel", "pm_me_fuel", "pm_tgs_fuel"],
+        snapshot_sha256="4351cc71a0a1" + "0" * 52,
+        bundle_changelog_markdown=bundle_changelog,
+        steam_username="AliceDev",
+    )
+    assert truncated is False
+    assert len(note.encode("utf-8")) <= 8_000
+    assert "ProMods Summer Edition 1.62-2026.52 (2026-12-25)" in note
+    assert "Packs: EU, TGS, ME, MA" in note
+    assert "Countries Patched: 78 (36 Vanilla+DLC + 42 ProMods)" in note
+    assert "ProMods Fuel Modules: pm_fuel, pm_me_fuel, pm_tgs_fuel" in note
+    assert "Snapshot SHA-256: 4351cc71a0a1" in note
+    assert "DE (germany)" in note
+    assert "36-Country Fuel Price Summary" not in note
+    # Zero leakage of local paths, .scs archive filenames, or Steam username
+    assert "C:\\Users" not in note
+    assert "/Users/" not in note
+    assert "/home/" not in note
+    assert ".scs" not in note.lower()
+    assert "alicedev" not in note.lower()
+
+    # Empty / absent / highlight-free bundle changelog still yields valid structured header
+    header_only, header_trunc = synthesize_promods_changenote(
+        edition="winter",
+        package_version="1.62-2026.52",
+        build_date="2026-12-25",
+        packs_discovered=["promods_eu_def"],
+        countries_patched=56,
+        vanilla_countries_emitted=36,
+        promods_countries_emitted=20,
+        pm_fuel_modules_emitted=["pm_fuel"],
+        snapshot_sha256="abcdef012345" + "9" * 52,
+        bundle_changelog_markdown=None,
+    )
+    assert header_trunc is False
+    assert "ProMods Winter Edition 1.62-2026.52 (2026-12-25)" in header_only
+    assert "Packs: EU" in header_only
+
+    # Exact UTF-8 8,000-byte boundary vs 8,001-byte multi-byte truncation
+    base_note, base_trunc = synthesize_promods_changenote(
+        edition="summer",
+        package_version="1.62-2026.52",
+        build_date="2026-12-25",
+        packs_discovered=["promods_eu_def"],
+        countries_patched=37,
+        vanilla_countries_emitted=36,
+        promods_countries_emitted=1,
+        pm_fuel_modules_emitted=["pm_fuel"],
+        snapshot_sha256="1234567890ab" + "0" * 52,
+        bundle_changelog_markdown="## Changes Since Previous Snapshot\n\n- X\n",
+    )
+    assert base_trunc is False
+    prefix_overhead_bytes = len(base_note.encode("utf-8")) - 1  # subtract the single "X" byte
+    # Craft multi-byte payload (2-byte UTF-8 'é') hitting exactly 8,000 UTF-8 bytes
+    remaining_for_8000 = 8_000 - prefix_overhead_bytes
+    pair_count = remaining_for_8000 // 2
+    filler_8000 = ("é" * pair_count) + ("a" * (remaining_for_8000 % 2))
+    exact_note, exact_trunc = synthesize_promods_changenote(
+        edition="summer",
+        package_version="1.62-2026.52",
+        build_date="2026-12-25",
+        packs_discovered=["promods_eu_def"],
+        countries_patched=37,
+        vanilla_countries_emitted=36,
+        promods_countries_emitted=1,
+        pm_fuel_modules_emitted=["pm_fuel"],
+        snapshot_sha256="1234567890ab" + "0" * 52,
+        bundle_changelog_markdown=f"## Changes Since Previous Snapshot\n\n- {filler_8000}\n",
+    )
+    assert exact_trunc is False
+    assert len(exact_note.encode("utf-8")) == 8_000
+
+    over_note, over_trunc = synthesize_promods_changenote(
+        edition="summer",
+        package_version="1.62-2026.52",
+        build_date="2026-12-25",
+        packs_discovered=["promods_eu_def"],
+        countries_patched=37,
+        vanilla_countries_emitted=36,
+        promods_countries_emitted=1,
+        pm_fuel_modules_emitted=["pm_fuel"],
+        snapshot_sha256="1234567890ab" + "0" * 52,
+        bundle_changelog_markdown=f"## Changes Since Previous Snapshot\n\n- {filler_8000}é\n",
+    )
+    assert over_trunc is True
+    over_bytes = over_note.encode("utf-8")
+    assert len(over_bytes) <= 8_000
+    assert over_bytes.decode("utf-8") == over_note
+

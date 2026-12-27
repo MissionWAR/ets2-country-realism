@@ -21,6 +21,7 @@ from typing import Final, Literal, Protocol, cast
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ets2_realism.publish._io import write_bytes_atomic
+from ets2_realism.publish.smoke_probe import SmokeProbeResult
 from ets2_realism.publish.totp import (
     DEFAULT_MIN_REMAINING_SECONDS,
     decode_shared_secret,
@@ -221,6 +222,7 @@ class SteamCmdPublishReceipt(BaseModel):
     payload_sha256: str | None = Field(default=None, pattern=_SHA256_PATTERN)
     package_version: str | None = Field(default=None, min_length=1)
     diagnostics: list[str] = Field(default_factory=list)
+    smoke_probe: SmokeProbeResult | None = None
 
     @model_validator(mode="after")
     def _validate_ok_invariants(self) -> SteamCmdPublishReceipt:
@@ -235,6 +237,15 @@ class SteamCmdPublishReceipt(BaseModel):
             raise ValueError(
                 "SteamCmdPublishReceipt with ok=True requires zero exit codes, "
                 "all proof flags True, and auth_failure_reason=None"
+            )
+        if (
+            self.ok
+            and self.smoke_probe is not None
+            and self.smoke_probe.strict
+            and not self.smoke_probe.verified
+        ):
+            raise ValueError(
+                "SteamCmdPublishReceipt with ok=True cannot have a strict unverified smoke_probe"
             )
         return self
 

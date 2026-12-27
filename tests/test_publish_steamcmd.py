@@ -3867,7 +3867,7 @@ def test_receipt_strict_smoke_probe_ok_invariants(tmp_path: Path) -> None:
             )
 
         # Forged JSON on disk with ok=True MUST also fail via load_publish_receipt().
-        forged_payload = {
+        forged_payload: dict[str, object] = {
             "auth_failure_reason": None,
             "auth_mode": "totp",
             "bootstrap_exit_code": 0,

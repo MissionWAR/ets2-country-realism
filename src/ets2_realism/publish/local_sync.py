@@ -7,7 +7,8 @@ import os
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Mapping, Sequence
+import time
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Literal, cast
@@ -30,6 +31,7 @@ from ets2_realism.publish.ledger import (
     finalize_published_ledger,
     load_published_ledger,
 )
+from ets2_realism.publish.smoke_probe import SteamWebApiPostTransport
 from ets2_realism.publish.steamcmd import (
     SteamCmdCredentials,
     SteamCmdPublishReceipt,
@@ -109,6 +111,8 @@ class LocalSyncSummary(BaseModel):
     dry_run: bool
     force: bool
     allow_core_anomalies: bool
+    smoke_probe: bool = False
+    strict_smoke_probe: bool = False
     gate_report: AnomalyGateReport
     editions: dict[Season, LocalSyncEditionOutcome]
     finalization: LedgerFinalizationResult | None = None
@@ -480,12 +484,19 @@ def run_local_workshop_sync(
     dry_run: bool = False,
     git_commit: bool = False,
     git_push: bool = False,
+    smoke_probe: bool = False,
+    strict_smoke_probe: bool = False,
+    smoke_probe_transport: SteamWebApiPostTransport | None = None,
     temp_root: Path | None = None,
     runner: SubprocessRunner | SubprocessRunnerWithCwd = subprocess.run,
+    clock: Callable[[], float] = time.time,
+    sleeper: Callable[[float], None] = time.sleep,
 ) -> LocalSyncSummary:
     """Acquire a Phase A bundle, validate/gate it locally, and sync via SteamCMD cached_login."""
     if git_push and not git_commit:
         raise ValueError("git_push=True requires git_commit=True")
+    if strict_smoke_probe and not smoke_probe:
+        raise ValueError("strict_smoke_probe=True requires smoke_probe=True")
     if target_edition not in {"all", "summer", "winter"}:
         raise ValueError(f"Unsupported target_edition: {target_edition!r}")
     if layout not in {"dir", "zip"}:
@@ -613,6 +624,8 @@ def run_local_workshop_sync(
                 dry_run=dry_run,
                 force=force,
                 allow_core_anomalies=allow_core_anomalies,
+                smoke_probe=smoke_probe,
+                strict_smoke_probe=strict_smoke_probe,
                 gate_report=gate_report,
                 editions=blocked_editions,
                 finalization=None,
@@ -741,6 +754,11 @@ def run_local_workshop_sync(
                 payload_sha256=edition_res.payload_sha256,
                 package_version=edition_res.package_version,
                 runner=runner,
+                clock=clock,
+                sleeper=sleeper,
+                smoke_probe=smoke_probe,
+                strict_smoke_probe=strict_smoke_probe,
+                smoke_probe_transport=smoke_probe_transport,
             )
             receipts.append(receipt)
             if receipts_dir is not None:
@@ -839,6 +857,8 @@ def run_local_workshop_sync(
             dry_run=dry_run,
             force=force,
             allow_core_anomalies=allow_core_anomalies,
+            smoke_probe=smoke_probe,
+            strict_smoke_probe=strict_smoke_probe,
             gate_report=gate_report,
             editions=editions_outcomes,
             finalization=finalization,
@@ -881,8 +901,19 @@ def render_local_sync_summary_text(summary: LocalSyncSummary) -> str:
             f" item={outcome.publishedfileid}" if outcome.publishedfileid is not None else ""
         )
         ver_part = f" version={outcome.package_version}" if outcome.package_version else ""
+        probe_part = ""
+        if outcome.receipt is not None and outcome.receipt.smoke_probe is not None:
+            probe = outcome.receipt.smoke_probe
+            pre_str = str(probe.pre_time_updated) if probe.pre_time_updated is not None else "none"
+            post_str = (
+                str(probe.post_time_updated) if probe.post_time_updated is not None else "none"
+            )
+            clean_status = " ".join(probe.status.split())
+            probe_part = (
+                f" smoke_probe={clean_status}({pre_str}->{post_str}, attempts={probe.attempts})"
+            )
         err_part = f" error={outcome.error_summary}" if outcome.error_summary else ""
-        lines.append(f"  - {edition}: {outcome.status}{item_part}{ver_part}{err_part}")
+        lines.append(f"  - {edition}: {outcome.status}{item_part}{ver_part}{probe_part}{err_part}")
 
     if summary.finalization is not None:
         advanced = ", ".join(summary.finalization.advanced_editions) or "none"

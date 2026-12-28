@@ -239,6 +239,7 @@ def test_tracer_local_workshop_sync_bundle_dir_partial_failure_and_idempotent_sk
     )
     assert res1.ok is False
     assert res1.exit_code == 1
+    assert res1.gate_report is not None
     assert res1.gate_report.allow is True
     assert res1.editions["summer"].status == "uploaded"
     assert res1.editions["summer"].receipt is not None
@@ -760,6 +761,7 @@ def test_local_workshop_sync_gate_block_and_non_bypassable_validator_and_dry_run
     )
     assert blocked_res.ok is False
     assert blocked_res.exit_code == 2
+    assert blocked_res.gate_report is not None
     assert blocked_res.gate_report.allow is False
     assert invoked == []
     assert state_path.read_bytes() == before_ledger
@@ -787,6 +789,7 @@ def test_local_workshop_sync_gate_block_and_non_bypassable_validator_and_dry_run
     )
     assert corrupt_res.ok is False
     assert corrupt_res.exit_code == 2
+    assert corrupt_res.gate_report is not None
     assert corrupt_res.gate_report.allow is False
     assert invoked == []
 
@@ -3589,25 +3592,28 @@ def test_local_workshop_sync_pairwise_distinct_four_item_ids_and_preconditions(
         )
 
     # Every duplicate pair across all 4 IDs must fail upfront with ValueError
-    duplicate_cases: list[dict[str, int | None]] = [
-        {"summer_item_id": 100, "winter_item_id": 100},
-        {"summer_item_id": 100, "promods_summer_item_id": 100},
-        {"summer_item_id": 100, "promods_winter_item_id": 100},
-        {"winter_item_id": 200, "promods_summer_item_id": 200},
-        {"winter_item_id": 200, "promods_winter_item_id": 200},
-        {"promods_summer_item_id": 300, "promods_winter_item_id": 300},
+    duplicate_cases: list[tuple[int | None, int | None, int | None, int | None]] = [
+        (100, 100, None, None),
+        (100, None, 100, None),
+        (100, None, None, 100),
+        (None, 200, 200, None),
+        (None, 200, None, 200),
+        (None, None, 300, 300),
     ]
-    for id_kwargs in duplicate_cases:
+    for s_id, w_id, pm_s_id, pm_w_id in duplicate_cases:
         with pytest.raises(ValueError, match="distinct"):
             run_local_workshop_sync(
                 sync_scope="all",
+                summer_item_id=s_id,
+                winter_item_id=w_id,
+                promods_summer_item_id=pm_s_id,
+                promods_winter_item_id=pm_w_id,
                 bundle_dir=bundle_dir,
                 state_path=core_state_path,
                 promods_state_path=promods_state_path,
                 baseline_dir=BASELINE_DIR,
                 dry_run=True,
                 promods_builder=ok_builder,
-                **id_kwargs,
             )
 
     # Non-positive or bool ProMods item IDs rejected cleanly

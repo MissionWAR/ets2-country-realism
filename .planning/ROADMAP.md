@@ -131,7 +131,7 @@ Plans:
   4. ProMods local sync resolves snapshots via `--snapshots-dir` → Phase A bundle `dist/snapshots/` → `--promods-only` fallback downloading rolling `snapshots-latest` via `gh release download` (all verified via `SHA256SUMS.txt` / `verify_snapshot_file()`), and synthesizes concise plain-text ProMods changenotes (packs discovered, patched country count, weekly changes, `<= 8,000` UTF-8 bytes, zero local path or username leakage).
   5. Windows Task Scheduler / double-click launchers (`scripts/local_workshop_sync.ps1` [PS 5.1 compatible], `scripts/local_workshop_sync.cmd`) and gitignored `scripts/local_workshop_sync.local.json` support ProMods sync and strict smoke-probe settings (`-IncludeProMods` / `-SyncScope`, `-ProModsSummerItemId`, `-ProModsWinterItemId`, `-ModDir`, `-AllowPartialPacks`, `-StrictSmokeProbe`, plus env vars & JSON keys) while preserving `$forbiddenKeys` secret-rejection guards, documented in `docs/WORKSHOP_PUBLISHING.md` and `docs/CLI_REFERENCE.md`.
 
-**Plans**: 2/5 plans executed
+**Plans**: 3/5 plans executed
 
 Plans:
 **Wave 1**
@@ -141,7 +141,7 @@ Plans:
 - [x] 17-02-PLAN.md — 3-tier fail-closed `SHA256SUMS.txt` snapshot resolver (`resolve_promods_snapshots`), strict `all` parity, single-build `SiiDocument` weekly `manifest.sii` restamping (`restamp_promods_manifest_version`), leak-free ProMods changenote synthesis & `run_local_promods_sync()` engine (`PMSYNC-03`, `PMSYNC-04`)
 
 **Wave 3** *(blocked on Wave 2 completion)*
-- [ ] 17-03-PLAN.md — 4-edition `publish/local_sync.py` orchestration (`LocalSyncScope`, optional `bundle_dir`/`gate_report`, pairwise-distinct 4-ID guard, Core gate exit-2 blocking all 4 editions, bidirectional Core-vs-ProMods failure isolation, `--promods-only` Core/Git no-op, `ProMods Editions:` renderer) & RUF022 `publish/__init__.py` exports (`PMSYNC-02`, `PMSYNC-03`)
+- [x] 17-03-PLAN.md — 4-edition `publish/local_sync.py` orchestration (`LocalSyncScope`, optional `bundle_dir`/`gate_report`, pairwise-distinct 4-ID guard, Core gate exit-2 blocking all 4 editions, bidirectional Core-vs-ProMods failure isolation, `--promods-only` Core/Git no-op, `ProMods Editions:` renderer) & RUF022 `publish/__init__.py` exports (`PMSYNC-02`, `PMSYNC-03`)
 
 **Wave 4** *(blocked on Wave 3 completion)*
 - [ ] 17-04-PLAN.md — CLI composition root (`cli/publish_cmd.py`: `--profile {core,promods}` on `steamcmd-prep`, 9 ProMods flags + `_resolve_sync_scope()` conflict validator + opt-in ambient env guard + `_build_promods_for_local_sync()` `merge` DI adapter preserving `publish/ -/-> merge/`) (`PMSYNC-01`, `PMSYNC-03`)
@@ -184,5 +184,5 @@ Plans:
 | 14.1. Address v2.0 tech debt: Phase 13-14 info review items, README/ARCHITECTURE sync & release hygiene | v2.0 | 5/5 | Complete | 2026-12-25 |
 | 15. Global 225/225 Coach (`bus`) Speed-Limit Audit | v2.1 | 6/6 | Complete    | 2026-12-27 |
 | 16. Post-Upload Steam Web API Smoke Probe (`PUB-V2X-01`) | v2.1 | 5/5 | Complete | 2026-12-27 |
-| 17. 4-Edition Local ProMods Workshop Auto-Sync | v2.1 | 2/5 | In Progress | - |
+| 17. 4-Edition Local ProMods Workshop Auto-Sync | v2.1 | 3/5 | In Progress | - |
 | 18. Python 3.14 `sysmon` Branch Coverage, v2.0 Advisories & `2.1.0` Release Polish | v2.1 | 0/TBD | Not started | - |

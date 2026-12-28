@@ -5,17 +5,17 @@ milestone_name: Local ProMods Sync, Global 225-Country Coach Realism & Python 3.
 current_phase: 17
 current_phase_name: 4-Edition Local ProMods Workshop Auto-Sync
 status: executing
-stopped_at: Completed 17-02-PLAN.md
-last_updated: "2026-12-28T00:03:36.215Z"
+stopped_at: Completed 17-03-PLAN.md
+last_updated: "2026-12-28T00:38:29.309Z"
 last_activity: 2026-12-28
 last_activity_desc: Phase ETS2R-17 execution started
-state_head: 5f1cdd3be216dedff90be9572bf0cb72797d473e
+state_head: c2b996e1b709877ed6f94c556150bcc0520f0fb7
 progress:
   total_phases: 4
   completed_phases: 2
   total_plans: 16
-  completed_plans: 13
-  percent: 60
+  completed_plans: 14
+  percent: 65
 ---
 
 # Project State
@@ -30,11 +30,11 @@ See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-12-27), [.planning/ROADMAP
 ## Current Position
 
 Phase: ETS2R-17 (4-Edition Local ProMods Workshop Auto-Sync) — EXECUTING
-Plan: 3 of 5
+Plan: 4 of 5
 Status: Executing Phase ETS2R-17
 Last activity: 2026-12-28 — Phase ETS2R-17 execution started
 
-Progress: [██████░░░░] 60%
+Progress: [███████░░░] 65%
 
 ## Performance Metrics
 
@@ -65,6 +65,7 @@ Progress: [██████░░░░] 60%
 | Phase 16 P05 | 4min | 2 tasks | 3 files |
 | Phase ETS2R-17 P01 | 18min | 2 tasks | 6 files |
 | Phase ETS2R-17 P02 | 11min | 2 tasks | 2 files |
+| Phase ETS2R-17 P03 | 28min | 2 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -94,6 +95,9 @@ Key v2.1 architectural decisions locked during research/roadmapping:
 - [Phase ETS2R-17]: Kept _VersionedEditionState private in publish/ledger.py so ledger.__all__ remains lexicographically sorted while LocalProModsEditionState reuses resolve_next_package_version()
 - [Phase ETS2R-17]: Supported both legacy ProModsSyncConfig positional invocation and explicit keyword-only parameters in run_local_promods_sync() for Wave 1 tracer compatibility and Wave 3 local_sync.py integration
 - [Phase ETS2R-17]: Isolated Tier 3 gh downloads and ephemeral ProMods builds inside per-run ExitStack TemporaryDirectory scopes with unconditional finally cleanup
+- [Phase ETS2R-17]: Preserved byte-identical render_local_sync_summary_text() on sync_scope='core' while rendering Scope, SKIPPED (promods-only) gate verdict, ProMods Editions:, and ProMods Ledger: whenever ProMods runs
+- [Phase ETS2R-17]: Finalized Core ledger, prices.lock.json, changelogs, and opt-in Git commit/push strictly on core_ok before running ProMods on sync_scope='all', then combined ok = core_ok and promods_ok
+- [Phase ETS2R-17]: Guarded optional _ResolvedBundlePaths.snapshots_dir against symlinks/junctions while deferring fail-closed SHA256SUMS.txt checks to resolve_promods_snapshots() so Core-only stub fixtures remain green
 
 ### Pending Todos
 
@@ -111,7 +115,7 @@ Key v2.1 architectural decisions locked during research/roadmapping:
 
 ## Session Continuity
 
-Last session: 2026-12-28T00:03:35.791Z
-Stopped at: Completed 17-02-PLAN.md
+Last session: 2026-12-28T00:38:28.856Z
+Stopped at: Completed 17-03-PLAN.md
 Resume file: None
 Next action: /gsd-discuss-phase 17

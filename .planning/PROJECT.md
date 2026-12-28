@@ -75,12 +75,12 @@ Candidate items deferred to future milestones:
 - ✓ **v2.0 Tech Debt & Release Hygiene (`Phase 14.1`, `D-01`–`D-14`):** Stdlib-only `publish/_io.py` consolidation across `publish/`, all 9 Phase 13–14 `info` code-review findings closed (`0` open across 26 findings), hardened `totp.py` float-coerced 64-bit counter guard (`WR-01`), mode-aware `classify_auth_failure()`, bounded `workshop-spike.yml` `curl` retries, stabilized non-interactive temp-file Windows `pwsh` tests, v2.0 `README.md`/`docs/ARCHITECTURE.md`/`CONTRIBUTING.md` sync + `docs/WORKSHOP_PUBLISHING.md` `USER_DOCS` guard, gitignored `.planning/state.json`, and reconciled audit dispositions — v2.0
 
 - ✓ **COACH-05 / COACH-06 / COACH-07 / COACH-08:** Clean-room primary-statute Summer & Winter M3 Class III touring-coach (`bus`) speed limits audited across all `170` remaining non-European territories (`22` ProMods ME/MA/TGS/EU-fringe + `148` Global Rest = `225/225` total), 20-country ProMods non-EU 3-class `motorway.urban_limit` parity (`GL`/`PS` preserved at `50`), full 3-dict `225/225` regression pins + `130`-entry clean-room `speed_audit_allowlist.json` (`0` unacknowledged live `bus` alerts, `0` taint violations), synced ProMods/Combo `description.txt` (Core untouched), and `docs/USER_GUIDE.md` §7 + `README.md` `225/225` policy — Phase 15
+- ✓ **PROBE-01 / PROBE-02 / PROBE-03:** Pure stdlib leaf `publish/smoke_probe.py` (`urllib.request` + `ssl`, `_NoRedirectHandler`, `<= 256 KiB` bounded reads, zero new PyPI deps), unauthenticated `ISteamRemoteStorage/GetPublishedFileDetails/v1/` pre-TOTP capture & post-shred bounded polling, backward-compatible `SteamCmdPublishReceipt.smoke_probe` (`schema_version: 1`), warn-by-default vs `--strict-smoke-probe`, standalone `publish smoke-probe` CLI + tri-state flags, sanitized telemetry in `workflow_summary.py`/`local_sync.py`, and warn-only workflow wiring in `phase-a-release.yml` & `workshop-spike.yml` — Phase 16
+- ✓ **PMSYNC-01 / PMSYNC-02 / PMSYNC-03 / PMSYNC-04 / PMSYNC-05:** Profile-aware `prepare_steamcmd_upload(..., profile="promods")` + `--profile` CLI, gitignored `state/promods_published.local.json` (`LocalProModsLedger` v1) strictly excluded from frozen 4-file `LOCAL_SYNC_ALLOWLISTED_GIT_FILES`, AST-pure `publish/promods_sync.py` with CLI-injected `ProModsBuildCallback` preserving `publish/ -/-> merge/`, 3-tier fail-closed `SHA256SUMS.txt` snapshot resolution, surgical `SiiDocument` weekly `manifest.sii` restamping with rollback, leak-free `<= 8,000`-byte ProMods changenotes & spaced-path/`.zip` scrubbing, sequential 4-edition `publish local-sync` with bidirectional Core-vs-ProMods isolation & `--promods-only` Core/Git no-op, PS 5.1 `scripts/local_workshop_sync.ps1` with 8-key `$forbiddenKeys` & `$PSBoundParameters` precedence, and synced `docs/WORKSHOP_PUBLISHING.md` & `docs/CLI_REFERENCE.md` — Phase 17
 
 ### Active
 
-- [ ] **Local ProMods Auto-Sync (4-Edition Automation):** Extend `ets2-realism publish local-sync` and `scripts/local_workshop_sync.{ps1,cmd}` to rebuild, offline-validate, locally diff-gate (`state/promods_published.local.json`), and upload ProMods Summer (`3846827813`) & Winter (`3846828948`) alongside Core editions via native SteamCMD `cached_login`
-- [ ] **Post-Upload Steam Web API Smoke Probe (`PUB-V2X-01`):** Read-only `ISteamRemoteStorage/GetPublishedFileDetails` probe confirming `time_updated` advanced post-upload with bounded retries, warn-by-default reporting, and `--strict-smoke-probe`
-- [ ] **Python 3.14 `sysmon` Branch Coverage & v2.1.0 Polish:** Primary CI on Python 3.14 with `--cov-branch` (`>= 85%`) + Python 3.12 compatibility CI job (`requires-python = ">=3.12"`), closure of the 3 minor v2.0 advisory items (`_io.py`, `vdf.py`, `phase-a-release.yml`), and `pyproject.toml` version bump to `2.1.0`
+- [ ] **Python 3.14 `sysmon` Branch Coverage & v2.1.0 Polish (`PY314-01`..`PY314-04`):** Primary CI on Python 3.14 with `--cov-branch` (`>= 85%`) + Python 3.12 compatibility CI job (`requires-python = ">=3.12"`), closure of the 3 minor v2.0 advisory items (`_io.py`, `vdf.py`, `phase-a-release.yml`), and `pyproject.toml` version bump to `2.1.0`
 
 ### Out of Scope
 
@@ -116,6 +116,8 @@ Candidate items deferred to future milestones:
 | Stdlib-only internal leaf `src/ets2_realism/publish/_io.py` + non-interactive `_run_pwsh_redirected()` | Deduplicates atomic writes, junction checks, and single-read BOM-checked JSON across `publish/` while preserving `ledger.os.replace` monkeypatching and eliminating Windows `pwsh` pipe-EOF hangs | ✓ Good |
 | Structural `docs/ARCHITECTURE.md` inventory (`12 subpackages + paths.py`) + 6-doc `USER_DOCS` guard | Eliminates hardcoded module-count drift and extends UTF-8 no-BOM LF, link/anchor, and clean-room taint gates to `docs/WORKSHOP_PUBLISHING.md` | ✓ Good |
 | Global 225/225 Coach (`bus`) 3-dict pin architecture (`55 + 22 + 148`) + Core `render_description_txt()` non-mutation | Covers all 170 non-European territories with regional national ceilings (`KZ/IR/PK 110`, `US 70 mph`, `AU ADR 65/00`, `IN MoRTH`, French DOM parity), zero artificial EU cap or invented non-EU winter drops, and zero Core Workshop SHA-256 churn | ✓ Good |
+| Pure stdlib `publish/smoke_probe.py` + pre-TOTP capture & warn-by-default receipt telemetry | Verifies live Workshop `time_updated` with zero new PyPI deps or `STEAM_WEB_API_KEY`, preserves `publish/ -/-> {httpx, fetch}`, and never rolls back confirmed uploads on transient Steam CDN lag | ✓ Good |
+| Top-of-DAG `ProModsBuildCallback` DI (`cli/publish_cmd.py` -> `publish/promods_sync.py`) + gitignored `state/promods_published.local.json` | Delivers 4-edition local ProMods auto-sync while preserving `publish/ -/-> merge/` AST DAG isolation, keeping `state/published.json` Vanilla-only, and preventing local paths or ProMods metadata from entering public Git history | ✓ Good |
 
 ## Locked Architecture & Scope Decisions
 
@@ -158,4 +160,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-12-27 after Phase 15*
+*Last updated: 2026-12-29 after Phase 17*

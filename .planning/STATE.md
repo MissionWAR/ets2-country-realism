@@ -2,17 +2,17 @@
 gsd_state_version: "1.0"
 milestone: v2.1
 milestone_name: Local ProMods Sync, Global 225-Country Coach Realism & Python 3.14 Branch Coverage
-current_phase: 17
-current_phase_name: 4-Edition Local ProMods Workshop Auto-Sync
-status: executing
-stopped_at: Completed 17-05-PLAN.md
-last_updated: "2026-12-28T01:37:41.481Z"
-last_activity: 2026-12-28
-last_activity_desc: Phase ETS2R-17 execution started
-state_head: 47b9ee231f016a0d875d75448cc6cb49f5f0e84b
+current_phase: 18
+current_phase_name: Python 3.14 `sysmon` Branch Coverage, v2.0 Advisories & `2.1.0` Release Polish
+status: planning
+stopped_at: Phase 17 complete, ready to plan Phase 18
+last_updated: "2026-12-28T22:18:09.660Z"
+last_activity: 2026-12-29
+last_activity_desc: Phase 17 complete, transitioned to Phase 18
+state_head: 3b2164312748dfadd044ac5e0a7a286c214e1ba3
 progress:
   total_phases: 4
-  completed_phases: 2
+  completed_phases: 3
   total_plans: 16
   completed_plans: 16
   percent: 75
@@ -22,26 +22,26 @@ progress:
 
 ## Project Reference
 
-See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-12-27), [.planning/ROADMAP.md](ROADMAP.md), [.planning/REQUIREMENTS.md](REQUIREMENTS.md), and [.planning/MILESTONES.md](MILESTONES.md)
+See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-12-29), [.planning/ROADMAP.md](ROADMAP.md), [.planning/REQUIREMENTS.md](REQUIREMENTS.md), and [.planning/MILESTONES.md](MILESTONES.md)
 
 **Core value:** One public, open-source (`MIT` / `CC BY 4.0`), reproducible pipeline generating bug-free **Summer** and **Winter** ETS2 `1.62+` country realism mods and Zero-DDS multi-currency gas-station totems — preserving map-mod geometry, zones, and regions cleanly across Vanilla+DLC, ProMods (`EU + ME + MA + TGS`), and arbitrary global map combos via `ets2-realism compose-local`.
-**Current focus:** Phase ETS2R-17 — 4-Edition Local ProMods Workshop Auto-Sync
+**Current focus:** Phase 18 — Python 3.14 `sysmon` Branch Coverage, v2.0 Advisories & `2.1.0` Release Polish
 
 ## Current Position
 
-Phase: ETS2R-17 (4-Edition Local ProMods Workshop Auto-Sync) — EXECUTING
-Plan: 5 of 5
-Status: Executing Phase ETS2R-17
-Last activity: 2026-12-28 — Phase ETS2R-17 execution started
+Phase: 18 — Python 3.14 `sysmon` Branch Coverage, v2.0 Advisories & `2.1.0` Release Polish
+Plan: Not started
+Status: Ready to plan
+Last activity: 2026-12-29 — Phase 17 complete, transitioned to Phase 18
 
 Progress: [████████░░] 75%
 
 ## Performance Metrics
 
 ### v2.1 Velocity
-- Total plans completed: 11
-- Average duration: ~10 min active (~13 min wall)
-- Total execution time: ~1.7 hours active (~2.3 hours wall)
+- Total plans completed: 16
+- Average duration: ~15 min active (~18 min wall)
+- Total execution time: ~3.5 hours active (~4.1 hours wall)
 
 ### Shipped Baselines (Archived)
 - **v2.0:** 27 plans (`61` tasks, `15/15` reqs, `~6.8h`, `~15 min`/plan across Phases 11–14.1)
@@ -112,7 +112,7 @@ Key v2.1 architectural decisions locked during research/roadmapping:
 
 ### Blockers/Concerns
 
-- *(none — empirical Python 3.14 combined line+branch coverage % will be measured at the start of Phase 18 to target `>= 87%` against the `85%` CI floor)*
+- *(none — empirical Python 3.14 combined line+branch coverage % will be measured at the start of Phase 18 to target `>= 87%` against the `85%` CI floor; also consider adding dedicated unit tests for Phase 17 `17-REVIEW-FIX.md` edge cases `CR-01` & `WR-01`–`WR-05` during `PY314-01` branch-gap closure)*
 
 ## Deferred Items
 
@@ -122,7 +122,7 @@ Key v2.1 architectural decisions locked during research/roadmapping:
 
 ## Session Continuity
 
-Last session: 2026-12-28T01:37:41.028Z
-Stopped at: Completed 17-05-PLAN.md
+Last session: 2026-12-29T00:45:00Z
+Stopped at: Phase 17 complete, ready to plan Phase 18
 Resume file: None
-Next action: /gsd-discuss-phase 17
+Next action: /gsd-discuss-phase 18

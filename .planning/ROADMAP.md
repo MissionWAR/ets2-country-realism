@@ -52,7 +52,7 @@ Full phase details archived in [milestones/v2.0-ROADMAP.md](milestones/v2.0-ROAD
 
 - [x] **Phase 15: Global 225/225 Coach (`bus`) Speed-Limit Audit** - Clean-room primary-statute Summer & Winter M3 Class III touring-coach (`bus`) speed limits across all 170 remaining non-European territories (`22` ProMods ME/MA/TGS/EU-fringe + `148` global), 3-class `motorway.urban_limit` parity, `225/225` regression pins, allowlist rationales, and synced Coach policy docs. (completed 2026-12-27)
 - [x] **Phase 16: Post-Upload Steam Web API Smoke Probe (`PUB-V2X-01`)** - Pure stdlib `publish/smoke_probe.py` verifying post-upload `time_updated` via unauthenticated `ISteamRemoteStorage/GetPublishedFileDetails/v1/` with pre-TOTP capture, bounded retries, warn-by-default receipt/summary telemetry, `--strict-smoke-probe` hard-fail option, and standalone + CLI/workflow wiring. (completed 2026-12-27)
-- [ ] **Phase 17: 4-Edition Local ProMods Workshop Auto-Sync** - Zero-cloud-secret sequential 4-edition `publish local-sync` (`Core Summer/Winter` + `ProMods Summer 3846827813` & `ProMods Winter 3846828948`) with `profile="promods"` validation, gitignored `state/promods_published.local.json`, DI-injected `ProModsBuildCallback`, `SHA256SUMS.txt`-verified snapshot resolution, changenote synthesis, and PS 5.1-compatible Windows launchers.
+- [x] **Phase 17: 4-Edition Local ProMods Workshop Auto-Sync** - Zero-cloud-secret sequential 4-edition `publish local-sync` (`Core Summer/Winter` + `ProMods Summer 3846827813` & `ProMods Winter 3846828948`) with `profile="promods"` validation, gitignored `state/promods_published.local.json`, DI-injected `ProModsBuildCallback`, `SHA256SUMS.txt`-verified snapshot resolution, changenote synthesis, and PS 5.1-compatible Windows launchers. (completed 2026-12-29)
 - [ ] **Phase 18: Python 3.14 `sysmon` Branch Coverage, v2.0 Advisories & `2.1.0` Release Polish** - Primary CI upgraded to Python `3.14` with fast `sysmon` `--cov-branch --cov-fail-under=85` (`>= 87%` target), lightweight un-instrumented `compat-py312` job, closure of all 3 minor v2.0 advisory items (`is_junction()`, glob-italic regex, `curl` retries), and atomic `2.1.0` version + doc synchronization.
 
 Phases execute in numeric order: 15 → 16 → 17 → 18
@@ -131,7 +131,7 @@ Plans:
   4. ProMods local sync resolves snapshots via `--snapshots-dir` → Phase A bundle `dist/snapshots/` → `--promods-only` fallback downloading rolling `snapshots-latest` via `gh release download` (all verified via `SHA256SUMS.txt` / `verify_snapshot_file()`), and synthesizes concise plain-text ProMods changenotes (packs discovered, patched country count, weekly changes, `<= 8,000` UTF-8 bytes, zero local path or username leakage).
   5. Windows Task Scheduler / double-click launchers (`scripts/local_workshop_sync.ps1` [PS 5.1 compatible], `scripts/local_workshop_sync.cmd`) and gitignored `scripts/local_workshop_sync.local.json` support ProMods sync and strict smoke-probe settings (`-IncludeProMods` / `-SyncScope`, `-ProModsSummerItemId`, `-ProModsWinterItemId`, `-ModDir`, `-AllowPartialPacks`, `-StrictSmokeProbe`, plus env vars & JSON keys) while preserving `$forbiddenKeys` secret-rejection guards, documented in `docs/WORKSHOP_PUBLISHING.md` and `docs/CLI_REFERENCE.md`.
 
-**Plans**: 5/5 plans executed
+**Plans**: 5/5 plans complete
 
 Plans:
 **Wave 1**
@@ -184,5 +184,5 @@ Plans:
 | 14.1. Address v2.0 tech debt: Phase 13-14 info review items, README/ARCHITECTURE sync & release hygiene | v2.0 | 5/5 | Complete | 2026-12-25 |
 | 15. Global 225/225 Coach (`bus`) Speed-Limit Audit | v2.1 | 6/6 | Complete    | 2026-12-27 |
 | 16. Post-Upload Steam Web API Smoke Probe (`PUB-V2X-01`) | v2.1 | 5/5 | Complete | 2026-12-27 |
-| 17. 4-Edition Local ProMods Workshop Auto-Sync | v2.1 | 5/5 | In Progress | - |
+| 17. 4-Edition Local ProMods Workshop Auto-Sync | v2.1 | 5/5 | Complete    | 2026-12-29 |
 | 18. Python 3.14 `sysmon` Branch Coverage, v2.0 Advisories & `2.1.0` Release Polish | v2.1 | 0/TBD | Not started | - |

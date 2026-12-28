@@ -1046,7 +1046,7 @@ def test_restamp_promods_manifest_version_invariance_and_guards(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """PMSYNC-03 (D-12): surgical SiiDocument restamp keeps canonical SHA-256 invariant & guarded."""
+    """PMSYNC-03 (D-12): surgical SiiDocument restamp keeps canonical SHA-256 invariant."""
     from ets2_realism.publish.promods_sync import restamp_promods_manifest_version
 
     workshop_dir, _ = _create_synthetic_promods_workshop_tree(
@@ -1513,4 +1513,3 @@ def test_run_local_promods_sync_failure_isolation_selective_ledger_and_smoke_pro
     assert "winter" not in ledger.editions
     assert 3846827813 in probe_calls
     assert 3846828948 in probe_calls
-

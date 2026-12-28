@@ -151,7 +151,28 @@ try {
     $resolvedSnapshotsDir = Resolve-Setting -CliValue $SnapshotsDir -EnvName '' -ConfigObject $configObject -ConfigKey 'snapshots_dir'
     $resolvedProModsState = Resolve-Setting -CliValue $ProModsState -EnvName '' -ConfigObject $configObject -ConfigKey 'promods_state'
 
+    $cfgScope = Resolve-Setting -CliValue '' -EnvName '' -ConfigObject $configObject -ConfigKey 'sync_scope'
+    if (-not [string]::IsNullOrWhiteSpace($cfgScope)) {
+        if ($cfgScope -notin @('core', 'promods', 'all')) {
+            throw "Invalid 'sync_scope' value '$cfgScope' in '$ConfigPath' (expected 'core', 'promods', or 'all')."
+        }
+        $cfgScope = $cfgScope.ToLowerInvariant()
+        if ($cfgScope -eq 'core' -and $cfgIncludeProMods -eq $true) {
+            throw "Contradictory JSON config in '$ConfigPath': 'sync_scope' is 'core' while 'include_promods' is true."
+        }
+        if ($cfgScope -eq 'promods' -and $cfgIncludeProMods -eq $true) {
+            throw "Contradictory JSON config in '$ConfigPath': 'sync_scope' is 'promods' while 'include_promods' is true."
+        }
+        if ($cfgScope -eq 'all' -and $cfgIncludeProMods -eq $false) {
+            throw "Contradictory JSON config in '$ConfigPath': 'sync_scope' is 'all' while 'include_promods' is false."
+        }
+    }
+    if ($cfgSmokeProbe -eq $false -and $cfgStrictSmokeProbe -eq $true) {
+        throw "Contradictory JSON config in '$ConfigPath': 'smoke_probe' is false while 'strict_smoke_probe' is true."
+    }
+
     $hasCliSyncScope = $PSBoundParameters.ContainsKey('SyncScope')
+    $hasCliIncludeProModsBound = $PSBoundParameters.ContainsKey('IncludeProMods')
     $hasCliIncludeProMods = [bool]$IncludeProMods
     $hasCliProModsOnly = [bool]$ProModsOnly
 
@@ -177,54 +198,53 @@ try {
     elseif ($hasCliSyncScope) {
         $resolvedScope = $SyncScope
     }
+    elseif ($hasCliIncludeProModsBound -and -not $hasCliIncludeProMods) {
+        $resolvedScope = 'core'
+    }
+    elseif (-not [string]::IsNullOrWhiteSpace($cfgScope)) {
+        $resolvedScope = $cfgScope
+    }
+    elseif ($cfgIncludeProMods -eq $true) {
+        $resolvedScope = 'all'
+    }
     else {
-        $cfgScope = Resolve-Setting -CliValue '' -EnvName '' -ConfigObject $configObject -ConfigKey 'sync_scope'
-        if (-not [string]::IsNullOrWhiteSpace($cfgScope)) {
-            if ($cfgScope -notin @('core', 'promods', 'all')) {
-                throw "Invalid 'sync_scope' value '$cfgScope' in '$ConfigPath' (expected 'core', 'promods', or 'all')."
-            }
-            if ($cfgScope -eq 'core' -and $cfgIncludeProMods -eq $true) {
-                throw "Contradictory JSON config in '$ConfigPath': 'sync_scope' is 'core' while 'include_promods' is true."
-            }
-            if ($cfgScope -eq 'promods' -and $cfgIncludeProMods -eq $true) {
-                throw "Contradictory JSON config in '$ConfigPath': 'sync_scope' is 'promods' while 'include_promods' is true."
-            }
-            $resolvedScope = $cfgScope
-        }
-        elseif ($cfgIncludeProMods -eq $true) {
-            $resolvedScope = 'all'
-        }
-        else {
-            $resolvedScope = 'core'
-        }
+        $resolvedScope = 'core'
     }
     $resolvedScope = $resolvedScope.ToLowerInvariant()
 
+    $hasCliNoSmokeProbe = $PSBoundParameters.ContainsKey('NoSmokeProbe')
+    $hasCliStrictSmokeProbe = $PSBoundParameters.ContainsKey('StrictSmokeProbe')
     if ($NoSmokeProbe -and $StrictSmokeProbe) {
         throw '-NoSmokeProbe cannot be combined with -StrictSmokeProbe.'
     }
 
-    $resolvedNoSmokeProbe = $false
-    $resolvedStrictSmokeProbe = $false
-    if ($NoSmokeProbe) {
-        $resolvedNoSmokeProbe = $true
-    }
-    elseif ($StrictSmokeProbe) {
-        $resolvedStrictSmokeProbe = $true
-    }
-    else {
-        if ($cfgSmokeProbe -eq $false -and $cfgStrictSmokeProbe -eq $true) {
-            throw "Contradictory JSON config in '$ConfigPath': 'smoke_probe' is false while 'strict_smoke_probe' is true."
-        }
-        if ($cfgSmokeProbe -eq $false) {
+    $resolvedNoSmokeProbe = ($cfgSmokeProbe -eq $false)
+    $resolvedStrictSmokeProbe = ($cfgStrictSmokeProbe -eq $true)
+    if ($hasCliNoSmokeProbe) {
+        if ([bool]$NoSmokeProbe) {
             $resolvedNoSmokeProbe = $true
+            $resolvedStrictSmokeProbe = $false
         }
-        elseif ($cfgStrictSmokeProbe -eq $true) {
+        else {
+            $resolvedNoSmokeProbe = $false
+        }
+    }
+    if ($hasCliStrictSmokeProbe) {
+        if ([bool]$StrictSmokeProbe) {
             $resolvedStrictSmokeProbe = $true
+            $resolvedNoSmokeProbe = $false
+        }
+        else {
+            $resolvedStrictSmokeProbe = $false
         }
     }
 
-    $resolvedAllowPartialPacks = ([bool]$AllowPartialPacks) -or ($cfgAllowPartialPacks -eq $true)
+    if ($PSBoundParameters.ContainsKey('AllowPartialPacks')) {
+        $resolvedAllowPartialPacks = [bool]$AllowPartialPacks
+    }
+    else {
+        $resolvedAllowPartialPacks = ($cfgAllowPartialPacks -eq $true)
+    }
 
     $idEntries = New-Object 'System.Collections.Generic.List[object]'
     if (-not [string]::IsNullOrWhiteSpace($resolvedSummerId)) {

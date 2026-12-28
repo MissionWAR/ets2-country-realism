@@ -5,17 +5,17 @@ milestone_name: Local ProMods Sync, Global 225-Country Coach Realism & Python 3.
 current_phase: 17
 current_phase_name: 4-Edition Local ProMods Workshop Auto-Sync
 status: executing
-stopped_at: Completed 17-04-PLAN.md
-last_updated: "2026-12-28T01:05:48.605Z"
+stopped_at: Completed 17-05-PLAN.md
+last_updated: "2026-12-28T01:37:41.481Z"
 last_activity: 2026-12-28
 last_activity_desc: Phase ETS2R-17 execution started
-state_head: fa40ea5e77060810c7a0b27ae834100344108172
+state_head: 47b9ee231f016a0d875d75448cc6cb49f5f0e84b
 progress:
   total_phases: 4
   completed_phases: 2
   total_plans: 16
-  completed_plans: 15
-  percent: 70
+  completed_plans: 16
+  percent: 75
 ---
 
 # Project State
@@ -34,7 +34,7 @@ Plan: 5 of 5
 Status: Executing Phase ETS2R-17
 Last activity: 2026-12-28 — Phase ETS2R-17 execution started
 
-Progress: [███████░░░] 70%
+Progress: [████████░░] 75%
 
 ## Performance Metrics
 
@@ -67,6 +67,7 @@ Progress: [███████░░░] 70%
 | Phase ETS2R-17 P02 | 11min | 2 tasks | 2 files |
 | Phase ETS2R-17 P03 | 28min | 2 tasks | 4 files |
 | Phase ETS2R-17 P04 | 21min | 2 tasks | 3 files |
+| Phase ETS2R-17 P05 | 26min | 2 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -102,6 +103,8 @@ Key v2.1 architectural decisions locked during research/roadmapping:
 - [Phase ETS2R-17]: Resolved _resolve_sync_scope() and _resolve_smoke_probe_flags() before reading env vars so contradictory flag combinations fail fast with exit code 1
 - [Phase ETS2R-17]: Gated STEAM_PROMODS_SUMMER_ITEM_ID, STEAM_PROMODS_WINTER_ITEM_ID, and ETS2_MOD_DIR reads strictly on sync_scope in {'promods', 'all'} so ambient or malformed ProMods env vars never affect Core-only runs (D-02)
 - [Phase ETS2R-17]: Asserted report.validation_ok inside _build_promods_for_local_sync() before constructing frozen ProModsBuildOutput(validation_ok=True), preserving publish/ -/-> merge/ AST DAG isolation
+- [Phase ETS2R-17]: Validated all four JSON boolean settings upfront via Resolve-JsonBoolSetting in scripts/local_workshop_sync.ps1 so string/integer type mistakes fail fast even when CLI switches override scope or smoke-probe mode
+- [Phase ETS2R-17]: Scoped Core-only pre-flight ProMods item ID uniqueness checks in local_workshop_sync.ps1 to explicit CLI -ProModsItemId parameters so ambient env/JSON ProMods IDs never affect Core-only runs (D-02)
 
 ### Pending Todos
 
@@ -119,7 +122,7 @@ Key v2.1 architectural decisions locked during research/roadmapping:
 
 ## Session Continuity
 
-Last session: 2026-12-28T01:05:48.171Z
-Stopped at: Completed 17-04-PLAN.md
+Last session: 2026-12-28T01:37:41.028Z
+Stopped at: Completed 17-05-PLAN.md
 Resume file: None
 Next action: /gsd-discuss-phase 17

@@ -1793,6 +1793,7 @@ def _run_pwsh_redirected(
     tmp_dir: Path,
     label: str,
     timeout: float = 30.0,
+    env: Mapping[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run PowerShell non-interactively with temp-file stdio (avoids Windows pipe-EOF timeouts)."""
     cmd = [pwsh_bin, "-NoProfile", "-NonInteractive", *pwsh_args]
@@ -1802,14 +1803,25 @@ def _run_pwsh_redirected(
         stdout_path.open("wb") as out_fh,
         stderr_path.open("wb") as err_fh,
     ):
-        proc = subprocess.run(
-            cmd,
-            stdin=subprocess.DEVNULL,
-            stdout=out_fh,
-            stderr=err_fh,
-            timeout=timeout,
-            check=False,
-        )
+        if env is None:
+            proc = subprocess.run(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=out_fh,
+                stderr=err_fh,
+                timeout=timeout,
+                check=False,
+            )
+        else:
+            proc = subprocess.run(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=out_fh,
+                stderr=err_fh,
+                timeout=timeout,
+                env=dict(env),
+                check=False,
+            )
     stdout_text = stdout_path.read_bytes().decode("utf-8", errors="replace")
     stderr_text = stderr_path.read_bytes().decode("utf-8", errors="replace")
     return subprocess.CompletedProcess(
@@ -1907,6 +1919,519 @@ def test_windows_local_sync_ps1_rejects_missing_config_non_object_json_and_typos
     assert "Invalid 'layout'" in (proc_layout.stdout + proc_layout.stderr)
 
 
+def _write_stub_uv_cmd(bin_dir: Path) -> Path:
+    """Create a fast stub uv.cmd recording received argv lines to ETS2R_STUB_UV_OUT."""
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    uv_cmd = bin_dir / "uv.cmd"
+    uv_cmd.write_text(
+        "@echo off\r\n"
+        'if "%ETS2R_STUB_UV_OUT%"=="" exit /b 99\r\n'
+        '> "%ETS2R_STUB_UV_OUT%" type nul\r\n'
+        ":loop\r\n"
+        'if "%~1"=="" goto done\r\n'
+        '>> "%ETS2R_STUB_UV_OUT%" echo %~1\r\n'
+        "shift\r\n"
+        "goto loop\r\n"
+        ":done\r\n"
+        "exit /b 0\r\n",
+        encoding="ascii",
+    )
+    return uv_cmd
+
+
+def test_windows_local_sync_ps1_promods_and_smoke_probe_precedence_and_guards(
+    tmp_path: Path,
+) -> None:
+    """Phase 17 (D-14, D-15): PS 5.1 syntax, CLI>env>JSON precedence, and conflict guards."""
+    import os
+    import re
+    import shutil
+
+    ps1_path = REPO_ROOT / "scripts" / "local_workshop_sync.ps1"
+    raw = ps1_path.read_bytes()
+    assert not raw.startswith(b"\xef\xbb\xbf")
+    assert b"\r" not in raw
+    assert raw.endswith(b"\n")
+
+    ps1_text = raw.decode("utf-8")
+    # Strict PowerShell 5.1 compatibility: zero PS 7+ ?:, ??, or -AsHashtable
+    assert "??" not in ps1_text
+    assert "-AsHashtable" not in ps1_text
+    assert re.search(r"(?<!\()\?\s+[^:\n]+\s+:", ps1_text) is None
+    assert "Resolve-JsonBoolSetting" in ps1_text
+    for param_name in (
+        "$SyncScope",
+        "$IncludeProMods",
+        "$ProModsOnly",
+        "$ProModsSummerItemId",
+        "$ProModsWinterItemId",
+        "$ModDir",
+        "$SnapshotsDir",
+        "$ProModsState",
+        "$AllowPartialPacks",
+        "$StrictSmokeProbe",
+        "$NoSmokeProbe",
+    ):
+        assert param_name in ps1_text, f"Missing parameter {param_name}"
+
+    pwsh_bin = shutil.which("pwsh") or shutil.which("powershell")
+    if pwsh_bin is None:
+        pytest.skip("pwsh/powershell not installed on host")
+
+    stub_bin = tmp_path / "stub_bin"
+    _write_stub_uv_cmd(stub_bin)
+
+    base_env = dict(os.environ)
+    for var in (
+        "ETS2R_STEAMCMD",
+        "STEAM_USERNAME",
+        "STEAM_SUMMER_ITEM_ID",
+        "STEAM_WINTER_ITEM_ID",
+        "STEAM_PROMODS_SUMMER_ITEM_ID",
+        "STEAM_PROMODS_WINTER_ITEM_ID",
+        "ETS2_MOD_DIR",
+    ):
+        base_env.pop(var, None)
+    base_env["PATH"] = f"{stub_bin}{os.pathsep}{base_env.get('PATH', '')}"
+
+    # 1. Direct -File invocation: Core-only default never leaks ambient env or JSON ProMods settings
+    core_cfg = tmp_path / "core_ambient.json"
+    core_cfg.write_text(
+        json.dumps(
+            {
+                "steamcmd": r"C:\steamcmd\steamcmd.exe",
+                "steam_username": "local_user",
+                "summer_item_id": "3111111111",
+                "winter_item_id": "3222222222",
+                "promods_summer_item_id": "3846827813",
+                "promods_winter_item_id": "3846828948",
+                "mod_dir": r"C:\json\mod",
+                "snapshots_dir": r"C:\json\snaps",
+                "promods_state": "state/custom_pm.local.json",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    core_uv_out = tmp_path / "uv_core.txt"
+    core_env = dict(base_env)
+    core_env["ETS2R_STUB_UV_OUT"] = str(core_uv_out)
+    core_env["STEAM_PROMODS_SUMMER_ITEM_ID"] = "3846827813"
+    core_env["STEAM_PROMODS_WINTER_ITEM_ID"] = "3846828948"
+    core_env["ETS2_MOD_DIR"] = r"C:\env\mod"
+
+    proc_core = _run_pwsh_redirected(
+        pwsh_bin,
+        [
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(ps1_path),
+            "-ConfigPath",
+            str(core_cfg),
+            "-NoPause",
+        ],
+        tmp_dir=tmp_path,
+        label="core_default_no_leak",
+        timeout=45.0,
+        env=core_env,
+    )
+    assert proc_core.returncode == 0, proc_core.stdout + proc_core.stderr
+    core_args = [line.strip() for line in core_uv_out.read_text("utf-8").splitlines() if line]
+    assert core_args[:5] == ["run", "--offline", "ets2-realism", "publish", "local-sync"]
+    assert "--summer-item-id" in core_args
+    assert "3111111111" in core_args
+    assert "--winter-item-id" in core_args
+    assert "3222222222" in core_args
+    for forbidden_flag in (
+        "--sync-scope",
+        "--promods-summer-item-id",
+        "--promods-winter-item-id",
+        "--mod-dir",
+        "--snapshots-dir",
+        "--promods-state",
+        "--allow-partial-packs",
+        "--no-smoke-probe",
+        "--strict-smoke-probe",
+    ):
+        assert forbidden_flag not in core_args, (
+            f"Core-only default must not emit {forbidden_flag}: {core_args}"
+        )
+
+    # 2. Direct -File invocation: JSON 4-edition + env precedence (env > JSON) + JSON bools
+    all_cfg = tmp_path / "all_json_env.json"
+    all_cfg.write_text(
+        json.dumps(
+            {
+                "steamcmd": r"C:\steamcmd\steamcmd.exe",
+                "steam_username": "local_user",
+                "summer_item_id": "3111111111",
+                "winter_item_id": "3222222222",
+                "sync_scope": "all",
+                "promods_summer_item_id": "3800000001",
+                "promods_winter_item_id": "3800000002",
+                "mod_dir": r"C:\json\mod",
+                "snapshots_dir": r"C:\json\snaps",
+                "promods_state": "state/json_pm.local.json",
+                "allow_partial_packs": True,
+                "smoke_probe": False,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    all_uv_out = tmp_path / "uv_all_env.txt"
+    all_env = dict(base_env)
+    all_env["ETS2R_STUB_UV_OUT"] = str(all_uv_out)
+    all_env["STEAM_PROMODS_SUMMER_ITEM_ID"] = "3846827813"
+    all_env["ETS2_MOD_DIR"] = r"C:\env\mod"
+
+    proc_all = _run_pwsh_redirected(
+        pwsh_bin,
+        [
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(ps1_path),
+            "-ConfigPath",
+            str(all_cfg),
+            "-NoPause",
+        ],
+        tmp_dir=tmp_path,
+        label="json_env_precedence",
+        timeout=45.0,
+        env=all_env,
+    )
+    assert proc_all.returncode == 0, proc_all.stdout + proc_all.stderr
+    all_args = [line.strip() for line in all_uv_out.read_text("utf-8").splitlines() if line]
+    assert all_args[all_args.index("--sync-scope") + 1] == "all"
+    assert all_args[all_args.index("--promods-summer-item-id") + 1] == "3846827813"
+    assert all_args[all_args.index("--promods-winter-item-id") + 1] == "3800000002"
+    assert all_args[all_args.index("--mod-dir") + 1] == r"C:\env\mod"
+    assert all_args[all_args.index("--snapshots-dir") + 1] == r"C:\json\snaps"
+    assert all_args[all_args.index("--promods-state") + 1] == "state/json_pm.local.json"
+    assert "--allow-partial-packs" in all_args
+    assert "--no-smoke-probe" in all_args
+    assert "--strict-smoke-probe" not in all_args
+
+    # 3. Batched in-process harness exercising CLI > env > JSON overrides & contradictory combos
+    strict_cfg = tmp_path / "strict_json.json"
+    strict_cfg.write_text(
+        json.dumps(
+            {
+                "summer_item_id": "3111111111",
+                "winter_item_id": "3222222222",
+                "include_promods": False,
+                "strict_smoke_probe": True,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    bad_scope_cfg = tmp_path / "bad_scope.json"
+    bad_scope_cfg.write_text(
+        json.dumps({"sync_scope": "core", "include_promods": True}) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    bad_smoke_cfg = tmp_path / "bad_smoke.json"
+    bad_smoke_cfg.write_text(
+        json.dumps({"smoke_probe": False, "strict_smoke_probe": True}) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    harness_out = tmp_path / "precedence_harness.json"
+    harness_ps1 = tmp_path / "precedence_harness.ps1"
+    harness_ps1.write_text(
+        "$ErrorActionPreference = 'Stop'\n"
+        f"$ps1 = '{ps1_path.as_posix()}'\n"
+        f"$tmp = '{tmp_path.as_posix()}'\n"
+        "$results = @()\n"
+        "function Invoke-Case([string]$Name, [hashtable]$Params, [hashtable]$EnvMap) {\n"
+        "  $uvFile = Join-Path $tmp ('uv_' + $Name + '.txt')\n"
+        "  if (Test-Path -LiteralPath $uvFile) { Remove-Item -LiteralPath $uvFile -Force }\n"
+        "  $env:ETS2R_STUB_UV_OUT = $uvFile\n"
+        "  $pmVars = @(\n"
+        "    'STEAM_PROMODS_SUMMER_ITEM_ID',\n"
+        "    'STEAM_PROMODS_WINTER_ITEM_ID',\n"
+        "    'ETS2_MOD_DIR'\n"
+        "  )\n"
+        "  foreach ($k in $pmVars) {\n"
+        "    [Environment]::SetEnvironmentVariable($k, $null, 'Process')\n"
+        "  }\n"
+        "  foreach ($k in $EnvMap.Keys) {\n"
+        "    [Environment]::SetEnvironmentVariable($k, $EnvMap[$k], 'Process')\n"
+        "  }\n"
+        "  $out = (& $ps1 @Params -NoPause 6>&1 | Out-String)\n"
+        "  $rc = [int]$LASTEXITCODE\n"
+        "  $uvCalled = Test-Path -LiteralPath $uvFile\n"
+        "  $uvLines = if ($uvCalled) { @(Get-Content -LiteralPath $uvFile) } else { @() }\n"
+        "  return [PSCustomObject]@{\n"
+        "    name = $Name; rc = $rc; uv_called = $uvCalled;\n"
+        "    uv_args = $uvLines; output = $out\n"
+        "  }\n"
+        "}\n"
+        f"$allCfg = '{all_cfg.as_posix()}'\n"
+        f"$strictCfg = '{strict_cfg.as_posix()}'\n"
+        f"$badScopeCfg = '{bad_scope_cfg.as_posix()}'\n"
+        f"$badSmokeCfg = '{bad_smoke_cfg.as_posix()}'\n"
+        "$results += Invoke-Case 'cli_overrides' @{\n"
+        "  ConfigPath = $allCfg; ProModsOnly = $true;\n"
+        "  ProModsSummerItemId = '3999000001'; ProModsWinterItemId = '3999000002';\n"
+        "  ModDir = 'C:\\cli\\mod'; SnapshotsDir = 'C:\\cli\\snaps';\n"
+        "  ProModsState = 'state/cli_pm.local.json'; StrictSmokeProbe = $true\n"
+        "} @{ STEAM_PROMODS_SUMMER_ITEM_ID = '3846827813'; ETS2_MOD_DIR = 'C:\\env\\mod' }\n"
+        "$results += Invoke-Case 'include_and_nosmoke' @{\n"
+        "  ConfigPath = $strictCfg; IncludeProMods = $true;\n"
+        "  AllowPartialPacks = $true; NoSmokeProbe = $true\n"
+        "} @{}\n"
+        "$results += Invoke-Case 'conflict_inc_only' @{\n"
+        "  ConfigPath = $strictCfg; IncludeProMods = $true; ProModsOnly = $true\n"
+        "} @{}\n"
+        "$results += Invoke-Case 'conflict_core_inc' @{\n"
+        "  ConfigPath = $strictCfg; SyncScope = 'core'; IncludeProMods = $true\n"
+        "} @{}\n"
+        "$results += Invoke-Case 'conflict_smoke_cli' @{\n"
+        "  ConfigPath = $strictCfg; NoSmokeProbe = $true; StrictSmokeProbe = $true\n"
+        "} @{}\n"
+        "$results += Invoke-Case 'conflict_scope_json' @{ ConfigPath = $badScopeCfg } @{}\n"
+        "$results += Invoke-Case 'conflict_smoke_json' @{ ConfigPath = $badSmokeCfg } @{}\n"
+        "$jsonOut = $results | ConvertTo-Json -Depth 5\n"
+        f"Set-Content -LiteralPath '{harness_out.as_posix()}' -Value $jsonOut -Encoding UTF8\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    proc_harness = _run_pwsh_redirected(
+        pwsh_bin,
+        ["-ExecutionPolicy", "Bypass", "-File", str(harness_ps1)],
+        tmp_dir=tmp_path,
+        label="precedence_harness",
+        timeout=45.0,
+        env=base_env,
+    )
+    assert proc_harness.returncode == 0, proc_harness.stdout + proc_harness.stderr
+    cases = {entry["name"]: entry for entry in json.loads(harness_out.read_text("utf-8-sig"))}
+
+    cli_case = cases["cli_overrides"]
+    assert cli_case["rc"] == 0, cli_case["output"]
+    assert cli_case["uv_called"] is True
+    cli_args = [str(item) for item in cli_case["uv_args"]]
+    assert cli_args[cli_args.index("--sync-scope") + 1] == "promods"
+    assert cli_args[cli_args.index("--promods-summer-item-id") + 1] == "3999000001"
+    assert cli_args[cli_args.index("--promods-winter-item-id") + 1] == "3999000002"
+    assert cli_args[cli_args.index("--mod-dir") + 1] == r"C:\cli\mod"
+    assert cli_args[cli_args.index("--snapshots-dir") + 1] == r"C:\cli\snaps"
+    assert cli_args[cli_args.index("--promods-state") + 1] == "state/cli_pm.local.json"
+    assert "--strict-smoke-probe" in cli_args
+    assert "--no-smoke-probe" not in cli_args
+
+    inc_case = cases["include_and_nosmoke"]
+    assert inc_case["rc"] == 0, inc_case["output"]
+    inc_args = [str(item) for item in inc_case["uv_args"]]
+    assert inc_args[inc_args.index("--sync-scope") + 1] == "all"
+    assert "--allow-partial-packs" in inc_args
+    assert "--no-smoke-probe" in inc_args
+    assert "--strict-smoke-probe" not in inc_args
+
+    for conflict_name in (
+        "conflict_inc_only",
+        "conflict_core_inc",
+        "conflict_smoke_cli",
+        "conflict_scope_json",
+        "conflict_smoke_json",
+    ):
+        item = cases[conflict_name]
+        assert item["rc"] == 1, f"{conflict_name} expected rc=1, got {item}"
+        assert item["uv_called"] is False, f"{conflict_name} must not invoke uv"
+
+
+def test_windows_local_sync_ps1_rejects_new_forbidden_keys_bad_bools_and_duplicate_4_ids(
+    tmp_path: Path,
+) -> None:
+    """Phase 17 (D-15): reject 8 forbidden keys, non-bool JSON flags, and duplicate/bad 4-IDs."""
+    import os
+    import shutil
+
+    ps1_path = REPO_ROOT / "scripts" / "local_workshop_sync.ps1"
+    pwsh_bin = shutil.which("pwsh") or shutil.which("powershell")
+    if pwsh_bin is None:
+        pytest.skip("pwsh/powershell not installed on host")
+
+    stub_bin = tmp_path / "stub_bin"
+    _write_stub_uv_cmd(stub_bin)
+
+    base_env = dict(os.environ)
+    for var in (
+        "ETS2R_STEAMCMD",
+        "STEAM_USERNAME",
+        "STEAM_SUMMER_ITEM_ID",
+        "STEAM_WINTER_ITEM_ID",
+        "STEAM_PROMODS_SUMMER_ITEM_ID",
+        "STEAM_PROMODS_WINTER_ITEM_ID",
+        "ETS2_MOD_DIR",
+    ):
+        base_env.pop(var, None)
+    base_env["PATH"] = f"{stub_bin}{os.pathsep}{base_env.get('PATH', '')}"
+
+    # 1. Direct -File invocation verifying steam_web_api_key exits 1 before invoking uv
+    api_key_cfg = tmp_path / "forbidden_api_key.json"
+    api_key_cfg.write_text('{"steam_web_api_key": "fake-secret"}\n', encoding="utf-8", newline="\n")
+    direct_uv_out = tmp_path / "uv_direct_api_key.txt"
+    direct_env = dict(base_env)
+    direct_env["ETS2R_STUB_UV_OUT"] = str(direct_uv_out)
+    proc_api = _run_pwsh_redirected(
+        pwsh_bin,
+        [
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(ps1_path),
+            "-ConfigPath",
+            str(api_key_cfg),
+            "-NoPause",
+        ],
+        tmp_dir=tmp_path,
+        label="forbidden_steam_web_api_key",
+        timeout=45.0,
+        env=direct_env,
+    )
+    assert proc_api.returncode == 1
+    assert "forbidden secret key" in (proc_api.stdout + proc_api.stderr)
+    assert not direct_uv_out.exists(), "uv must never be invoked on forbidden secret key"
+
+    # 2. Batched harness testing all 8 forbidden keys, bad JSON bools, and duplicate/invalid 4-IDs
+    cfg_specs: dict[str, dict[str, object]] = {
+        "forbid_web_api_key": {"WEB_API_KEY": "fake"},
+        "forbid_steam_password": {"Steam_Password": "x"},
+        "forbid_password": {"password": "x"},
+        "forbid_shared_secret": {"shared_secret": "x"},
+        "forbid_steam_shared_secret": {"steam_shared_secret": "x"},
+        "forbid_config_vdf": {"config_vdf": "x"},
+        "forbid_steam_config_vdf": {"steam_config_vdf": "x"},
+        "bool_include_str": {"include_promods": "false"},
+        "bool_smoke_int": {"smoke_probe": 0},
+        "bool_partial_str": {"allow_partial_packs": "true"},
+        "bool_strict_int": {"strict_smoke_probe": 1},
+        "dup_core_vs_pm": {
+            "sync_scope": "all",
+            "summer_item_id": "3111111111",
+            "winter_item_id": "3222222222",
+            "promods_summer_item_id": "3111111111",
+            "promods_winter_item_id": "3846828948",
+        },
+        "dup_pm_pair": {
+            "sync_scope": "promods",
+            "promods_summer_item_id": "3846827813",
+            "promods_winter_item_id": "3846827813",
+        },
+        "dup_core_pair": {
+            "summer_item_id": "3111111111",
+            "winter_item_id": "3111111111",
+        },
+        "bad_id_zero": {
+            "sync_scope": "all",
+            "promods_summer_item_id": "0",
+        },
+        "bad_id_alpha": {
+            "sync_scope": "promods",
+            "promods_winter_item_id": "abc",
+        },
+        "core_ambient_ok": {
+            "summer_item_id": "3111111111",
+            "winter_item_id": "3222222222",
+        },
+    }
+    for name, payload in cfg_specs.items():
+        (tmp_path / f"{name}.json").write_text(
+            json.dumps(payload) + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+
+    harness_out = tmp_path / "guards_harness.json"
+    harness_ps1 = tmp_path / "guards_harness.ps1"
+    lines = [
+        "$ErrorActionPreference = 'Stop'",
+        f"$ps1 = '{ps1_path.as_posix()}'",
+        f"$tmp = '{tmp_path.as_posix()}'",
+        "$results = @()",
+        "function Invoke-Guard([string]$Name, [hashtable]$Params, [hashtable]$EnvMap) {",
+        "  $uvFile = Join-Path $tmp ('uv_' + $Name + '.txt')",
+        "  if (Test-Path -LiteralPath $uvFile) { Remove-Item -LiteralPath $uvFile -Force }",
+        "  $env:ETS2R_STUB_UV_OUT = $uvFile",
+        "  foreach ($k in @('STEAM_PROMODS_SUMMER_ITEM_ID','STEAM_PROMODS_WINTER_ITEM_ID')) {",
+        "    [Environment]::SetEnvironmentVariable($k, $null, 'Process')",
+        "  }",
+        "  foreach ($k in $EnvMap.Keys) {",
+        "    [Environment]::SetEnvironmentVariable($k, $EnvMap[$k], 'Process')",
+        "  }",
+        "  $out = (& $ps1 @Params -NoPause 6>&1 | Out-String)",
+        "  $rc = [int]$LASTEXITCODE",
+        "  $uvCalled = Test-Path -LiteralPath $uvFile",
+        "  return [PSCustomObject]@{",
+        "    name = $Name; rc = $rc; uv_called = $uvCalled; output = $out",
+        "  }",
+        "}",
+    ]
+    for name in cfg_specs:
+        cfg_posix = (tmp_path / f"{name}.json").as_posix()
+        if name == "core_ambient_ok":
+            # Ambient colliding ProMods env var MUST NOT fail Core-only runs (D-02)
+            lines.append(
+                f"$results += Invoke-Guard '{name}' @{{ ConfigPath = '{cfg_posix}' }} "
+                "@{ STEAM_PROMODS_SUMMER_ITEM_ID = '3111111111' }"
+            )
+            # Explicit CLI -ProModsSummerItemId colliding with Core summer_item_id MUST fail
+            lines.append(
+                f"$results += Invoke-Guard 'dup_cli_pm_on_core' "
+                f"@{{ ConfigPath = '{cfg_posix}'; ProModsSummerItemId = '3111111111' }} @{{}}"
+            )
+        else:
+            lines.append(
+                f"$results += Invoke-Guard '{name}' @{{ ConfigPath = '{cfg_posix}' }} @{{}}"
+            )
+    lines.append("$jsonOut = $results | ConvertTo-Json -Depth 4")
+    lines.append(
+        f"Set-Content -LiteralPath '{harness_out.as_posix()}' -Value $jsonOut -Encoding UTF8"
+    )
+    harness_ps1.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+
+    proc_guard = _run_pwsh_redirected(
+        pwsh_bin,
+        ["-ExecutionPolicy", "Bypass", "-File", str(harness_ps1)],
+        tmp_dir=tmp_path,
+        label="guards_harness",
+        timeout=45.0,
+        env=base_env,
+    )
+    assert proc_guard.returncode == 0, proc_guard.stdout + proc_guard.stderr
+    guard_cases = {entry["name"]: entry for entry in json.loads(harness_out.read_text("utf-8-sig"))}
+
+    for name in cfg_specs:
+        if name == "core_ambient_ok":
+            assert guard_cases[name]["rc"] == 0, guard_cases[name]["output"]
+            assert guard_cases[name]["uv_called"] is True
+            continue
+        entry = guard_cases[name]
+        assert entry["rc"] == 1, f"{name} expected rc=1, got {entry}"
+        assert entry["uv_called"] is False, f"{name} must not invoke uv"
+        if name.startswith("forbid_"):
+            assert "forbidden secret key" in entry["output"]
+        elif name.startswith("bool_"):
+            assert "boolean" in entry["output"].lower()
+        elif name.startswith("dup_"):
+            assert "duplicate" in entry["output"].lower()
+        elif name.startswith("bad_id_"):
+            assert "positive integer" in entry["output"].lower()
+
+    assert guard_cases["dup_cli_pm_on_core"]["rc"] == 1
+    assert guard_cases["dup_cli_pm_on_core"]["uv_called"] is False
+    assert "duplicate" in guard_cases["dup_cli_pm_on_core"]["output"].lower()
+
+
 def test_windows_local_sync_ps1_tests_use_redirected_noninteractive_helper(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1918,6 +2443,8 @@ def test_windows_local_sync_ps1_tests_use_redirected_noninteractive_helper(
     target_names = {
         "test_windows_local_sync_ps1_ast_parses_cleanly",
         "test_windows_local_sync_ps1_rejects_missing_config_non_object_json_and_typos",
+        "test_windows_local_sync_ps1_promods_and_smoke_probe_precedence_and_guards",
+        "test_windows_local_sync_ps1_rejects_new_forbidden_keys_bad_bools_and_duplicate_4_ids",
     }
     found_funcs: dict[str, ast.FunctionDef] = {
         node.name: node

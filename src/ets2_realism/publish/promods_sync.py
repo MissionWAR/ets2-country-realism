@@ -629,7 +629,7 @@ def _validate_restamp_package_version(package_version: str) -> str:
         raise ValueError("package_version must not be empty or whitespace-only")
     for ch in package_version:
         code = ord(ch)
-        if ch == '"' or code < 0x20 or code == 0x7F:
+        if ch in {'"', "\\"} or code < 0x20 or code == 0x7F:
             raise ValueError(
                 f"Disallowed character U+{code:04X} in package_version for manifest.sii restamp"
             )
@@ -667,7 +667,8 @@ def restamp_promods_manifest_version(
     if not manifest_path.resolve().is_relative_to(resolved_workshop):
         raise ValueError("universal/manifest.sii resolves outside Workshop directory")
 
-    doc = SiiDocument.parse(manifest_path.read_bytes(), require_siinunit=True)
+    original_bytes = manifest_path.read_bytes()
+    doc = SiiDocument.parse(original_bytes, require_siinunit=True)
     mod_unit = doc.get_unit(class_name="mod_package")
     if mod_unit is None:
         raise ValueError("Missing mod_package unit in universal/manifest.sii")
@@ -677,27 +678,32 @@ def restamp_promods_manifest_version(
     doc.update_attribute_value(version_attr, f'"{clean_version}"')
     write_bytes_atomic(manifest_path, doc.to_bytes())
 
-    actual_sha256 = compute_workshop_canonical_sha256(workshop_dir)
-    if actual_sha256 != expected_canonical_sha256:
-        raise ValueError(
-            "Surgical manifest.sii restamp violated canonical SHA-256 invariance: "
-            f"expected {expected_canonical_sha256}, got {actual_sha256}"
-        )
+    try:
+        actual_sha256 = compute_workshop_canonical_sha256(workshop_dir)
+        if actual_sha256 != expected_canonical_sha256:
+            raise ValueError(
+                "Surgical manifest.sii restamp violated canonical SHA-256 invariance: "
+                f"expected {expected_canonical_sha256}, got {actual_sha256}"
+            )
 
-    report = validate_workshop_package(
-        workshop_dir,
-        baseline_dir=baseline_dir,
-        profile="promods",
-    )
-    if not report.ok or report.error_count > 0 or report.warning_count > 0 or report.issues:
-        issue_summary = "; ".join(
-            f"[{issue.severity.upper()} {issue.code}] {issue.path or '<root>'}: {issue.detail}"
-            for issue in report.issues[:5]
+        report = validate_workshop_package(
+            workshop_dir,
+            baseline_dir=baseline_dir,
+            profile="promods",
         )
-        raise ValueError(
-            f"Restamped ProMods package failed profile='promods' validation: "
-            f"{issue_summary or 'unknown validation error'}"
-        )
+        if not report.ok or report.error_count > 0 or report.warning_count > 0 or report.issues:
+            issue_summary = "; ".join(
+                f"[{issue.severity.upper()} {issue.code}] {issue.path or '<root>'}: {issue.detail}"
+                for issue in report.issues[:5]
+            )
+            raise ValueError(
+                f"Restamped ProMods package failed profile='promods' validation: "
+                f"{issue_summary or 'unknown validation error'}"
+            )
+    except Exception:
+        with contextlib.suppress(OSError):
+            write_bytes_atomic(manifest_path, original_bytes)
+        raise
 
 
 def _read_optional_bundle_changelog(

@@ -5,17 +5,17 @@ milestone_name: Local ProMods Sync, Global 225-Country Coach Realism & Python 3.
 current_phase: 17
 current_phase_name: 4-Edition Local ProMods Workshop Auto-Sync
 status: executing
-stopped_at: Completed 17-01-PLAN.md
-last_updated: "2026-12-27T23:28:07.942Z"
+stopped_at: Completed 17-02-PLAN.md
+last_updated: "2026-12-28T00:03:36.215Z"
 last_activity: 2026-12-28
 last_activity_desc: Phase ETS2R-17 execution started
-state_head: 15f11853d8500d186814ccefa86c01dbbf6cec69
+state_head: 5f1cdd3be216dedff90be9572bf0cb72797d473e
 progress:
   total_phases: 4
   completed_phases: 2
   total_plans: 16
-  completed_plans: 12
-  percent: 55
+  completed_plans: 13
+  percent: 60
 ---
 
 # Project State
@@ -30,11 +30,11 @@ See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-12-27), [.planning/ROADMAP
 ## Current Position
 
 Phase: ETS2R-17 (4-Edition Local ProMods Workshop Auto-Sync) — EXECUTING
-Plan: 2 of 5
+Plan: 3 of 5
 Status: Executing Phase ETS2R-17
 Last activity: 2026-12-28 — Phase ETS2R-17 execution started
 
-Progress: [██████░░░░] 55%
+Progress: [██████░░░░] 60%
 
 ## Performance Metrics
 
@@ -64,6 +64,7 @@ Progress: [██████░░░░] 55%
 | Phase 16 P04 | 9min | 2 tasks | 3 files |
 | Phase 16 P05 | 4min | 2 tasks | 3 files |
 | Phase ETS2R-17 P01 | 18min | 2 tasks | 6 files |
+| Phase ETS2R-17 P02 | 11min | 2 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -91,6 +92,8 @@ Key v2.1 architectural decisions locked during research/roadmapping:
 - [Phase 16]: Forwarded warn-only --smoke-probe to publish steamcmd-run in phase-a-release.yml (Summer/Winter) and workshop-spike.yml (publish-sandbox) with zero --strict-smoke-probe, zero STEAM_WEB_API_KEY, and untouched hard-failure workshop-publish-alert gating locked by workflow contract tests (16-05)
 - [Phase ETS2R-17]: Defined ProModsEditionStatus in publish/promods_sync.py so local_sync.py imports promods_sync.py unidirectionally with zero circular imports
 - [Phase ETS2R-17]: Kept _VersionedEditionState private in publish/ledger.py so ledger.__all__ remains lexicographically sorted while LocalProModsEditionState reuses resolve_next_package_version()
+- [Phase ETS2R-17]: Supported both legacy ProModsSyncConfig positional invocation and explicit keyword-only parameters in run_local_promods_sync() for Wave 1 tracer compatibility and Wave 3 local_sync.py integration
+- [Phase ETS2R-17]: Isolated Tier 3 gh downloads and ephemeral ProMods builds inside per-run ExitStack TemporaryDirectory scopes with unconditional finally cleanup
 
 ### Pending Todos
 
@@ -108,7 +111,7 @@ Key v2.1 architectural decisions locked during research/roadmapping:
 
 ## Session Continuity
 
-Last session: 2026-12-27T23:28:07.500Z
-Stopped at: Completed 17-01-PLAN.md
+Last session: 2026-12-28T00:03:35.791Z
+Stopped at: Completed 17-02-PLAN.md
 Resume file: None
 Next action: /gsd-discuss-phase 17

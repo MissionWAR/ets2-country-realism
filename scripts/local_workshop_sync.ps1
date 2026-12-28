@@ -198,6 +198,7 @@ try {
             $resolvedScope = 'core'
         }
     }
+    $resolvedScope = $resolvedScope.ToLowerInvariant()
 
     if ($NoSmokeProbe -and $StrictSmokeProbe) {
         throw '-NoSmokeProbe cannot be combined with -StrictSmokeProbe.'
@@ -270,6 +271,7 @@ try {
             $resolvedTarget = $cfgTarget
         }
     }
+    $resolvedTarget = $resolvedTarget.ToLowerInvariant()
 
     $resolvedLayout = $Layout
     if (-not $PSBoundParameters.ContainsKey('Layout')) {
@@ -281,6 +283,7 @@ try {
             $resolvedLayout = $cfgLayout
         }
     }
+    $resolvedLayout = $resolvedLayout.ToLowerInvariant()
 
     $uvArgs = [System.Collections.Generic.List[string]]::new()
     foreach ($baseArg in @('run', '--offline', 'ets2-realism', 'publish', 'local-sync')) {

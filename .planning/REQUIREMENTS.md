@@ -23,9 +23,9 @@ Requirements for milestone v2.1. Each maps to exactly one roadmap phase (continu
 
 ### 4-Edition Local ProMods Auto-Sync (`PMSYNC`)
 
-- [ ] **PMSYNC-01**: `publish/vdf.py::prepare_steamcmd_upload()` accepts `profile: PackageProfile = "core"` so ProMods uploads pass Offline SCS Workshop Validation under `profile="promods"` (`0` errors, `0` warnings) before staging strict 4-key update VDFs outside `contentfolder`
+- [x] **PMSYNC-01**: `publish/vdf.py::prepare_steamcmd_upload()` accepts `profile: PackageProfile = "core"` so ProMods uploads pass Offline SCS Workshop Validation under `profile="promods"` (`0` errors, `0` warnings) before staging strict 4-key update VDFs outside `contentfolder`
 - [x] **PMSYNC-02**: New `src/ets2_realism/publish/promods_sync.py` tracks ProMods Summer & Winter canonical SHA-256 hashes and ISO-week `package_version` in gitignored `state/promods_published.local.json` (added to `.gitignore` and excluded from `LOCAL_SYNC_ALLOWLISTED_GIT_FILES`), keeping public `state/published.json` (`schema_version: 1`) strictly Vanilla+DLC Core-only
-- [ ] **PMSYNC-03**: `ets2-realism publish local-sync` supports 4-edition sequential sync (`Core Summer/Winter` + `ProMods Summer 3846827813` & `ProMods Winter 3846828948`) via a CLI-injected `ProModsBuildCallback` wired from `cli/publish_cmd.py` (preserving `publish/ -/-> merge/` AST DAG wall), enforcing pairwise-distinct 4-ID validation, `require_all_packs=True` safety default (`--allow-partial-packs` escape hatch), weekly ISO-week manifest restamping + canonical hash diff-gating, and independent Core-vs-ProMods failure isolation
+- [x] **PMSYNC-03**: `ets2-realism publish local-sync` supports 4-edition sequential sync (`Core Summer/Winter` + `ProMods Summer 3846827813` & `ProMods Winter 3846828948`) via a CLI-injected `ProModsBuildCallback` wired from `cli/publish_cmd.py` (preserving `publish/ -/-> merge/` AST DAG wall), enforcing pairwise-distinct 4-ID validation, `require_all_packs=True` safety default (`--allow-partial-packs` escape hatch), weekly ISO-week manifest restamping + canonical hash diff-gating, and independent Core-vs-ProMods failure isolation
 - [x] **PMSYNC-04**: ProMods local sync resolves snapshots via `--snapshots-dir` → Phase A bundle `dist/snapshots/` → `--promods-only` fallback downloading rolling `snapshots-latest` via `gh release download` (all verified via `SHA256SUMS.txt` / `verify_snapshot_file()`), and synthesizes concise plain-text ProMods changenotes (packs discovered, patched country count, weekly changes, `<= 8,000` UTF-8 bytes, zero local path/username leakage)
 - [ ] **PMSYNC-05**: Windows Task Scheduler / double-click launchers (`scripts/local_workshop_sync.ps1` [PS 5.1 compatible], `scripts/local_workshop_sync.cmd`) and gitignored `scripts/local_workshop_sync.local.json` support ProMods sync & strict smoke-probe settings (`-IncludeProMods` / `-SyncScope`, `-ProModsSummerItemId`, `-ProModsWinterItemId`, `-ModDir`, `-AllowPartialPacks`, `-StrictSmokeProbe`, plus env vars & JSON keys) while preserving `$forbiddenKeys` secret-rejection guards, documented in `docs/WORKSHOP_PUBLISHING.md` and `docs/CLI_REFERENCE.md`
 
@@ -74,9 +74,9 @@ Which phases cover which requirements. Updated during roadmap creation.
 | PROBE-01 | Phase 16 | Complete |
 | PROBE-02 | Phase 16 | Complete |
 | PROBE-03 | Phase 16 | Complete |
-| PMSYNC-01 | Phase 17 | Pending |
+| PMSYNC-01 | Phase 17 | Complete |
 | PMSYNC-02 | Phase 17 | Complete |
-| PMSYNC-03 | Phase 17 | Pending |
+| PMSYNC-03 | Phase 17 | Complete |
 | PMSYNC-04 | Phase 17 | Complete |
 | PMSYNC-05 | Phase 17 | Pending |
 | PY314-01 | Phase 18 | Pending |

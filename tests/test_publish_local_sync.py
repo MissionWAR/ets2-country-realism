@@ -3065,3 +3065,647 @@ def test_render_local_sync_summary_text_smoke_probe_telemetry_and_omission_parit
         payload["editions"]["winter"]["receipt"]["smoke_probe"]["status"]
         == "inaccessible_or_private"
     )
+
+
+def _write_valid_v1_bundle_snapshots(
+    snapshots_dir: Path,
+    *,
+    editions: Sequence[Season] = ("summer", "winter"),
+    fuel_eur: float = 1.65,
+) -> dict[Season, str]:
+    """Write schema_version=1 RealismSnapshot JSON files and SHA256SUMS.txt."""
+    from ets2_realism.registry.loader import serialize_registry_json_bytes
+    from ets2_realism.registry.models import LaneSpeedOverride
+    from ets2_realism.registry.snapshot import (
+        RealismSnapshot,
+        RealismSnapshotCountry,
+        RealismSnapshotFuel,
+    )
+
+    snapshots_dir.mkdir(parents=True, exist_ok=True)
+    lanes = [
+        LaneSpeedOverride(lane_speed_class="local_road", limit=100, urban_limit=50),
+        LaneSpeedOverride(lane_speed_class="expressway", limit=100, urban_limit=50),
+        LaneSpeedOverride(lane_speed_class="motorway", limit=130, urban_limit=80),
+    ]
+    truck_lanes = [
+        LaneSpeedOverride(lane_speed_class="local_road", limit=60, urban_limit=50, max_limit=60),
+        LaneSpeedOverride(lane_speed_class="expressway", limit=80, urban_limit=50, max_limit=80),
+        LaneSpeedOverride(lane_speed_class="motorway", limit=80, urban_limit=80, max_limit=80),
+    ]
+    digests: dict[Season, str] = {}
+    sum_lines: list[str] = []
+    for edition in editions:
+        snapshot = RealismSnapshot(
+            schema_version=1,
+            edition=edition,
+            anchor_date="2026-07-15" if edition == "summer" else "2026-01-15",
+            baseline_game_version="1.62.3.3s",
+            countries={
+                "DE": RealismSnapshotCountry(
+                    iso2="DE",
+                    iso3="deu",
+                    ets2_slug="germany",
+                    iana_timezone="Europe/Berlin",
+                    time_zone=120 if edition == "summer" else 60,
+                    time_zone_name="@@tz_cest@@" if edition == "summer" else "CET",
+                    observes_dst=True,
+                    lights_mandatory=False,
+                    driving_tired_offence=True,
+                    imperial_units=False,
+                    mass_limit_per_axle_count=[18000, 26000, 36000, 40000, 40000],
+                    speed_limits={"car": lanes, "truck": truck_lanes, "bus": truck_lanes},
+                    fuel=RealismSnapshotFuel(
+                        currency="EUR",
+                        eur_per_liter=fuel_eur,
+                        local_prices={"diesel": fuel_eur},
+                        source="ec_wob",
+                    ),
+                )
+            },
+        )
+        snap_name = f"realism-snapshot-{edition}.json"
+        raw = serialize_registry_json_bytes(snapshot)
+        (snapshots_dir / snap_name).write_bytes(raw)
+        digest = hashlib.sha256(raw).hexdigest()
+        digests[edition] = digest
+        sum_lines.append(f"{digest}  {snap_name}\n")
+
+    sum_lines.sort(key=lambda line: line.split("  ", 1)[1])
+    (snapshots_dir / "SHA256SUMS.txt").write_bytes("".join(sum_lines).encode("utf-8"))
+    return digests
+
+
+_SYNTHETIC_PM_GEORGIA_SUI = (
+    "country_data : country.data.georgia\n"
+    "{\n"
+    "\tcountry_id: 245\n"
+    '\tname: "Georgia"\n'
+    '\tname_localized: "@@georgia@@"\n'
+    '\tcountry_code: "GE"\n'
+    '\tiso_country_code: "ge"\n'
+    "\tpos: (50000, 0, 20000)\n"
+    "\tfuel_price: 1.05\n"
+    "\tlights_mandatory: false\n"
+    "\timperial_units: false\n"
+    "\tdriving_tired_offence: true\n"
+    "\ttime_zone: 180\n"
+    '\ttime_zone_name: "@@tz_eest@@"\n'
+    "\tmass_limit_per_axle_count[]: 18000\n"
+    "\tmass_limit_per_axle_count[]: 26000\n"
+    "\tmass_limit_per_axle_count[]: 36000\n"
+    "\tmass_limit_per_axle_count[]: 40000\n"
+    "\tmass_limit_per_axle_count[]: 44000\n"
+    "}\n"
+)
+
+
+def _create_promods_workshop_tree(
+    base_core_workshop_dir: Path,
+    dest_dir: Path,
+    *,
+    package_version: str | None = None,
+) -> tuple[Path, int]:
+    """Clone a Core Workshop tree into a valid ProMods Workshop tree."""
+    from ets2_realism.sii.document import SiiDocument
+
+    workshop_dir = clone_workshop(base_core_workshop_dir, dest_dir)
+    country_dir = workshop_dir / "universal" / "def" / "country"
+    uk_sui_path = country_dir / "uk.sui"
+    uk_text = uk_sui_path.read_text("utf-8")
+    insert_idx = uk_text.rfind("}")
+    uk_patched = (
+        uk_text[:insert_idx]
+        + '\tregions[]: "scotland"\n'
+        + '\tregions[]: "wales"\n'
+        + uk_text[insert_idx:]
+    )
+    uk_sui_path.write_bytes(uk_patched.encode("utf-8"))
+    (country_dir / "georgia.sui").write_bytes(_SYNTHETIC_PM_GEORGIA_SUI.encode("utf-8"))
+    georgia_spd_dir = country_dir / "georgia"
+    georgia_spd_dir.mkdir(parents=True, exist_ok=True)
+    (georgia_spd_dir / "speed_limits.sii").write_bytes(
+        (country_dir / "germany" / "speed_limits.sii").read_bytes()
+    )
+    if package_version is not None:
+        manifest_path = workshop_dir / "universal" / "manifest.sii"
+        doc = SiiDocument.parse(manifest_path.read_bytes(), require_siinunit=True)
+        mod_unit = doc.get_unit(class_name="mod_package")
+        assert mod_unit is not None
+        attr = mod_unit.get_scalar("package_version")
+        assert attr is not None
+        doc.update_attribute_value(attr, f'"{package_version}"')
+        manifest_path.write_bytes(doc.to_bytes())
+    file_count = sum(1 for p in workshop_dir.rglob("*") if p.is_file())
+    return workshop_dir, file_count
+
+
+def test_local_workshop_sync_all_scope_four_editions_order_and_snapshots_guard(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    session_core_editions: dict[str, BuiltEditionPaths],
+) -> None:
+    """PMSYNC-03 (D-04, D-06, T-17-10): 4-edition order, ledgers, rendering & snapshots guard."""
+    from ets2_realism.publish.local_sync import (
+        LocalSyncScope,
+        render_local_sync_summary_text,
+        run_local_workshop_sync,
+        serialize_local_sync_summary_bytes,
+    )
+    from ets2_realism.publish.promods_sync import (
+        ProModsBuildOutput,
+        load_local_promods_ledger,
+    )
+
+    scope_val: LocalSyncScope = "all"
+    bundle_dir, _ = _stage_fake_bundle(
+        tmp_path / "four_ed_bundle",
+        session_core_editions,
+        nested_dist=True,
+    )
+    _write_valid_v1_bundle_snapshots(bundle_dir / "dist" / "snapshots")
+
+    repo_root = tmp_path / "repo"
+    core_state_path = repo_root / "state" / "published.json"
+    promods_state_path = repo_root / "state" / "promods_published.local.json"
+    prices_lock_out = repo_root / "state" / "prices.lock.json"
+    receipts_dir = tmp_path / "receipts"
+    write_published_ledger(PublishedLedger(), core_state_path)
+
+    steamcmd_exe = tmp_path / "steamcmd" / "steamcmd.exe"
+    steamcmd_exe.parent.mkdir(parents=True, exist_ok=True)
+    steamcmd_exe.write_bytes(b"")
+
+    upload_order: list[tuple[str, Season]] = []
+
+    def fake_promods_builder(
+        edition: Season,
+        *,
+        out_dir: Path,
+        mod_dir: Path | None = None,
+        snapshot_path: Path | None = None,
+        checksums_path: Path | None = None,
+        require_all_packs: bool = True,
+        baseline_dir: Path | None = None,
+        package_version: str | None = None,
+    ) -> ProModsBuildOutput:
+        del mod_dir, snapshot_path, checksums_path, baseline_dir
+        assert require_all_packs is True
+        ver = package_version or "1.62-2026.47"
+        ws_dir, file_count = _create_promods_workshop_tree(
+            session_core_editions[edition].workshop_dir,
+            out_dir / f"workshop_{edition}",
+            package_version=ver,
+        )
+        return ProModsBuildOutput(
+            edition=edition,
+            package_version=ver,
+            packs_discovered=[
+                "promods_eu_def",
+                "promods_tgs_defmap",
+                "promods_me_defmap",
+                "promods_ma_defmap",
+            ],
+            countries_patched=37,
+            vanilla_countries_emitted=36,
+            promods_countries_emitted=1,
+            pm_fuel_modules_emitted=["pm_fuel", "pm_me_fuel", "pm_tgs_fuel"],
+            workshop_dir=ws_dir,
+            workshop_file_count=file_count,
+            validation_ok=True,
+        )
+
+    def four_edition_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        cwd: str | Path | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        del capture_output, text, encoding, errors, timeout, env, cwd, check
+        cmd = [str(a) for a in args]
+        if "+quit" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, "Steam Console Client\n", "")
+        script_text = Path(cmd[cmd.index("+runscript") + 1]).read_text("utf-8")
+        if "workshop-summer.vdf" in script_text:
+            upload_order.append(("core", "summer"))
+            item = "3111111111"
+        elif "workshop-winter.vdf" in script_text:
+            upload_order.append(("core", "winter"))
+            item = "3222222222"
+        elif "promods_summer.vdf" in script_text:
+            upload_order.append(("promods", "summer"))
+            item = "3846827813"
+        elif "promods_winter.vdf" in script_text:
+            upload_order.append(("promods", "winter"))
+            item = "3846828948"
+        else:
+            raise AssertionError(f"Unexpected runscript: {script_text}")
+        return subprocess.CompletedProcess(
+            cmd,
+            0,
+            f"Logged in OK\nPublishedFileID {item}\nCommitting update...Success.\n",
+            "",
+        )
+
+    summary = run_local_workshop_sync(
+        steamcmd_executable=steamcmd_exe,
+        steam_username="local_maintainer",
+        summer_item_id=3111111111,
+        winter_item_id=3222222222,
+        promods_summer_item_id=3846827813,
+        promods_winter_item_id=3846828948,
+        sync_scope=scope_val,
+        bundle_dir=bundle_dir,
+        state_path=core_state_path,
+        promods_state_path=promods_state_path,
+        prices_lock_out_path=prices_lock_out,
+        changelogs_out_dir=repo_root,
+        receipts_dir=receipts_dir,
+        repo_root=repo_root,
+        baseline_dir=BASELINE_DIR,
+        promods_builder=fake_promods_builder,
+        temp_root=tmp_path / "temp_four_ed",
+        runner=four_edition_runner,
+    )
+
+    assert summary.ok is True
+    assert summary.exit_code == 0
+    assert summary.sync_scope == "all"
+    assert summary.bundle_dir == bundle_dir.resolve()
+    assert summary.gate_report is not None and summary.gate_report.allow is True
+    assert upload_order == [
+        ("core", "summer"),
+        ("core", "winter"),
+        ("promods", "summer"),
+        ("promods", "winter"),
+    ]
+    assert list(summary.editions.keys()) == ["summer", "winter"]
+    assert summary.editions["summer"].status == "uploaded"
+    assert summary.editions["winter"].status == "uploaded"
+    assert list(summary.promods_editions.keys()) == ["summer", "winter"]
+    assert summary.promods_editions["summer"].status == "uploaded"
+    assert summary.promods_editions["winter"].status == "uploaded"
+    assert summary.promods_editions["summer"].publishedfileid == 3846827813
+    assert summary.promods_editions["winter"].publishedfileid == 3846828948
+    assert summary.promods_finalization is not None
+    assert summary.promods_finalization.wrote_ledger is True
+    assert (receipts_dir / "promods-summer-receipt.json").is_file()
+    assert (receipts_dir / "promods-winter-receipt.json").is_file()
+
+    pm_ledger = load_local_promods_ledger(promods_state_path, missing_ok=False)
+    assert set(pm_ledger.editions.keys()) == {"summer", "winter"}
+    assert pm_ledger.editions["summer"].package_version == "1.62-2026.47"
+
+    rendered = render_local_sync_summary_text(summary)
+    assert "\r" not in rendered
+    assert rendered.endswith("\n")
+    assert "Editions:" in rendered
+    assert "ProMods Editions:" in rendered
+    assert "ProMods Ledger:" in rendered
+    assert rendered.index("Editions:") < rendered.index("ProMods Editions:")
+    assert "3846827813" in rendered
+    assert "3846828948" in rendered
+
+    raw_json = serialize_local_sync_summary_bytes(summary)
+    parsed = json.loads(raw_json.decode("utf-8"))
+    assert parsed["sync_scope"] == "all"
+    assert set(parsed["promods_editions"].keys()) == {"summer", "winter"}
+
+    # T-17-10: symlinked/junctioned bundle dist/snapshots/ is rejected fail-closed
+    snaps_dir = (bundle_dir / "dist" / "snapshots").resolve()
+    real_is_symlink = Path.is_symlink
+    real_resolve = Path.resolve
+
+    def _fake_snaps_symlink(path_obj: Path) -> bool:
+        return (real_resolve(path_obj) == snaps_dir) or real_is_symlink(path_obj)
+
+    monkeypatch.setattr(Path, "is_symlink", _fake_snaps_symlink)
+    with pytest.raises(ValueError, match="Snapshots directory"):
+        run_local_workshop_sync(
+            sync_scope="all",
+            bundle_dir=bundle_dir,
+            state_path=core_state_path,
+            promods_state_path=promods_state_path,
+            baseline_dir=BASELINE_DIR,
+            dry_run=True,
+            promods_builder=fake_promods_builder,
+        )
+
+
+def test_local_workshop_sync_promods_only_standalone_and_with_bundle_dir(
+    tmp_path: Path,
+    session_core_editions: dict[str, BuiltEditionPaths],
+) -> None:
+    """PMSYNC-03 (D-08, D-11): standalone sync_scope='promods' with/without bundle_dir."""
+    from ets2_realism.publish.local_sync import (
+        render_local_sync_summary_text,
+        run_local_workshop_sync,
+    )
+    from ets2_realism.publish.promods_sync import ProModsBuildOutput
+
+    core_state_path = tmp_path / "repo" / "state" / "published.json"
+    promods_state_path = tmp_path / "repo" / "state" / "promods_published.local.json"
+    steamcmd_exe = tmp_path / "steamcmd" / "steamcmd.exe"
+    steamcmd_exe.parent.mkdir(parents=True, exist_ok=True)
+    steamcmd_exe.write_bytes(b"")
+
+    gh_cmds: list[list[str]] = []
+
+    def fake_promods_builder(
+        edition: Season,
+        *,
+        out_dir: Path,
+        mod_dir: Path | None = None,
+        snapshot_path: Path | None = None,
+        checksums_path: Path | None = None,
+        require_all_packs: bool = True,
+        baseline_dir: Path | None = None,
+        package_version: str | None = None,
+    ) -> ProModsBuildOutput:
+        del mod_dir, snapshot_path, checksums_path, require_all_packs, baseline_dir
+        ver = package_version or "1.62-2026.52"
+        ws_dir, file_count = _create_promods_workshop_tree(
+            session_core_editions[edition].workshop_dir,
+            out_dir / f"workshop_{edition}",
+            package_version=ver,
+        )
+        return ProModsBuildOutput(
+            edition=edition,
+            package_version=ver,
+            packs_discovered=["promods_eu_def"],
+            countries_patched=37,
+            vanilla_countries_emitted=36,
+            promods_countries_emitted=1,
+            pm_fuel_modules_emitted=["pm_fuel"],
+            workshop_dir=ws_dir,
+            workshop_file_count=file_count,
+            validation_ok=True,
+        )
+
+    def standalone_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        cwd: str | Path | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        del capture_output, text, encoding, errors, timeout, env, cwd, check
+        cmd = [str(a) for a in args]
+        if cmd[0] == "gh":
+            gh_cmds.append(cmd)
+            dl_dir = Path(cmd[cmd.index("--dir") + 1])
+            _write_valid_v1_bundle_snapshots(dl_dir)
+            return subprocess.CompletedProcess(cmd, 0, "ok\n", "")
+        if "+quit" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, "Steam Console Client\n", "")
+        script_text = Path(cmd[cmd.index("+runscript") + 1]).read_text("utf-8")
+        item = "3846827813" if "promods_summer.vdf" in script_text else "3846828948"
+        return subprocess.CompletedProcess(
+            cmd,
+            0,
+            f"Logged in OK\nPublishedFileID {item}\nCommitting update...Success.\n",
+            "",
+        )
+
+    # 1. Standalone without bundle_dir uses gh release download snapshots-latest
+    res = run_local_workshop_sync(
+        steamcmd_executable=steamcmd_exe,
+        steam_username="local_maintainer",
+        promods_summer_item_id=3846827813,
+        promods_winter_item_id=3846828948,
+        sync_scope="promods",
+        bundle_dir=None,
+        state_path=core_state_path,
+        promods_state_path=promods_state_path,
+        baseline_dir=BASELINE_DIR,
+        promods_builder=fake_promods_builder,
+        runner=standalone_runner,
+    )
+    assert res.ok is True
+    assert res.exit_code == 0
+    assert res.sync_scope == "promods"
+    assert res.bundle_dir is None
+    assert res.gate_report is None
+    assert res.finalization is None
+    assert res.editions["summer"].status == "skipped_not_targeted"
+    assert res.editions["winter"].status == "skipped_not_targeted"
+    assert res.promods_editions["summer"].status == "uploaded"
+    assert res.promods_editions["winter"].status == "uploaded"
+    assert len(gh_cmds) == 1
+    assert gh_cmds[0][:4] == ["gh", "release", "download", "snapshots-latest"]
+
+    text = render_local_sync_summary_text(res)
+    assert "Gate verdict: SKIPPED (promods-only)" in text
+    assert "ProMods Editions:" in text
+    assert "ProMods Ledger:" in text
+
+    # 2. sync_scope="promods" WITH bundle_dir uses bundle snapshots + build_date (zero gh calls)
+    gh_cmds.clear()
+    bundle_dir, _ = _stage_fake_bundle(
+        tmp_path / "pm_with_bundle",
+        session_core_editions,
+        nested_dist=True,
+    )
+    _write_valid_v1_bundle_snapshots(bundle_dir / "dist" / "snapshots")
+    res_bundle = run_local_workshop_sync(
+        promods_summer_item_id=3846827813,
+        promods_winter_item_id=3846828948,
+        sync_scope="promods",
+        bundle_dir=bundle_dir,
+        state_path=core_state_path,
+        promods_state_path=tmp_path / "repo" / "state" / "promods_bundle.local.json",
+        baseline_dir=BASELINE_DIR,
+        dry_run=True,
+        promods_builder=fake_promods_builder,
+        runner=standalone_runner,
+    )
+    assert res_bundle.ok is True
+    assert res_bundle.bundle_dir == bundle_dir.resolve()
+    assert res_bundle.gate_report is None
+    assert res_bundle.editions["summer"].status == "skipped_not_targeted"
+    assert res_bundle.promods_editions["summer"].status == "dry_run_prepared"
+    assert res_bundle.promods_editions["summer"].package_version == "1.62-2026.47"
+    assert gh_cmds == []
+
+
+def test_local_workshop_sync_pairwise_distinct_four_item_ids_and_preconditions(
+    tmp_path: Path,
+    session_core_editions: dict[str, BuiltEditionPaths],
+) -> None:
+    """PMSYNC-03 (D-06, D-15, T-17-08): reject duplicate 4-ID pairs; accept adjacent distinct."""
+    from ets2_realism.publish.local_sync import run_local_workshop_sync
+    from ets2_realism.publish.promods_sync import ProModsBuildOutput
+
+    bundle_dir, _ = _stage_fake_bundle(
+        tmp_path / "ids_bundle",
+        session_core_editions,
+        nested_dist=True,
+    )
+    _write_valid_v1_bundle_snapshots(bundle_dir / "dist" / "snapshots")
+    core_state_path = tmp_path / "state" / "published.json"
+    promods_state_path = tmp_path / "state" / "promods_published.local.json"
+    write_published_ledger(PublishedLedger(), core_state_path)
+
+    def ok_builder(
+        edition: Season,
+        *,
+        out_dir: Path,
+        mod_dir: Path | None = None,
+        snapshot_path: Path | None = None,
+        checksums_path: Path | None = None,
+        require_all_packs: bool = True,
+        baseline_dir: Path | None = None,
+        package_version: str | None = None,
+    ) -> ProModsBuildOutput:
+        del mod_dir, snapshot_path, checksums_path, require_all_packs, baseline_dir
+        ver = package_version or "1.62-2026.47"
+        ws_dir, file_count = _create_promods_workshop_tree(
+            session_core_editions[edition].workshop_dir,
+            out_dir / f"workshop_{edition}",
+            package_version=ver,
+        )
+        return ProModsBuildOutput(
+            edition=edition,
+            package_version=ver,
+            packs_discovered=["promods_eu_def"],
+            countries_patched=37,
+            vanilla_countries_emitted=36,
+            promods_countries_emitted=1,
+            pm_fuel_modules_emitted=["pm_fuel"],
+            workshop_dir=ws_dir,
+            workshop_file_count=file_count,
+            validation_ok=True,
+        )
+
+    # Every duplicate pair across all 4 IDs must fail upfront with ValueError
+    duplicate_cases: list[dict[str, int | None]] = [
+        {"summer_item_id": 100, "winter_item_id": 100},
+        {"summer_item_id": 100, "promods_summer_item_id": 100},
+        {"summer_item_id": 100, "promods_winter_item_id": 100},
+        {"winter_item_id": 200, "promods_summer_item_id": 200},
+        {"winter_item_id": 200, "promods_winter_item_id": 200},
+        {"promods_summer_item_id": 300, "promods_winter_item_id": 300},
+    ]
+    for id_kwargs in duplicate_cases:
+        with pytest.raises(ValueError, match="distinct"):
+            run_local_workshop_sync(
+                sync_scope="all",
+                bundle_dir=bundle_dir,
+                state_path=core_state_path,
+                promods_state_path=promods_state_path,
+                baseline_dir=BASELINE_DIR,
+                dry_run=True,
+                promods_builder=ok_builder,
+                **id_kwargs,
+            )
+
+    # Non-positive or bool ProMods item IDs rejected cleanly
+    for bad_id in (0, -5, True):
+        with pytest.raises(ValueError, match="positive integer"):
+            run_local_workshop_sync(
+                sync_scope="promods",
+                promods_summer_item_id=bad_id,  # type: ignore[arg-type]
+                bundle_dir=bundle_dir,
+                state_path=core_state_path,
+                promods_state_path=promods_state_path,
+                baseline_dir=BASELINE_DIR,
+                dry_run=True,
+                promods_builder=ok_builder,
+            )
+
+    # Missing promods_builder when sync_scope includes ProMods raises ValueError
+    with pytest.raises(ValueError, match="promods_builder"):
+        run_local_workshop_sync(
+            sync_scope="promods",
+            promods_summer_item_id=102,
+            promods_winter_item_id=103,
+            bundle_dir=bundle_dir,
+            state_path=core_state_path,
+            promods_state_path=promods_state_path,
+            baseline_dir=BASELINE_DIR,
+            dry_run=True,
+            promods_builder=None,
+        )
+
+    # Colliding promods_state_path == state_path rejected upfront
+    with pytest.raises(ValueError, match=r"published\.json|Core ledger path"):
+        run_local_workshop_sync(
+            sync_scope="all",
+            summer_item_id=100,
+            winter_item_id=101,
+            promods_summer_item_id=102,
+            promods_winter_item_id=103,
+            bundle_dir=bundle_dir,
+            state_path=core_state_path,
+            promods_state_path=core_state_path,
+            baseline_dir=BASELINE_DIR,
+            dry_run=True,
+            promods_builder=ok_builder,
+        )
+
+    # Adjacent distinct positive IDs (100, 101, 102, 103) are accepted cleanly
+    res_adj = run_local_workshop_sync(
+        sync_scope="all",
+        summer_item_id=100,
+        winter_item_id=101,
+        promods_summer_item_id=102,
+        promods_winter_item_id=103,
+        bundle_dir=bundle_dir,
+        state_path=core_state_path,
+        promods_state_path=promods_state_path,
+        baseline_dir=BASELINE_DIR,
+        dry_run=True,
+        promods_builder=ok_builder,
+    )
+    assert res_adj.ok is True
+    assert res_adj.editions["summer"].publishedfileid == 100
+    assert res_adj.editions["winter"].publishedfileid == 101
+    assert res_adj.promods_editions["summer"].publishedfileid == 102
+    assert res_adj.promods_editions["winter"].publishedfileid == 103
+
+
+def test_publish_barrel_exports_phase17_symbols_in_ruf022_order() -> None:
+    """Verify ets2_realism.publish exports all Phase 17 symbols in strict RUF022 3-group order."""
+    import ets2_realism.publish as publish_pkg
+
+    expected_phase17 = {
+        "DEFAULT_PROMODS_STATE_PATH",
+        "DEFAULT_SNAPSHOTS_RELEASE_TAG",
+        "LocalProModsEditionState",
+        "LocalProModsFinalizationResult",
+        "LocalProModsLedger",
+        "LocalSyncProModsEditionOutcome",
+        "LocalSyncScope",
+        "ProModsBuildCallback",
+        "ProModsBuildOutput",
+        "ProModsEditionStatus",
+        "ProModsSyncConfig",
+        "ResolvedProModsSnapshots",
+        "assert_promods_state_isolated",
+        "load_local_promods_ledger",
+        "resolve_promods_snapshots",
+        "restamp_promods_manifest_version",
+        "run_local_promods_sync",
+        "serialize_local_promods_ledger_bytes",
+        "synthesize_promods_changenote",
+        "write_local_promods_ledger",
+    }
+    assert expected_phase17 <= set(publish_pkg.__all__)
+    assert len(publish_pkg.__all__) == len(set(publish_pkg.__all__))
+    assert publish_pkg.__all__ == sorted(
+        publish_pkg.__all__,
+        key=lambda name: (0 if name.isupper() else (1 if name[:1].isupper() else 2), name),
+    )
+    for name in expected_phase17:
+        assert hasattr(publish_pkg, name), f"Missing barrel attribute {name!r}"

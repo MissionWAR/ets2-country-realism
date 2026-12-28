@@ -4310,6 +4310,10 @@ def test_cli_publish_local_sync_promods_scope_matrix_env_and_di_wiring(
     assert captured_kwargs["mod_dir"] is None
     assert captured_kwargs["promods_builder"] is None
 
+    expected_builder = (
+        publish_cmd_mod._build_promods_for_local_sync  # pyright: ignore[reportPrivateUsage]
+    )
+
     # 2. --include-promods resolves scope="all", reads ProMods env vars, injects DI callback
     monkeypatch.setenv("STEAM_PROMODS_SUMMER_ITEM_ID", "3846827813")
     monkeypatch.setenv("STEAM_PROMODS_WINTER_ITEM_ID", "3846828948")
@@ -4320,14 +4324,14 @@ def test_cli_publish_local_sync_promods_scope_matrix_env_and_di_wiring(
     assert captured_kwargs["promods_summer_item_id"] == 3846827813
     assert captured_kwargs["promods_winter_item_id"] == 3846828948
     assert captured_kwargs["mod_dir"] == tmp_path / "ambient_mods"
-    assert captured_kwargs["promods_builder"] is publish_cmd_mod._build_promods_for_local_sync
+    assert captured_kwargs["promods_builder"] is expected_builder
 
     # 3. --promods-only resolves scope="promods" and injects DI callback
     rc_pm = main(["publish", "local-sync", "--promods-only", "--dry-run"])
     cap_pm = capsys.readouterr()
     assert rc_pm == 0, cap_pm.err
     assert captured_kwargs["sync_scope"] == "promods"
-    assert captured_kwargs["promods_builder"] is publish_cmd_mod._build_promods_for_local_sync
+    assert captured_kwargs["promods_builder"] is expected_builder
 
     # 4. Contradictory combinations fail fast with exit code 1 before invoking runner
     for conflict_argv in (

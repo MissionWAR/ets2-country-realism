@@ -181,7 +181,7 @@ class ProModsBuildOutput(BaseModel):
     edition: Season
     package_version: str = Field(min_length=1)
     packs_discovered: list[str] = Field(default_factory=list)
-    countries_patched: int = Field(ge=0)
+    countries_patched: int = Field(ge=1)
     vanilla_countries_emitted: int = Field(ge=0)
     promods_countries_emitted: int = Field(ge=0)
     pm_fuel_modules_emitted: list[str] = Field(default_factory=list)
@@ -1041,6 +1041,7 @@ def run_local_promods_sync(
             packs_discovered: list[str] = []
             countries_patched: int | None = None
             pm_fuel_modules: list[str] = []
+            receipt: SteamCmdPublishReceipt | None = None
 
             try:
                 valid_item_id = _validate_optional_item_id(raw_item_id, edition=edition)
@@ -1172,6 +1173,20 @@ def run_local_promods_sync(
                 if not eff_steam_username or not eff_steam_username.strip():
                     raise ValueError("steam_username is required for live ProMods uploads")
 
+                candidate_state = LocalProModsEditionState(
+                    anchor_date=snapshot.anchor_date,
+                    baseline_game_version=snapshot.baseline_game_version,
+                    country_count=build_out.countries_patched,
+                    vanilla_country_count=build_out.vanilla_countries_emitted,
+                    promods_country_count=build_out.promods_countries_emitted,
+                    file_count=build_out.workshop_file_count,
+                    package_version=final_version,
+                    payload_sha256=canonical_sha256,
+                    snapshot_sha256=snapshot_sha256,
+                    packs_discovered=packs_discovered,
+                    pm_fuel_modules_emitted=pm_fuel_modules,
+                )
+
                 prepared = prepare_steamcmd_upload(
                     edition=edition,
                     publishedfileid=valid_item_id,
@@ -1203,6 +1218,14 @@ def run_local_promods_sync(
                     strict_smoke_probe=eff_strict_smoke_probe,
                     smoke_probe_transport=smoke_probe_transport,
                 )
+
+                if receipt.ok:
+                    if prev_state is not None and prev_state == candidate_state:
+                        retained_editions.append(edition)
+                    else:
+                        new_editions[edition] = candidate_state
+                        advanced_editions.append(edition)
+
                 if eff_receipts_dir is not None:
                     write_publish_receipt(
                         receipt,
@@ -1210,24 +1233,6 @@ def run_local_promods_sync(
                     )
 
                 if receipt.ok:
-                    candidate_state = LocalProModsEditionState(
-                        anchor_date=snapshot.anchor_date,
-                        baseline_game_version=snapshot.baseline_game_version,
-                        country_count=build_out.countries_patched,
-                        vanilla_country_count=build_out.vanilla_countries_emitted,
-                        promods_country_count=build_out.promods_countries_emitted,
-                        file_count=build_out.workshop_file_count,
-                        package_version=final_version,
-                        payload_sha256=canonical_sha256,
-                        snapshot_sha256=snapshot_sha256,
-                        packs_discovered=packs_discovered,
-                        pm_fuel_modules_emitted=pm_fuel_modules,
-                    )
-                    if prev_state is not None and prev_state == candidate_state:
-                        retained_editions.append(edition)
-                    else:
-                        new_editions[edition] = candidate_state
-                        advanced_editions.append(edition)
                     outcomes[edition] = LocalSyncProModsEditionOutcome(
                         edition=edition,
                         status="uploaded",
@@ -1270,7 +1275,8 @@ def run_local_promods_sync(
                 zipfile.BadZipFile,
             ) as exc:
                 failed_editions.append(edition)
-                retained_editions.append(edition)
+                if edition not in advanced_editions and edition not in retained_editions:
+                    retained_editions.append(edition)
                 outcomes[edition] = LocalSyncProModsEditionOutcome(
                     edition=edition,
                     status="failed",
@@ -1281,6 +1287,7 @@ def run_local_promods_sync(
                     packs_discovered=packs_discovered,
                     countries_patched=countries_patched,
                     pm_fuel_modules_emitted=pm_fuel_modules,
+                    receipt=receipt,
                     error_summary=_scrub_sensitive_text(
                         str(exc),
                         steam_username=eff_steam_username,
@@ -1291,12 +1298,44 @@ def run_local_promods_sync(
     ledger_changed = new_ledger != existing_ledger
     wrote_ledger = False
     if not eff_dry_run and ledger_changed:
-        write_local_promods_ledger(
-            new_ledger,
-            eff_promods_state_path,
-            core_state_path=eff_core_state_path,
-        )
-        wrote_ledger = True
+        try:
+            write_local_promods_ledger(
+                new_ledger,
+                eff_promods_state_path,
+                core_state_path=eff_core_state_path,
+            )
+            wrote_ledger = True
+        except (OSError, ValueError) as exc:
+            ledger_err = _scrub_sensitive_text(
+                f"Failed to write local ProMods ledger: {exc}",
+                steam_username=eff_steam_username,
+            )
+            affected_editions = list(advanced_editions) or [
+                ed
+                for ed in _CANONICAL_EDITIONS
+                if ed in outcomes and outcomes[ed].status != "skipped_not_targeted"
+            ]
+            for edition in affected_editions:
+                if edition not in failed_editions:
+                    failed_editions.append(edition)
+                prev_outcome = outcomes.get(edition)
+                if prev_outcome is not None:
+                    combined_err = (
+                        f"{prev_outcome.error_summary}; {ledger_err}"
+                        if prev_outcome.error_summary
+                        else ledger_err
+                    )
+                    outcomes[edition] = prev_outcome.model_copy(
+                        update={"status": "failed", "error_summary": combined_err}
+                    )
+            new_ledger = existing_ledger
+            ledger_changed = False
+            advanced_editions = []
+            retained_editions = [
+                ed
+                for ed in _CANONICAL_EDITIONS
+                if ed in existing_ledger.editions or ed in failed_editions
+            ]
 
     finalization = LocalProModsFinalizationResult(
         ledger=new_ledger,

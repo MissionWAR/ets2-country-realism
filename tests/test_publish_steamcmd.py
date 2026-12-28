@@ -5249,3 +5249,105 @@ def test_prepare_steamcmd_upload_core_profile_rejects_promods_tree_and_invalid_p
     )
     assert core_prepared.profile == "core"
     assert core_prepared.validation_ok is True
+
+
+def test_cli_publish_steamcmd_prep_profile_flag(
+    session_core_editions: dict[str, BuiltEditionPaths],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """PMSYNC-01 (D-03): CLI publish steamcmd-prep exposes --profile {core,promods}."""
+    import json
+
+    from ets2_realism.cli import main
+
+    source_promods = _clone_as_synthetic_promods_workshop(
+        session_core_editions["summer"].workshop_dir,
+        tmp_path / "cli_promods_src",
+    )
+    changelog_path = tmp_path / "PROMODS_CHANGELOG.md"
+    changelog_path.write_text("# ProMods Summer\n\n- Updated fuel prices.\n", encoding="utf-8")
+
+    # --profile promods succeeds with JSON output recording profile == "promods"
+    vdf_promods = tmp_path / "vdf_cli" / "promods_summer.vdf"
+    rc_pm = main(
+        [
+            "publish",
+            "steamcmd-prep",
+            "--edition",
+            "summer",
+            "--profile",
+            "promods",
+            "--publishedfileid",
+            "3846827813",
+            "--source-dir",
+            str(source_promods),
+            "--staging-dir",
+            str(tmp_path / "stage_pm_json"),
+            "--vdf-out",
+            str(vdf_promods),
+            "--changelog",
+            str(changelog_path),
+            "--baseline-dir",
+            str(BASELINE_DIR),
+            "--json",
+        ]
+    )
+    cap_pm = capsys.readouterr()
+    assert rc_pm == 0, cap_pm.err
+    payload = json.loads(cap_pm.out)
+    assert payload["profile"] == "promods"
+    assert payload["publishedfileid"] == 3846827813
+    assert payload["validation_ok"] is True
+
+    # Non-JSON text output also includes profile=promods
+    rc_text = main(
+        [
+            "publish",
+            "steamcmd-prep",
+            "--edition",
+            "summer",
+            "--profile",
+            "promods",
+            "--publishedfileid",
+            "3846827813",
+            "--source-dir",
+            str(source_promods),
+            "--staging-dir",
+            str(tmp_path / "stage_pm_text"),
+            "--vdf-out",
+            str(tmp_path / "vdf_cli" / "promods_text.vdf"),
+            "--changelog",
+            str(changelog_path),
+            "--baseline-dir",
+            str(BASELINE_DIR),
+        ]
+    )
+    cap_text = capsys.readouterr()
+    assert rc_text == 0, cap_text.err
+    assert "profile=promods" in cap_text.out
+
+    # Default --profile core rejects the ProMods tree with exit code 1
+    rc_default_core = main(
+        [
+            "publish",
+            "steamcmd-prep",
+            "--edition",
+            "summer",
+            "--publishedfileid",
+            "3846827813",
+            "--source-dir",
+            str(source_promods),
+            "--staging-dir",
+            str(tmp_path / "stage_core_reject"),
+            "--vdf-out",
+            str(tmp_path / "vdf_cli" / "core_reject.vdf"),
+            "--changelog",
+            str(changelog_path),
+            "--baseline-dir",
+            str(BASELINE_DIR),
+        ]
+    )
+    cap_reject = capsys.readouterr()
+    assert rc_default_core == 1
+    assert "Offline SCS Validation" in cap_reject.err

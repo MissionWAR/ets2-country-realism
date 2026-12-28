@@ -8,6 +8,7 @@ import json
 import subprocess
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -4251,3 +4252,94 @@ def test_local_workshop_sync_core_text_omits_promods_section(
     assert "ProMods Ledger:" not in rendered
     assert "Gate verdict: ALLOW" in rendered
     assert "Scope:" not in rendered
+
+
+def test_cli_publish_local_sync_promods_scope_matrix_env_and_di_wiring(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """PMSYNC-03 (D-01, D-02, D-06, D-15): CLI scope flags, opt-in env guard, and DI wiring."""
+    import ets2_realism.cli.publish_cmd as publish_cmd_mod
+    from ets2_realism.cli import main
+    from ets2_realism.publish.local_sync import (
+        LocalSyncEditionOutcome,
+        LocalSyncScope,
+        LocalSyncSummary,
+    )
+
+    captured_kwargs: dict[str, object] = {}
+
+    def fake_run_local_sync(**kwargs: object) -> LocalSyncSummary:
+        captured_kwargs.clear()
+        captured_kwargs.update(kwargs)
+        scope = cast(LocalSyncScope, kwargs.get("sync_scope", "core"))
+        return LocalSyncSummary(
+            bundle_dir=None if scope == "promods" else tmp_path / "bundle",
+            downloaded_run_id=None,
+            sync_scope=scope,
+            target_edition="all",
+            layout="dir",
+            dry_run=bool(kwargs.get("dry_run")),
+            force=bool(kwargs.get("force")),
+            allow_core_anomalies=bool(kwargs.get("allow_core_anomalies")),
+            gate_report=None,
+            editions={
+                "summer": LocalSyncEditionOutcome(edition="summer", status="skipped_not_targeted"),
+                "winter": LocalSyncEditionOutcome(edition="winter", status="skipped_not_targeted"),
+            },
+            ok=True,
+            exit_code=0,
+        )
+
+    monkeypatch.setattr(publish_cmd_mod, "run_local_workshop_sync", fake_run_local_sync)
+
+    # 1. Core-only default ignores ambient STEAM_PROMODS_*_ITEM_ID and ETS2_MOD_DIR (D-02)
+    monkeypatch.setenv("STEAM_SUMMER_ITEM_ID", "3111111111")
+    monkeypatch.setenv("STEAM_WINTER_ITEM_ID", "3222222222")
+    monkeypatch.setenv("STEAM_PROMODS_SUMMER_ITEM_ID", "3111111111")
+    monkeypatch.setenv("STEAM_PROMODS_WINTER_ITEM_ID", "3222222222")
+    monkeypatch.setenv("ETS2_MOD_DIR", str(tmp_path / "ambient_mods"))
+
+    rc_core = main(["publish", "local-sync", "--dry-run"])
+    cap_core = capsys.readouterr()
+    assert rc_core == 0, cap_core.err
+    assert captured_kwargs["sync_scope"] == "core"
+    assert captured_kwargs["promods_summer_item_id"] is None
+    assert captured_kwargs["promods_winter_item_id"] is None
+    assert captured_kwargs["mod_dir"] is None
+    assert captured_kwargs["promods_builder"] is None
+
+    # 2. --include-promods resolves scope="all", reads ProMods env vars, injects DI callback
+    monkeypatch.setenv("STEAM_PROMODS_SUMMER_ITEM_ID", "3846827813")
+    monkeypatch.setenv("STEAM_PROMODS_WINTER_ITEM_ID", "3846828948")
+    rc_all = main(["publish", "local-sync", "--include-promods", "--dry-run"])
+    cap_all = capsys.readouterr()
+    assert rc_all == 0, cap_all.err
+    assert captured_kwargs["sync_scope"] == "all"
+    assert captured_kwargs["promods_summer_item_id"] == 3846827813
+    assert captured_kwargs["promods_winter_item_id"] == 3846828948
+    assert captured_kwargs["mod_dir"] == tmp_path / "ambient_mods"
+    assert captured_kwargs["promods_builder"] is publish_cmd_mod._build_promods_for_local_sync
+
+    # 3. --promods-only resolves scope="promods" and injects DI callback
+    rc_pm = main(["publish", "local-sync", "--promods-only", "--dry-run"])
+    cap_pm = capsys.readouterr()
+    assert rc_pm == 0, cap_pm.err
+    assert captured_kwargs["sync_scope"] == "promods"
+    assert captured_kwargs["promods_builder"] is publish_cmd_mod._build_promods_for_local_sync
+
+    # 4. Contradictory combinations fail fast with exit code 1 before invoking runner
+    for conflict_argv in (
+        ["publish", "local-sync", "--include-promods", "--promods-only"],
+        ["publish", "local-sync", "--sync-scope", "core", "--include-promods"],
+        ["publish", "local-sync", "--sync-scope", "core", "--promods-only"],
+        ["publish", "local-sync", "--sync-scope", "all", "--promods-only"],
+        ["publish", "local-sync", "--sync-scope", "promods", "--include-promods"],
+    ):
+        captured_kwargs.clear()
+        rc_bad = main(conflict_argv)
+        cap_bad = capsys.readouterr()
+        assert rc_bad == 1, f"Expected exit 1 for {conflict_argv}, got {rc_bad}"
+        assert "cannot be combined" in cap_bad.err
+        assert captured_kwargs == {}

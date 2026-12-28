@@ -82,15 +82,17 @@ _CANONICAL_PACK_LABEL_ORDER: Final[tuple[str, ...]] = ("EU", "TGS", "ME", "MA")
 _SAFE_FUEL_MODULE_RE: Final[re.Pattern[str]] = re.compile(r"^[a-z0-9_]{1,64}$")
 
 _WINDOWS_SCS_PATH_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?i)(?<![A-Za-z0-9_])[A-Za-z]:[\\/][^\r\n\"'<>|;,)\]]*\.scs\b"
+    r"(?i)(?<![A-Za-z0-9_])[A-Za-z]:[\\/][^\r\n\"'<>|;,)\]:]*\.(?:scs|zip)\b"
 )
 _WINDOWS_DRIVE_PATH_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?<![A-Za-z0-9_])[A-Za-z]:[\\/][^\s\"'<>|;,)\]]+"
+    r"(?<![A-Za-z0-9_])[A-Za-z]:[\\/][^\r\n\"'<>|;,)\]:]+"
 )
-_UNC_PATH_RE: Final[re.Pattern[str]] = re.compile(r"\\\\[^\s\"'<>|;,)\]]+")
-_WINDOWS_USERS_REL_RE: Final[re.Pattern[str]] = re.compile(r"(?i)\\Users\\[^\s\"'<>|;,)\]]+")
-_POSIX_HOME_PATH_RE: Final[re.Pattern[str]] = re.compile(r"(?:/Users/|/home/)[^\s\"'<>|;,)\]]+")
-_SCS_FILENAME_RE: Final[re.Pattern[str]] = re.compile(r"(?i)[^\s\"'<>|/\\,;()\[\]]+\.scs\b")
+_UNC_PATH_RE: Final[re.Pattern[str]] = re.compile(r"\\\\[^\r\n\"'<>|;,)\]:]+")
+_WINDOWS_USERS_REL_RE: Final[re.Pattern[str]] = re.compile(r"(?i)\\Users\\[^\r\n\"'<>|;,)\]:]+")
+_POSIX_HOME_PATH_RE: Final[re.Pattern[str]] = re.compile(r"(?:/Users/|/home/)[^\r\n\"'<>|;,)\]:]+")
+_SCS_FILENAME_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?i)(?:[^\s\"'<>|/\\,;()\[\]]+\.scs|\bpromods-[^\s\"'<>|/\\,;()\[\]]+\.zip)\b"
+)
 
 __all__ = [
     "DEFAULT_PROMODS_STATE_PATH",
@@ -285,9 +287,26 @@ def _scrub_sensitive_text(
     text: str,
     *,
     steam_username: str | None = None,
+    local_paths: Sequence[Path | None] = (),
 ) -> str:
-    """Scrub local filesystem paths, ``.scs`` archive names, and Steam username."""
-    cleaned = _WINDOWS_SCS_PATH_RE.sub("[REDACTED_PATH]", text)
+    """Scrub local filesystem paths, ProMods archive names, and Steam username."""
+    cleaned = text
+    literal_candidates: set[str] = set()
+    for raw_path in local_paths:
+        if raw_path is None:
+            continue
+        for variant in (str(raw_path), raw_path.as_posix()):
+            if len(variant) >= 2:
+                literal_candidates.add(variant)
+        with contextlib.suppress(OSError):
+            resolved = raw_path.resolve()
+            for variant in (str(resolved), resolved.as_posix()):
+                if len(variant) >= 2:
+                    literal_candidates.add(variant)
+    for literal in sorted(literal_candidates, key=len, reverse=True):
+        cleaned = re.compile(re.escape(literal), re.IGNORECASE).sub("[REDACTED_PATH]", cleaned)
+
+    cleaned = _WINDOWS_SCS_PATH_RE.sub("[REDACTED_PATH]", cleaned)
     cleaned = _WINDOWS_DRIVE_PATH_RE.sub("[REDACTED_PATH]", cleaned)
     cleaned = _UNC_PATH_RE.sub("[REDACTED_PATH]", cleaned)
     cleaned = _WINDOWS_USERS_REL_RE.sub("[REDACTED_PATH]", cleaned)
@@ -379,10 +398,13 @@ def resolve_promods_snapshots(
         except OSError as exc:
             raise ValueError(
                 f"Failed executing gh release download {DEFAULT_SNAPSHOTS_RELEASE_TAG}: "
-                f"{_scrub_sensitive_text(str(exc))}"
+                f"{_scrub_sensitive_text(str(exc), local_paths=(download_dir,))}"
             ) from exc
         if proc.returncode != 0:
-            err_detail = _scrub_sensitive_text((proc.stderr or proc.stdout or "").strip())
+            err_detail = _scrub_sensitive_text(
+                (proc.stderr or proc.stdout or "").strip(),
+                local_paths=(download_dir,),
+            )
             raise ValueError(
                 f"gh release download {DEFAULT_SNAPSHOTS_RELEASE_TAG} exited with code "
                 f"{proc.returncode}: {err_detail or 'no output'}"
@@ -430,7 +452,13 @@ def resolve_promods_snapshots(
         )
         if not verification.ok or not verification.checksum_verified or verification.sha256 is None:
             detail = _scrub_sensitive_text(
-                "; ".join(verification.issues) or "checksum verification failed"
+                "; ".join(verification.issues) or "checksum verification failed",
+                local_paths=(
+                    active_dir,
+                    explicit_snapshots_dir,
+                    bundle_snapshots_dir,
+                    download_dir,
+                ),
             )
             raise ValueError(f"Snapshot verification failed for {edition}: {detail}")
 
@@ -931,6 +959,12 @@ def run_local_promods_sync(
     target_set = set(ordered_targets)
 
     # Pre-flight ledger load & build date parsing (isolated into structured failed outcomes)
+    preflight_local_paths: tuple[Path | None, ...] = (
+        eff_mod_dir,
+        eff_snapshots_dir,
+        eff_bundle_snapshots_dir,
+        eff_promods_state_path,
+    )
     existing_ledger = LocalProModsLedger()
     try:
         existing_ledger = load_local_promods_ledger(
@@ -948,7 +982,11 @@ def run_local_promods_sync(
             target_set=target_set,
             item_ids=eff_item_ids,
             existing_ledger=existing_ledger,
-            error_summary=_scrub_sensitive_text(str(exc), steam_username=eff_steam_username),
+            error_summary=_scrub_sensitive_text(
+                str(exc),
+                steam_username=eff_steam_username,
+                local_paths=preflight_local_paths,
+            ),
         )
 
     if not ordered_targets:
@@ -1000,6 +1038,10 @@ def run_local_promods_sync(
         gh_download_dir = Path(
             stack.enter_context(tempfile.TemporaryDirectory(prefix="gh-snapshots-", dir=run_root))
         )
+        scrub_local_paths: tuple[Path | None, ...] = (
+            *preflight_local_paths,
+            run_root,
+        )
 
         try:
             resolved_snapshots = resolve_promods_snapshots(
@@ -1017,7 +1059,11 @@ def run_local_promods_sync(
                 target_set=target_set,
                 item_ids=eff_item_ids,
                 existing_ledger=existing_ledger,
-                error_summary=_scrub_sensitive_text(str(exc), steam_username=eff_steam_username),
+                error_summary=_scrub_sensitive_text(
+                    str(exc),
+                    steam_username=eff_steam_username,
+                    local_paths=scrub_local_paths,
+                ),
             )
 
         for edition in _CANONICAL_EDITIONS:
@@ -1251,6 +1297,7 @@ def run_local_promods_sync(
                     sanitized_err = _scrub_sensitive_text(
                         receipt.error_summary or "SteamCMD ProMods upload failed",
                         steam_username=eff_steam_username,
+                        local_paths=scrub_local_paths,
                     )
                     outcomes[edition] = LocalSyncProModsEditionOutcome(
                         edition=edition,
@@ -1291,6 +1338,7 @@ def run_local_promods_sync(
                     error_summary=_scrub_sensitive_text(
                         str(exc),
                         steam_username=eff_steam_username,
+                        local_paths=scrub_local_paths,
                     ),
                 )
 
@@ -1309,6 +1357,7 @@ def run_local_promods_sync(
             ledger_err = _scrub_sensitive_text(
                 f"Failed to write local ProMods ledger: {exc}",
                 steam_username=eff_steam_username,
+                local_paths=preflight_local_paths,
             )
             affected_editions = list(advanced_editions) or [
                 ed

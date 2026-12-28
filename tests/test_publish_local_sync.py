@@ -4347,3 +4347,256 @@ def test_cli_publish_local_sync_promods_scope_matrix_env_and_di_wiring(
         assert rc_bad == 1, f"Expected exit 1 for {conflict_argv}, got {rc_bad}"
         assert "cannot be combined" in cap_bad.err
         assert captured_kwargs == {}
+
+
+def test_cli_build_promods_for_local_sync_di_adapter_mapping_and_validation_guard(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PMSYNC-03 (D-06): _build_promods_for_local_sync maps report fields and rejects invalid."""
+    import ets2_realism.cli.publish_cmd as publish_cmd_mod
+    from ets2_realism.merge.promods_builder import ProModsBuildReport
+    from ets2_realism.publish.promods_sync import ProModsBuildOutput
+
+    adapter = (
+        publish_cmd_mod._build_promods_for_local_sync  # pyright: ignore[reportPrivateUsage]
+    )
+    captured_call: dict[str, object] = {}
+
+    def _fake_build_promods_edition(
+        edition: Season,
+        out_dir: Path,
+        **kwargs: object,
+    ) -> ProModsBuildReport:
+        captured_call.clear()
+        captured_call["edition"] = edition
+        captured_call["out_dir"] = out_dir
+        captured_call.update(kwargs)
+        return ProModsBuildReport(
+            edition=edition,
+            package_version=str(kwargs.get("package_version") or "1.62-2026.52"),
+            packs_discovered=["promods_eu_def", "promods_tgs_defmap", "promods_me_defmap"],
+            countries_patched=78,
+            vanilla_countries_emitted=36,
+            promods_countries_emitted=42,
+            pm_fuel_modules_emitted=["pm_fuel", "pm_me_fuel", "pm_tgs_fuel"],
+            workshop_dir=out_dir / "workshop" / f"promods_{edition}",
+            local_zip_path=out_dir / "local" / f"ETS2_Country_Realism_ProMods_{edition}.zip",
+            workshop_file_count=512,
+            local_zip_sha256="a" * 64,
+            validation_ok=True,
+        )
+
+    monkeypatch.setattr(publish_cmd_mod, "build_promods_edition", _fake_build_promods_edition)
+
+    out_dir = tmp_path / "pm_out"
+    mod_dir = tmp_path / "mods"
+    snap_path = tmp_path / "snaps" / "realism-snapshot-summer.json"
+    checksums_path = tmp_path / "snaps" / "SHA256SUMS.txt"
+
+    result = adapter(
+        "summer",
+        out_dir=out_dir,
+        mod_dir=mod_dir,
+        snapshot_path=snap_path,
+        checksums_path=checksums_path,
+        require_all_packs=False,
+        baseline_dir=BASELINE_DIR,
+        package_version="1.62-2026.52.1",
+    )
+
+    assert isinstance(result, ProModsBuildOutput)
+    assert captured_call == {
+        "edition": "summer",
+        "out_dir": out_dir,
+        "mod_dir": mod_dir,
+        "snapshot_path": snap_path,
+        "checksums_path": checksums_path,
+        "require_all_packs": False,
+        "baseline_dir": BASELINE_DIR,
+        "package_version": "1.62-2026.52.1",
+    }
+    assert result.edition == "summer"
+    assert result.package_version == "1.62-2026.52.1"
+    assert result.packs_discovered == ["promods_eu_def", "promods_tgs_defmap", "promods_me_defmap"]
+    assert result.countries_patched == 78
+    assert result.vanilla_countries_emitted == 36
+    assert result.promods_countries_emitted == 42
+    assert result.pm_fuel_modules_emitted == ["pm_fuel", "pm_me_fuel", "pm_tgs_fuel"]
+    assert result.workshop_dir == out_dir / "workshop" / "promods_summer"
+    assert result.workshop_file_count == 512
+    assert result.validation_ok is True
+
+    # validation_ok=False must raise ValueError instead of passing invalid payload downstream
+    def _fake_invalid_build(
+        edition: Season,
+        out_dir: Path,
+        **kwargs: object,
+    ) -> ProModsBuildReport:
+        del kwargs
+        return ProModsBuildReport(
+            edition=edition,
+            package_version="1.62-2026.52",
+            packs_discovered=["promods_eu_def"],
+            countries_patched=36,
+            vanilla_countries_emitted=36,
+            promods_countries_emitted=0,
+            pm_fuel_modules_emitted=[],
+            workshop_dir=out_dir / "workshop" / f"promods_{edition}",
+            local_zip_path=out_dir / "local" / f"ETS2_Country_Realism_ProMods_{edition}.zip",
+            workshop_file_count=10,
+            local_zip_sha256="b" * 64,
+            validation_ok=False,
+        )
+
+    monkeypatch.setattr(publish_cmd_mod, "build_promods_edition", _fake_invalid_build)
+    with pytest.raises(ValueError, match="validation_ok=False"):
+        adapter("winter", out_dir=out_dir)
+
+
+def test_cli_publish_local_sync_matching_combos_env_precedence_and_option_forwarding(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """PMSYNC-03 (D-01, D-02, D-15): matching combos, invalid env handling, and arg forwarding."""
+    import ets2_realism.cli.publish_cmd as publish_cmd_mod
+    from ets2_realism.cli import main
+    from ets2_realism.publish.local_sync import (
+        LocalSyncEditionOutcome,
+        LocalSyncScope,
+        LocalSyncSummary,
+    )
+    from ets2_realism.publish.promods_sync import DEFAULT_PROMODS_STATE_PATH
+
+    captured_kwargs: dict[str, object] = {}
+
+    def fake_run_local_sync(**kwargs: object) -> LocalSyncSummary:
+        captured_kwargs.clear()
+        captured_kwargs.update(kwargs)
+        scope = cast(LocalSyncScope, kwargs.get("sync_scope", "core"))
+        return LocalSyncSummary(
+            bundle_dir=None if scope == "promods" else tmp_path / "bundle",
+            downloaded_run_id=None,
+            sync_scope=scope,
+            target_edition="all",
+            layout="dir",
+            dry_run=bool(kwargs.get("dry_run")),
+            force=bool(kwargs.get("force")),
+            allow_core_anomalies=bool(kwargs.get("allow_core_anomalies")),
+            gate_report=None,
+            editions={
+                "summer": LocalSyncEditionOutcome(edition="summer", status="skipped_not_targeted"),
+                "winter": LocalSyncEditionOutcome(edition="winter", status="skipped_not_targeted"),
+            },
+            ok=True,
+            exit_code=0,
+        )
+
+    monkeypatch.setattr(publish_cmd_mod, "run_local_workshop_sync", fake_run_local_sync)
+    monkeypatch.delenv("STEAM_SUMMER_ITEM_ID", raising=False)
+    monkeypatch.delenv("STEAM_WINTER_ITEM_ID", raising=False)
+
+    # 1. Invalid non-numeric STEAM_PROMODS_SUMMER_ITEM_ID ignored on Core-only runs (D-02)
+    monkeypatch.setenv("STEAM_PROMODS_SUMMER_ITEM_ID", "abc")
+    monkeypatch.setenv("STEAM_PROMODS_WINTER_ITEM_ID", "0")
+    rc_core = main(["publish", "local-sync", "--sync-scope", "core", "--dry-run"])
+    cap_core = capsys.readouterr()
+    assert rc_core == 0, cap_core.err
+    assert captured_kwargs["sync_scope"] == "core"
+    assert captured_kwargs["promods_summer_item_id"] is None
+    assert captured_kwargs["promods_winter_item_id"] is None
+    assert captured_kwargs["promods_state_path"] == DEFAULT_PROMODS_STATE_PATH
+    assert captured_kwargs["allow_partial_packs"] is False
+    assert captured_kwargs["promods_builder"] is None
+
+    # 2. Same invalid STEAM_PROMODS_SUMMER_ITEM_ID fails fast with exit 1 on --include-promods
+    captured_kwargs.clear()
+    rc_bad_env = main(["publish", "local-sync", "--include-promods", "--dry-run"])
+    cap_bad_env = capsys.readouterr()
+    assert rc_bad_env == 1
+    assert "STEAM_PROMODS_SUMMER_ITEM_ID" in cap_bad_env.err
+    assert captured_kwargs == {}
+
+    # 3. Invalid STEAM_PROMODS_WINTER_ITEM_ID="0" fails fast with exit 1 on --promods-only
+    monkeypatch.setenv("STEAM_PROMODS_SUMMER_ITEM_ID", "3846827813")
+    captured_kwargs.clear()
+    rc_zero_env = main(["publish", "local-sync", "--promods-only", "--dry-run"])
+    cap_zero_env = capsys.readouterr()
+    assert rc_zero_env == 1
+    assert "STEAM_PROMODS_WINTER_ITEM_ID" in cap_zero_env.err
+    assert captured_kwargs == {}
+
+    # 4. Matching redundant combos resolve cleanly + ETS2_MOD_DIR fallback vs --mod-dir precedence
+    monkeypatch.setenv("STEAM_PROMODS_WINTER_ITEM_ID", "3846828948")
+    env_mod_dir = tmp_path / "env_mods"
+    cli_mod_dir = tmp_path / "cli_mods"
+    snaps_dir = tmp_path / "explicit_snaps"
+    pm_state_path = tmp_path / "custom" / "promods_published.local.json"
+    monkeypatch.setenv("ETS2_MOD_DIR", str(env_mod_dir))
+
+    rc_match_all = main(
+        [
+            "publish",
+            "local-sync",
+            "--sync-scope",
+            "all",
+            "--include-promods",
+            "--dry-run",
+        ]
+    )
+    cap_match_all = capsys.readouterr()
+    assert rc_match_all == 0, cap_match_all.err
+    assert captured_kwargs["sync_scope"] == "all"
+    assert captured_kwargs["mod_dir"] == env_mod_dir
+    assert captured_kwargs["promods_summer_item_id"] == 3846827813
+    assert captured_kwargs["promods_winter_item_id"] == 3846828948
+    assert captured_kwargs["allow_partial_packs"] is False
+    assert captured_kwargs["snapshots_dir"] is None
+
+    rc_match_pm = main(
+        [
+            "publish",
+            "local-sync",
+            "--sync-scope",
+            "promods",
+            "--promods-only",
+            "--promods-summer-item-id",
+            "3999000001",
+            "--promods-winter-item-id",
+            "3999000002",
+            "--mod-dir",
+            str(cli_mod_dir),
+            "--snapshots-dir",
+            str(snaps_dir),
+            "--promods-state",
+            str(pm_state_path),
+            "--allow-partial-packs",
+            "--dry-run",
+        ]
+    )
+    cap_match_pm = capsys.readouterr()
+    assert rc_match_pm == 0, cap_match_pm.err
+    assert captured_kwargs["sync_scope"] == "promods"
+    assert captured_kwargs["promods_summer_item_id"] == 3999000001
+    assert captured_kwargs["promods_winter_item_id"] == 3999000002
+    assert captured_kwargs["mod_dir"] == cli_mod_dir
+    assert captured_kwargs["snapshots_dir"] == snaps_dir
+    assert captured_kwargs["promods_state_path"] == pm_state_path
+    assert captured_kwargs["allow_partial_packs"] is True
+
+    # 5. Contradictory smoke-probe flags fail fast before calling run_local_workshop_sync
+    captured_kwargs.clear()
+    rc_smoke_conflict = main(
+        [
+            "publish",
+            "local-sync",
+            "--include-promods",
+            "--no-smoke-probe",
+            "--strict-smoke-probe",
+        ]
+    )
+    cap_smoke_conflict = capsys.readouterr()
+    assert rc_smoke_conflict == 1
+    assert "--no-smoke-probe" in cap_smoke_conflict.err
+    assert captured_kwargs == {}

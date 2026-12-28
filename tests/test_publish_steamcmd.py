@@ -5351,3 +5351,147 @@ def test_cli_publish_steamcmd_prep_profile_flag(
     cap_reject = capsys.readouterr()
     assert rc_default_core == 1
     assert "Offline SCS Validation" in cap_reject.err
+
+
+def test_cli_publish_steamcmd_prep_profile_core_zip_out_and_invalid_choice(
+    session_core_editions: dict[str, BuiltEditionPaths],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """PMSYNC-01 (D-03): verify explicit --profile core/promods, --layout zip, --out, bad choice."""
+    import json
+
+    from ets2_realism.cli import main
+
+    source_core = clone_workshop(
+        session_core_editions["summer"].workshop_dir,
+        tmp_path / "cli_core_src",
+    )
+    source_promods = _clone_as_synthetic_promods_workshop(
+        session_core_editions["summer"].workshop_dir,
+        tmp_path / "cli_promods_zip_src",
+    )
+    changelog_path = tmp_path / "CHANGELOG.md"
+    changelog_path.write_text("# Update\n\n- Weekly fuel sync.\n", encoding="utf-8")
+
+    # 1. Explicit --profile core succeeds on Core tree (JSON + text)
+    out_core_json = tmp_path / "core_prep.json"
+    rc_core = main(
+        [
+            "publish",
+            "steamcmd-prep",
+            "--edition",
+            "summer",
+            "--profile",
+            "core",
+            "--publishedfileid",
+            "3123456789",
+            "--source-dir",
+            str(source_core),
+            "--staging-dir",
+            str(tmp_path / "stage_core_explicit"),
+            "--vdf-out",
+            str(tmp_path / "vdf_core" / "core.vdf"),
+            "--changelog",
+            str(changelog_path),
+            "--baseline-dir",
+            str(BASELINE_DIR),
+            "--out",
+            str(out_core_json),
+            "--json",
+        ]
+    )
+    cap_core = capsys.readouterr()
+    assert rc_core == 0, cap_core.err
+    core_payload = json.loads(out_core_json.read_text("utf-8"))
+    assert core_payload["profile"] == "core"
+    assert core_payload["validation_ok"] is True
+
+    # 2. Explicit --profile core rejects ProMods tree with exit 1
+    rc_core_on_pm = main(
+        [
+            "publish",
+            "steamcmd-prep",
+            "--edition",
+            "summer",
+            "--profile",
+            "core",
+            "--publishedfileid",
+            "3846827813",
+            "--source-dir",
+            str(source_promods),
+            "--staging-dir",
+            str(tmp_path / "stage_core_on_pm"),
+            "--vdf-out",
+            str(tmp_path / "vdf_core_on_pm" / "pm.vdf"),
+            "--changelog",
+            str(changelog_path),
+            "--baseline-dir",
+            str(BASELINE_DIR),
+        ]
+    )
+    cap_core_on_pm = capsys.readouterr()
+    assert rc_core_on_pm == 1
+    assert "Offline SCS Validation" in cap_core_on_pm.err
+
+    # 3. --profile promods with --layout zip succeeds and records profile="promods"
+    out_pm_zip_json = tmp_path / "pm_zip_prep.json"
+    rc_pm_zip = main(
+        [
+            "publish",
+            "steamcmd-prep",
+            "--edition",
+            "summer",
+            "--profile",
+            "promods",
+            "--layout",
+            "zip",
+            "--publishedfileid",
+            "3846827813",
+            "--source-dir",
+            str(source_promods),
+            "--staging-dir",
+            str(tmp_path / "stage_pm_zip"),
+            "--vdf-out",
+            str(tmp_path / "vdf_pm_zip" / "pm_zip.vdf"),
+            "--changelog",
+            str(changelog_path),
+            "--baseline-dir",
+            str(BASELINE_DIR),
+            "--out",
+            str(out_pm_zip_json),
+            "--json",
+        ]
+    )
+    cap_pm_zip = capsys.readouterr()
+    assert rc_pm_zip == 0, cap_pm_zip.err
+    pm_zip_payload = json.loads(out_pm_zip_json.read_text("utf-8"))
+    assert pm_zip_payload["profile"] == "promods"
+    assert pm_zip_payload["layout"] == "zip"
+    assert pm_zip_payload["staged_file_count"] == 2
+    assert pm_zip_payload["universal_zip_sha256"] is not None
+
+    # 4. Unsupported --profile choice is rejected by argparse with exit code 2
+    rc_invalid_choice = main(
+        [
+            "publish",
+            "steamcmd-prep",
+            "--edition",
+            "summer",
+            "--profile",
+            "combo",
+            "--publishedfileid",
+            "3846827813",
+            "--source-dir",
+            str(source_promods),
+            "--staging-dir",
+            str(tmp_path / "stage_invalid"),
+            "--vdf-out",
+            str(tmp_path / "vdf_invalid" / "invalid.vdf"),
+            "--changelog",
+            str(changelog_path),
+        ]
+    )
+    cap_invalid_choice = capsys.readouterr()
+    assert rc_invalid_choice == 2
+    assert "invalid choice" in cap_invalid_choice.err

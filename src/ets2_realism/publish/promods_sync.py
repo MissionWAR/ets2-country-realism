@@ -12,6 +12,7 @@ import time
 import zipfile
 import zlib
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Final, Literal, Protocol, cast
@@ -218,7 +219,7 @@ class ProModsSyncConfig(BaseModel):
     item_ids: dict[Season, int | None] = Field(default_factory=dict)
     promods_state_path: Path = DEFAULT_PROMODS_STATE_PATH
     core_state_path: Path = Path("state/published.json")
-    receipts_dir: Path = Path("out/publish_receipts")
+    receipts_dir: Path | None = None
     mod_dir: Path | None = None
     snapshots_dir: Path | None = None
     bundle_snapshots_dir: Path | None = None
@@ -808,6 +809,464 @@ def _build_preflight_failure_result(
     return outcomes, finalization
 
 
+@dataclass(frozen=True, slots=True)
+class _ResolvedSyncOptions:
+    ephemeral_root: Path | None
+    targeted: tuple[Season, ...]
+    item_ids: dict[Season, int | None]
+    allow_gh_fallback: bool
+    snapshots_dir: Path | None
+    bundle_snapshots_dir: Path | None
+    bundle_changelogs_dir: Path | None
+    build_date_str: str | None
+    mod_dir: Path | None
+    promods_state_path: Path
+    core_state_path: Path
+    receipts_dir: Path | None
+    baseline_dir: Path | None
+    steamcmd_executable: Path | None
+    steam_username: str | None
+    layout: StagingLayout
+    require_all_packs: bool
+    force: bool
+    dry_run: bool
+    smoke_probe: bool
+    strict_smoke_probe: bool
+    gh_executable: str
+
+
+@dataclass(frozen=True, slots=True)
+class _SingleEditionSyncResult:
+    outcome: LocalSyncProModsEditionOutcome
+    new_state: LocalProModsEditionState | None = None
+    advanced: bool = False
+    retained: bool = False
+    failed: bool = False
+
+
+def _resolve_sync_options(
+    config: ProModsSyncConfig | None,
+    *,
+    ephemeral_root: Path | None,
+    targeted_editions: Sequence[Season] | None,
+    item_ids: Mapping[Season, int | None] | None,
+    allow_gh_snapshot_fallback: bool | None,
+    snapshots_dir: Path | None,
+    bundle_snapshots_dir: Path | None,
+    bundle_changelogs_dir: Path | None,
+    release_summary_build_date: str | None,
+    mod_dir: Path | None,
+    promods_state_path: Path | None,
+    core_state_path: Path | None,
+    receipts_dir: Path | None,
+    baseline_dir: Path | None,
+    steamcmd_executable: Path | None,
+    steam_username: str | None,
+    layout: StagingLayout | None,
+    require_all_packs: bool | None,
+    force: bool | None,
+    dry_run: bool | None,
+    smoke_probe: bool | None,
+    strict_smoke_probe: bool | None,
+    gh_executable: str | None,
+) -> _ResolvedSyncOptions:
+    return _ResolvedSyncOptions(
+        ephemeral_root=(
+            ephemeral_root
+            if ephemeral_root is not None
+            else (config.ephemeral_root if config is not None else None)
+        ),
+        targeted=(
+            tuple(targeted_editions)
+            if targeted_editions is not None
+            else (config.target_editions if config is not None else _CANONICAL_EDITIONS)
+        ),
+        item_ids=(
+            dict(item_ids)
+            if item_ids is not None
+            else (dict(config.item_ids) if config is not None else {})
+        ),
+        allow_gh_fallback=(
+            allow_gh_snapshot_fallback
+            if allow_gh_snapshot_fallback is not None
+            else (config.allow_gh_snapshots_fallback if config is not None else False)
+        ),
+        snapshots_dir=(
+            snapshots_dir
+            if snapshots_dir is not None
+            else (config.snapshots_dir if config is not None else None)
+        ),
+        bundle_snapshots_dir=(
+            bundle_snapshots_dir
+            if bundle_snapshots_dir is not None
+            else (config.bundle_snapshots_dir if config is not None else None)
+        ),
+        bundle_changelogs_dir=(
+            bundle_changelogs_dir
+            if bundle_changelogs_dir is not None
+            else (config.changelogs_dir if config is not None else None)
+        ),
+        build_date_str=(
+            release_summary_build_date
+            if release_summary_build_date is not None
+            else (
+                config.build_date.isoformat()
+                if config is not None and config.build_date is not None
+                else None
+            )
+        ),
+        mod_dir=(
+            mod_dir if mod_dir is not None else (config.mod_dir if config is not None else None)
+        ),
+        promods_state_path=(
+            promods_state_path
+            if promods_state_path is not None
+            else (config.promods_state_path if config is not None else DEFAULT_PROMODS_STATE_PATH)
+        ),
+        core_state_path=(
+            core_state_path
+            if core_state_path is not None
+            else (config.core_state_path if config is not None else Path("state/published.json"))
+        ),
+        receipts_dir=(
+            receipts_dir
+            if receipts_dir is not None
+            else (config.receipts_dir if config is not None else None)
+        ),
+        baseline_dir=(
+            baseline_dir
+            if baseline_dir is not None
+            else (config.baseline_dir if config is not None else None)
+        ),
+        steamcmd_executable=(
+            steamcmd_executable
+            if steamcmd_executable is not None
+            else (config.steamcmd_executable if config is not None else None)
+        ),
+        steam_username=(
+            steam_username
+            if steam_username is not None
+            else (config.steam_username if config is not None else None)
+        ),
+        layout=(layout if layout is not None else (config.layout if config is not None else "dir")),
+        require_all_packs=(
+            require_all_packs
+            if require_all_packs is not None
+            else (config.require_all_packs if config is not None else True)
+        ),
+        force=(force if force is not None else (config.force if config is not None else False)),
+        dry_run=(
+            dry_run if dry_run is not None else (config.dry_run if config is not None else False)
+        ),
+        smoke_probe=(
+            smoke_probe
+            if smoke_probe is not None
+            else (config.smoke_probe if config is not None else False)
+        ),
+        strict_smoke_probe=(
+            strict_smoke_probe
+            if strict_smoke_probe is not None
+            else (config.strict_smoke_probe if config is not None else False)
+        ),
+        gh_executable=(
+            gh_executable
+            if gh_executable is not None
+            else (config.gh_executable if config is not None else "gh")
+        ),
+    )
+
+
+def _sync_single_promods_edition(
+    edition: Season,
+    *,
+    opts: _ResolvedSyncOptions,
+    prev_state: LocalProModsEditionState | None,
+    resolved_snapshots: ResolvedProModsSnapshots,
+    effective_build_date: date,
+    resolved_baseline_dir: Path,
+    run_root: Path,
+    scrub_local_paths: Sequence[Path | None],
+    promods_builder: ProModsBuildCallback,
+    smoke_probe_transport: SteamWebApiPostTransport | None,
+    runner: SubprocessRunner | SubprocessRunnerWithCwd,
+    clock: Callable[[], float],
+    sleeper: Callable[[float], None],
+) -> _SingleEditionSyncResult:
+    raw_item_id = opts.item_ids.get(edition)
+    valid_item_id: int | None = None
+    canonical_sha256: str | None = None
+    final_version: str | None = None
+    snapshot_sha256 = resolved_snapshots.snapshot_sha256s[edition]
+    snap_path = resolved_snapshots.snapshot_paths[edition]
+    snapshot = resolved_snapshots.snapshots[edition]
+    packs_discovered: list[str] = []
+    countries_patched: int | None = None
+    pm_fuel_modules: list[str] = []
+    receipt: SteamCmdPublishReceipt | None = None
+    advanced_state: LocalProModsEditionState | None = None
+    did_advance = False
+
+    try:
+        valid_item_id = _validate_optional_item_id(raw_item_id, edition=edition)
+        if not opts.dry_run and valid_item_id is None:
+            raise ValueError(f"Missing or invalid Workshop publishedfileid for ProMods {edition}")
+
+        game_prefix = _derive_game_version_prefix(snapshot.baseline_game_version)
+        iso_year, iso_week, _ = effective_build_date.isocalendar()
+        default_week_version = f"{game_prefix}-{iso_year}.{iso_week:02d}"
+        initial_version = (
+            prev_state.package_version if prev_state is not None else default_week_version
+        )
+
+        build_out = promods_builder(
+            edition,
+            out_dir=run_root / "promods-build" / edition,
+            mod_dir=opts.mod_dir,
+            snapshot_path=snap_path,
+            checksums_path=resolved_snapshots.checksums_path,
+            require_all_packs=opts.require_all_packs,
+            baseline_dir=resolved_baseline_dir,
+            package_version=initial_version,
+        )
+        packs_discovered = list(build_out.packs_discovered)
+        countries_patched = build_out.countries_patched
+        pm_fuel_modules = list(build_out.pm_fuel_modules_emitted)
+
+        canonical_sha256 = compute_workshop_canonical_sha256(build_out.workshop_dir)
+        final_version, changed = resolve_next_package_version(
+            prev_state,
+            canonical_sha256,
+            effective_build_date,
+            game_version_prefix=game_prefix,
+        )
+
+        if not opts.force and not changed:
+            return _SingleEditionSyncResult(
+                outcome=LocalSyncProModsEditionOutcome(
+                    edition=edition,
+                    status="skipped_unchanged",
+                    publishedfileid=valid_item_id,
+                    payload_sha256=canonical_sha256,
+                    package_version=final_version,
+                    snapshot_sha256=snapshot_sha256,
+                    packs_discovered=packs_discovered,
+                    countries_patched=countries_patched,
+                    pm_fuel_modules_emitted=pm_fuel_modules,
+                ),
+                retained=True,
+            )
+
+        if final_version != build_out.package_version:
+            restamp_promods_manifest_version(
+                build_out.workshop_dir,
+                final_version,
+                expected_canonical_sha256=canonical_sha256,
+                baseline_dir=resolved_baseline_dir,
+            )
+
+        bundle_changelog_md = _read_optional_bundle_changelog(
+            opts.bundle_changelogs_dir,
+            edition,
+        )
+        changenote_text, _ = synthesize_promods_changenote(
+            edition=edition,
+            package_version=final_version,
+            build_date=effective_build_date.isoformat(),
+            packs_discovered=packs_discovered,
+            countries_patched=build_out.countries_patched,
+            vanilla_countries_emitted=build_out.vanilla_countries_emitted,
+            promods_countries_emitted=build_out.promods_countries_emitted,
+            pm_fuel_modules_emitted=pm_fuel_modules,
+            snapshot_sha256=snapshot_sha256,
+            bundle_changelog_markdown=bundle_changelog_md,
+            steam_username=opts.steam_username,
+        )
+
+        if opts.dry_run:
+            if valid_item_id is not None:
+                prepare_steamcmd_upload(
+                    edition=edition,
+                    publishedfileid=valid_item_id,
+                    source_workshop_dir=build_out.workshop_dir,
+                    staging_dir=run_root / "staged" / f"promods_{edition}",
+                    vdf_path=run_root / "vdf" / f"promods_{edition}.vdf",
+                    changenote_markdown=changenote_text,
+                    layout=opts.layout,
+                    baseline_dir=resolved_baseline_dir,
+                    profile="promods",
+                )
+            else:
+                val_report = validate_workshop_package(
+                    build_out.workshop_dir,
+                    baseline_dir=resolved_baseline_dir,
+                    profile="promods",
+                )
+                if (
+                    not val_report.ok
+                    or val_report.error_count > 0
+                    or val_report.warning_count > 0
+                    or val_report.issues
+                ):
+                    issue_summary = "; ".join(
+                        f"[{i.severity.upper()} {i.code}] {i.path or '<root>'}: {i.detail}"
+                        for i in val_report.issues[:5]
+                    )
+                    raise ValueError(
+                        "ProMods dry-run profile='promods' validation failed: "
+                        f"{issue_summary or 'unknown validation error'}"
+                    )
+            return _SingleEditionSyncResult(
+                outcome=LocalSyncProModsEditionOutcome(
+                    edition=edition,
+                    status="dry_run_prepared",
+                    publishedfileid=valid_item_id,
+                    payload_sha256=canonical_sha256,
+                    package_version=final_version,
+                    snapshot_sha256=snapshot_sha256,
+                    packs_discovered=packs_discovered,
+                    countries_patched=countries_patched,
+                    pm_fuel_modules_emitted=pm_fuel_modules,
+                ),
+                retained=True,
+            )
+
+        assert valid_item_id is not None
+        if opts.steamcmd_executable is None:
+            raise ValueError("steamcmd_executable is required for live ProMods uploads")
+        if not opts.steam_username or not opts.steam_username.strip():
+            raise ValueError("steam_username is required for live ProMods uploads")
+
+        candidate_state = LocalProModsEditionState(
+            anchor_date=snapshot.anchor_date,
+            baseline_game_version=snapshot.baseline_game_version,
+            country_count=build_out.countries_patched,
+            vanilla_country_count=build_out.vanilla_countries_emitted,
+            promods_country_count=build_out.promods_countries_emitted,
+            file_count=build_out.workshop_file_count,
+            package_version=final_version,
+            payload_sha256=canonical_sha256,
+            snapshot_sha256=snapshot_sha256,
+            packs_discovered=packs_discovered,
+            pm_fuel_modules_emitted=pm_fuel_modules,
+        )
+
+        prepared = prepare_steamcmd_upload(
+            edition=edition,
+            publishedfileid=valid_item_id,
+            source_workshop_dir=build_out.workshop_dir,
+            staging_dir=run_root / "staged" / f"promods_{edition}",
+            vdf_path=run_root / "vdf" / f"promods_{edition}.vdf",
+            changenote_markdown=changenote_text,
+            layout=opts.layout,
+            baseline_dir=resolved_baseline_dir,
+            profile="promods",
+        )
+        resolved_steamcmd = resolve_steamcmd_executable(opts.steamcmd_executable)
+        receipt = run_steamcmd_publish(
+            steamcmd_executable=resolved_steamcmd,
+            vdf_path=prepared.vdf_path,
+            edition=edition,
+            publishedfileid=valid_item_id,
+            auth_mode="cached_login",
+            credentials=SteamCmdCredentials(username=opts.steam_username.strip()),
+            layout=opts.layout,
+            temp_root=run_root / "steamcmd-temp",
+            working_dir=resolved_steamcmd.parent,
+            payload_sha256=canonical_sha256,
+            package_version=final_version,
+            runner=runner,
+            clock=clock,
+            sleeper=sleeper,
+            smoke_probe=opts.smoke_probe,
+            strict_smoke_probe=opts.strict_smoke_probe,
+            smoke_probe_transport=smoke_probe_transport,
+        )
+
+        if receipt.ok and (prev_state is None or prev_state != candidate_state):
+            advanced_state = candidate_state
+            did_advance = True
+
+        if opts.receipts_dir is not None:
+            write_publish_receipt(
+                receipt,
+                opts.receipts_dir / f"promods-{edition}-receipt.json",
+            )
+
+        if receipt.ok:
+            return _SingleEditionSyncResult(
+                outcome=LocalSyncProModsEditionOutcome(
+                    edition=edition,
+                    status="uploaded",
+                    publishedfileid=valid_item_id,
+                    payload_sha256=canonical_sha256,
+                    package_version=final_version,
+                    snapshot_sha256=snapshot_sha256,
+                    packs_discovered=packs_discovered,
+                    countries_patched=countries_patched,
+                    pm_fuel_modules_emitted=pm_fuel_modules,
+                    receipt=receipt,
+                ),
+                new_state=advanced_state,
+                advanced=did_advance,
+                retained=not did_advance,
+            )
+
+        sanitized_err = _scrub_sensitive_text(
+            receipt.error_summary or "SteamCMD ProMods upload failed",
+            steam_username=opts.steam_username,
+            local_paths=scrub_local_paths,
+        )
+        return _SingleEditionSyncResult(
+            outcome=LocalSyncProModsEditionOutcome(
+                edition=edition,
+                status="failed",
+                publishedfileid=valid_item_id,
+                payload_sha256=canonical_sha256,
+                package_version=final_version,
+                snapshot_sha256=snapshot_sha256,
+                packs_discovered=packs_discovered,
+                countries_patched=countries_patched,
+                pm_fuel_modules_emitted=pm_fuel_modules,
+                receipt=receipt,
+                error_summary=sanitized_err,
+            ),
+            retained=True,
+            failed=True,
+        )
+    except (
+        OSError,
+        ValueError,
+        ValidationError,
+        ProtectedPayloadError,
+        UnsupportedCompressionError,
+        zlib.error,
+        zipfile.BadZipFile,
+    ) as exc:
+        return _SingleEditionSyncResult(
+            outcome=LocalSyncProModsEditionOutcome(
+                edition=edition,
+                status="failed",
+                publishedfileid=valid_item_id,
+                payload_sha256=canonical_sha256,
+                package_version=final_version,
+                snapshot_sha256=snapshot_sha256,
+                packs_discovered=packs_discovered,
+                countries_patched=countries_patched,
+                pm_fuel_modules_emitted=pm_fuel_modules,
+                receipt=receipt,
+                error_summary=_scrub_sensitive_text(
+                    str(exc),
+                    steam_username=opts.steam_username,
+                    local_paths=scrub_local_paths,
+                ),
+            ),
+            new_state=advanced_state,
+            advanced=did_advance,
+            retained=not did_advance,
+            failed=True,
+        )
+
+
 def run_local_promods_sync(
     config: ProModsSyncConfig | None = None,
     *,
@@ -841,150 +1300,71 @@ def run_local_promods_sync(
     sleeper: Callable[[float], None] = time.sleep,
 ) -> tuple[dict[Season, LocalSyncProModsEditionOutcome], LocalProModsFinalizationResult]:
     """Execute 3-tier snapshots, single-build restamp, profile='promods' staging & sync."""
-    eff_ephemeral_root = (
-        ephemeral_root
-        if ephemeral_root is not None
-        else (config.ephemeral_root if config is not None else None)
-    )
-    eff_targeted: tuple[Season, ...] = (
-        tuple(targeted_editions)
-        if targeted_editions is not None
-        else (config.target_editions if config is not None else _CANONICAL_EDITIONS)
-    )
-    eff_item_ids: dict[Season, int | None] = (
-        dict(item_ids)
-        if item_ids is not None
-        else (dict(config.item_ids) if config is not None else {})
-    )
-    eff_allow_gh_fallback = (
-        allow_gh_snapshot_fallback
-        if allow_gh_snapshot_fallback is not None
-        else (config.allow_gh_snapshots_fallback if config is not None else False)
-    )
-    eff_snapshots_dir = (
-        snapshots_dir
-        if snapshots_dir is not None
-        else (config.snapshots_dir if config is not None else None)
-    )
-    eff_bundle_snapshots_dir = (
-        bundle_snapshots_dir
-        if bundle_snapshots_dir is not None
-        else (config.bundle_snapshots_dir if config is not None else None)
-    )
-    eff_bundle_changelogs_dir = (
-        bundle_changelogs_dir
-        if bundle_changelogs_dir is not None
-        else (config.changelogs_dir if config is not None else None)
-    )
-    eff_build_date_str = (
-        release_summary_build_date
-        if release_summary_build_date is not None
-        else (
-            config.build_date.isoformat()
-            if config is not None and config.build_date is not None
-            else None
-        )
-    )
-    eff_mod_dir = (
-        mod_dir if mod_dir is not None else (config.mod_dir if config is not None else None)
-    )
-    eff_promods_state_path = (
-        promods_state_path
-        if promods_state_path is not None
-        else (config.promods_state_path if config is not None else DEFAULT_PROMODS_STATE_PATH)
-    )
-    eff_core_state_path = (
-        core_state_path
-        if core_state_path is not None
-        else (config.core_state_path if config is not None else Path("state/published.json"))
-    )
-    eff_receipts_dir = (
-        receipts_dir
-        if receipts_dir is not None
-        else (config.receipts_dir if config is not None else None)
-    )
-    eff_baseline_dir = (
-        baseline_dir
-        if baseline_dir is not None
-        else (config.baseline_dir if config is not None else None)
-    )
-    eff_steamcmd_executable = (
-        steamcmd_executable
-        if steamcmd_executable is not None
-        else (config.steamcmd_executable if config is not None else None)
-    )
-    eff_steam_username = (
-        steam_username
-        if steam_username is not None
-        else (config.steam_username if config is not None else None)
-    )
-    eff_layout: StagingLayout = (
-        layout if layout is not None else (config.layout if config is not None else "dir")
-    )
-    eff_require_all_packs = (
-        require_all_packs
-        if require_all_packs is not None
-        else (config.require_all_packs if config is not None else True)
-    )
-    eff_force = force if force is not None else (config.force if config is not None else False)
-    eff_dry_run = (
-        dry_run if dry_run is not None else (config.dry_run if config is not None else False)
-    )
-    eff_smoke_probe = (
-        smoke_probe
-        if smoke_probe is not None
-        else (config.smoke_probe if config is not None else False)
-    )
-    eff_strict_smoke_probe = (
-        strict_smoke_probe
-        if strict_smoke_probe is not None
-        else (config.strict_smoke_probe if config is not None else False)
-    )
-    eff_gh_executable = (
-        gh_executable
-        if gh_executable is not None
-        else (config.gh_executable if config is not None else "gh")
+    opts = _resolve_sync_options(
+        config,
+        ephemeral_root=ephemeral_root,
+        targeted_editions=targeted_editions,
+        item_ids=item_ids,
+        allow_gh_snapshot_fallback=allow_gh_snapshot_fallback,
+        snapshots_dir=snapshots_dir,
+        bundle_snapshots_dir=bundle_snapshots_dir,
+        bundle_changelogs_dir=bundle_changelogs_dir,
+        release_summary_build_date=release_summary_build_date,
+        mod_dir=mod_dir,
+        promods_state_path=promods_state_path,
+        core_state_path=core_state_path,
+        receipts_dir=receipts_dir,
+        baseline_dir=baseline_dir,
+        steamcmd_executable=steamcmd_executable,
+        steam_username=steam_username,
+        layout=layout,
+        require_all_packs=require_all_packs,
+        force=force,
+        dry_run=dry_run,
+        smoke_probe=smoke_probe,
+        strict_smoke_probe=strict_smoke_probe,
+        gh_executable=gh_executable,
     )
 
-    if eff_strict_smoke_probe and not eff_smoke_probe:
+    if opts.strict_smoke_probe and not opts.smoke_probe:
         raise ValueError("strict_smoke_probe=True requires smoke_probe=True")
     assert_promods_state_isolated(
-        eff_promods_state_path,
-        core_state_path=eff_core_state_path,
+        opts.promods_state_path,
+        core_state_path=opts.core_state_path,
     )
 
     ordered_targets: tuple[Season, ...] = tuple(
-        ed for ed in _CANONICAL_EDITIONS if ed in set(eff_targeted)
+        ed for ed in _CANONICAL_EDITIONS if ed in set(opts.targeted)
     )
     target_set = set(ordered_targets)
 
     # Pre-flight ledger load & build date parsing (isolated into structured failed outcomes)
     preflight_local_paths: tuple[Path | None, ...] = (
-        eff_mod_dir,
-        eff_snapshots_dir,
-        eff_bundle_snapshots_dir,
-        eff_promods_state_path,
+        opts.mod_dir,
+        opts.snapshots_dir,
+        opts.bundle_snapshots_dir,
+        opts.promods_state_path,
     )
     existing_ledger = LocalProModsLedger()
     try:
         existing_ledger = load_local_promods_ledger(
-            eff_promods_state_path,
+            opts.promods_state_path,
             missing_ok=True,
-            core_state_path=eff_core_state_path,
+            core_state_path=opts.core_state_path,
         )
         effective_build_date = (
-            date.fromisoformat(eff_build_date_str)
-            if eff_build_date_str is not None
+            date.fromisoformat(opts.build_date_str)
+            if opts.build_date_str is not None
             else datetime.fromtimestamp(clock(), tz=UTC).date()
         )
     except (FileNotFoundError, OSError, ValueError, ValidationError) as exc:
         return _build_preflight_failure_result(
             target_set=target_set,
-            item_ids=eff_item_ids,
+            item_ids=opts.item_ids,
             existing_ledger=existing_ledger,
             error_summary=_scrub_sensitive_text(
                 str(exc),
-                steam_username=eff_steam_username,
+                steam_username=opts.steam_username,
                 local_paths=preflight_local_paths,
             ),
         )
@@ -1011,7 +1391,7 @@ def run_local_promods_sync(
 
     resolved_baseline_dir = resolve_bundled_path(
         DEFAULT_BASELINE_REL,
-        explicit=eff_baseline_dir,
+        explicit=opts.baseline_dir,
     )
     outcomes: dict[Season, LocalSyncProModsEditionOutcome] = {}
     new_editions: dict[Season, LocalProModsEditionState] = dict(existing_ledger.editions)
@@ -1020,13 +1400,13 @@ def run_local_promods_sync(
     failed_editions: list[Season] = []
 
     with contextlib.ExitStack() as stack:
-        if eff_ephemeral_root is not None:
-            eff_ephemeral_root.mkdir(parents=True, exist_ok=True)
+        if opts.ephemeral_root is not None:
+            opts.ephemeral_root.mkdir(parents=True, exist_ok=True)
             run_root = Path(
                 stack.enter_context(
                     tempfile.TemporaryDirectory(
                         prefix="promods-run-",
-                        dir=eff_ephemeral_root,
+                        dir=opts.ephemeral_root,
                     )
                 )
             )
@@ -1046,22 +1426,22 @@ def run_local_promods_sync(
         try:
             resolved_snapshots = resolve_promods_snapshots(
                 targeted_editions=ordered_targets,
-                allow_gh_fallback=eff_allow_gh_fallback,
-                explicit_snapshots_dir=eff_snapshots_dir,
-                bundle_snapshots_dir=eff_bundle_snapshots_dir,
+                allow_gh_fallback=opts.allow_gh_fallback,
+                explicit_snapshots_dir=opts.snapshots_dir,
+                bundle_snapshots_dir=opts.bundle_snapshots_dir,
                 download_dir=gh_download_dir,
-                gh_executable=eff_gh_executable,
+                gh_executable=opts.gh_executable,
                 runner=runner,
                 cwd=repo_root,
             )
         except (FileNotFoundError, OSError, ValueError, ValidationError) as exc:
             return _build_preflight_failure_result(
                 target_set=target_set,
-                item_ids=eff_item_ids,
+                item_ids=opts.item_ids,
                 existing_ledger=existing_ledger,
                 error_summary=_scrub_sensitive_text(
                     str(exc),
-                    steam_username=eff_steam_username,
+                    steam_username=opts.steam_username,
                     local_paths=scrub_local_paths,
                 ),
             )
@@ -1077,286 +1457,46 @@ def run_local_promods_sync(
                     retained_editions.append(edition)
                 continue
 
-            raw_item_id = eff_item_ids.get(edition)
-            valid_item_id: int | None = None
-            canonical_sha256: str | None = None
-            final_version: str | None = None
-            snapshot_sha256 = resolved_snapshots.snapshot_sha256s[edition]
-            snap_path = resolved_snapshots.snapshot_paths[edition]
-            snapshot = resolved_snapshots.snapshots[edition]
-            packs_discovered: list[str] = []
-            countries_patched: int | None = None
-            pm_fuel_modules: list[str] = []
-            receipt: SteamCmdPublishReceipt | None = None
-
-            try:
-                valid_item_id = _validate_optional_item_id(raw_item_id, edition=edition)
-                if not eff_dry_run and valid_item_id is None:
-                    raise ValueError(
-                        f"Missing or invalid Workshop publishedfileid for ProMods {edition}"
-                    )
-
-                game_prefix = _derive_game_version_prefix(snapshot.baseline_game_version)
-                iso_year, iso_week, _ = effective_build_date.isocalendar()
-                default_week_version = f"{game_prefix}-{iso_year}.{iso_week:02d}"
-                initial_version = (
-                    prev_state.package_version if prev_state is not None else default_week_version
-                )
-
-                build_out = promods_builder(
-                    edition,
-                    out_dir=run_root / "promods-build" / edition,
-                    mod_dir=eff_mod_dir,
-                    snapshot_path=snap_path,
-                    checksums_path=resolved_snapshots.checksums_path,
-                    require_all_packs=eff_require_all_packs,
-                    baseline_dir=resolved_baseline_dir,
-                    package_version=initial_version,
-                )
-                packs_discovered = list(build_out.packs_discovered)
-                countries_patched = build_out.countries_patched
-                pm_fuel_modules = list(build_out.pm_fuel_modules_emitted)
-
-                canonical_sha256 = compute_workshop_canonical_sha256(build_out.workshop_dir)
-                final_version, changed = resolve_next_package_version(
-                    prev_state,
-                    canonical_sha256,
-                    effective_build_date,
-                    game_version_prefix=game_prefix,
-                )
-
-                if not eff_force and not changed:
-                    outcomes[edition] = LocalSyncProModsEditionOutcome(
-                        edition=edition,
-                        status="skipped_unchanged",
-                        publishedfileid=valid_item_id,
-                        payload_sha256=canonical_sha256,
-                        package_version=final_version,
-                        snapshot_sha256=snapshot_sha256,
-                        packs_discovered=packs_discovered,
-                        countries_patched=countries_patched,
-                        pm_fuel_modules_emitted=pm_fuel_modules,
-                    )
-                    retained_editions.append(edition)
-                    continue
-
-                if final_version != build_out.package_version:
-                    restamp_promods_manifest_version(
-                        build_out.workshop_dir,
-                        final_version,
-                        expected_canonical_sha256=canonical_sha256,
-                        baseline_dir=resolved_baseline_dir,
-                    )
-
-                bundle_changelog_md = _read_optional_bundle_changelog(
-                    eff_bundle_changelogs_dir,
-                    edition,
-                )
-                changenote_text, _ = synthesize_promods_changenote(
-                    edition=edition,
-                    package_version=final_version,
-                    build_date=effective_build_date.isoformat(),
-                    packs_discovered=packs_discovered,
-                    countries_patched=build_out.countries_patched,
-                    vanilla_countries_emitted=build_out.vanilla_countries_emitted,
-                    promods_countries_emitted=build_out.promods_countries_emitted,
-                    pm_fuel_modules_emitted=pm_fuel_modules,
-                    snapshot_sha256=snapshot_sha256,
-                    bundle_changelog_markdown=bundle_changelog_md,
-                    steam_username=eff_steam_username,
-                )
-
-                if eff_dry_run:
-                    if valid_item_id is not None:
-                        prepare_steamcmd_upload(
-                            edition=edition,
-                            publishedfileid=valid_item_id,
-                            source_workshop_dir=build_out.workshop_dir,
-                            staging_dir=run_root / "staged" / f"promods_{edition}",
-                            vdf_path=run_root / "vdf" / f"promods_{edition}.vdf",
-                            changenote_markdown=changenote_text,
-                            layout=eff_layout,
-                            baseline_dir=resolved_baseline_dir,
-                            profile="promods",
-                        )
-                    else:
-                        val_report = validate_workshop_package(
-                            build_out.workshop_dir,
-                            baseline_dir=resolved_baseline_dir,
-                            profile="promods",
-                        )
-                        if (
-                            not val_report.ok
-                            or val_report.error_count > 0
-                            or val_report.warning_count > 0
-                            or val_report.issues
-                        ):
-                            issue_summary = "; ".join(
-                                f"[{i.severity.upper()} {i.code}] {i.path or '<root>'}: {i.detail}"
-                                for i in val_report.issues[:5]
-                            )
-                            raise ValueError(
-                                "ProMods dry-run profile='promods' validation failed: "
-                                f"{issue_summary or 'unknown validation error'}"
-                            )
-                    outcomes[edition] = LocalSyncProModsEditionOutcome(
-                        edition=edition,
-                        status="dry_run_prepared",
-                        publishedfileid=valid_item_id,
-                        payload_sha256=canonical_sha256,
-                        package_version=final_version,
-                        snapshot_sha256=snapshot_sha256,
-                        packs_discovered=packs_discovered,
-                        countries_patched=countries_patched,
-                        pm_fuel_modules_emitted=pm_fuel_modules,
-                    )
-                    retained_editions.append(edition)
-                    continue
-
-                assert valid_item_id is not None
-                if eff_steamcmd_executable is None:
-                    raise ValueError("steamcmd_executable is required for live ProMods uploads")
-                if not eff_steam_username or not eff_steam_username.strip():
-                    raise ValueError("steam_username is required for live ProMods uploads")
-
-                candidate_state = LocalProModsEditionState(
-                    anchor_date=snapshot.anchor_date,
-                    baseline_game_version=snapshot.baseline_game_version,
-                    country_count=build_out.countries_patched,
-                    vanilla_country_count=build_out.vanilla_countries_emitted,
-                    promods_country_count=build_out.promods_countries_emitted,
-                    file_count=build_out.workshop_file_count,
-                    package_version=final_version,
-                    payload_sha256=canonical_sha256,
-                    snapshot_sha256=snapshot_sha256,
-                    packs_discovered=packs_discovered,
-                    pm_fuel_modules_emitted=pm_fuel_modules,
-                )
-
-                prepared = prepare_steamcmd_upload(
-                    edition=edition,
-                    publishedfileid=valid_item_id,
-                    source_workshop_dir=build_out.workshop_dir,
-                    staging_dir=run_root / "staged" / f"promods_{edition}",
-                    vdf_path=run_root / "vdf" / f"promods_{edition}.vdf",
-                    changenote_markdown=changenote_text,
-                    layout=eff_layout,
-                    baseline_dir=resolved_baseline_dir,
-                    profile="promods",
-                )
-                resolved_steamcmd = resolve_steamcmd_executable(eff_steamcmd_executable)
-                receipt = run_steamcmd_publish(
-                    steamcmd_executable=resolved_steamcmd,
-                    vdf_path=prepared.vdf_path,
-                    edition=edition,
-                    publishedfileid=valid_item_id,
-                    auth_mode="cached_login",
-                    credentials=SteamCmdCredentials(username=eff_steam_username.strip()),
-                    layout=eff_layout,
-                    temp_root=run_root / "steamcmd-temp",
-                    working_dir=resolved_steamcmd.parent,
-                    payload_sha256=canonical_sha256,
-                    package_version=final_version,
-                    runner=runner,
-                    clock=clock,
-                    sleeper=sleeper,
-                    smoke_probe=eff_smoke_probe,
-                    strict_smoke_probe=eff_strict_smoke_probe,
-                    smoke_probe_transport=smoke_probe_transport,
-                )
-
-                if receipt.ok:
-                    if prev_state is not None and prev_state == candidate_state:
-                        retained_editions.append(edition)
-                    else:
-                        new_editions[edition] = candidate_state
-                        advanced_editions.append(edition)
-
-                if eff_receipts_dir is not None:
-                    write_publish_receipt(
-                        receipt,
-                        eff_receipts_dir / f"promods-{edition}-receipt.json",
-                    )
-
-                if receipt.ok:
-                    outcomes[edition] = LocalSyncProModsEditionOutcome(
-                        edition=edition,
-                        status="uploaded",
-                        publishedfileid=valid_item_id,
-                        payload_sha256=canonical_sha256,
-                        package_version=final_version,
-                        snapshot_sha256=snapshot_sha256,
-                        packs_discovered=packs_discovered,
-                        countries_patched=countries_patched,
-                        pm_fuel_modules_emitted=pm_fuel_modules,
-                        receipt=receipt,
-                    )
-                else:
-                    failed_editions.append(edition)
-                    retained_editions.append(edition)
-                    sanitized_err = _scrub_sensitive_text(
-                        receipt.error_summary or "SteamCMD ProMods upload failed",
-                        steam_username=eff_steam_username,
-                        local_paths=scrub_local_paths,
-                    )
-                    outcomes[edition] = LocalSyncProModsEditionOutcome(
-                        edition=edition,
-                        status="failed",
-                        publishedfileid=valid_item_id,
-                        payload_sha256=canonical_sha256,
-                        package_version=final_version,
-                        snapshot_sha256=snapshot_sha256,
-                        packs_discovered=packs_discovered,
-                        countries_patched=countries_patched,
-                        pm_fuel_modules_emitted=pm_fuel_modules,
-                        receipt=receipt,
-                        error_summary=sanitized_err,
-                    )
-            except (
-                OSError,
-                ValueError,
-                ValidationError,
-                ProtectedPayloadError,
-                UnsupportedCompressionError,
-                zlib.error,
-                zipfile.BadZipFile,
-            ) as exc:
+            result = _sync_single_promods_edition(
+                edition,
+                opts=opts,
+                prev_state=prev_state,
+                resolved_snapshots=resolved_snapshots,
+                effective_build_date=effective_build_date,
+                resolved_baseline_dir=resolved_baseline_dir,
+                run_root=run_root,
+                scrub_local_paths=scrub_local_paths,
+                promods_builder=promods_builder,
+                smoke_probe_transport=smoke_probe_transport,
+                runner=runner,
+                clock=clock,
+                sleeper=sleeper,
+            )
+            outcomes[edition] = result.outcome
+            if result.new_state is not None:
+                new_editions[edition] = result.new_state
+            if result.advanced:
+                advanced_editions.append(edition)
+            if result.retained:
+                retained_editions.append(edition)
+            if result.failed:
                 failed_editions.append(edition)
-                if edition not in advanced_editions and edition not in retained_editions:
-                    retained_editions.append(edition)
-                outcomes[edition] = LocalSyncProModsEditionOutcome(
-                    edition=edition,
-                    status="failed",
-                    publishedfileid=valid_item_id,
-                    payload_sha256=canonical_sha256,
-                    package_version=final_version,
-                    snapshot_sha256=snapshot_sha256,
-                    packs_discovered=packs_discovered,
-                    countries_patched=countries_patched,
-                    pm_fuel_modules_emitted=pm_fuel_modules,
-                    receipt=receipt,
-                    error_summary=_scrub_sensitive_text(
-                        str(exc),
-                        steam_username=eff_steam_username,
-                        local_paths=scrub_local_paths,
-                    ),
-                )
 
     new_ledger = LocalProModsLedger(editions=new_editions)
     ledger_changed = new_ledger != existing_ledger
     wrote_ledger = False
-    if not eff_dry_run and ledger_changed:
+    if not opts.dry_run and ledger_changed:
         try:
             write_local_promods_ledger(
                 new_ledger,
-                eff_promods_state_path,
-                core_state_path=eff_core_state_path,
+                opts.promods_state_path,
+                core_state_path=opts.core_state_path,
             )
             wrote_ledger = True
         except (OSError, ValueError) as exc:
             ledger_err = _scrub_sensitive_text(
                 f"Failed to write local ProMods ledger: {exc}",
-                steam_username=eff_steam_username,
+                steam_username=opts.steam_username,
                 local_paths=preflight_local_paths,
             )
             affected_editions = list(advanced_editions) or [

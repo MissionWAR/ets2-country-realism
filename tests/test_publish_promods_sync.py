@@ -1513,3 +1513,232 @@ def test_run_local_promods_sync_failure_isolation_selective_ledger_and_smoke_pro
     assert "winter" not in ledger.editions
     assert 3846827813 in probe_calls
     assert 3846828948 in probe_calls
+
+
+def test_local_workshop_sync_git_commit_never_stages_promods_ledger(
+    session_core_editions: dict[str, BuiltEditionPaths],
+    tmp_path: Path,
+) -> None:
+    """PMSYNC-02 (D-05, T-17-09): --git-commit stages only the 4 Core files, never ProMods."""
+    from ets2_realism.publish.ledger import (
+        PublishedEditionState,
+        PublishedLedger,
+        write_published_ledger,
+    )
+    from ets2_realism.publish.local_sync import (
+        LOCAL_SYNC_ALLOWLISTED_GIT_FILES,
+        run_local_workshop_sync,
+    )
+    from ets2_realism.publish.promods_sync import (
+        ProModsBuildOutput,
+        load_local_promods_ledger,
+    )
+    from ets2_realism.publish.release import EditionReleaseResult, PhaseAReleaseSummary
+    from tests._fixtures import LOCK_PATH, SESSION_PACKAGE_VERSION
+
+    assert LOCAL_SYNC_ALLOWLISTED_GIT_FILES == (
+        "state/published.json",
+        "state/prices.lock.json",
+        "CHANGELOG_SUMMER.md",
+        "CHANGELOG_WINTER.md",
+    )
+
+    bundle_dir = tmp_path / "git_excl_bundle"
+    dist_root = bundle_dir / "dist"
+    (dist_root / "changelogs").mkdir(parents=True, exist_ok=True)
+    snap_dir, snap_shas = _write_multi_edition_snapshot_dir(dist_root / "snapshots")
+
+    editions_map: dict[Season, EditionReleaseResult] = {}
+    for edition in ("summer", "winter"):
+        ed_key: Season = edition
+        built = session_core_editions[edition]
+        ws_dst = dist_root / "workshop" / edition
+        clone_workshop(built.workshop_dir, ws_dst)
+        canonical_sha = compute_workshop_canonical_sha256(ws_dst)
+        (dist_root / "changelogs" / f"CHANGELOG_{edition.upper()}.md").write_text(
+            f"# ETS2 Country Realism ({edition.capitalize()}) {SESSION_PACKAGE_VERSION}\n\n"
+            f"- Weekly update for {edition}.\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        candidate = PublishedEditionState(
+            anchor_date="2026-12-25",
+            baseline_game_version="1.62.3.3s",
+            country_count=36,
+            file_count=built.workshop_file_count,
+            package_version=SESSION_PACKAGE_VERSION,
+            payload_sha256=canonical_sha,
+            snapshot_sha256=snap_shas[ed_key],
+        )
+        editions_map[ed_key] = EditionReleaseResult(
+            edition=ed_key,
+            changed=True,
+            snapshot_changed=True,
+            package_version=SESSION_PACKAGE_VERSION,
+            previous_package_version=None,
+            payload_sha256=canonical_sha,
+            snapshot_sha256=snap_shas[ed_key],
+            workshop_dir=Path(f"dist/workshop/{edition}"),
+            local_zip_path=Path(f"dist/local/{edition}.zip"),
+            snapshot_path=Path(f"dist/snapshots/realism-snapshot-{edition}.json"),
+            changelog_path=Path(f"CHANGELOG_{edition.upper()}.md"),
+            validation_ok=True,
+            candidate_state=candidate,
+        )
+
+    release_summary = PhaseAReleaseSummary(
+        build_date="2026-12-25",
+        force_run=False,
+        any_changed=True,
+        snapshots_changed=True,
+        summer_changed=True,
+        winter_changed=True,
+        changed_editions=["summer", "winter"],
+        editions=editions_map,
+    )
+    (dist_root / "release_summary.json").write_text(
+        json.dumps(release_summary.model_dump(mode="json"), indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    (dist_root / "fetch_summary.json").write_text(
+        json.dumps(
+            {
+                "ok": True,
+                "eu_tier1_feeds_succeeded": 8,
+                "eu_tier1_feeds_failed": 0,
+                "global_tier1_feeds_succeeded": 3,
+                "global_tier1_feeds_failed": 0,
+                "tier2_feeds_succeeded": 4,
+                "tier2_feeds_failed": 0,
+                "countries_updated": 36,
+                "countries_fallback": 0,
+                "provider_statuses": [{"provider": "ec_weekly_oil_bulletin", "ok": True}],
+                "alerts": [],
+            },
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    (dist_root / "prices.lock.json").write_bytes(LOCK_PATH.read_bytes())
+
+    repo_root = tmp_path / "repo"
+    core_state_path = repo_root / "state" / "published.json"
+    promods_state_path = repo_root / "state" / "promods_published.local.json"
+    prices_lock_out = repo_root / "state" / "prices.lock.json"
+    write_published_ledger(PublishedLedger(), core_state_path)
+
+    steamcmd_exe = tmp_path / "steamcmd" / "steamcmd.exe"
+    steamcmd_exe.parent.mkdir(parents=True, exist_ok=True)
+    steamcmd_exe.write_bytes(b"")
+
+    git_cmds: list[list[str]] = []
+
+    def promods_builder(
+        edition: Season,
+        *,
+        out_dir: Path,
+        mod_dir: Path | None = None,
+        snapshot_path: Path | None = None,
+        checksums_path: Path | None = None,
+        require_all_packs: bool = True,
+        baseline_dir: Path | None = None,
+        package_version: str | None = None,
+    ) -> ProModsBuildOutput:
+        del mod_dir, snapshot_path, checksums_path, require_all_packs, baseline_dir
+        ver = package_version or "1.62-2026.52"
+        ws_dir, file_count = _create_synthetic_promods_workshop_tree(
+            session_core_editions[edition].workshop_dir,
+            out_dir / f"workshop_{edition}",
+        )
+        _stamp_manifest_for_test(ws_dir, ver)
+        return ProModsBuildOutput(
+            edition=edition,
+            package_version=ver,
+            packs_discovered=["promods_eu_def", "promods_tgs_defmap"],
+            countries_patched=37,
+            vanilla_countries_emitted=36,
+            promods_countries_emitted=1,
+            pm_fuel_modules_emitted=["pm_fuel", "pm_tgs_fuel"],
+            workshop_dir=ws_dir,
+            workshop_file_count=file_count,
+            validation_ok=True,
+        )
+
+    def git_and_steam_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        cwd: str | Path | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        del capture_output, text, encoding, errors, timeout, env, cwd, check
+        cmd = [str(a) for a in args]
+        if cmd[0] == "git":
+            git_cmds.append(cmd)
+            if cmd[1:4] == ["diff", "--cached", "--quiet"]:
+                return subprocess.CompletedProcess(cmd, 1, "", "")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        if "+quit" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, "Steam Console Client\n", "")
+        script_text = Path(cmd[cmd.index("+runscript") + 1]).read_text("utf-8")
+        if "workshop-summer.vdf" in script_text:
+            item = "3111111111"
+        elif "workshop-winter.vdf" in script_text:
+            item = "3222222222"
+        elif "promods_summer.vdf" in script_text:
+            item = "3846827813"
+        else:
+            item = "3846828948"
+        return subprocess.CompletedProcess(
+            cmd,
+            0,
+            f"Logged in OK\nPublishedFileID {item}\nCommitting update...Success.\n",
+            "",
+        )
+
+    summary = run_local_workshop_sync(
+        steamcmd_executable=steamcmd_exe,
+        steam_username="local_maintainer",
+        summer_item_id=3111111111,
+        winter_item_id=3222222222,
+        promods_summer_item_id=3846827813,
+        promods_winter_item_id=3846828948,
+        sync_scope="all",
+        bundle_dir=bundle_dir,
+        state_path=core_state_path,
+        promods_state_path=promods_state_path,
+        prices_lock_out_path=prices_lock_out,
+        changelogs_out_dir=repo_root,
+        repo_root=repo_root,
+        baseline_dir=BASELINE_DIR,
+        git_commit=True,
+        git_push=False,
+        promods_builder=promods_builder,
+        runner=git_and_steam_runner,
+    )
+    assert snap_dir.is_dir()
+    assert summary.ok is True
+    assert summary.exit_code == 0
+    assert summary.git_committed is True
+    assert summary.git_pushed is False
+    assert promods_state_path.is_file()
+    assert set(load_local_promods_ledger(promods_state_path, missing_ok=False).editions.keys()) == {
+        "summer",
+        "winter",
+    }
+
+    add_cmds = [cmd for cmd in git_cmds if cmd[:3] == ["git", "add", "--"]]
+    assert len(add_cmds) == 1
+    staged_files = set(add_cmds[0][3:])
+    assert staged_files == set(LOCAL_SYNC_ALLOWLISTED_GIT_FILES)
+    assert "state/promods_published.local.json" not in staged_files
+    assert all("promods" not in f.lower() for f in staged_files)

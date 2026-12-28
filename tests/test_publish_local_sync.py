@@ -3715,3 +3715,539 @@ def test_publish_barrel_exports_phase17_symbols_in_ruf022_order() -> None:
     )
     for name in expected_phase17:
         assert hasattr(publish_pkg, name), f"Missing barrel attribute {name!r}"
+
+
+def test_local_workshop_sync_four_edition_all_scope_and_bidirectional_isolation(
+    tmp_path: Path,
+    session_core_editions: dict[str, BuiltEditionPaths],
+) -> None:
+    """PMSYNC-03 (D-07, D-09): gate exit 2 blocks all 4; bidirectional Core/ProMods isolation."""
+    from ets2_realism.publish.local_sync import run_local_workshop_sync
+    from ets2_realism.publish.promods_sync import (
+        ProModsBuildOutput,
+        load_local_promods_ledger,
+    )
+
+    steamcmd_exe = tmp_path / "steamcmd" / "steamcmd.exe"
+    steamcmd_exe.parent.mkdir(parents=True, exist_ok=True)
+    steamcmd_exe.write_bytes(b"")
+
+    # --- 1. Blocked Core anomaly gate -> exit_code=2 BEFORE any of the 4 editions builds/uploads
+    blocked_bundle, _ = _stage_fake_bundle(
+        tmp_path / "blocked_all_bundle",
+        session_core_editions,
+        nested_dist=True,
+        fetch_payload=_clean_fetch_summary_payload(ok=False, eu_tier1=0),
+    )
+    _write_valid_v1_bundle_snapshots(blocked_bundle / "dist" / "snapshots")
+    blocked_core_state = tmp_path / "blocked_repo" / "state" / "published.json"
+    blocked_pm_state = tmp_path / "blocked_repo" / "state" / "promods_published.local.json"
+    write_published_ledger(PublishedLedger(), blocked_core_state)
+    before_blocked_core = blocked_core_state.read_bytes()
+
+    blocked_builder_calls: list[Season] = []
+    blocked_runner_calls: list[list[str]] = []
+
+    def never_called_builder(
+        edition: Season,
+        *,
+        out_dir: Path,
+        mod_dir: Path | None = None,
+        snapshot_path: Path | None = None,
+        checksums_path: Path | None = None,
+        require_all_packs: bool = True,
+        baseline_dir: Path | None = None,
+        package_version: str | None = None,
+    ) -> ProModsBuildOutput:
+        del out_dir, mod_dir, snapshot_path, checksums_path
+        del require_all_packs, baseline_dir, package_version
+        blocked_builder_calls.append(edition)
+        raise AssertionError("ProMods builder must NEVER run when Core gate blocks")
+
+    def never_called_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        cwd: str | Path | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        del capture_output, text, encoding, errors, timeout, env, cwd, check
+        blocked_runner_calls.append([str(a) for a in args])
+        raise AssertionError("Runner must NEVER execute when Core gate blocks")
+
+    blocked_res = run_local_workshop_sync(
+        steamcmd_executable=steamcmd_exe,
+        steam_username="local_maintainer",
+        summer_item_id=3111111111,
+        winter_item_id=3222222222,
+        promods_summer_item_id=3846827813,
+        promods_winter_item_id=3846828948,
+        sync_scope="all",
+        target_edition="summer",
+        bundle_dir=blocked_bundle,
+        state_path=blocked_core_state,
+        promods_state_path=blocked_pm_state,
+        baseline_dir=BASELINE_DIR,
+        git_commit=True,
+        promods_builder=never_called_builder,
+        runner=never_called_runner,
+    )
+    assert blocked_res.ok is False
+    assert blocked_res.exit_code == 2
+    assert blocked_res.gate_report is not None and blocked_res.gate_report.allow is False
+    assert blocked_res.editions["summer"].status == "failed"
+    assert blocked_res.editions["winter"].status == "skipped_not_targeted"
+    assert blocked_res.promods_editions["summer"].status == "failed"
+    assert blocked_res.promods_editions["summer"].error_summary is not None
+    assert "Core publish anomaly gate" in blocked_res.promods_editions["summer"].error_summary
+    assert blocked_res.promods_editions["winter"].status == "skipped_not_targeted"
+    assert blocked_builder_calls == []
+    assert blocked_runner_calls == []
+    assert blocked_core_state.read_bytes() == before_blocked_core
+    assert not blocked_pm_state.exists()
+
+    def make_promods_builder(*, fail_winter: bool = False):
+        def _builder(
+            edition: Season,
+            *,
+            out_dir: Path,
+            mod_dir: Path | None = None,
+            snapshot_path: Path | None = None,
+            checksums_path: Path | None = None,
+            require_all_packs: bool = True,
+            baseline_dir: Path | None = None,
+            package_version: str | None = None,
+        ) -> ProModsBuildOutput:
+            del mod_dir, snapshot_path, checksums_path, require_all_packs, baseline_dir
+            if fail_winter and edition == "winter":
+                raise ValueError("Missing ProMods Middle East pack for winter build")
+            ver = package_version or "1.62-2026.47"
+            ws_dir, file_count = _create_promods_workshop_tree(
+                session_core_editions[edition].workshop_dir,
+                out_dir / f"workshop_{edition}",
+                package_version=ver,
+            )
+            return ProModsBuildOutput(
+                edition=edition,
+                package_version=ver,
+                packs_discovered=["promods_eu_def", "promods_tgs_defmap"],
+                countries_patched=37,
+                vanilla_countries_emitted=36,
+                promods_countries_emitted=1,
+                pm_fuel_modules_emitted=["pm_fuel", "pm_tgs_fuel"],
+                workshop_dir=ws_dir,
+                workshop_file_count=file_count,
+                validation_ok=True,
+            )
+
+        return _builder
+
+    # --- 2. Case A1: Core succeeds, ProMods Winter fails -> Core STILL commits & pushes;
+    #        ProMods Summer selectively advances local ledger; overall ok=False, exit_code=1.
+    case_a_bundle, _ = _stage_fake_bundle(
+        tmp_path / "case_a_bundle",
+        session_core_editions,
+        nested_dist=True,
+    )
+    _write_valid_v1_bundle_snapshots(case_a_bundle / "dist" / "snapshots")
+    repo_a = tmp_path / "repo_a"
+    core_state_a = repo_a / "state" / "published.json"
+    pm_state_a = repo_a / "state" / "promods_published.local.json"
+    prices_a = repo_a / "state" / "prices.lock.json"
+    write_published_ledger(PublishedLedger(), core_state_a)
+    git_cmds_a: list[list[str]] = []
+
+    def runner_case_a(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        cwd: str | Path | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        del capture_output, text, encoding, errors, timeout, env, cwd, check
+        cmd = [str(a) for a in args]
+        if cmd[0] == "git":
+            git_cmds_a.append(cmd)
+            if cmd[1:4] == ["diff", "--cached", "--quiet"]:
+                return subprocess.CompletedProcess(cmd, 1, "", "")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        if "+quit" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, "Steam Console Client\n", "")
+        script_text = Path(cmd[cmd.index("+runscript") + 1]).read_text("utf-8")
+        if "workshop-summer.vdf" in script_text:
+            item = "3111111111"
+        elif "workshop-winter.vdf" in script_text:
+            item = "3222222222"
+        elif "promods_summer.vdf" in script_text:
+            item = "3846827813"
+        else:
+            raise AssertionError(f"Unexpected upload script: {script_text}")
+        return subprocess.CompletedProcess(
+            cmd,
+            0,
+            f"Logged in OK\nPublishedFileID {item}\nCommitting update...Success.\n",
+            "",
+        )
+
+    res_a = run_local_workshop_sync(
+        steamcmd_executable=steamcmd_exe,
+        steam_username="local_maintainer",
+        summer_item_id=3111111111,
+        winter_item_id=3222222222,
+        promods_summer_item_id=3846827813,
+        promods_winter_item_id=3846828948,
+        sync_scope="all",
+        bundle_dir=case_a_bundle,
+        state_path=core_state_a,
+        promods_state_path=pm_state_a,
+        prices_lock_out_path=prices_a,
+        changelogs_out_dir=repo_a,
+        repo_root=repo_a,
+        baseline_dir=BASELINE_DIR,
+        git_commit=True,
+        git_push=True,
+        promods_builder=make_promods_builder(fail_winter=True),
+        runner=runner_case_a,
+    )
+    assert res_a.ok is False
+    assert res_a.exit_code == 1
+    assert res_a.editions["summer"].status == "uploaded"
+    assert res_a.editions["winter"].status == "uploaded"
+    assert res_a.finalization is not None and res_a.finalization.wrote_ledger is True
+    assert res_a.prices_lock_updated is True
+    assert res_a.git_committed is True
+    assert res_a.git_pushed is True
+    assert (repo_a / "CHANGELOG_SUMMER.md").is_file()
+    assert (repo_a / "CHANGELOG_WINTER.md").is_file()
+    assert set(load_published_ledger(core_state_a).editions.keys()) == {"summer", "winter"}
+
+    assert res_a.promods_editions["summer"].status == "uploaded"
+    assert res_a.promods_editions["winter"].status == "failed"
+    assert res_a.promods_editions["winter"].error_summary is not None
+    assert "Middle East" in res_a.promods_editions["winter"].error_summary
+    assert res_a.promods_finalization is not None
+    assert res_a.promods_finalization.advanced_editions == ["summer"]
+    assert res_a.promods_finalization.failed_editions == ["winter"]
+    assert set(load_local_promods_ledger(pm_state_a, missing_ok=False).editions.keys()) == {
+        "summer"
+    }
+
+    # --- 3. Case A2: Core succeeds, ProMods pre-flight fails (bundle lacks SHA256SUMS.txt) ->
+    #        Core STILL commits & pushes; ProMods records failed outcomes with zero gh calls.
+    case_a2_bundle, _ = _stage_fake_bundle(
+        tmp_path / "case_a2_bundle",
+        session_core_editions,
+        nested_dist=True,
+    )
+    # _stage_fake_bundle writes stub snapshots without SHA256SUMS.txt -> pre-flight fails closed
+    repo_a2 = tmp_path / "repo_a2"
+    core_state_a2 = repo_a2 / "state" / "published.json"
+    pm_state_a2 = repo_a2 / "state" / "promods_published.local.json"
+    write_published_ledger(PublishedLedger(), core_state_a2)
+
+    res_a2 = run_local_workshop_sync(
+        steamcmd_executable=steamcmd_exe,
+        steam_username="local_maintainer",
+        summer_item_id=3111111111,
+        winter_item_id=3222222222,
+        promods_summer_item_id=3846827813,
+        promods_winter_item_id=3846828948,
+        sync_scope="all",
+        bundle_dir=case_a2_bundle,
+        state_path=core_state_a2,
+        promods_state_path=pm_state_a2,
+        prices_lock_out_path=repo_a2 / "state" / "prices.lock.json",
+        changelogs_out_dir=repo_a2,
+        repo_root=repo_a2,
+        baseline_dir=BASELINE_DIR,
+        git_commit=True,
+        git_push=True,
+        promods_builder=never_called_builder,
+        runner=runner_case_a,
+    )
+    assert res_a2.ok is False
+    assert res_a2.exit_code == 1
+    assert res_a2.git_committed is True
+    assert res_a2.git_pushed is True
+    assert res_a2.promods_editions["summer"].status == "failed"
+    assert res_a2.promods_editions["winter"].status == "failed"
+    assert not pm_state_a2.exists()
+
+    # --- 4. Case B: Core Winter SteamCMD fails after gate-allow, ProMods succeeds ->
+    #        ProMods STILL builds/uploads/writes receipts/advances local ledger; Core does NOT push.
+    case_b_bundle, _ = _stage_fake_bundle(
+        tmp_path / "case_b_bundle",
+        session_core_editions,
+        nested_dist=True,
+    )
+    _write_valid_v1_bundle_snapshots(case_b_bundle / "dist" / "snapshots")
+    repo_b = tmp_path / "repo_b"
+    core_state_b = repo_b / "state" / "published.json"
+    pm_state_b = repo_b / "state" / "promods_published.local.json"
+    receipts_b = tmp_path / "receipts_b"
+    write_published_ledger(PublishedLedger(), core_state_b)
+    git_cmds_b: list[list[str]] = []
+
+    def runner_case_b(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        cwd: str | Path | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        del capture_output, text, encoding, errors, timeout, env, cwd, check
+        cmd = [str(a) for a in args]
+        if cmd[0] == "git":
+            git_cmds_b.append(cmd)
+            if cmd[1:4] == ["diff", "--cached", "--quiet"]:
+                return subprocess.CompletedProcess(cmd, 1, "", "")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        if "+quit" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, "Steam Console Client\n", "")
+        script_text = Path(cmd[cmd.index("+runscript") + 1]).read_text("utf-8")
+        if "workshop-winter.vdf" in script_text:
+            return subprocess.CompletedProcess(cmd, 5, "No cached credentials found\n", "")
+        if "workshop-summer.vdf" in script_text:
+            item = "3111111111"
+        elif "promods_summer.vdf" in script_text:
+            item = "3846827813"
+        elif "promods_winter.vdf" in script_text:
+            item = "3846828948"
+        else:
+            raise AssertionError(f"Unexpected upload script: {script_text}")
+        return subprocess.CompletedProcess(
+            cmd,
+            0,
+            f"Logged in OK\nPublishedFileID {item}\nCommitting update...Success.\n",
+            "",
+        )
+
+    res_b = run_local_workshop_sync(
+        steamcmd_executable=steamcmd_exe,
+        steam_username="local_maintainer",
+        summer_item_id=3111111111,
+        winter_item_id=3222222222,
+        promods_summer_item_id=3846827813,
+        promods_winter_item_id=3846828948,
+        sync_scope="all",
+        bundle_dir=case_b_bundle,
+        state_path=core_state_b,
+        promods_state_path=pm_state_b,
+        prices_lock_out_path=repo_b / "state" / "prices.lock.json",
+        changelogs_out_dir=repo_b,
+        receipts_dir=receipts_b,
+        repo_root=repo_b,
+        baseline_dir=BASELINE_DIR,
+        git_commit=True,
+        git_push=True,
+        promods_builder=make_promods_builder(fail_winter=False),
+        runner=runner_case_b,
+    )
+    assert res_b.ok is False
+    assert res_b.exit_code == 1
+    assert res_b.editions["summer"].status == "uploaded"
+    assert res_b.editions["winter"].status == "failed"
+    assert res_b.git_committed is True
+    assert res_b.git_pushed is False
+    assert all(cmd[:2] != ["git", "push"] for cmd in git_cmds_b)
+
+    assert res_b.promods_editions["summer"].status == "uploaded"
+    assert res_b.promods_editions["winter"].status == "uploaded"
+    assert (receipts_b / "promods-summer-receipt.json").is_file()
+    assert (receipts_b / "promods-winter-receipt.json").is_file()
+    assert set(load_local_promods_ledger(pm_state_b, missing_ok=False).editions.keys()) == {
+        "summer",
+        "winter",
+    }
+
+
+def test_local_workshop_sync_promods_only_leaves_core_and_git_untouched(
+    tmp_path: Path,
+    session_core_editions: dict[str, BuiltEditionPaths],
+) -> None:
+    """PMSYNC-03 (D-08): --promods-only treats git_commit/git_push as no-op and preserves Core."""
+    from ets2_realism.publish.local_sync import (
+        render_local_sync_summary_text,
+        run_local_workshop_sync,
+    )
+    from ets2_realism.publish.promods_sync import ProModsBuildOutput
+
+    repo_root = tmp_path / "repo"
+    core_state_path = repo_root / "state" / "published.json"
+    pm_state_path = repo_root / "state" / "promods_published.local.json"
+    prices_lock_path = repo_root / "state" / "prices.lock.json"
+    cl_summer = repo_root / "CHANGELOG_SUMMER.md"
+    cl_winter = repo_root / "CHANGELOG_WINTER.md"
+
+    write_published_ledger(PublishedLedger(), core_state_path)
+    prices_lock_path.write_bytes(b'{"sentinel": "untouched"}\n')
+    cl_summer.write_bytes(b"# Core Summer Untouched\n")
+    cl_winter.write_bytes(b"# Core Winter Untouched\n")
+    before_core = core_state_path.read_bytes()
+    before_prices = prices_lock_path.read_bytes()
+    before_cl_s = cl_summer.read_bytes()
+    before_cl_w = cl_winter.read_bytes()
+
+    snaps_dir = tmp_path / "explicit_snaps"
+    _write_valid_v1_bundle_snapshots(snaps_dir, editions=("summer",))
+
+    steamcmd_exe = tmp_path / "steamcmd" / "steamcmd.exe"
+    steamcmd_exe.parent.mkdir(parents=True, exist_ok=True)
+    steamcmd_exe.write_bytes(b"")
+
+    git_invocations: list[list[str]] = []
+
+    def empty_packs_builder(
+        edition: Season,
+        *,
+        out_dir: Path,
+        mod_dir: Path | None = None,
+        snapshot_path: Path | None = None,
+        checksums_path: Path | None = None,
+        require_all_packs: bool = True,
+        baseline_dir: Path | None = None,
+        package_version: str | None = None,
+    ) -> ProModsBuildOutput:
+        del mod_dir, snapshot_path, checksums_path, require_all_packs, baseline_dir
+        ver = package_version or "1.62-2026.52"
+        ws_dir, file_count = _create_promods_workshop_tree(
+            session_core_editions[edition].workshop_dir,
+            out_dir / f"workshop_{edition}",
+            package_version=ver,
+        )
+        return ProModsBuildOutput(
+            edition=edition,
+            package_version=ver,
+            packs_discovered=[],
+            countries_patched=36,
+            vanilla_countries_emitted=36,
+            promods_countries_emitted=0,
+            pm_fuel_modules_emitted=[],
+            workshop_dir=ws_dir,
+            workshop_file_count=file_count,
+            validation_ok=True,
+        )
+
+    def runner_no_git(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        cwd: str | Path | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        del capture_output, text, encoding, errors, timeout, env, cwd, check
+        cmd = [str(a) for a in args]
+        if cmd[0] == "git":
+            git_invocations.append(cmd)
+            raise AssertionError("git must NEVER run in sync_scope='promods'")
+        if "+quit" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, "Steam Console Client\n", "")
+        return subprocess.CompletedProcess(
+            cmd,
+            0,
+            "Logged in OK\nPublishedFileID 3846827813\nCommitting update...Success.\n",
+            "",
+        )
+
+    # Target summer only (winter item ID is None) with git_commit=True, git_push=True
+    res = run_local_workshop_sync(
+        steamcmd_executable=steamcmd_exe,
+        steam_username="local_maintainer",
+        promods_summer_item_id=3846827813,
+        promods_winter_item_id=None,
+        sync_scope="promods",
+        target_edition="summer",
+        bundle_dir=None,
+        snapshots_dir=snaps_dir,
+        state_path=core_state_path,
+        promods_state_path=pm_state_path,
+        prices_lock_out_path=prices_lock_path,
+        changelogs_out_dir=repo_root,
+        repo_root=repo_root,
+        baseline_dir=BASELINE_DIR,
+        allow_partial_packs=True,
+        git_commit=True,
+        git_push=True,
+        promods_builder=empty_packs_builder,
+        runner=runner_no_git,
+    )
+    assert res.ok is True
+    assert res.exit_code == 0
+    assert res.bundle_dir is None
+    assert res.gate_report is None
+    assert res.editions["summer"].status == "skipped_not_targeted"
+    assert res.editions["winter"].status == "skipped_not_targeted"
+    assert res.promods_editions["summer"].status == "uploaded"
+    assert res.promods_editions["winter"].status == "skipped_not_targeted"
+    assert res.git_committed is False
+    assert res.git_pushed is False
+    assert res.prices_lock_updated is False
+    assert git_invocations == []
+    assert core_state_path.read_bytes() == before_core
+    assert prices_lock_path.read_bytes() == before_prices
+    assert cl_summer.read_bytes() == before_cl_s
+    assert cl_winter.read_bytes() == before_cl_w
+
+    rendered = render_local_sync_summary_text(res)
+    assert "Gate verdict: SKIPPED (promods-only)" in rendered
+    assert "ProMods Editions:" in rendered
+    assert "packs=" not in rendered  # empty packs_discovered omitted cleanly
+
+
+def test_local_workshop_sync_core_text_omits_promods_section(
+    tmp_path: Path,
+    session_core_editions: dict[str, BuiltEditionPaths],
+) -> None:
+    """PMSYNC-03 (D-04): sync_scope='core' omits ProMods Editions and ProMods Ledger sections."""
+    from ets2_realism.publish.local_sync import (
+        render_local_sync_summary_text,
+        run_local_workshop_sync,
+    )
+
+    bundle_dir, _ = _stage_fake_bundle(
+        tmp_path / "core_text_bundle",
+        session_core_editions,
+        nested_dist=True,
+    )
+    state_path = tmp_path / "state" / "published.json"
+    write_published_ledger(PublishedLedger(), state_path)
+
+    summary = run_local_workshop_sync(
+        summer_item_id=3111111111,
+        winter_item_id=3222222222,
+        sync_scope="core",
+        bundle_dir=bundle_dir,
+        state_path=state_path,
+        baseline_dir=BASELINE_DIR,
+        dry_run=True,
+    )
+    assert summary.ok is True
+    assert summary.sync_scope == "core"
+    assert summary.promods_editions == {}
+    assert summary.promods_finalization is None
+
+    rendered = render_local_sync_summary_text(summary)
+    assert "ProMods Editions:" not in rendered
+    assert "ProMods Ledger:" not in rendered
+    assert "Gate verdict: ALLOW" in rendered
+    assert "Scope:" not in rendered

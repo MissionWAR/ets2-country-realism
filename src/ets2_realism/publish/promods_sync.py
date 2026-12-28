@@ -66,7 +66,14 @@ DEFAULT_GH_SNAPSHOT_TIMEOUT_SECONDS: Final[float] = 120.0
 _CANONICAL_EDITIONS: Final[tuple[Season, ...]] = ("summer", "winter")
 _SHA256_PATTERN: Final[str] = r"^[0-9a-f]{64}$"
 _ISO_DATE_PATTERN: Final[str] = r"^\d{4}-\d{2}-\d{2}$"
-_FORBIDDEN_LEDGER_FILENAME: Final[str] = "published.json"
+_FORBIDDEN_LEDGER_FILENAMES: Final[frozenset[str]] = frozenset(
+    {
+        "published.json",
+        "prices.lock.json",
+        "changelog_summer.md",
+        "changelog_winter.md",
+    }
+)
 _MAX_HIGHLIGHT_BULLETS: Final[int] = 25
 
 _PACK_LAYER_TO_LABEL: Final[dict[str, str]] = {
@@ -590,9 +597,10 @@ def assert_promods_state_isolated(
         raise ValueError(
             f"Local ProMods ledger parent directory must not be a symlink or junction: {parent}"
         )
-    if promods_state_path.name.lower() == _FORBIDDEN_LEDGER_FILENAME:
+    normalized_name = promods_state_path.name.lower()
+    if normalized_name in _FORBIDDEN_LEDGER_FILENAMES:
         raise ValueError(
-            f"Refusing to use tracked Core filename {_FORBIDDEN_LEDGER_FILENAME!r} for local "
+            f"Refusing to use tracked Core filename {normalized_name!r} for local "
             f"ProMods ledger: {promods_state_path}"
         )
     if promods_state_path.resolve() == core_state_path.resolve():

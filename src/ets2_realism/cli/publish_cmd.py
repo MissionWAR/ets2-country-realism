@@ -9,6 +9,8 @@ import os
 import subprocess
 import sys
 import time
+import zipfile
+import zlib
 from collections.abc import Callable
 from pathlib import Path
 from typing import cast
@@ -81,6 +83,7 @@ from ets2_realism.registry import (
     load_realism_snapshot,
 )
 from ets2_realism.validate.models import PackageProfile
+from ets2_realism.vfs.types import ProtectedPayloadError, UnsupportedCompressionError
 
 
 def _handle_publish_release(args: argparse.Namespace) -> int:
@@ -828,7 +831,15 @@ def _handle_publish_local_sync(args: argparse.Namespace) -> int:
         else:
             rendered = render_local_sync_summary_text(summary)
         _emit_text_output(rendered, out_path=out_path, append=False)
-    except (OSError, ValueError, ValidationError) as exc:
+    except (
+        OSError,
+        ValueError,
+        ValidationError,
+        ProtectedPayloadError,
+        UnsupportedCompressionError,
+        zlib.error,
+        zipfile.BadZipFile,
+    ) as exc:
         print(f"error: publish local-sync failed: {exc}", file=sys.stderr)
         return 1
 

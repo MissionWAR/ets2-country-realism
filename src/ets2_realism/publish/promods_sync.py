@@ -9,6 +9,8 @@ import re
 import subprocess
 import tempfile
 import time
+import zipfile
+import zlib
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -46,6 +48,7 @@ from ets2_realism.registry.snapshot import (
 )
 from ets2_realism.sii.document import SiiDocument
 from ets2_realism.validate.workshop import validate_workshop_package
+from ets2_realism.vfs.types import ProtectedPayloadError, UnsupportedCompressionError
 
 ProModsEditionStatus = Literal[
     "uploaded",
@@ -1251,7 +1254,15 @@ def run_local_promods_sync(
                         receipt=receipt,
                         error_summary=sanitized_err,
                     )
-            except (FileNotFoundError, OSError, ValueError, ValidationError) as exc:
+            except (
+                OSError,
+                ValueError,
+                ValidationError,
+                ProtectedPayloadError,
+                UnsupportedCompressionError,
+                zlib.error,
+                zipfile.BadZipFile,
+            ) as exc:
                 failed_editions.append(edition)
                 retained_editions.append(edition)
                 outcomes[edition] = LocalSyncProModsEditionOutcome(

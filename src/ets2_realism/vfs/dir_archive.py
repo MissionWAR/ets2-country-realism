@@ -22,8 +22,7 @@ MAX_DIR_ENTRY_BYTES: Final[int] = 128 * 1024 * 1024
 
 
 def _is_dir_junction(path: Path) -> bool:
-    is_junction = getattr(path, "is_junction", None)
-    return bool(is_junction()) if callable(is_junction) else False
+    return path.is_junction()
 
 
 class DirectoryArchive:

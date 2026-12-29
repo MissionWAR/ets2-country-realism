@@ -83,8 +83,7 @@ def _load_optional_baselines(
 
 
 def _is_dir_junction(path: Path) -> bool:
-    is_junction = getattr(path, "is_junction", None)
-    return bool(is_junction()) if callable(is_junction) else False
+    return path.is_junction()
 
 
 def _is_unsafe_root_link(path: Path, resolved_root: Path) -> bool:

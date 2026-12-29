@@ -7,6 +7,8 @@ import hashlib
 import json
 import os
 import subprocess
+import zipfile
+import zlib
 from collections.abc import Mapping, Sequence
 from datetime import date
 from pathlib import Path
@@ -27,6 +29,7 @@ from ets2_realism.registry.snapshot import (
     RealismSnapshotCountry,
     RealismSnapshotFuel,
 )
+from ets2_realism.vfs.types import ProtectedPayloadError, UnsupportedCompressionError
 from tests._fixtures import BASELINE_DIR, REPO_ROOT, clone_workshop
 
 _SYNTHETIC_GEORGIA_SUI = (
@@ -1742,3 +1745,583 @@ def test_local_workshop_sync_git_commit_never_stages_promods_ledger(
     assert staged_files == set(LOCAL_SYNC_ALLOWLISTED_GIT_FILES)
     assert "state/promods_published.local.json" not in staged_files
     assert all("promods" not in f.lower() for f in staged_files)
+
+
+@pytest.mark.parametrize(
+    "exc_cls",
+    [
+        ProtectedPayloadError,
+        UnsupportedCompressionError,
+        zlib.error,
+        zipfile.BadZipFile,
+    ],
+)
+def test_promods_sync_cr01_vfs_errors_preserve_core_isolation(
+    exc_cls: type[Exception],
+    session_core_editions: dict[str, BuiltEditionPaths],
+    tmp_path: Path,
+) -> None:
+    """CR-01 (D-05): VFS/archive builder errors degrade cleanly and preserve Core isolation."""
+    from ets2_realism.publish.ledger import (
+        PublishedEditionState,
+        PublishedLedger,
+        load_published_ledger,
+        write_published_ledger,
+    )
+    from ets2_realism.publish.local_sync import run_local_workshop_sync
+    from ets2_realism.publish.promods_sync import ProModsBuildOutput, run_local_promods_sync
+    from ets2_realism.publish.release import EditionReleaseResult, PhaseAReleaseSummary
+    from tests._fixtures import LOCK_PATH, SESSION_PACKAGE_VERSION
+
+    mod_dir = tmp_path / "Users" / "Alice Smith" / "Euro Truck Simulator 2" / "mod"
+    mod_dir.mkdir(parents=True, exist_ok=True)
+    snapshots_dir, _ = _write_multi_edition_snapshot_dir(
+        tmp_path / "snaps", editions=("summer", "winter")
+    )
+    promods_state_path = tmp_path / "state" / "promods_published.local.json"
+    core_state_path = tmp_path / "state" / "published.json"
+    fake_steamcmd = tmp_path / "steamcmd" / "steamcmd.exe"
+    fake_steamcmd.parent.mkdir(parents=True, exist_ok=True)
+    fake_steamcmd.write_bytes(b"fake")
+
+    def failing_builder(
+        edition: Season,
+        *,
+        out_dir: Path,
+        mod_dir: Path | None = None,
+        snapshot_path: Path | None = None,
+        checksums_path: Path | None = None,
+        require_all_packs: bool = True,
+        baseline_dir: Path | None = None,
+        package_version: str | None = None,
+    ) -> ProModsBuildOutput:
+        del edition, out_dir, snapshot_path, checksums_path
+        del require_all_packs, baseline_dir, package_version
+        archive_hint = (
+            f"{mod_dir}\\promods-def-v285.scs"
+            if mod_dir is not None
+            else r"C:\Users\Alice Smith\mod\promods-me-v285.zip"
+        )
+        raise exc_cls(f"Archive unreadable at {archive_hint} for AliceDev")
+
+    outcomes, finalization = run_local_promods_sync(
+        ephemeral_root=tmp_path / "eph",
+        targeted_editions=("summer", "winter"),
+        promods_builder=failing_builder,
+        item_ids={"summer": 3846827813, "winter": 3846828948},
+        allow_gh_snapshot_fallback=False,
+        snapshots_dir=snapshots_dir,
+        mod_dir=mod_dir,
+        promods_state_path=promods_state_path,
+        core_state_path=core_state_path,
+        baseline_dir=BASELINE_DIR,
+        steamcmd_executable=fake_steamcmd,
+        steam_username="AliceDev",
+    )
+
+    assert finalization.wrote_ledger is False
+    assert finalization.failed_editions == ["summer", "winter"]
+    for edition in ("summer", "winter"):
+        ed_key: Season = edition
+        outcome = outcomes[ed_key]
+        assert outcome.status == "failed"
+        assert outcome.error_summary is not None
+        assert "alicedev" not in outcome.error_summary.lower()
+        assert "alice smith" not in outcome.error_summary.lower()
+        assert "promods-def-v285.scs" not in outcome.error_summary.lower()
+        assert "promods-me-v285.zip" not in outcome.error_summary.lower()
+        assert str(tmp_path).lower() not in outcome.error_summary.lower()
+
+    # Core-vs-ProMods isolation under sync_scope="all": Core still finalizes cleanly
+    if exc_cls is ProtectedPayloadError:
+        bundle_dir = tmp_path / "iso_bundle"
+        dist_root = bundle_dir / "dist"
+        (dist_root / "changelogs").mkdir(parents=True, exist_ok=True)
+        _, snap_shas = _write_multi_edition_snapshot_dir(dist_root / "snapshots")
+
+        editions_map: dict[Season, EditionReleaseResult] = {}
+        for edition in ("summer", "winter"):
+            ed_key = edition
+            built = session_core_editions[edition]
+            ws_dst = dist_root / "workshop" / edition
+            clone_workshop(built.workshop_dir, ws_dst)
+            canonical_sha = compute_workshop_canonical_sha256(ws_dst)
+            (dist_root / "changelogs" / f"CHANGELOG_{edition.upper()}.md").write_text(
+                f"# ETS2 Country Realism ({edition.capitalize()}) {SESSION_PACKAGE_VERSION}\n\n"
+                f"- Weekly update for {edition}.\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            candidate = PublishedEditionState(
+                anchor_date="2026-12-25",
+                baseline_game_version="1.62.3.3s",
+                country_count=36,
+                file_count=built.workshop_file_count,
+                package_version=SESSION_PACKAGE_VERSION,
+                payload_sha256=canonical_sha,
+                snapshot_sha256=snap_shas[ed_key],
+            )
+            editions_map[ed_key] = EditionReleaseResult(
+                edition=ed_key,
+                changed=True,
+                snapshot_changed=True,
+                package_version=SESSION_PACKAGE_VERSION,
+                previous_package_version=None,
+                payload_sha256=canonical_sha,
+                snapshot_sha256=snap_shas[ed_key],
+                workshop_dir=Path(f"dist/workshop/{edition}"),
+                local_zip_path=Path(f"dist/local/{edition}.zip"),
+                snapshot_path=Path(f"dist/snapshots/realism-snapshot-{edition}.json"),
+                changelog_path=Path(f"CHANGELOG_{edition.upper()}.md"),
+                validation_ok=True,
+                candidate_state=candidate,
+            )
+
+        release_summary = PhaseAReleaseSummary(
+            build_date="2026-12-25",
+            force_run=False,
+            any_changed=True,
+            snapshots_changed=True,
+            summer_changed=True,
+            winter_changed=True,
+            changed_editions=["summer", "winter"],
+            editions=editions_map,
+        )
+        (dist_root / "release_summary.json").write_text(
+            json.dumps(release_summary.model_dump(mode="json"), indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        (dist_root / "fetch_summary.json").write_text(
+            json.dumps(
+                {
+                    "ok": True,
+                    "eu_tier1_feeds_succeeded": 8,
+                    "eu_tier1_feeds_failed": 0,
+                    "global_tier1_feeds_succeeded": 3,
+                    "global_tier1_feeds_failed": 0,
+                    "tier2_feeds_succeeded": 4,
+                    "tier2_feeds_failed": 0,
+                    "countries_updated": 36,
+                    "countries_fallback": 0,
+                    "provider_statuses": [{"provider": "ec_weekly_oil_bulletin", "ok": True}],
+                    "alerts": [],
+                },
+                indent=2,
+                sort_keys=True,
+            )
+            + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        (dist_root / "prices.lock.json").write_bytes(LOCK_PATH.read_bytes())
+
+        repo_root = tmp_path / "iso_repo"
+        iso_core_state = repo_root / "state" / "published.json"
+        iso_promods_state = repo_root / "state" / "promods_published.local.json"
+        iso_prices_lock = repo_root / "state" / "prices.lock.json"
+        write_published_ledger(PublishedLedger(), iso_core_state)
+
+        def core_only_steam_runner(
+            args: Sequence[str],
+            *,
+            capture_output: bool = True,
+            text: bool = True,
+            encoding: str | None = "utf-8",
+            errors: str | None = "replace",
+            timeout: float | None = None,
+            env: Mapping[str, str] | None = None,
+            cwd: str | Path | None = None,
+            check: bool = False,
+        ) -> subprocess.CompletedProcess[str]:
+            del capture_output, text, encoding, errors, timeout, env, cwd, check
+            cmd = [str(a) for a in args]
+            if "+quit" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, "Steam Console Client\n", "")
+            script_text = Path(cmd[cmd.index("+runscript") + 1]).read_text("utf-8")
+            item = "3111111111" if "workshop-summer.vdf" in script_text else "3222222222"
+            return subprocess.CompletedProcess(
+                cmd,
+                0,
+                f"Logged in OK\nPublishedFileID {item}\nCommitting update...Success.\n",
+                "",
+            )
+
+        summary = run_local_workshop_sync(
+            steamcmd_executable=fake_steamcmd,
+            steam_username="AliceDev",
+            summer_item_id=3111111111,
+            winter_item_id=3222222222,
+            promods_summer_item_id=3846827813,
+            promods_winter_item_id=3846828948,
+            sync_scope="all",
+            bundle_dir=bundle_dir,
+            mod_dir=mod_dir,
+            state_path=iso_core_state,
+            promods_state_path=iso_promods_state,
+            prices_lock_out_path=iso_prices_lock,
+            changelogs_out_dir=repo_root,
+            repo_root=repo_root,
+            baseline_dir=BASELINE_DIR,
+            promods_builder=failing_builder,
+            runner=core_only_steam_runner,
+        )
+
+        # Core succeeded and wrote Core ledger + prices.lock + changelogs
+        assert summary.editions["summer"].status == "uploaded"
+        assert summary.editions["winter"].status == "uploaded"
+        assert summary.finalization is not None
+        assert summary.finalization.wrote_ledger is True
+        assert summary.prices_lock_updated is True
+        core_ledger = load_published_ledger(iso_core_state)
+        assert set(core_ledger.editions.keys()) == {"summer", "winter"}
+        assert (repo_root / "CHANGELOG_SUMMER.md").is_file()
+        assert (repo_root / "CHANGELOG_WINTER.md").is_file()
+
+        # ProMods failed isolated without crashing or mutating ProMods ledger
+        assert summary.ok is False
+        assert summary.exit_code == 1
+        assert summary.promods_editions["summer"].status == "failed"
+        assert summary.promods_editions["winter"].status == "failed"
+        assert summary.promods_finalization is not None
+        assert summary.promods_finalization.wrote_ledger is False
+        assert not iso_promods_state.exists()
+
+
+def test_restamp_promods_manifest_wr01_backslash_rejection_and_atomic_rollback(
+    session_core_editions: dict[str, BuiltEditionPaths],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """WR-01 (D-05): reject backslashes/quotes/control chars and restore manifest.sii on failure."""
+    from ets2_realism.publish.promods_sync import restamp_promods_manifest_version
+    from ets2_realism.validate.models import PackageProfile, ValidationIssue, ValidationReport
+
+    workshop_dir, _ = _create_synthetic_promods_workshop_tree(
+        session_core_editions["summer"].workshop_dir,
+        tmp_path / "workshop_wr01",
+    )
+    _stamp_manifest_for_test(workshop_dir, "1.62-2026.51")
+    before_sha = compute_workshop_canonical_sha256(workshop_dir)
+    manifest_path = workshop_dir / "universal" / "manifest.sii"
+    before_bytes = manifest_path.read_bytes()
+
+    # 1. Backslash, double quote, and ASCII control chars rejected without modifying manifest.sii
+    for bad_ver in (
+        "1.62-2026\\52",
+        '1.62-"2026.52"',
+        "1.62\x00-2026.52",
+        "1.62\x1f-2026.52",
+        "1.62\x7f-2026.52",
+    ):
+        with pytest.raises(ValueError, match="package_version"):
+            restamp_promods_manifest_version(
+                workshop_dir,
+                bad_ver,
+                expected_canonical_sha256=before_sha,
+                baseline_dir=BASELINE_DIR,
+            )
+        assert manifest_path.read_bytes() == before_bytes
+
+    # 2. Post-write canonical SHA-256 mismatch rolls back manifest.sii byte-for-byte
+    with pytest.raises(ValueError, match="canonical SHA-256"):
+        restamp_promods_manifest_version(
+            workshop_dir,
+            "1.62-2026.52",
+            expected_canonical_sha256="0" * 64,
+            baseline_dir=BASELINE_DIR,
+        )
+    assert manifest_path.read_bytes() == before_bytes
+
+    # 3. Post-write profile="promods" validation failure rolls back manifest.sii byte-for-byte
+    def _failing_validate(
+        target_dir: Path,
+        *,
+        baseline_dir: Path | None = None,
+        profile: PackageProfile = "core",
+    ) -> ValidationReport:
+        del baseline_dir
+        assert profile == "promods"
+        return ValidationReport(
+            target=str(target_dir),
+            mode="workshop",
+            ok=False,
+            error_count=1,
+            warning_count=0,
+            issues=[
+                ValidationIssue(
+                    code="00004",
+                    severity="error",
+                    path="universal/manifest.sii",
+                    detail="Injected WR-01 post-write validation failure",
+                )
+            ],
+        )
+
+    monkeypatch.setattr(promods_sync_mod, "validate_workshop_package", _failing_validate)
+    with pytest.raises(ValueError, match="profile='promods'"):
+        restamp_promods_manifest_version(
+            workshop_dir,
+            "1.62-2026.52",
+            expected_canonical_sha256=before_sha,
+            baseline_dir=BASELINE_DIR,
+        )
+    assert manifest_path.read_bytes() == before_bytes
+
+
+def test_promods_sync_wr02_countries_patched_receipt_preservation_and_ledger_guard(
+    session_core_editions: dict[str, BuiltEditionPaths],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """WR-02 (D-05): countries_patched>=1, receipt preserved on write OSError, guarded ledger."""
+    from ets2_realism.publish.promods_sync import (
+        LocalProModsEditionState,
+        LocalProModsLedger,
+        ProModsBuildOutput,
+        load_local_promods_ledger,
+        run_local_promods_sync,
+        write_local_promods_ledger,
+    )
+    from ets2_realism.publish.steamcmd import SteamCmdPublishReceipt
+
+    # (a) ProModsBuildOutput rejects countries_patched == 0
+    with pytest.raises(ValidationError):
+        ProModsBuildOutput(
+            edition="summer",
+            package_version="1.62-2026.52",
+            packs_discovered=["promods_eu_def"],
+            countries_patched=0,
+            vanilla_countries_emitted=0,
+            promods_countries_emitted=0,
+            pm_fuel_modules_emitted=["pm_fuel"],
+            workshop_dir=tmp_path / "ws_zero",
+            workshop_file_count=10,
+            validation_ok=True,
+        )
+
+    snapshots_dir, _ = _write_multi_edition_snapshot_dir(
+        tmp_path / "snaps_wr02", editions=("summer", "winter")
+    )
+    fake_steamcmd = tmp_path / "steamcmd" / "steamcmd.exe"
+    fake_steamcmd.parent.mkdir(parents=True, exist_ok=True)
+    fake_steamcmd.write_bytes(b"fake")
+
+    def ok_builder(
+        edition: Season,
+        *,
+        out_dir: Path,
+        mod_dir: Path | None = None,
+        snapshot_path: Path | None = None,
+        checksums_path: Path | None = None,
+        require_all_packs: bool = True,
+        baseline_dir: Path | None = None,
+        package_version: str | None = None,
+    ) -> ProModsBuildOutput:
+        del mod_dir, snapshot_path, checksums_path, require_all_packs, baseline_dir
+        ws_dir, file_count = _create_synthetic_promods_workshop_tree(
+            session_core_editions[edition].workshop_dir,
+            out_dir / f"workshop_{edition}",
+        )
+        ver = package_version or "1.62-2026.52"
+        _stamp_manifest_for_test(ws_dir, ver)
+        return ProModsBuildOutput(
+            edition=edition,
+            package_version=ver,
+            packs_discovered=["promods_eu_def", "promods_tgs_defmap"],
+            countries_patched=37,
+            vanilla_countries_emitted=36,
+            promods_countries_emitted=1,
+            pm_fuel_modules_emitted=["pm_fuel", "pm_tgs_fuel"],
+            workshop_dir=ws_dir,
+            workshop_file_count=file_count,
+            validation_ok=True,
+        )
+
+    def ok_steam_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        cwd: str | Path | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        del capture_output, text, encoding, errors, timeout, env, cwd, check
+        cmd = [str(a) for a in args]
+        if "+quit" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, "Steam Console Client\n", "")
+        script_text = Path(cmd[cmd.index("+runscript") + 1]).read_text("utf-8")
+        item = "3846827813" if "promods_summer.vdf" in script_text else "3846828948"
+        return subprocess.CompletedProcess(
+            cmd,
+            0,
+            f"Logged in OK\nPublishedFileID {item}\nCommitting update...Success.\n",
+            "",
+        )
+
+    # (b) write_publish_receipt OSError after receipt.ok==True preserves receipt & advances ledger
+    def _failing_write_receipt(receipt: SteamCmdPublishReceipt, path: Path) -> bytes:
+        del receipt
+        raise OSError(f"disk full writing {path} for AliceDev")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(promods_sync_mod, "write_publish_receipt", _failing_write_receipt)
+        promods_state_b = tmp_path / "state_b" / "promods_published.local.json"
+        core_state_b = tmp_path / "state_b" / "published.json"
+        outcomes_b, final_b = run_local_promods_sync(
+            ephemeral_root=tmp_path / "eph_b",
+            targeted_editions=("summer",),
+            promods_builder=ok_builder,
+            item_ids={"summer": 3846827813},
+            allow_gh_snapshot_fallback=False,
+            snapshots_dir=snapshots_dir,
+            promods_state_path=promods_state_b,
+            core_state_path=core_state_b,
+            receipts_dir=tmp_path / "receipts_b",
+            baseline_dir=BASELINE_DIR,
+            steamcmd_executable=fake_steamcmd,
+            steam_username="AliceDev",
+            runner=ok_steam_runner,
+        )
+
+    summer_b = outcomes_b["summer"]
+    assert summer_b.status == "failed"
+    assert summer_b.receipt is not None
+    assert summer_b.receipt.ok is True
+    assert summer_b.error_summary is not None
+    assert "disk full" in summer_b.error_summary.lower()
+    assert "alicedev" not in summer_b.error_summary.lower()
+    assert final_b.wrote_ledger is True
+    assert final_b.advanced_editions == ["summer"]
+    assert final_b.failed_editions == ["summer"]
+    persisted_b = load_local_promods_ledger(promods_state_b, missing_ok=False)
+    assert "summer" in persisted_b.editions
+
+    # (c) write_local_promods_ledger OSError returns structured failure and retains existing_ledger
+    promods_state_c = tmp_path / "state_c" / "promods_published.local.json"
+    core_state_c = tmp_path / "state_c" / "published.json"
+    existing_ledger = LocalProModsLedger(
+        editions={
+            "winter": LocalProModsEditionState(
+                anchor_date="2026-12-18",
+                baseline_game_version="1.62.3.3s",
+                country_count=37,
+                vanilla_country_count=36,
+                promods_country_count=1,
+                file_count=100,
+                package_version="1.62-2026.51",
+                payload_sha256="a" * 64,
+                snapshot_sha256="b" * 64,
+                packs_discovered=["promods_eu_def"],
+                pm_fuel_modules_emitted=["pm_fuel"],
+            )
+        }
+    )
+    write_local_promods_ledger(existing_ledger, promods_state_c, core_state_path=core_state_c)
+
+    def _failing_write_ledger(
+        ledger: LocalProModsLedger,
+        path: Path,
+        *,
+        core_state_path: Path | None = None,
+    ) -> bytes:
+        del ledger, core_state_path
+        raise OSError(f"read-only fs at {path} for AliceDev")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(promods_sync_mod, "write_local_promods_ledger", _failing_write_ledger)
+        outcomes_c, final_c = run_local_promods_sync(
+            ephemeral_root=tmp_path / "eph_c",
+            targeted_editions=("summer",),
+            promods_builder=ok_builder,
+            item_ids={"summer": 3846827813},
+            allow_gh_snapshot_fallback=False,
+            snapshots_dir=snapshots_dir,
+            promods_state_path=promods_state_c,
+            core_state_path=core_state_c,
+            baseline_dir=BASELINE_DIR,
+            steamcmd_executable=fake_steamcmd,
+            steam_username="AliceDev",
+            runner=ok_steam_runner,
+        )
+
+    assert final_c.wrote_ledger is False
+    assert final_c.ledger_changed is False
+    assert final_c.ledger == existing_ledger
+    assert final_c.advanced_editions == []
+    assert "summer" in final_c.failed_editions
+    assert outcomes_c["summer"].status == "failed"
+    assert outcomes_c["summer"].error_summary is not None
+    assert "Failed to write local ProMods ledger" in outcomes_c["summer"].error_summary
+    assert "alicedev" not in outcomes_c["summer"].error_summary.lower()
+    assert str(promods_state_c).lower() not in outcomes_c["summer"].error_summary.lower()
+
+
+@pytest.mark.parametrize(
+    ("raw_text", "steam_username", "forbidden_tokens", "expected_marker"),
+    [
+        (
+            r"Failed reading C:\Users\Alice Smith\Documents"
+            r"\Euro Truck Simulator 2\mod\promods-v285.scs",
+            "AliceSmithUser",
+            ("alice smith", "euro truck simulator 2", "promods-v285.scs", "c:\\users"),
+            "[REDACTED_PATH]",
+        ),
+        (
+            "Failed reading /home/alice smith/Euro Truck Simulator 2/mod/promods-eu-v285.zip",
+            None,
+            ("alice smith", "euro truck simulator 2", "promods-eu-v285.zip", "/home/"),
+            "[REDACTED_PATH]",
+        ),
+        (
+            r"UNC archive error on \\fileserver\My Mods\promods.scs while unpacking",
+            None,
+            ("fileserver", "my mods", "promods.scs"),
+            "[REDACTED_PATH]",
+        ),
+        (
+            "Corrupt zip promods-me-v285.zip and promods-eu-v285.scs for AliceDev",
+            "AliceDev",
+            ("promods-me-v285.zip", "promods-eu-v285.scs", "alicedev"),
+            "[REDACTED_ARCHIVE]",
+        ),
+    ],
+)
+def test_scrub_sensitive_text_wr03_spaced_paths_literals_and_promods_zip(
+    raw_text: str,
+    steam_username: str | None,
+    forbidden_tokens: tuple[str, ...],
+    expected_marker: str,
+    tmp_path: Path,
+) -> None:
+    """WR-03 (D-05): scrub spaced Windows/POSIX/UNC paths, exact local_paths, and promods-*.zip."""
+    scrubbed = promods_sync_mod._scrub_sensitive_text(  # pyright: ignore[reportPrivateUsage]
+        raw_text,
+        steam_username=steam_username,
+    )
+    assert expected_marker in scrubbed
+    for token in forbidden_tokens:
+        assert token not in scrubbed.lower()
+
+    # Exact local_paths literal scrubbing (Windows, POSIX, and mixed-case longest-first)
+    custom_root = tmp_path / "Custom Root With Spaces" / "Mod Folder"
+    custom_root.mkdir(parents=True, exist_ok=True)
+    nested_root = custom_root / "Sub Dir"
+    nested_root.mkdir(parents=True, exist_ok=True)
+    literal_msg = (
+        f"Win={str(nested_root).upper()} | Posix={custom_root.as_posix().lower()} | "
+        "Archive=promods-me-v285.zip"
+    )
+    scrubbed_literals = promods_sync_mod._scrub_sensitive_text(  # pyright: ignore[reportPrivateUsage]
+        literal_msg,
+        local_paths=(custom_root, nested_root, None),
+    )
+    assert "[REDACTED_PATH]" in scrubbed_literals
+    assert "[REDACTED_ARCHIVE]" in scrubbed_literals
+    assert "custom root with spaces" not in scrubbed_literals.lower()
+    assert "sub dir" not in scrubbed_literals.lower()
+    assert "promods-me-v285.zip" not in scrubbed_literals.lower()

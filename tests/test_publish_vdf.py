@@ -41,6 +41,14 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
         ("*.json and *.toml", "*.json and *.toml"),
         ("promods-*.zip and promods-*.scs", "promods-*.zip and promods-*.scs"),
         (
+            "Updated promods-*-v285.scs and promods-*-v286.scs",
+            "Updated promods-*-v285.scs and promods-*-v286.scs",
+        ),
+        (
+            "Updated (*-summer) and (*-winter)",
+            "Updated (*-summer) and (*-winter)",
+        ),
+        (
             "Updated *.sui and def/country/*.sii files.",
             "Updated *.sui and def/country/*.sii files.",
         ),
@@ -57,6 +65,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
         ("Keep *Summer*...", "Keep Summer..."),
         ("(*note*)", "(note)"),
         ("*Summer* and *Winter*", "Summer and Winter"),
+        ("*Summer* - *Winter*", "Summer - Winter"),
+        ("*--dry-run* and *-5%*", "--dry-run and -5%"),
+        ("*foo-bar*", "foo-bar"),
         ("*a*", "a"),
         ("***bold italic***", "bold italic"),
         ("Multiple *a* and *b* and *c* spans", "Multiple a and b and c spans"),

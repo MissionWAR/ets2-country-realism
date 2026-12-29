@@ -161,7 +161,7 @@ Plans:
   3. All 3 minor v2.0 advisory items are closed with regression tests: `publish/_io.py:is_dir_junction()` and `validate/workshop.py:_is_dir_junction()` call `path.is_junction()` directly; `publish/vdf.py:_MD_ITALIC_ASTERISK_RE` preserves `*` in extension globs like `(*.sii) and (*.sui)`; and `.github/workflows/phase-a-release.yml` adds `--retry 3 --retry-delay 5 --max-time 60` to both SteamCMD `curl` downloads.
   4. Package version bumps atomically to `2.1.0` across `pyproject.toml`, `src/ets2_realism/__init__.py`, and `uv.lock` (self-version sync only, zero third-party/GPL changes), hardcoded `"1.1.0"` test assertions read `pyproject.toml` dynamically, and all `tests/test_docs_sync.py`-guarded docs synchronize cleanly to v2.1.
 
-**Plans**: 2/5 plans complete
+**Plans**: 3/5 plans executed
 
 Plans:
 **Wave 1** *(parallel — strictly disjoint file sets)*
@@ -169,7 +169,7 @@ Plans:
 - [x] 18-02-PLAN.md — Phase 17 `17-REVIEW-FIX.md` hardened edge-case regression tests (`CR-01` & `WR-01`–`WR-05` in `test_publish_promods_sync.py` & `test_publish_local_sync.py`) (`PY314-01`)
 
 **Wave 2** *(blocked on Wave 1 completion)*
-- [ ] 18-03-PLAN.md — Local Python `3.14` provisioning (no `.python-version`), `pyproject.toml` `branch = true` (no hardcoded `core`), uniform `3.14` rollout across all 4 workflows, parallel lightweight `compat-py312` job in `ci.yml` & job-scoped contract tests (`PY314-01`, `PY314-02`)
+- [x] 18-03-PLAN.md — Local Python `3.14` provisioning (no `.python-version`), `pyproject.toml` `branch = true` (no hardcoded `core`), uniform `3.14` rollout across all 4 workflows, parallel lightweight `compat-py312` job in `ci.yml` & job-scoped contract tests (`PY314-01`, `PY314-02`)
 
 **Wave 3** *(blocked on Wave 2 completion)*
 - [ ] 18-04-PLAN.md — Empirical Python `3.14` `sysmon` `--cov-branch` baseline measurement, unit-tests-first branch-gap closure to `>= 87%` (`--cov-fail-under=85` green) & full Python `3.12` un-instrumented compat verification (`PY314-01`, `PY314-02`)
@@ -199,4 +199,4 @@ Plans:
 | 15. Global 225/225 Coach (`bus`) Speed-Limit Audit | v2.1 | 6/6 | Complete    | 2026-12-27 |
 | 16. Post-Upload Steam Web API Smoke Probe (`PUB-V2X-01`) | v2.1 | 5/5 | Complete | 2026-12-27 |
 | 17. 4-Edition Local ProMods Workshop Auto-Sync | v2.1 | 5/5 | Complete    | 2026-12-29 |
-| 18. Python 3.14 `sysmon` Branch Coverage, v2.0 Advisories & `2.1.0` Release Polish | v2.1 | 2/5 | In Progress | - |
+| 18. Python 3.14 `sysmon` Branch Coverage, v2.0 Advisories & `2.1.0` Release Polish | v2.1 | 3/5 | In Progress | - |

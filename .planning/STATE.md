@@ -5,17 +5,17 @@ milestone_name: Local ProMods Sync, Global 225-Country Coach Realism & Python 3.
 current_phase: 18
 current_phase_name: Python 3.14 `sysmon` Branch Coverage, v2.0 Advisories & `2.1.0` Release Polish
 status: executing
-stopped_at: Completed 18-02-PLAN.md
-last_updated: "2026-12-29T10:38:30Z"
+stopped_at: Completed 18-03-PLAN.md
+last_updated: "2026-12-29T11:09:06.968Z"
 last_activity: 2026-12-29
 last_activity_desc: Completed 18-02-PLAN.md (Phase 17 CR-01 & WR-01..WR-05 regression tests / PY314-01)
-state_head: 845e9381a249b572525dc7c700f04071410e3845
+state_head: 3ccad2a4c5c7e333a291422647cabd0b6a5b2ad3
 progress:
   total_phases: 4
   completed_phases: 3
   total_plans: 21
-  completed_plans: 18
-  percent: 86
+  completed_plans: 19
+  percent: 90
 ---
 
 # Project State
@@ -30,11 +30,11 @@ See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-12-29), [.planning/ROADMAP
 ## Current Position
 
 Phase: ETS2R-18 (Python 3.14 `sysmon` Branch Coverage, v2.0 Advisories & `2.1.0` Release Polish) — EXECUTING
-Plan: 3 of 5
+Plan: 4 of 5
 Status: Executing Phase ETS2R-18
 Last activity: 2026-12-29 — Completed 18-02-PLAN.md (Phase 17 CR-01 & WR-01..WR-05 regression tests)
 
-Progress: [█████████░] 86%
+Progress: [█████████░] 90%
 
 ## Performance Metrics
 
@@ -70,6 +70,7 @@ Progress: [█████████░] 86%
 | Phase ETS2R-17 P05 | 26min | 2 tasks | 4 files |
 | Phase ETS2R-18 P01 | 13min | 3 tasks | 7 files |
 | Phase ETS2R-18 P02 | 24min | 2 tasks | 2 files |
+| Phase 18 P03 | 9min | 3 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -110,6 +111,7 @@ Key v2.1 architectural decisions locked during research/roadmapping:
 - [Phase ETS2R-18]: Preserved format_plain_text_changenote() ValueError rejection on empty/whitespace-only inputs while fixing _MD_ITALIC_ASTERISK_RE to preserve extension/filename globs (18-01)
 - [Phase ETS2R-18]: Simplified all 3 Python < 3.12 getattr(..., 'is_junction', None) helpers (publish/_io.py, validate/workshop.py, vfs/dir_archive.py) to direct path.is_junction() while preserving independent 1-line subpackage helpers and AST DAG walls (18-01)
 - [Phase ETS2R-18]: Used a single batched PowerShell scriptblock harness via _run_pwsh_redirected() for WR-04/WR-05 so explicit -Switch:$false overrides evaluate natively while running all 6 subcases in one pwsh invocation (18-02)
+- [Phase 18]: Set job-level UV_PYTHON: '3.14' across every job in phase-a-release.yml, osm-speed-audit.yml, and workshop-spike.yml alongside ci.yml quality/compat-py312
 
 ### Pending Todos
 
@@ -127,7 +129,7 @@ Key v2.1 architectural decisions locked during research/roadmapping:
 
 ## Session Continuity
 
-Last session: 2026-12-29T10:38:30Z
-Stopped at: Completed 18-02-PLAN.md
+Last session: 2026-12-29T11:09:06.283Z
+Stopped at: Completed 18-03-PLAN.md
 Resume file: None
 Next action: Execute 18-03-PLAN.md (Wave 2)

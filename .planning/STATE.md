@@ -5,17 +5,17 @@ milestone_name: Local ProMods Sync, Global 225-Country Coach Realism & Python 3.
 current_phase: 18
 current_phase_name: Python 3.14 `sysmon` Branch Coverage, v2.0 Advisories & `2.1.0` Release Polish
 status: executing
-stopped_at: Completed 18-01-PLAN.md
-last_updated: "2026-12-29T10:12:00Z"
+stopped_at: Completed 18-02-PLAN.md
+last_updated: "2026-12-29T10:38:30Z"
 last_activity: 2026-12-29
-last_activity_desc: Completed 18-01-PLAN.md (v2.0 advisory closures / PY314-03)
-state_head: 027330457a46ecbd25d38a942c31a761656a8d0d
+last_activity_desc: Completed 18-02-PLAN.md (Phase 17 CR-01 & WR-01..WR-05 regression tests / PY314-01)
+state_head: 845e9381a249b572525dc7c700f04071410e3845
 progress:
   total_phases: 4
   completed_phases: 3
   total_plans: 21
-  completed_plans: 17
-  percent: 81
+  completed_plans: 18
+  percent: 86
 ---
 
 # Project State
@@ -30,16 +30,16 @@ See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-12-29), [.planning/ROADMAP
 ## Current Position
 
 Phase: ETS2R-18 (Python 3.14 `sysmon` Branch Coverage, v2.0 Advisories & `2.1.0` Release Polish) — EXECUTING
-Plan: 2 of 5
+Plan: 3 of 5
 Status: Executing Phase ETS2R-18
-Last activity: 2026-12-29 — Completed 18-01-PLAN.md (PY314-03)
+Last activity: 2026-12-29 — Completed 18-02-PLAN.md (Phase 17 CR-01 & WR-01..WR-05 regression tests)
 
-Progress: [████████░░] 81%
+Progress: [█████████░] 86%
 
 ## Performance Metrics
 
 ### v2.1 Velocity
-- Total plans completed: 17
+- Total plans completed: 18
 - Average duration: ~15 min active (~18 min wall)
 - Total execution time: ~3.5 hours active (~4.1 hours wall)
 
@@ -69,6 +69,7 @@ Progress: [████████░░] 81%
 | Phase ETS2R-17 P04 | 21min | 2 tasks | 3 files |
 | Phase ETS2R-17 P05 | 26min | 2 tasks | 4 files |
 | Phase ETS2R-18 P01 | 13min | 3 tasks | 7 files |
+| Phase ETS2R-18 P02 | 24min | 2 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -108,6 +109,7 @@ Key v2.1 architectural decisions locked during research/roadmapping:
 - [Phase ETS2R-17]: Scoped Core-only pre-flight ProMods item ID uniqueness checks in local_workshop_sync.ps1 to explicit CLI -ProModsItemId parameters so ambient env/JSON ProMods IDs never affect Core-only runs (D-02)
 - [Phase ETS2R-18]: Preserved format_plain_text_changenote() ValueError rejection on empty/whitespace-only inputs while fixing _MD_ITALIC_ASTERISK_RE to preserve extension/filename globs (18-01)
 - [Phase ETS2R-18]: Simplified all 3 Python < 3.12 getattr(..., 'is_junction', None) helpers (publish/_io.py, validate/workshop.py, vfs/dir_archive.py) to direct path.is_junction() while preserving independent 1-line subpackage helpers and AST DAG walls (18-01)
+- [Phase ETS2R-18]: Used a single batched PowerShell scriptblock harness via _run_pwsh_redirected() for WR-04/WR-05 so explicit -Switch:$false overrides evaluate natively while running all 6 subcases in one pwsh invocation (18-02)
 
 ### Pending Todos
 
@@ -115,7 +117,7 @@ Key v2.1 architectural decisions locked during research/roadmapping:
 
 ### Blockers/Concerns
 
-- *(none — empirical Python 3.14 combined line+branch coverage % will be measured at the start of Phase 18 to target `>= 87%` against the `85%` CI floor; also consider adding dedicated unit tests for Phase 17 `17-REVIEW-FIX.md` edge cases `CR-01` & `WR-01`–`WR-05` during `PY314-01` branch-gap closure)*
+- *(none — Phase 17 `17-REVIEW-FIX.md` edge cases `CR-01` & `WR-01`–`WR-05` are now regression-locked in `18-02`; empirical Python 3.14 combined line+branch coverage % will be measured in Wave 2/3 (`18-03`/`18-04`) to target `>= 87%` against the `85%` CI floor)*
 
 ## Deferred Items
 
@@ -125,7 +127,7 @@ Key v2.1 architectural decisions locked during research/roadmapping:
 
 ## Session Continuity
 
-Last session: 2026-12-29T10:12:00Z
-Stopped at: Completed 18-01-PLAN.md
+Last session: 2026-12-29T10:38:30Z
+Stopped at: Completed 18-02-PLAN.md
 Resume file: None
-Next action: Execute 18-02-PLAN.md (Wave 1)
+Next action: Execute 18-03-PLAN.md (Wave 2)

@@ -1111,7 +1111,7 @@ def test_all_workflows_pin_python_3_14_and_ci_compat_py312_guard() -> None:
         "COVERAGE_CORE: sysmon",
         "--cov-branch",
         "--cov-fail-under=85",
-        "--python 3.14",
+        '--python "$UV_PYTHON"',
     ):
         assert required_quality in quality_block, (
             f"Missing required Python 3.14 quality token {required_quality!r} in ci.yml"
@@ -1122,7 +1122,7 @@ def test_all_workflows_pin_python_3_14_and_ci_compat_py312_guard() -> None:
     for required_compat in (
         'python-version: "3.12"',
         'UV_PYTHON: "3.12"',
-        "--python 3.12",
+        '--python "$UV_PYTHON"',
     ):
         assert required_compat in compat_block, (
             f"Missing required Python 3.12 compat token {required_compat!r} in ci.yml compat-py312"

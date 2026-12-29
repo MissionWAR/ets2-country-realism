@@ -640,13 +640,14 @@ def test_ci_workflow_configuration() -> None:
         "ets2-realism audit taint",
         "uv build --wheel --no-build-isolation --offline",
         "--out-dir dist-wheel",
-        "--python 3.14",
+        '--python "$UV_PYTHON"',
         *wheel_smoke_commands,
     )
     for fragment in quality_required:
         assert fragment in quality_block, f"Missing required ci.yml quality fragment: {fragment!r}"
     assert 'python-version: "3.12"' not in quality_block
     assert "--python 3.12" not in quality_block
+    assert "--python 3.14" not in quality_block
 
     compat_block = _extract_job_block(ci_text, "compat-py312")
     compat_required = (
@@ -663,13 +664,21 @@ def test_ci_workflow_configuration() -> None:
         "not live_network and not local_ets2 and not local_promods",
         "uv build --wheel --no-build-isolation --offline",
         "--out-dir dist-wheel",
-        "--python 3.12",
+        '--python "$UV_PYTHON"',
         *wheel_smoke_commands,
     )
     for fragment in compat_required:
         assert fragment in compat_block, (
             f"Missing required ci.yml compat-py312 fragment: {fragment!r}"
         )
+    assert "--python 3.12" not in compat_block
+    assert "--python 3.14" not in compat_block
+    # Both smoke scripts must be verbatim identical once parameterized via $UV_PYTHON.
+    smoke_marker = "        run: |\n          set -euo pipefail\n"
+    assert smoke_marker in quality_block and smoke_marker in compat_block
+    assert quality_block.split(smoke_marker, 1)[1].rstrip() == (
+        compat_block.split(smoke_marker, 1)[1].rstrip()
+    )
     for forbidden in (
         "--cov",
         "--cov-branch",

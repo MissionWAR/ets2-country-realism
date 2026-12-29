@@ -56,7 +56,7 @@ jobs:
           set -euo pipefail
           TMP_SMOKE_DIR=$(mktemp -d)
           trap 'rm -rf "$TMP_SMOKE_DIR"' EXIT
-          uv venv "$TMP_SMOKE_DIR/venv" --python 3.14
+          uv venv "$TMP_SMOKE_DIR/venv" --python "$UV_PYTHON"
           UV_PROJECT_ENVIRONMENT="$TMP_SMOKE_DIR/venv" uv sync --locked --offline --no-dev --no-install-project
           wheels=("$GITHUB_WORKSPACE"/dist-wheel/ets2_country_realism-*.whl)
           test "${#wheels[@]}" -eq 1
@@ -114,7 +114,7 @@ jobs:
           set -euo pipefail
           TMP_SMOKE_DIR=$(mktemp -d)
           trap 'rm -rf "$TMP_SMOKE_DIR"' EXIT
-          uv venv "$TMP_SMOKE_DIR/venv" --python 3.12
+          uv venv "$TMP_SMOKE_DIR/venv" --python "$UV_PYTHON"
           UV_PROJECT_ENVIRONMENT="$TMP_SMOKE_DIR/venv" uv sync --locked --offline --no-dev --no-install-project
           wheels=("$GITHUB_WORKSPACE"/dist-wheel/ets2_country_realism-*.whl)
           test "${#wheels[@]}" -eq 1

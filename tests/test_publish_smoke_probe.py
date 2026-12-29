@@ -1824,3 +1824,45 @@ def test_cli_publish_smoke_probe_steamcmd_summary_github_guard_and_zero_secret_f
         assert overlap == set(), (
             f"publish {sub_name} must not expose credential/API-key flags: {overlap}"
         )
+
+
+def test_smoke_probe_input_validators_and_detail_sanitization_edge_branches() -> None:
+    """Cover numeric, Retry-After, endpoint allowlist, and detail truncation guard branches."""
+    from ets2_realism.publish import smoke_probe as smoke_probe_mod
+
+    val_backoff = smoke_probe_mod._validate_backoff_seconds  # pyright: ignore[reportPrivateUsage]
+    for bad_backoff in ([True], [-1.0], [float("nan")], [float("inf")]):
+        with pytest.raises(ValueError, match="backoff_seconds"):
+            val_backoff(bad_backoff)
+
+    parse_ra = smoke_probe_mod._parse_retry_after_seconds  # pyright: ignore[reportPrivateUsage]
+    assert parse_ra({}) is None
+    assert parse_ra({"Retry-After": "   "}) is None
+    assert parse_ra({"Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"}) is None
+    assert parse_ra({"Retry-After": "-5"}) is None
+    assert parse_ra({"Retry-After": "inf"}) is None
+    assert parse_ra({"retry-after": "2.5"}) == 2.5
+
+    val_timeout = smoke_probe_mod._validate_timeout_seconds  # pyright: ignore[reportPrivateUsage]
+    for bad_timeout in (True, 0.0, -3.0, float("inf")):
+        with pytest.raises(ValueError, match="timeout_seconds"):
+            val_timeout(bad_timeout)
+
+    val_endpoint = smoke_probe_mod._validate_endpoint_url  # pyright: ignore[reportPrivateUsage]
+    for bad_url in (
+        "",
+        "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/\n",
+        "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/?k=1",
+        "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/#frag",
+        "https://api.steampowered.com:8443/ISteamRemoteStorage/GetPublishedFileDetails/v1/",
+    ):
+        with pytest.raises(ValueError, match="endpoint_url does not match allowlist"):
+            val_endpoint(bad_url)
+
+    sanitize = smoke_probe_mod._sanitize_probe_detail  # pyright: ignore[reportPrivateUsage]
+    long_sanitized = sanitize(
+        "a\x00b\x7fc " + ("Z" * (smoke_probe_mod.MAX_SMOKE_PROBE_DETAIL_LEN + 50))
+    )
+    assert len(long_sanitized) <= smoke_probe_mod.MAX_SMOKE_PROBE_DETAIL_LEN
+    assert "\x00" not in long_sanitized
+    assert "\x7f" not in long_sanitized

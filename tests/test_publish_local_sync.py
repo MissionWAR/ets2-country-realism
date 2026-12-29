@@ -5400,3 +5400,178 @@ def test_windows_local_sync_ps1_wr04_wr05_case_normalization_contradictions_and_
     assert nosmoke_false["uv_called"] is True
     nosmoke_false_args = [str(item) for item in nosmoke_false["uv_args"]]
     assert "--no-smoke-probe" not in nosmoke_false_args
+
+
+def test_local_sync_gh_download_git_sync_and_arg_validation_edge_branches(
+    tmp_path: Path,
+) -> None:
+    """Cover gh bundle download, opt-in git sync, allowlist filter, and upfront arg guards."""
+    from ets2_realism.publish import local_sync as local_sync_mod
+
+    def _make_runner(
+        responses: list[subprocess.CompletedProcess[str]],
+    ) -> local_sync_mod.SubprocessRunnerWithCwd:
+        queue = list(responses)
+
+        def _runner(
+            args: Sequence[str],
+            *,
+            capture_output: bool = True,
+            text: bool = True,
+            encoding: str | None = "utf-8",
+            errors: str | None = "replace",
+            timeout: float | None = None,
+            env: Mapping[str, str] | None = None,
+            cwd: str | Path | None = None,
+            check: bool = False,
+        ) -> subprocess.CompletedProcess[str]:
+            del capture_output, text, encoding, errors, timeout, env, cwd, check
+            assert queue, f"Unexpected subprocess call: {args}"
+            return queue.pop(0)
+
+        return _runner
+
+    download_fn = local_sync_mod._download_latest_phase_a_bundle  # pyright: ignore[reportPrivateUsage]
+    dl_dir = tmp_path / "dl"
+    for stdout_text, expected_err in (
+        ("{not json", "Invalid JSON"),
+        ("[]", "No successful"),
+        ("[123]", "Unexpected non-object entry"),
+        ('[{"databaseId": true}]', "Missing or invalid databaseId"),
+        ('[{"databaseId": 0}]', "Missing or invalid databaseId"),
+    ):
+        with pytest.raises(ValueError, match=expected_err):
+            download_fn(
+                download_dir=dl_dir,
+                workflow_name="phase-a-release.yml",
+                branch="main",
+                artifact_name="phase-a-release-bundle",
+                gh_executable="gh",
+                runner=_make_runner([subprocess.CompletedProcess(["gh"], 0, stdout_text, "")]),
+            )
+
+    with pytest.raises(ValueError, match="Failed to download artifact"):
+        download_fn(
+            download_dir=dl_dir,
+            workflow_name="phase-a-release.yml",
+            branch="main",
+            artifact_name="phase-a-release-bundle",
+            gh_executable="gh",
+            runner=_make_runner(
+                [
+                    subprocess.CompletedProcess(["gh"], 0, '[{"databaseId": 42}]', ""),
+                    subprocess.CompletedProcess(["gh"], 1, "", "artifact expired"),
+                ]
+            ),
+        )
+
+    # _select_allowlisted_updated_git_paths filters missing, outside-repo, and non-allowlisted
+    repo = tmp_path / "repo"
+    (repo / "state").mkdir(parents=True)
+    published = repo / "state" / "published.json"
+    published.write_text("{}", encoding="utf-8")
+    rogue = repo / "state" / "promods_published.local.json"
+    rogue.write_text("{}", encoding="utf-8")
+    outside = tmp_path / "outside.json"
+    outside.write_text("{}", encoding="utf-8")
+    select_fn = local_sync_mod._select_allowlisted_updated_git_paths  # pyright: ignore[reportPrivateUsage]
+    assert select_fn(repo, [repo / "missing.json", outside, rogue, published]) == [
+        "state/published.json"
+    ]
+
+    # _run_opt_in_git_sync error & no-op branches
+    git_sync_fn = local_sync_mod._run_opt_in_git_sync  # pyright: ignore[reportPrivateUsage]
+    assert git_sync_fn(
+        repo_root=repo,
+        build_date="2026-12-29",
+        updated_paths=[rogue],
+        git_executable="git",
+        git_push=False,
+        runner=_make_runner([]),
+    ) == (False, False)
+
+    with pytest.raises(ValueError, match="git add failed"):
+        git_sync_fn(
+            repo_root=repo,
+            build_date="2026-12-29",
+            updated_paths=[published],
+            git_executable="git",
+            git_push=False,
+            runner=_make_runner([subprocess.CompletedProcess(["git"], 1, "", "index locked")]),
+        )
+
+    assert git_sync_fn(
+        repo_root=repo,
+        build_date="2026-12-29",
+        updated_paths=[published],
+        git_executable="git",
+        git_push=False,
+        runner=_make_runner(
+            [
+                subprocess.CompletedProcess(["git"], 0, "", ""),
+                subprocess.CompletedProcess(["git"], 0, "", ""),
+            ]
+        ),
+    ) == (False, False)
+
+    with pytest.raises(ValueError, match="git diff --cached --quiet failed"):
+        git_sync_fn(
+            repo_root=repo,
+            build_date="2026-12-29",
+            updated_paths=[published],
+            git_executable="git",
+            git_push=False,
+            runner=_make_runner(
+                [
+                    subprocess.CompletedProcess(["git"], 0, "", ""),
+                    subprocess.CompletedProcess(["git"], 2, "", "corrupt repo"),
+                ]
+            ),
+        )
+
+    with pytest.raises(ValueError, match="git commit failed"):
+        git_sync_fn(
+            repo_root=repo,
+            build_date="2026-12-29",
+            updated_paths=[published],
+            git_executable="git",
+            git_push=False,
+            runner=_make_runner(
+                [
+                    subprocess.CompletedProcess(["git"], 0, "", ""),
+                    subprocess.CompletedProcess(["git"], 1, "", ""),
+                    subprocess.CompletedProcess(["git"], 1, "", "hook rejected"),
+                ]
+            ),
+        )
+
+    with pytest.raises(ValueError, match="git push failed"):
+        git_sync_fn(
+            repo_root=repo,
+            build_date="2026-12-29",
+            updated_paths=[published],
+            git_executable="git",
+            git_push=True,
+            runner=_make_runner(
+                [
+                    subprocess.CompletedProcess(["git"], 0, "", ""),
+                    subprocess.CompletedProcess(["git"], 1, "", ""),
+                    subprocess.CompletedProcess(["git"], 0, "", ""),
+                    subprocess.CompletedProcess(["git"], 1, "", "non-fast-forward"),
+                ]
+            ),
+        )
+
+    # Upfront run_local_workshop_sync argument validation guards
+    with pytest.raises(ValueError, match="Unsupported sync_scope"):
+        local_sync_mod.run_local_workshop_sync(sync_scope="invalid")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="git_push=True requires git_commit=True"):
+        local_sync_mod.run_local_workshop_sync(git_push=True, git_commit=False)
+    with pytest.raises(ValueError, match="strict_smoke_probe=True requires smoke_probe=True"):
+        local_sync_mod.run_local_workshop_sync(strict_smoke_probe=True, smoke_probe=False)
+    with pytest.raises(ValueError, match="Unsupported target_edition"):
+        local_sync_mod.run_local_workshop_sync(target_edition="spring")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="Unsupported layout"):
+        local_sync_mod.run_local_workshop_sync(layout="tar")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="Invalid Git branch filter"):
+        local_sync_mod.run_local_workshop_sync(branch="--flag")

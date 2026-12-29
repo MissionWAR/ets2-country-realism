@@ -2325,3 +2325,131 @@ def test_scrub_sensitive_text_wr03_spaced_paths_literals_and_promods_zip(
     assert "custom root with spaces" not in scrubbed_literals.lower()
     assert "sub dir" not in scrubbed_literals.lower()
     assert "promods-me-v285.zip" not in scrubbed_literals.lower()
+
+
+def test_promods_sync_ledger_restamp_changelog_and_item_id_edge_branches(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cover directory-target, prefix-fallback, restamp, changelog, and item-ID guard branches."""
+    # Directory path rejected by load/write_local_promods_ledger
+    ledger_dir = tmp_path / "promods_dir"
+    ledger_dir.mkdir()
+    core_state = tmp_path / "published.json"
+    with pytest.raises(ValueError, match="not a regular file"):
+        promods_sync_mod.load_local_promods_ledger(ledger_dir, core_state_path=core_state)
+    with pytest.raises(ValueError, match="is a directory, not a file"):
+        promods_sync_mod.write_local_promods_ledger(
+            promods_sync_mod.LocalProModsLedger(), ledger_dir, core_state_path=core_state
+        )
+
+    # _derive_game_version_prefix fallback on non-numeric version
+    derive_prefix = promods_sync_mod._derive_game_version_prefix  # pyright: ignore[reportPrivateUsage]
+    assert derive_prefix("1.63.1.2s") == "1.63"
+    assert derive_prefix("invalid") == "1.62"
+
+    # restamp_promods_manifest_version structural guards
+    missing_ws = tmp_path / "missing_ws"
+    with pytest.raises(ValueError, match="Workshop directory does not exist"):
+        promods_sync_mod.restamp_promods_manifest_version(
+            missing_ws,
+            "1.62-2026.52",
+            expected_canonical_sha256="0" * 64,
+            baseline_dir=BASELINE_DIR,
+        )
+
+    ws = tmp_path / "ws_guards"
+    uni = ws / "universal"
+    uni.mkdir(parents=True)
+    with pytest.raises(ValueError, match=r"Missing universal/manifest\.sii"):
+        promods_sync_mod.restamp_promods_manifest_version(
+            ws,
+            "1.62-2026.52",
+            expected_canonical_sha256="0" * 64,
+            baseline_dir=BASELINE_DIR,
+        )
+
+    manifest = uni / "manifest.sii"
+    manifest.write_bytes(b"SiiNunit\n{\nother_unit : .x\n{\n}\n}\n")
+    with pytest.raises(ValueError, match="Missing mod_package unit"):
+        promods_sync_mod.restamp_promods_manifest_version(
+            ws,
+            "1.62-2026.52",
+            expected_canonical_sha256="0" * 64,
+            baseline_dir=BASELINE_DIR,
+        )
+
+    manifest.write_bytes(b'SiiNunit\n{\nmod_package : .p\n{\n\tauthor: "MissionWAR"\n}\n}\n')
+    with pytest.raises(ValueError, match="Missing package_version attribute"):
+        promods_sync_mod.restamp_promods_manifest_version(
+            ws,
+            "1.62-2026.52",
+            expected_canonical_sha256="0" * 64,
+            baseline_dir=BASELINE_DIR,
+        )
+
+    # Junction checks on universal/ and manifest.sii
+    uni_resolved = uni.resolve()
+    manifest_resolved = manifest.resolve()
+
+    def _is_uni_junc(p: Path) -> bool:
+        return p.resolve() == uni_resolved
+
+    def _is_manifest_junc(p: Path) -> bool:
+        return p.resolve() == manifest_resolved
+
+    with monkeypatch.context() as mp:
+        mp.setattr(promods_sync_mod, "is_dir_junction", _is_uni_junc)
+        with pytest.raises(ValueError, match="universal/ directory must not be a symlink"):
+            promods_sync_mod.restamp_promods_manifest_version(
+                ws,
+                "1.62-2026.52",
+                expected_canonical_sha256="0" * 64,
+                baseline_dir=BASELINE_DIR,
+            )
+    with monkeypatch.context() as mp:
+        mp.setattr(promods_sync_mod, "is_dir_junction", _is_manifest_junc)
+        with pytest.raises(ValueError, match=r"manifest\.sii must not be a symlink"):
+            promods_sync_mod.restamp_promods_manifest_version(
+                ws,
+                "1.62-2026.52",
+                expected_canonical_sha256="0" * 64,
+                baseline_dir=BASELINE_DIR,
+            )
+
+    # _read_optional_bundle_changelog guards
+    read_changelog = promods_sync_mod._read_optional_bundle_changelog  # pyright: ignore[reportPrivateUsage]
+    assert read_changelog(None, "summer") is None
+    assert read_changelog(tmp_path / "no_changelogs_dir", "summer") is None
+    cl_dir = tmp_path / "changelogs"
+    cl_dir.mkdir()
+    assert read_changelog(cl_dir, "summer") is None
+    cl_file = cl_dir / "CHANGELOG_SUMMER.md"
+    cl_file.write_bytes(b"# Summer\n")
+    assert read_changelog(cl_dir, "summer") == "# Summer\n"
+
+    cl_dir_resolved = cl_dir.resolve()
+    cl_file_resolved = cl_file.resolve()
+
+    def _is_cl_dir_junc(p: Path) -> bool:
+        return p.resolve() == cl_dir_resolved
+
+    def _is_cl_file_junc(p: Path) -> bool:
+        return p.resolve() == cl_file_resolved
+
+    with monkeypatch.context() as mp:
+        mp.setattr(promods_sync_mod, "is_dir_junction", _is_cl_dir_junc)
+        with pytest.raises(ValueError, match="Changelogs directory must not be a symlink"):
+            read_changelog(cl_dir, "summer")
+    with monkeypatch.context() as mp:
+        mp.setattr(promods_sync_mod, "is_dir_junction", _is_cl_file_junc)
+        with pytest.raises(ValueError, match="Bundle changelog file must not be a symlink"):
+            read_changelog(cl_dir, "summer")
+
+    # _validate_optional_item_id guards
+    val_id = promods_sync_mod._validate_optional_item_id  # pyright: ignore[reportPrivateUsage]
+    assert val_id(None, edition="summer") is None
+    assert val_id(3846827813, edition="summer") == 3846827813
+    for bad_id in (True, 0, -5):
+        with pytest.raises(ValueError, match="Invalid Workshop publishedfileid"):
+            val_id(bad_id, edition="summer")

@@ -6,9 +6,18 @@ import ast
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from ets2_realism.publish._io import is_dir_junction
-from ets2_realism.publish.vdf import MAX_CHANGENOTE_UTF8_BYTES, format_plain_text_changenote
+from ets2_realism.publish.vdf import (
+    MAX_CHANGENOTE_UTF8_BYTES,
+    WorkshopUpdateVdfSpec,
+    _tokenize_vdf,  # pyright: ignore[reportPrivateUsage]
+    _truncate_utf8_prefix,  # pyright: ignore[reportPrivateUsage]
+    format_plain_text_changenote,
+    parse_vdf_publishedfileid,
+    stage_workshop_contentfolder,
+)
 from ets2_realism.validate.workshop import (
     _is_dir_junction as validate_is_dir_junction,  # pyright: ignore[reportPrivateUsage]
 )
@@ -171,3 +180,142 @@ def test_zero_legacy_getattr_is_junction_fallbacks_in_src() -> None:
         "Legacy getattr(..., 'is_junction', ...) fallbacks must be replaced with "
         f"direct path.is_junction() calls; found: {offenders}"
     )
+
+
+def test_vdf_spec_changenote_truncation_and_tokenizer_edge_branches(tmp_path: Path) -> None:
+    """Cover VDF spec validators, UTF-8 truncation edge cases, and VDF parser error paths."""
+    with pytest.raises(ValidationError, match="contentfolder must not be empty"):
+        WorkshopUpdateVdfSpec(
+            publishedfileid=123456,
+            contentfolder=Path("   "),
+            changenote="Release",
+        )
+    with pytest.raises(ValidationError, match="empty or whitespace-only"):
+        WorkshopUpdateVdfSpec(
+            publishedfileid=123456,
+            contentfolder=tmp_path,
+            changenote="   \n  ",
+        )
+    with pytest.raises(ValidationError, match="exceeds limit"):
+        WorkshopUpdateVdfSpec(
+            publishedfileid=123456,
+            contentfolder=tmp_path,
+            changenote="A" * (MAX_CHANGENOTE_UTF8_BYTES + 1),
+        )
+
+    assert _truncate_utf8_prefix("hello", 0) == ""
+    assert _truncate_utf8_prefix("hello", 10) == "hello"
+
+    with pytest.raises(ValueError, match="max_bytes must be positive"):
+        format_plain_text_changenote("hello", max_bytes=0)
+
+    # Tiny max_bytes triggers suffix_bytes >= max_bytes fallback
+    tiny_out, tiny_trunc = format_plain_text_changenote("hello world", max_bytes=2)
+    assert tiny_trunc is True
+    assert tiny_out == ".."
+
+    # Multi-line truncation strips trailing blank lines before appending suffix
+    blank_trail_md = "Line 1\n\n" + ("B" * 80)
+    blank_out, blank_trunc = format_plain_text_changenote(blank_trail_md, max_bytes=60)
+    assert blank_trunc is True
+    assert blank_out.startswith("Line 1\n...")
+
+    # Single overly long line trims prefix and appends suffix
+    single_out, single_trunc = format_plain_text_changenote("X" * 80, max_bytes=20)
+    assert single_trunc is True
+    assert single_out.endswith("...")
+    assert len(single_out.encode("utf-8")) <= 20
+
+    # Tokenizer escape & syntax error branches
+    tokens = _tokenize_vdf(r'"k" "a\"b\\c\nd"')
+    assert tokens == [("str", "k"), ("str", 'a"b\\c\\nd')]
+    with pytest.raises(ValueError, match="Unterminated escape sequence"):
+        _tokenize_vdf('"abc\\')
+    with pytest.raises(ValueError, match="Unterminated quoted string"):
+        _tokenize_vdf('"abc')
+    with pytest.raises(ValueError, match="Unexpected character"):
+        _tokenize_vdf("bareword")
+
+    # parse_vdf_publishedfileid error branches
+    for bad_vdf, expected_msg in (
+        ('"other" { "publishedfileid" "1" }', "must begin with a 'workshopitem'"),
+        ('"workshopitem" { { "publishedfileid" "1" } }', "Expected quoted key"),
+        ('"workshopitem" { "publishedfileid" { } }', "Expected quoted string value"),
+        ('"workshopitem" { "publishedfileid" "1" } "extra"', "Malformed or trailing tokens"),
+        ('"workshopitem" { "appid" "227300" }', "strictly 1 'publishedfileid'"),
+        (
+            '"workshopitem" { "publishedfileid" "1" "publishedfileid" "2" }',
+            "strictly 1 'publishedfileid'",
+        ),
+        ('"workshopitem" { "publishedfileid" "abc" }', "non-numeric 'publishedfileid'"),
+        ('"workshopitem" { "publishedfileid" "0" }', "must be > 0"),
+    ):
+        with pytest.raises(ValueError, match=expected_msg):
+            parse_vdf_publishedfileid(bad_vdf)
+
+
+def test_stage_workshop_contentfolder_guard_error_branches(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cover symlink/junction, missing/empty file, and overlap guards in VDF staging."""
+    missing_src = tmp_path / "does_not_exist"
+    staging = tmp_path / "staging"
+    with pytest.raises(FileNotFoundError, match="does not exist"):
+        stage_workshop_contentfolder(missing_src, staging)
+
+    src = tmp_path / "src_ws"
+    src.mkdir()
+    with pytest.raises(ValueError, match="must not overlap"):
+        stage_workshop_contentfolder(src, src)
+    with pytest.raises(ValueError, match="must not overlap"):
+        stage_workshop_contentfolder(src, src / "nested")
+    with pytest.raises(ValueError, match="must not overlap"):
+        stage_workshop_contentfolder(src, tmp_path)
+
+    with pytest.raises(FileNotFoundError, match=r"Missing versions\.sii"):
+        stage_workshop_contentfolder(src, staging)
+
+    versions = src / "versions.sii"
+    versions.write_bytes(b"   \n")
+    with pytest.raises(ValueError, match=r"versions\.sii is empty"):
+        stage_workshop_contentfolder(src, staging)
+
+    versions.write_bytes(
+        b'SiiNunit\n{\npackage_version_info : .u { package_name: "universal" }\n}\n'
+    )
+    with pytest.raises(FileNotFoundError, match="Missing universal/"):
+        stage_workshop_contentfolder(src, staging)
+
+    uni = src / "universal"
+    uni.mkdir()
+    with pytest.raises(ValueError, match="universal/ directory is empty"):
+        stage_workshop_contentfolder(src, staging)
+
+    (uni / "manifest.sii").write_bytes(b"SiiNunit\n{\n}\n")
+    # Existing staging_dir is cleaned before restaging
+    staging.mkdir()
+    (staging / "stale.txt").write_bytes(b"stale")
+    staged_root, count, zip_sha = stage_workshop_contentfolder(src, staging, layout="dir")
+    assert staged_root == staging.resolve()
+    assert count == 2
+    assert zip_sha is None
+    assert not (staging / "stale.txt").exists()
+
+    # Junction guards on source_workshop_dir and staging_dir
+    src_resolved = src.resolve()
+    staging_resolved = staging.resolve()
+
+    def _is_src_junction(self: Path) -> bool:
+        return self.resolve() == src_resolved
+
+    def _is_staging_junction(self: Path) -> bool:
+        return self.resolve() == staging_resolved
+
+    monkeypatch.setattr(Path, "is_junction", _is_src_junction)
+    with pytest.raises(ValueError, match="Symlinks or junctions are not allowed as source"):
+        stage_workshop_contentfolder(src, staging)
+
+    monkeypatch.setattr(Path, "is_junction", _is_staging_junction)
+    with pytest.raises(ValueError, match="staging_dir must not be a symlink or junction"):
+        stage_workshop_contentfolder(src, staging)

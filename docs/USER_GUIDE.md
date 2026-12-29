@@ -70,8 +70,8 @@ uv tool install git+https://github.com/MissionWAR/ets2-country-realism.git
 pip install git+https://github.com/MissionWAR/ets2-country-realism.git
 
 # Alternative: install from a prebuilt local wheel (.whl)
-pip install ets2_country_realism-1.1.0-py3-none-any.whl
-# or: uv tool install ets2_country_realism-1.1.0-py3-none-any.whl
+pip install ets2_country_realism-2.1.0-py3-none-any.whl
+# or: uv tool install ets2_country_realism-2.1.0-py3-none-any.whl
 
 # Verify from any working directory
 ets2-realism --version

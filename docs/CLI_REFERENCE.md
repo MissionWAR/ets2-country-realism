@@ -2,7 +2,7 @@
 
 # CLI Reference (`ets2-realism`)
 
-Complete reference for the `ets2-realism` command-line interface (`ets2_realism.cli:main`, version `1.1.0`, single-sourced from `pyproject.toml`), covering all top-level commands, subcommands, flags, defaults, exit codes, and environment variables.
+Complete reference for the `ets2-realism` command-line interface (`ets2_realism.cli:main`, version `2.1.0`, single-sourced from `pyproject.toml`), covering all top-level commands, subcommands, flags, defaults, exit codes, and environment variables.
 
 ## Table of Contents
 
@@ -57,7 +57,7 @@ uv tool install git+https://github.com/MissionWAR/ets2-country-realism.git
 
 # Alternative: install with pip or from a prebuilt local wheel (.whl)
 pip install git+https://github.com/MissionWAR/ets2-country-realism.git
-pip install ets2_country_realism-1.1.0-py3-none-any.whl
+pip install ets2_country_realism-2.1.0-py3-none-any.whl
 ```
 
 For source checkouts / contributors, run `uv sync --locked` once and invoke commands with `uv run --offline ets2-realism ...` (note: `--offline` restricts `uv` package resolution, not HTTPS requests made by Python in `fetch` or `audit osm-speeds`).
@@ -88,7 +88,7 @@ For source checkouts / contributors, run `uv sync --locked` once and invoke comm
 
 | Option | Description |
 | --- | --- |
-| `--version` | Print `ets2-realism 1.1.0` and exit `0`. |
+| `--version` | Print `ets2-realism 2.1.0` and exit `0`. |
 | `-h`, `--help` | Show root or subcommand help and exit `0`. |
 
 Invoking `ets2-realism` (or any command group without a subcommand) prints usage help and exits `0`.

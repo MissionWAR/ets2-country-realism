@@ -2,6 +2,28 @@
 
 ## Shipped
 
+### v2.1 — Local ProMods Sync, Global 225-Country Coach Realism & Python 3.14 Branch Coverage (Shipped 2026-12-30)
+
+- **Tag:** `v2.1`
+- **Delivered:** Global `225/225` clean-room primary-statute Summer & Winter M3 Class III touring-coach (`bus`) speed-limit audit, zero-dependency unauthenticated Steam Web API post-upload smoke probe (`publish/smoke_probe.py`), zero-cloud-secret 4-edition local ProMods Workshop auto-sync (`publish/promods_sync.py` + PS 5.1 Windows launcher), Python `3.14` `sysmon` combined line+branch coverage CI alongside `compat-py312`, closure of all 3 minor v2.0 advisories, and atomic `2.1.0` version & doc synchronization.
+- **Scope:** Phases 15–18 (`4` phases, `21/21` plans, `45` tasks, `16/16` v2.1 requirements, `42/42` must-haves)
+- **Git Range:** `e882a42..7f13d76` (`177` commits since v2.0 merge `0efa804`, `314` files changed, `+35,775 / -1,968` lines, `2026-12-26` → `2026-12-29`)
+- **Codebase Size:** `100` source Python files (`42,542` LOC) + `64` test files (`61,397` LOC) — `0` new third-party PyPI dependencies (`uv.lock` self-version `1.1.0 -> 2.1.0` only)
+- **Audit Status:** Passed ([v2.1-MILESTONE-AUDIT.md](milestones/v2.1-MILESTONE-AUDIT.md)) — `16/16` requirements satisfied & `WIRED`, `4/4` phases verified & code-reviewed (`28/28` findings fixed, `0` open), `4/4` Nyquist validation docs compliant, `56/56` ASVS L2 threats closed (`0` open), `0` license-taint violations across `233` files, `1,205` offline tests passing at `89.91%` Python `3.14.6` `sysmon` combined line+branch coverage (`>= 85%` CI floor, `0` `CoverageWarning`) and `100%` passing un-instrumented on Python `3.12.13`, `38` cross-phase exports + `10/10` CLI/workflow surfaces wired, `4/4` E2E flows complete.
+- **Closeout Note (`verified_closeout`):** All `4/4` phases passed canonical verification (`15`–`18-VERIFICATION.md`, `15`–`18-UAT.md`), `audit-open` all clear (`0` open items, `0` carried forward). Note: Phase 18 includes one maintainer-approved override (`IN-01`, commit `e2f50b6`, accepted in `18-UAT.md`) inlining 1-line private `_is_dir_junction` wrappers directly to `path.is_junction()`.
+- **Archive:**
+  - [v2.1-ROADMAP.md](milestones/v2.1-ROADMAP.md)
+  - [v2.1-REQUIREMENTS.md](milestones/v2.1-REQUIREMENTS.md)
+  - [v2.1-MILESTONE-AUDIT.md](milestones/v2.1-MILESTONE-AUDIT.md)
+  - [v2.1-phases/](milestones/v2.1-phases/)
+- **Key Highlights:**
+  - **Global `225/225` Coach (`bus`) Speed-Limit Audit (Phase 15):** Audited all `170` remaining non-European territories (`22` ProMods ME/MA/TGS/EU-fringe + `148` Global Rest = `225/225`) with regional national ceilings (`KZ/IR/PK 110`, `US 70 mph`, `IN MoRTH`, French DOM parity, `AU ADR 65/00`, EAC/SADC regimes), 20-country ProMods non-EU 3-class `motorway.urban_limit` parity (`GL`/`PS` preserved at `50`), 3-dict `225/225` regression pins in `tests/test_coach_speed_limits.py`, `130`-entry clean-room `speed_audit_allowlist.json` (`0` unacknowledged live `bus` alerts), and synced ProMods/Combo `description.txt` + `docs/USER_GUIDE.md` §7 / `README.md` with Core untouched.
+  - **Post-Upload Steam Web API Smoke Probe (Phase 16):** Pure stdlib + Pydantic leaf `publish/smoke_probe.py` (`urllib.request` + `ssl`, `_NoRedirectHandler`, `<= 256 KiB` bounded reads, zero `STEAM_WEB_API_KEY`, preserving `publish/ -/-> {httpx, fetch}`), pre-TOTP capture & post-shred bounded polling in `publish/steamcmd.py`, backward-compatible `SteamCmdPublishReceipt.smoke_probe` (`schema_version: 1`), warn-by-default vs `--strict-smoke-probe`, standalone `ets2-realism publish smoke-probe` CLI + tri-state flags, sanitized telemetry in `workflow_summary.py`/`local_sync.py`, and warn-only `--smoke-probe` in `phase-a-release.yml` & `workshop-spike.yml`.
+  - **4-Edition Local ProMods Workshop Auto-Sync (Phase 17):** Profile-aware `prepare_steamcmd_upload(..., profile="promods")` + `--profile` CLI, gitignored `state/promods_published.local.json` (`LocalProModsLedger` v1) strictly isolated from Vanilla-only `state/published.json`, AST-pure `publish/promods_sync.py` with CLI-injected `ProModsBuildCallback` preserving `publish/ -/-> merge/`, 3-tier fail-closed `SHA256SUMS.txt` snapshot resolution, surgical weekly `SiiDocument` `manifest.sii` restamping, leak-free `<= 8,000`-byte ProMods changenotes, sequential 4-edition `publish local-sync` with Core-vs-ProMods isolation, and PS 5.1 `scripts/local_workshop_sync.ps1` with 8-key `$forbiddenKeys` & synced `docs/WORKSHOP_PUBLISHING.md`/`docs/CLI_REFERENCE.md`.
+  - **Python `3.14` `sysmon` Branch Coverage, v2.0 Advisories & `2.1.0` Release Polish (Phase 18):** Upgraded all 4 GitHub Actions workflows uniformly to Python `3.14` with `COVERAGE_CORE=sysmon`, `[tool.coverage.run] branch = true` (omitting hardcoded `core`), `--cov-branch --cov-fail-under=85` (`89.91%` empirical coverage across `1,205` offline tests) + parallel un-instrumented `compat-py312` job (`requires-python >= 3.12` / `py312` lint & typing locked), closed all 3 minor v2.0 advisories (`path.is_junction()`, glob-safe `_MD_ITALIC_ASTERISK_RE`, SteamCMD `curl` retries) and Phase 17 review edge cases, bumped `2.1.0` atomically across `pyproject.toml`/`__init__.py`/`uv.lock`, synced all 6 `USER_DOCS`, and verified standalone `ets2_country_realism-2.1.0-py3-none-any.whl` on both Python `3.14.6` and `3.12.13`.
+
+---
+
 ### v2.0 — Automated Workshop Publishing, Coach Realism & Patch Future-Proofing (Shipped 2026-12-26)
 
 - **Tag:** `v2.0`
@@ -69,4 +91,4 @@
 
 ---
 
-*Next milestone: Run `/gsd-new-milestone` when ready to plan the next release (e.g., v2.1 / v3.0).*
+*Next milestone: Run `/gsd-new-milestone` when ready to plan the next release (e.g., v2.2 / v3.0).*

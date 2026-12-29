@@ -804,7 +804,7 @@ def test_hi03_pkg_zip_mount_errors_root_links_and_duplicate_noncanonical_zip_ent
     def _fake_univ_junction(self: pathlib.Path) -> bool:
         return self.exists() and self.resolve() == univ_dir
 
-    monkeypatch.setattr(pathlib.Path, "is_junction", _fake_univ_junction, raising=False)
+    monkeypatch.setattr(pathlib.Path, "is_junction", _fake_univ_junction)
     r_dir_junc = validate_workshop_package(ws_link)
     assert r_dir_junc.ok is False
     assert "00003" in _issue_codes(r_dir_junc)

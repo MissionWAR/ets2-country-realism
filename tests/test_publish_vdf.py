@@ -18,12 +18,6 @@ from ets2_realism.publish.vdf import (
     parse_vdf_publishedfileid,
     stage_workshop_contentfolder,
 )
-from ets2_realism.validate.workshop import (
-    _is_dir_junction as validate_is_dir_junction,  # pyright: ignore[reportPrivateUsage]
-)
-from ets2_realism.vfs.dir_archive import (
-    _is_dir_junction as vfs_is_dir_junction,  # pyright: ignore[reportPrivateUsage]
-)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -145,24 +139,22 @@ def test_changenote_empty_whitespace_ordering_and_idempotency() -> None:
     assert plain_twice == plain_once
 
 
-def test_all_three_junction_helpers_delegate_directly_to_path_is_junction(
+def test_publish_io_is_dir_junction_delegates_directly_to_path_is_junction(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Verify all 3 subpackage junction helpers return False/True directly via Path.is_junction."""
+    """Verify publish._io.is_dir_junction returns False/True directly via Path.is_junction."""
     regular_dir = tmp_path / "regular"
     regular_dir.mkdir()
     junction_dir = tmp_path / "junction"
     junction_dir.mkdir()
     missing_path = tmp_path / "does_not_exist"
 
-    helpers = (is_dir_junction, validate_is_dir_junction, vfs_is_dir_junction)
-    for helper in helpers:
-        # Native False for regular directories and non-existent paths (idempotent)
-        assert helper(regular_dir) is False
-        assert helper(regular_dir) is False
-        assert helper(missing_path) is False
-        assert helper(missing_path) is False
+    # Native False for regular directories and non-existent paths (idempotent)
+    assert is_dir_junction(regular_dir) is False
+    assert is_dir_junction(regular_dir) is False
+    assert is_dir_junction(missing_path) is False
+    assert is_dir_junction(missing_path) is False
 
     junction_resolved = junction_dir.resolve()
 
@@ -171,11 +163,10 @@ def test_all_three_junction_helpers_delegate_directly_to_path_is_junction(
 
     monkeypatch.setattr(Path, "is_junction", _fake_is_junction)
 
-    for helper in helpers:
-        assert helper(junction_dir) is True
-        assert helper(junction_dir) is True
-        assert helper(regular_dir) is False
-        assert helper(regular_dir) is False
+    assert is_dir_junction(junction_dir) is True
+    assert is_dir_junction(junction_dir) is True
+    assert is_dir_junction(regular_dir) is False
+    assert is_dir_junction(regular_dir) is False
 
 
 def test_zero_legacy_getattr_is_junction_fallbacks_in_src() -> None:

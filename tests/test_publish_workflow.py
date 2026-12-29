@@ -1065,3 +1065,69 @@ def test_phase_a_and_spike_workflows_forward_warn_only_smoke_probe_without_alert
     close_if_slice = finalize_block[close_start:close_env]
     assert "smoke_probe" not in close_if_slice.lower()
     assert "smoke-probe" not in close_if_slice.lower()
+
+
+def test_all_workflows_pin_python_3_14_and_ci_compat_py312_guard() -> None:
+    """Enforce uniform Python 3.14 rollout across all workflows and ci.yml compat-py312 (D-01)."""
+    uniform_py314_workflows: tuple[tuple[Path, tuple[str, ...]], ...] = (
+        (
+            WORKFLOW_PATH,
+            (
+                "build-and-validate",
+                "publish-workshop-summer",
+                "publish-workshop-winter",
+                "finalize-release",
+            ),
+        ),
+        (
+            OSM_AUDIT_WORKFLOW_PATH,
+            ("osm-speed-audit",),
+        ),
+        (
+            WORKSHOP_SPIKE_WORKFLOW_PATH,
+            ("build-and-validate", "publish-sandbox"),
+        ),
+    )
+
+    for wf_path, job_names in uniform_py314_workflows:
+        wf_text = wf_path.read_text("utf-8")
+        assert "3.12" not in wf_text, (
+            f"Found leaked Python 3.12 reference in {wf_path.name}; all jobs must pin Python 3.14"
+        )
+        for job_name in job_names:
+            job_block = _extract_job_block(wf_text, job_name)
+            assert 'python-version: "3.14"' in job_block, (
+                f'Job {job_name!r} in {wf_path.name} must pin python-version: "3.14"'
+            )
+            assert 'UV_PYTHON: "3.14"' in job_block, (
+                f'Job {job_name!r} in {wf_path.name} must set UV_PYTHON: "3.14"'
+            )
+
+    ci_text = CI_WORKFLOW_PATH.read_text("utf-8")
+    quality_block = _extract_job_block(ci_text, "quality")
+    for required_quality in (
+        'python-version: "3.14"',
+        'UV_PYTHON: "3.14"',
+        "COVERAGE_CORE: sysmon",
+        "--cov-branch",
+        "--cov-fail-under=85",
+        "--python 3.14",
+    ):
+        assert required_quality in quality_block, (
+            f"Missing required Python 3.14 quality token {required_quality!r} in ci.yml"
+        )
+    assert "3.12" not in quality_block
+
+    compat_block = _extract_job_block(ci_text, "compat-py312")
+    for required_compat in (
+        'python-version: "3.12"',
+        'UV_PYTHON: "3.12"',
+        "--python 3.12",
+    ):
+        assert required_compat in compat_block, (
+            f"Missing required Python 3.12 compat token {required_compat!r} in ci.yml compat-py312"
+        )
+    for forbidden_compat in ("--cov", "--cov-branch", "COVERAGE_CORE"):
+        assert forbidden_compat not in compat_block, (
+            f"Forbidden coverage token {forbidden_compat!r} in ci.yml compat-py312"
+        )

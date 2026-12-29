@@ -2,6 +2,44 @@
 
 *A living document updated after each milestone. Lessons feed forward into future planning.*
 
+## Milestone: v2.1 — Local ProMods Sync, Global 225-Country Coach Realism & Python 3.14 Branch Coverage
+
+**Shipped:** 2026-12-30
+**Phases:** 4 (Phases 15–18) | **Plans:** 21 | **Tasks:** 45
+
+### What Was Built
+- **Phase 15 (Global 225/225 Coach `bus` Speed-Limit Audit):** Audited all `170` remaining non-European registry territories (`22` ProMods ME/MA/TGS/EU-fringe + `148` Global Rest = `225/225` total) from clean-room primary statutes with regional national ceilings (`KZ/IR/PK 110`, `US 70 mph`, `IN MoRTH`, French DOM parity, `AU ADR 65/00`, EAC/SADC regimes), aligned 3-class `motorway.urban_limit` parity on `20` motorway-bearing ProMods non-EU territories (`GL`/`PS` preserved at `50`), locked `225/225` 3-dict regression pins in `tests/test_coach_speed_limits.py` + `130`-entry `speed_audit_allowlist.json` (`0` unacknowledged `bus` alerts, `0` taint violations), and synced ProMods/Combo `description.txt`, `docs/USER_GUIDE.md` §7, and `README.md` with Core untouched.
+- **Phase 16 (Post-Upload Steam Web API Smoke Probe `PUB-V2X-01`):** Built pure stdlib + Pydantic leaf `src/ets2_realism/publish/smoke_probe.py` (`urllib.request` + `ssl`, `_NoRedirectHandler`, `<= 256 KiB` bounded reads, zero `STEAM_WEB_API_KEY`, preserving `publish/ -/-> {httpx, fetch}`), wired pre-TOTP baseline capture and post-shred bounded polling into `publish/steamcmd.py` and `publish/local_sync.py` with backward-compatible `SteamCmdPublishReceipt.smoke_probe` (`schema_version: 1`), added standalone `ets2-realism publish smoke-probe` CLI + tri-state `--smoke-probe`/`--no-smoke-probe`/`--strict-smoke-probe` flags, sanitized telemetry in `workflow_summary.py`, and forwarded warn-only `--smoke-probe` in `phase-a-release.yml` & `workshop-spike.yml`.
+- **Phase 17 (4-Edition Local ProMods Workshop Auto-Sync):** Added profile-aware `prepare_steamcmd_upload(..., profile="promods")` + `--profile` CLI, isolated ProMods sync state in gitignored `state/promods_published.local.json` (`LocalProModsLedger` v1) strictly outside frozen 4-file `LOCAL_SYNC_ALLOWLISTED_GIT_FILES`, built AST-pure `publish/promods_sync.py` with CLI-injected `ProModsBuildCallback` preserving `publish/ -/-> merge/`, 3-tier fail-closed `SHA256SUMS.txt` snapshot resolution, surgical weekly `SiiDocument` `manifest.sii` restamping, leak-free `<= 8,000`-byte ProMods changenotes, sequential 4-edition `publish local-sync` with Core-vs-ProMods isolation, and PS 5.1 `scripts/local_workshop_sync.ps1` with 8-key `$forbiddenKeys` & synced `docs/WORKSHOP_PUBLISHING.md`/`docs/CLI_REFERENCE.md`.
+- **Phase 18 (Python 3.14 `sysmon` Branch Coverage, v2.0 Advisories & `2.1.0` Release Polish):** Upgraded all 4 GitHub Actions workflows uniformly to Python `3.14` with `COVERAGE_CORE=sysmon`, `[tool.coverage.run] branch = true` (omitting hardcoded `core`), `--cov-branch --cov-fail-under=85` (`89.91%` empirical combined line+branch coverage across `1,205` offline tests, `0` `CoverageWarning`), added parallel lightweight un-instrumented `compat-py312` job (`requires-python = ">=3.12"`, `ruff`/`basedpyright` `py312` locked), closed all 3 minor v2.0 advisories (`path.is_junction()`, ReDoS-safe glob-preserving `_MD_ITALIC_ASTERISK_RE`, bounded SteamCMD `curl` retries) + Phase 17 review edge cases, bumped `2.1.0` atomically across `pyproject.toml`/`__init__.py`/`uv.lock` (self-version-only), synced all 6 `USER_DOCS`, and verified standalone `2.1.0` wheels on both Python `3.14.6` and `3.12.13`.
+
+### What Worked
+- **AST DAG preservation via CLI dependency injection (`ProModsBuildCallback`) and stdlib leaves (`publish/smoke_probe.py`):** Enabled complex cross-layer capabilities (ProMods rebuilding from `local-sync`, unauthenticated Steam Web API probing) with `0` new third-party dependencies and `0` AST isolation wall relaxations.
+- **Unit-tests-first branch-gap closure on Python `3.14` `sysmon`:** Measuring empirical branch coverage first (`89.28%` baseline) and closing `73` missing branches purely via `6` offline unit tests pushed combined line+branch coverage to `89.91%` (`+4.91pp` above the `85%` CI floor) with zero `# pragma: no cover` crutches and zero `src/` edits.
+- **Immediate post-phase security + deep code review + UAT + Nyquist discipline:** Every phase closed `100%` of ASVS L2 threats (`56/56`) and code-review findings (`28/28`) cleanly before moving on, yielding a clean `verified_closeout` (`4/4` phases passed, `16/16` requirements, `4/4` E2E flows, `4/4` Nyquist compliant) with zero inserted debt-closure phase needed.
+- **Windows PowerShell 5.1 batched non-interactive test harness (`_run_pwsh_redirected()`):** Running multi-subcase scriptblocks via redirected temp files kept PS 5.1 launcher tests deterministic, fast, and flake-free.
+
+### What Was Inefficient
+- **Cross-phase file-digest staleness & deferred Nyquist refresh prior to initial audit:** Editing shared modules (`publish/`, `cli/`, `docs/`) across Phases 16–18 invalidated earlier phase verification digests (`#4682`), and Phase 15/17 Nyquist validation docs plus Phase 17's 3 end-of-phase human checks were finalized only during audit remediation rather than immediately after Phase 17.
+- **Long Phase 18 branch-coverage iteration (`94 min` on `18-04`):** Iterating full-suite branch coverage runs on Windows took noticeable wall time before isolating targeted module runs.
+
+### Patterns Established
+- **Top-of-DAG CLI DI adapter (`_build_promods_for_local_sync`):** Keeps `publish/` strictly decoupled from `merge/` while enforcing validated frozen outputs (`ProModsBuildOutput(validation_ok=True)`).
+- **Private gitignored local ledgers (`state/promods_published.local.json`) paired with frozen Git allowlists (`LOCAL_SYNC_ALLOWLISTED_GIT_FILES`):** Guarantees private local machine state and ProMods pack inventories can never leak into tracked public Git history.
+- **Dual-Python CI split (`quality` on Python `3.14` `sysmon` `--cov-branch` + un-instrumented `compat-py312`):** Unlocks native PEP 669 branch coverage without sacrificing minimum-supported Python `3.12` compatibility or emitting `no-sysmon` warnings.
+- **Dynamic `tomllib` version assertions + `USER_DOCS` legacy-version bans:** Eliminates hardcoded version drift across test suites and docs on future releases.
+
+### Key Lessons
+1. Complete end-of-phase human UAT items and Nyquist validation reconciliation before advancing to the next phase so milestone audits pass on the very first run.
+2. When targeting branch coverage gaps under `sysmon`, run targeted module tests during the red/green loop and reserve the full `1,205`-test `--cov-branch` sweep for final verification.
+3. Keep `pyproject.toml` free of hardcoded `core = "sysmon"` when supporting Python `3.12` alongside `3.14` — inject `COVERAGE_CORE=sysmon` in CI / dev commands so `3.12` stays warning-free.
+
+### Cost Observations
+- Execution cadence averaged `~21 min/plan` across 21 plans (`~7.3h` across Phases 15–18, including 170-territory statutory research and full-suite Python 3.14 branch-coverage closure).
+- Zero third-party dependency additions maintained across both `v2.0` and `v2.1` (`uv.lock` self-version bump `1.1.0 -> 2.1.0` only).
+
+---
+
 ## Milestone: v2.0 — Automated Workshop Publishing, Coach Realism & Patch Future-Proofing
 
 **Shipped:** 2026-12-26
@@ -90,6 +128,7 @@
 | v1.0 | 21 | 5 (1–5) | Established clean-room VFS/SII engine, 3-tier global pipeline, ProMods/combo composer, and Phase A CI |
 | v1.1 | 27 | 5 (6–10) | Added deep code reviews, ASVS L2 security audits, SHA-256 session fixtures, `sysmon` coverage gate, and SHA-pinned CI |
 | v2.0 | 27 | 5 (11–14.1) | Added zero-dep SteamCMD Phase B + local sync, Coach audit, patch drift/refresh CLI, immediate Nyquist/security gates, and pre-ship debt-closure phase |
+| v2.1 | 21 | 4 (15–18) | Added 225/225 Coach audit, zero-dep Steam Web API smoke probe, 4-edition local ProMods auto-sync via CLI DI, and Python 3.14 `sysmon` branch coverage + `compat-py312` (`verified_closeout`, no debt phase needed) |
 
 ### Cumulative Quality
 
@@ -98,6 +137,7 @@
 | v1.0 | ~640 | Baseline (unmeasured in CI) | 26,090 / 21,978 |
 | v1.1 | 843+ (+30 live canaries) | 90.54% (`sysmon`, `>= 85%` CI floor) | 28,097 / 30,372 |
 | v2.0 | 1,053 (+35 live/local) | 91.56% (`sysmon`, `>= 85%` CI floor) | 39,187 / 50,548 |
+| v2.1 | 1,205 (+35 live/local) | 89.91% (`3.14` `sysmon` line+branch, `>= 85%` CI floor) | 42,542 / 61,397 |
 
 ### Top Lessons (Verified Across Milestones)
 

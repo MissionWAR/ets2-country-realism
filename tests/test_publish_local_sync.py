@@ -1922,23 +1922,41 @@ def test_windows_local_sync_ps1_rejects_missing_config_non_object_json_and_typos
 
 
 def _write_stub_uv_cmd(bin_dir: Path) -> Path:
-    """Create a fast stub uv.cmd recording received argv lines to ETS2R_STUB_UV_OUT."""
+    """Create a fast cross-platform stub uv shim recording argv lines to ETS2R_STUB_UV_OUT."""
+    import os
+
     bin_dir.mkdir(parents=True, exist_ok=True)
-    uv_cmd = bin_dir / "uv.cmd"
-    uv_cmd.write_text(
-        "@echo off\r\n"
-        'if "%ETS2R_STUB_UV_OUT%"=="" exit /b 99\r\n'
-        '> "%ETS2R_STUB_UV_OUT%" type nul\r\n'
-        ":loop\r\n"
-        'if "%~1"=="" goto done\r\n'
-        '>> "%ETS2R_STUB_UV_OUT%" echo %~1\r\n'
-        "shift\r\n"
-        "goto loop\r\n"
-        ":done\r\n"
-        "exit /b 0\r\n",
+    if os.name == "nt":
+        uv_cmd = bin_dir / "uv.cmd"
+        uv_cmd.write_text(
+            "@echo off\r\n"
+            'if "%ETS2R_STUB_UV_OUT%"=="" exit /b 99\r\n'
+            '> "%ETS2R_STUB_UV_OUT%" type nul\r\n'
+            ":loop\r\n"
+            'if "%~1"=="" goto done\r\n'
+            '>> "%ETS2R_STUB_UV_OUT%" echo %~1\r\n'
+            "shift\r\n"
+            "goto loop\r\n"
+            ":done\r\n"
+            "exit /b 0\r\n",
+            encoding="ascii",
+        )
+        return uv_cmd
+
+    uv_sh = bin_dir / "uv"
+    uv_sh.write_text(
+        "#!/bin/sh\n"
+        'if [ -z "${ETS2R_STUB_UV_OUT:-}" ]; then exit 99; fi\n'
+        ': > "$ETS2R_STUB_UV_OUT"\n'
+        'for arg in "$@"; do\n'
+        '  printf "%s\\n" "$arg" >> "$ETS2R_STUB_UV_OUT"\n'
+        "done\n"
+        "exit 0\n",
         encoding="ascii",
+        newline="\n",
     )
-    return uv_cmd
+    uv_sh.chmod(0o755)
+    return uv_sh
 
 
 def test_windows_local_sync_ps1_promods_and_smoke_probe_precedence_and_guards(

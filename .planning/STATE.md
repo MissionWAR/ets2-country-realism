@@ -5,17 +5,17 @@ milestone_name: Local ProMods Sync, Global 225-Country Coach Realism & Python 3.
 current_phase: 18
 current_phase_name: Python 3.14 `sysmon` Branch Coverage, v2.0 Advisories & `2.1.0` Release Polish
 status: executing
-stopped_at: Completed 18-03-PLAN.md
-last_updated: "2026-12-29T11:09:06.968Z"
+stopped_at: Completed 18-04-PLAN.md
+last_updated: "2026-12-29T12:47:54.521Z"
 last_activity: 2026-12-29
-last_activity_desc: Completed 18-02-PLAN.md (Phase 17 CR-01 & WR-01..WR-05 regression tests / PY314-01)
-state_head: 3ccad2a4c5c7e333a291422647cabd0b6a5b2ad3
+last_activity_desc: Completed 18-04-PLAN.md (Python 3.14 sysmon branch coverage 89.91% & Python 3.12 compat / PY314-01, PY314-02)
+state_head: 2656cfdcb2aa7b17f615d638e568e8274e7f7dea
 progress:
   total_phases: 4
   completed_phases: 3
   total_plans: 21
-  completed_plans: 19
-  percent: 90
+  completed_plans: 20
+  percent: 95
 ---
 
 # Project State
@@ -30,11 +30,11 @@ See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-12-29), [.planning/ROADMAP
 ## Current Position
 
 Phase: ETS2R-18 (Python 3.14 `sysmon` Branch Coverage, v2.0 Advisories & `2.1.0` Release Polish) — EXECUTING
-Plan: 4 of 5
+Plan: 5 of 5
 Status: Executing Phase ETS2R-18
-Last activity: 2026-12-29 — Completed 18-02-PLAN.md (Phase 17 CR-01 & WR-01..WR-05 regression tests)
+Last activity: 2026-12-29 — Completed 18-04-PLAN.md (Python 3.14 sysmon branch coverage 89.91% & Python 3.12 compat)
 
-Progress: [█████████░] 90%
+Progress: [█████████░] 95%
 
 ## Performance Metrics
 
@@ -71,6 +71,7 @@ Progress: [█████████░] 90%
 | Phase ETS2R-18 P01 | 13min | 3 tasks | 7 files |
 | Phase ETS2R-18 P02 | 24min | 2 tasks | 2 files |
 | Phase 18 P03 | 9min | 3 tasks | 7 files |
+| Phase 18 P04 | 94min | 2 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -112,6 +113,7 @@ Key v2.1 architectural decisions locked during research/roadmapping:
 - [Phase ETS2R-18]: Simplified all 3 Python < 3.12 getattr(..., 'is_junction', None) helpers (publish/_io.py, validate/workshop.py, vfs/dir_archive.py) to direct path.is_junction() while preserving independent 1-line subpackage helpers and AST DAG walls (18-01)
 - [Phase ETS2R-18]: Used a single batched PowerShell scriptblock harness via _run_pwsh_redirected() for WR-04/WR-05 so explicit -Switch:$false overrides evaluate natively while running all 6 subcases in one pwsh invocation (18-02)
 - [Phase 18]: Set job-level UV_PYTHON: '3.14' across every job in phase-a-release.yml, osm-speed-audit.yml, and workshop-spike.yml alongside ci.yml quality/compat-py312
+- [Phase 18]: Closed 73 missing branches and 85 missing statements across publish/{vdf,promods_sync,local_sync,smoke_probe} and validate/{workshop,_contents,_manifest} purely via 6 offline unit tests (89.28% -> 89.91% Python 3.14 sysmon line+branch coverage, zero pragmas or src/ changes, 1,205/1,205 passing on both Python 3.14.6 and Python 3.12.13)
 
 ### Pending Todos
 
@@ -119,7 +121,7 @@ Key v2.1 architectural decisions locked during research/roadmapping:
 
 ### Blockers/Concerns
 
-- *(none — Phase 17 `17-REVIEW-FIX.md` edge cases `CR-01` & `WR-01`–`WR-05` are now regression-locked in `18-02`; empirical Python 3.14 combined line+branch coverage % will be measured in Wave 2/3 (`18-03`/`18-04`) to target `>= 87%` against the `85%` CI floor)*
+- *(none — empirical Python 3.14.6 sysmon combined line+branch coverage reached 89.91% [90% display, +4.91pp above 85% CI floor, 0 CoverageWarning] and all 1,205 offline tests pass un-instrumented on Python 3.12.13)*
 
 ## Deferred Items
 
@@ -129,7 +131,7 @@ Key v2.1 architectural decisions locked during research/roadmapping:
 
 ## Session Continuity
 
-Last session: 2026-12-29T11:09:06.283Z
-Stopped at: Completed 18-03-PLAN.md
+Last session: 2026-12-29T12:47:53.864Z
+Stopped at: Completed 18-04-PLAN.md
 Resume file: None
-Next action: Execute 18-03-PLAN.md (Wave 2)
+Next action: Execute 18-05-PLAN.md (Wave 4)

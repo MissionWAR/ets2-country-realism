@@ -31,8 +31,8 @@ Requirements for milestone v2.1. Each maps to exactly one roadmap phase (continu
 
 ### Python 3.14 `sysmon` Branch Coverage & v2.1.0 Release Polish (`PY314`)
 
-- [ ] **PY314-01**: Primary CI `quality` job in `.github/workflows/ci.yml` upgrades to Python `3.14` with `COVERAGE_CORE=sysmon`, `[tool.coverage.run] branch = true` (omitting hardcoded `core = "sysmon"` in `pyproject.toml`), `--cov-branch --cov-fail-under=85`, and Python `3.14` external-CWD wheel smoke test, backed by targeted branch-gap tests keeping combined line+branch coverage comfortably above the floor (`>= 87%` target)
-- [ ] **PY314-02**: Lightweight `compat-py312` job in `.github/workflows/ci.yml` runs offline `pytest` (un-instrumented, no `--cov`) and external-CWD wheel smoke test on Python `3.12`, while `requires-python = ">=3.12"`, `ruff.target-version = "py312"`, and `basedpyright.pythonVersion = "3.12"` stay locked to prevent 3.13/3.14-only regressions
+- [x] **PY314-01**: Primary CI `quality` job in `.github/workflows/ci.yml` upgrades to Python `3.14` with `COVERAGE_CORE=sysmon`, `[tool.coverage.run] branch = true` (omitting hardcoded `core = "sysmon"` in `pyproject.toml`), `--cov-branch --cov-fail-under=85`, and Python `3.14` external-CWD wheel smoke test, backed by targeted branch-gap tests keeping combined line+branch coverage comfortably above the floor (`>= 87%` target)
+- [x] **PY314-02**: Lightweight `compat-py312` job in `.github/workflows/ci.yml` runs offline `pytest` (un-instrumented, no `--cov`) and external-CWD wheel smoke test on Python `3.12`, while `requires-python = ">=3.12"`, `ruff.target-version = "py312"`, and `basedpyright.pythonVersion = "3.12"` stay locked to prevent 3.13/3.14-only regressions
 - [x] **PY314-03**: All 3 minor v2.0 advisory items are closed with regression tests: `publish/_io.py:is_dir_junction()` & `validate/workshop.py:_is_dir_junction()` call `path.is_junction()` directly; `publish/vdf.py:_MD_ITALIC_ASTERISK_RE` preserves `*` in extension globs like `(*.sii) and (*.sui)`; and `.github/workflows/phase-a-release.yml` adds `--retry 3 --retry-delay 5 --max-time 60` to both SteamCMD `curl` downloads
 - [ ] **PY314-04**: Package version bumps atomically to `2.1.0` across `pyproject.toml`, `src/ets2_realism/__init__.py`, `uv.lock` (self-version sync only, zero third-party/GPL changes), hardcoded `"1.1.0"` test assertions refactored to read `pyproject.toml` dynamically, and all `tests/test_docs_sync.py`-guarded docs synchronized to v2.1
 
@@ -79,8 +79,8 @@ Which phases cover which requirements. Updated during roadmap creation.
 | PMSYNC-03 | Phase 17 | Complete |
 | PMSYNC-04 | Phase 17 | Complete |
 | PMSYNC-05 | Phase 17 | Complete |
-| PY314-01 | Phase 18 | Pending |
-| PY314-02 | Phase 18 | Pending |
+| PY314-01 | Phase 18 | Complete |
+| PY314-02 | Phase 18 | Complete |
 | PY314-03 | Phase 18 | Complete |
 | PY314-04 | Phase 18 | Pending |
 

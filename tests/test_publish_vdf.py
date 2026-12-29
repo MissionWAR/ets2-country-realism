@@ -53,6 +53,12 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
             "Updated *.sui and def/country/*.sii files.",
         ),
         (r"path\*.sui and path\*.sii", r"path\*.sui and path\*.sii"),
+        ("def/country/**/*.sui", "def/country/**/*.sui"),
+        ("**/*.sii", "**/*.sii"),
+        ("**/*.sii and **/*.sui", "**/*.sii and **/*.sui"),
+        ("**/*.sii and def/country/**", "**/*.sii and def/country/**"),
+        (r"path\**\*.sii and path\**\*.sui", r"path\**\*.sii and path\**\*.sui"),
+        ("2 ** 3 ** 4", "2 ** 3 ** 4"),
         ("2 * 3 * 4", "2 * 3 * 4"),
         ("2*3*4", "2*3*4"),
         (
@@ -70,6 +76,12 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
         ("*foo-bar*", "foo-bar"),
         ("*a*", "a"),
         ("***bold italic***", "bold italic"),
+        ("**bold text** and **a**", "bold text and a"),
+        ("**bold with *italic* inside**", "bold with italic inside"),
+        (
+            "Updated **Summer** files in def/country/**/*.sui and **/*.sii.",
+            "Updated Summer files in def/country/**/*.sui and **/*.sii.",
+        ),
         ("Multiple *a* and *b* and *c* spans", "Multiple a and b and c spans"),
         (
             "Leading *italic*, middle (*tag*), trailing *end*!",

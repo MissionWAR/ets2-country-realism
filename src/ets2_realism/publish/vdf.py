@@ -39,6 +39,9 @@ _MD_LINK_RE: Final[re.Pattern[str]] = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
 _MD_HEADING_RE: Final[re.Pattern[str]] = re.compile(r"^\s*#{1,6}\s+(.*?)(?:\s+#+\s*)?$")
 _MD_BLOCKQUOTE_RE: Final[re.Pattern[str]] = re.compile(r"^\s*>\s?")
 _MD_BULLET_RE: Final[re.Pattern[str]] = re.compile(r"^\s*[*+]\s+")
+_MD_BOLD_ASTERISK_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?<![/\\])\*\*((?![\s/\\])(?:(?!\*\*).)+?(?<=[^\s/\\])|\s+)\*\*(?![/\\])"
+)
 _MD_BOLD_UNDERSCORE_RE: Final[re.Pattern[str]] = re.compile(r"__(?=\S)(.+?)(?<=\S)__")
 _MD_ITALIC_ASTERISK_RE: Final[re.Pattern[str]] = re.compile(
     r"(?<![\w/\\*-])\*(?![\s.])([^*\n]+?)(?<=[^\s/\\*])\*(?![\w/\\*-]|\.\w)"
@@ -177,7 +180,7 @@ def format_plain_text_changenote(
         else:
             line = _MD_BULLET_RE.sub("- ", line)
         line = line.replace("`", "")
-        line = line.replace("**", "")
+        line = _MD_BOLD_ASTERISK_RE.sub(r"\1", line)
         line = _MD_ITALIC_ASTERISK_RE.sub(r"\1", line)
         line = _MD_BOLD_UNDERSCORE_RE.sub(r"\1", line)
         cleaned_lines.append(line.rstrip())

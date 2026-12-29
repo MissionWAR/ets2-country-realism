@@ -535,6 +535,43 @@ def test_zero_gpl_dependencies_in_lockfile_and_metadata() -> None:
     assert direct_runtime <= audited_direct
 
 
+def _extract_job_block(yaml_text: str, job_name: str) -> str:
+    """Slice a top-level job block (2-space indented under ``jobs:``) out of a workflow YAML."""
+    lines = yaml_text.splitlines()
+    jobs_idx: int | None = None
+    for idx, line in enumerate(lines):
+        if re.match(r"^jobs:\s*(?:#.*)?$", line):
+            jobs_idx = idx
+            break
+    assert jobs_idx is not None, "Workflow YAML is missing top-level 'jobs:' section"
+
+    target_header = f"  {job_name}:"
+    start_idx: int | None = None
+    for idx in range(jobs_idx + 1, len(lines)):
+        line = lines[idx]
+        if line and not line.startswith(" ") and not line.startswith("#"):
+            break
+        if line.startswith(target_header) and (
+            len(line) == len(target_header) or line[len(target_header)].isspace()
+        ):
+            start_idx = idx
+            break
+    assert start_idx is not None, f"Missing job {job_name!r} under top-level 'jobs:' section"
+
+    end_idx = len(lines)
+    sibling_job_re = re.compile(r"^  [A-Za-z0-9_-]+:\s*(?:#.*)?$")
+    for idx in range(start_idx + 1, len(lines)):
+        line = lines[idx]
+        if line and not line.startswith(" ") and not line.startswith("#"):
+            end_idx = idx
+            break
+        if sibling_job_re.match(line):
+            end_idx = idx
+            break
+
+    return "\n".join(lines[start_idx:end_idx])
+
+
 def test_ci_workflow_configuration() -> None:
     ci_path = REPO_ROOT / ".github" / "workflows" / "ci.yml"
     assert ci_path.is_file(), ".github/workflows/ci.yml must exist"
@@ -543,6 +580,7 @@ def test_ci_workflow_configuration() -> None:
     assert not raw_bytes.startswith(b"\xef\xbb\xbf")
     assert b"\r\n" not in raw_bytes
     assert b"\r" not in raw_bytes
+    assert raw_bytes.endswith(b"\n")
 
     ci_text = raw_bytes.decode("utf-8")
 
@@ -553,33 +591,18 @@ def test_ci_workflow_configuration() -> None:
     uses_values = [
         match.group(1) for line in ci_text.splitlines() if (match := uses_line_re.match(line))
     ]
-    assert len(uses_values) >= 2, f"Expected >= 2 pinned uses: entries, got {uses_values!r}"
+    assert len(uses_values) >= 4, f"Expected >= 4 pinned uses: entries, got {uses_values!r}"
     for uses_value in uses_values:
         assert pinned_sha_re.match(uses_value) is not None, (
             f"Unpinned or malformed action reference in ci.yml: {uses_value!r}"
         )
 
-    required_fragments = (
-        "permissions:",
-        "contents: read",
-        "persist-credentials: false",
-        "ubuntu-latest",
-        "timeout-minutes: 15",
-        "actions/checkout@",
-        "astral-sh/setup-uv@",
-        "uv sync --locked",
-        "uv run ruff check",
-        "uv run ruff format --check",
-        "uv run basedpyright",
-        "COVERAGE_CORE: sysmon",
-        "not live_network and not local_ets2 and not local_promods",
-        "--cov=ets2_realism",
-        "--cov-report=term-missing:skip-covered",
-        "--cov-fail-under=85",
-        "--no-cov-on-fail",
-        "ets2-realism audit taint",
-        "uv build --wheel --no-build-isolation --offline",
-        "--out-dir dist-wheel",
+    assert "permissions:" in ci_text
+    assert "contents: read" in ci_text
+    assert "contents: write" not in ci_text
+    assert "pull-requests: write" not in ci_text
+
+    wheel_smoke_commands = (
         "uv venv",
         "uv sync --locked --offline --no-dev --no-install-project",
         "uv pip install",
@@ -593,11 +616,73 @@ def test_ci_workflow_configuration() -> None:
             "--mod-dir empty_mod --dry-run --json"
         ),
     )
-    for fragment in required_fragments:
-        assert fragment in ci_text, f"Missing required ci.yml fragment: {fragment!r}"
 
-    assert "contents: write" not in ci_text
-    assert "pull-requests: write" not in ci_text
+    quality_block = _extract_job_block(ci_text, "quality")
+    quality_required = (
+        "runs-on: ubuntu-latest",
+        "timeout-minutes: 15",
+        "persist-credentials: false",
+        "actions/checkout@",
+        "astral-sh/setup-uv@",
+        'python-version: "3.14"',
+        'UV_PYTHON: "3.14"',
+        "uv sync --locked",
+        "uv run ruff check",
+        "uv run ruff format --check",
+        "uv run basedpyright",
+        "COVERAGE_CORE: sysmon",
+        "not live_network and not local_ets2 and not local_promods",
+        "--cov=ets2_realism",
+        "--cov-branch",
+        "--cov-report=term-missing:skip-covered",
+        "--cov-fail-under=85",
+        "--no-cov-on-fail",
+        "ets2-realism audit taint",
+        "uv build --wheel --no-build-isolation --offline",
+        "--out-dir dist-wheel",
+        "--python 3.14",
+        *wheel_smoke_commands,
+    )
+    for fragment in quality_required:
+        assert fragment in quality_block, f"Missing required ci.yml quality fragment: {fragment!r}"
+    assert 'python-version: "3.12"' not in quality_block
+    assert "--python 3.12" not in quality_block
+
+    compat_block = _extract_job_block(ci_text, "compat-py312")
+    compat_required = (
+        "runs-on: ubuntu-latest",
+        "timeout-minutes: 15",
+        "permissions:",
+        "contents: read",
+        "persist-credentials: false",
+        "actions/checkout@",
+        "astral-sh/setup-uv@",
+        'python-version: "3.12"',
+        'UV_PYTHON: "3.12"',
+        "uv sync --locked",
+        "not live_network and not local_ets2 and not local_promods",
+        "uv build --wheel --no-build-isolation --offline",
+        "--out-dir dist-wheel",
+        "--python 3.12",
+        *wheel_smoke_commands,
+    )
+    for fragment in compat_required:
+        assert fragment in compat_block, (
+            f"Missing required ci.yml compat-py312 fragment: {fragment!r}"
+        )
+    for forbidden in (
+        "--cov",
+        "--cov-branch",
+        "COVERAGE_CORE",
+        "ruff",
+        "basedpyright",
+        "needs:",
+        "contents: write",
+        "pull-requests: write",
+    ):
+        assert forbidden not in compat_block, (
+            f"Forbidden token {forbidden!r} found in ci.yml compat-py312"
+        )
 
 
 def test_pydantic_distribution_metadata() -> None:

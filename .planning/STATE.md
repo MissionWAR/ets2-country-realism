@@ -4,18 +4,18 @@ milestone: v2.1
 milestone_name: Local ProMods Sync, Global 225-Country Coach Realism & Python 3.14 Branch Coverage
 current_phase: 18
 current_phase_name: Python 3.14 `sysmon` Branch Coverage, v2.0 Advisories & `2.1.0` Release Polish
-status: planned
-stopped_at: Phase 18 context gathered
-last_updated: "2026-12-28T23:34:11.007Z"
+status: executing
+stopped_at: Completed 18-01-PLAN.md
+last_updated: "2026-12-29T10:12:00Z"
 last_activity: 2026-12-29
-last_activity_desc: Phase 17 complete, transitioned to Phase 18
-state_head: 741eb8f5bcfbeaf2d00dbc2715880cf031391dec
+last_activity_desc: Completed 18-01-PLAN.md (v2.0 advisory closures / PY314-03)
+state_head: 027330457a46ecbd25d38a942c31a761656a8d0d
 progress:
   total_phases: 4
   completed_phases: 3
   total_plans: 21
-  completed_plans: 16
-  percent: 75
+  completed_plans: 17
+  percent: 81
 ---
 
 # Project State
@@ -25,21 +25,21 @@ progress:
 See: [.planning/PROJECT.md](PROJECT.md) (updated 2026-12-29), [.planning/ROADMAP.md](ROADMAP.md), [.planning/REQUIREMENTS.md](REQUIREMENTS.md), and [.planning/MILESTONES.md](MILESTONES.md)
 
 **Core value:** One public, open-source (`MIT` / `CC BY 4.0`), reproducible pipeline generating bug-free **Summer** and **Winter** ETS2 `1.62+` country realism mods and Zero-DDS multi-currency gas-station totems — preserving map-mod geometry, zones, and regions cleanly across Vanilla+DLC, ProMods (`EU + ME + MA + TGS`), and arbitrary global map combos via `ets2-realism compose-local`.
-**Current focus:** Phase 18 — Python 3.14 `sysmon` Branch Coverage, v2.0 Advisories & `2.1.0` Release Polish
+**Current focus:** Phase ETS2R-18 — Python 3.14 `sysmon` Branch Coverage, v2.0 Advisories & `2.1.0` Release Polish
 
 ## Current Position
 
-Phase: 18 (Python 3.14 `sysmon` Branch Coverage, v2.0 Advisories & `2.1.0` Release Polish) — READY TO EXECUTE
-Plan: Not started
-Status: Ready to execute
-Last activity: 2026-12-29 — Phase 17 complete, transitioned to Phase 18
+Phase: ETS2R-18 (Python 3.14 `sysmon` Branch Coverage, v2.0 Advisories & `2.1.0` Release Polish) — EXECUTING
+Plan: 2 of 5
+Status: Executing Phase ETS2R-18
+Last activity: 2026-12-29 — Completed 18-01-PLAN.md (PY314-03)
 
-Progress: [████████░░] 75%
+Progress: [████████░░] 81%
 
 ## Performance Metrics
 
 ### v2.1 Velocity
-- Total plans completed: 16
+- Total plans completed: 17
 - Average duration: ~15 min active (~18 min wall)
 - Total execution time: ~3.5 hours active (~4.1 hours wall)
 
@@ -68,6 +68,7 @@ Progress: [████████░░] 75%
 | Phase ETS2R-17 P03 | 28min | 2 tasks | 4 files |
 | Phase ETS2R-17 P04 | 21min | 2 tasks | 3 files |
 | Phase ETS2R-17 P05 | 26min | 2 tasks | 4 files |
+| Phase ETS2R-18 P01 | 13min | 3 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -105,6 +106,8 @@ Key v2.1 architectural decisions locked during research/roadmapping:
 - [Phase ETS2R-17]: Asserted report.validation_ok inside _build_promods_for_local_sync() before constructing frozen ProModsBuildOutput(validation_ok=True), preserving publish/ -/-> merge/ AST DAG isolation
 - [Phase ETS2R-17]: Validated all four JSON boolean settings upfront via Resolve-JsonBoolSetting in scripts/local_workshop_sync.ps1 so string/integer type mistakes fail fast even when CLI switches override scope or smoke-probe mode
 - [Phase ETS2R-17]: Scoped Core-only pre-flight ProMods item ID uniqueness checks in local_workshop_sync.ps1 to explicit CLI -ProModsItemId parameters so ambient env/JSON ProMods IDs never affect Core-only runs (D-02)
+- [Phase ETS2R-18]: Preserved format_plain_text_changenote() ValueError rejection on empty/whitespace-only inputs while fixing _MD_ITALIC_ASTERISK_RE to preserve extension/filename globs (18-01)
+- [Phase ETS2R-18]: Simplified all 3 Python < 3.12 getattr(..., 'is_junction', None) helpers (publish/_io.py, validate/workshop.py, vfs/dir_archive.py) to direct path.is_junction() while preserving independent 1-line subpackage helpers and AST DAG walls (18-01)
 
 ### Pending Todos
 
@@ -122,7 +125,7 @@ Key v2.1 architectural decisions locked during research/roadmapping:
 
 ## Session Continuity
 
-Last session: 2026-12-28T22:49:10.640Z
-Stopped at: Phase 18 context gathered
+Last session: 2026-12-29T10:12:00Z
+Stopped at: Completed 18-01-PLAN.md
 Resume file: None
-Next action: /gsd-discuss-phase 18
+Next action: Execute 18-02-PLAN.md (Wave 1)

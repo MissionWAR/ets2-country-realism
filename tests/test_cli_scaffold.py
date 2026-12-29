@@ -391,8 +391,8 @@ def test_pyproject_metadata_and_quality_gates() -> None:
     coverage_cfg = _as_table(tool["coverage"])
     cov_run = _as_table(coverage_cfg["run"])
     assert _as_str_list(cov_run["source"]) == ["ets2_realism"]
-    assert cov_run["branch"] is False
-    assert cov_run["core"] == "sysmon"
+    assert cov_run["branch"] is True
+    assert "core" not in cov_run
     assert "*/__main__.py" in _as_str_list(cov_run["omit"])
 
     cov_report = _as_table(coverage_cfg["report"])

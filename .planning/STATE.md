@@ -5,17 +5,17 @@ milestone_name: Local ProMods Sync, Global 225-Country Coach Realism & Python 3.
 current_phase: 18
 current_phase_name: Python 3.14 `sysmon` Branch Coverage, v2.0 Advisories & `2.1.0` Release Polish
 status: executing
-stopped_at: Completed 18-04-PLAN.md
-last_updated: "2026-12-29T12:47:54.521Z"
+stopped_at: Completed 18-05-PLAN.md
+last_updated: "2026-12-29T13:39:46.978Z"
 last_activity: 2026-12-29
 last_activity_desc: Completed 18-04-PLAN.md (Python 3.14 sysmon branch coverage 89.91% & Python 3.12 compat / PY314-01, PY314-02)
-state_head: 2656cfdcb2aa7b17f615d638e568e8274e7f7dea
+state_head: b89222032dffacca760da0b41a9f463fe7afb489
 progress:
   total_phases: 4
   completed_phases: 3
   total_plans: 21
-  completed_plans: 20
-  percent: 95
+  completed_plans: 21
+  percent: 99
 ---
 
 # Project State
@@ -34,7 +34,7 @@ Plan: 5 of 5
 Status: Executing Phase ETS2R-18
 Last activity: 2026-12-29 — Completed 18-04-PLAN.md (Python 3.14 sysmon branch coverage 89.91% & Python 3.12 compat)
 
-Progress: [█████████░] 95%
+Progress: [█████████░] 99%
 
 ## Performance Metrics
 
@@ -72,6 +72,7 @@ Progress: [█████████░] 95%
 | Phase ETS2R-18 P02 | 24min | 2 tasks | 2 files |
 | Phase 18 P03 | 9min | 3 tasks | 7 files |
 | Phase 18 P04 | 94min | 2 tasks | 5 files |
+| Phase 18 P05 | 47min | 3 tasks | 11 files |
 
 ## Accumulated Context
 
@@ -114,6 +115,7 @@ Key v2.1 architectural decisions locked during research/roadmapping:
 - [Phase ETS2R-18]: Used a single batched PowerShell scriptblock harness via _run_pwsh_redirected() for WR-04/WR-05 so explicit -Switch:$false overrides evaluate natively while running all 6 subcases in one pwsh invocation (18-02)
 - [Phase 18]: Set job-level UV_PYTHON: '3.14' across every job in phase-a-release.yml, osm-speed-audit.yml, and workshop-spike.yml alongside ci.yml quality/compat-py312
 - [Phase 18]: Closed 73 missing branches and 85 missing statements across publish/{vdf,promods_sync,local_sync,smoke_probe} and validate/{workshop,_contents,_manifest} purely via 6 offline unit tests (89.28% -> 89.91% Python 3.14 sysmon line+branch coverage, zero pragmas or src/ changes, 1,205/1,205 passing on both Python 3.14.6 and Python 3.12.13)
+- [Phase 18]: Bumped package version atomically to 2.1.0 across pyproject.toml, src/ets2_realism/__init__.py, and uv.lock (self-version-only offline diff), refactored version tests to dynamic tomllib + AST fallback checks, synced all 6 USER_DOCS + test_docs_sync.py, and verified ets2_country_realism-2.1.0-py3-none-any.whl across 5 external-CWD CLI smoke commands on both Python 3.14.6 and Python 3.12.13 (18-05)
 
 ### Pending Todos
 
@@ -131,7 +133,7 @@ Key v2.1 architectural decisions locked during research/roadmapping:
 
 ## Session Continuity
 
-Last session: 2026-12-29T12:47:53.864Z
-Stopped at: Completed 18-04-PLAN.md
+Last session: 2026-12-29T13:39:46.094Z
+Stopped at: Completed 18-05-PLAN.md
 Resume file: None
 Next action: Execute 18-05-PLAN.md (Wave 4)

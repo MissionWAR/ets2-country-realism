@@ -8,6 +8,7 @@ import subprocess
 import sys
 import sysconfig
 import textwrap
+import tomllib
 import zipfile
 from pathlib import Path
 from typing import Final, cast
@@ -21,7 +22,23 @@ REPO_ROOT: Final[Path] = Path(__file__).resolve().parent.parent
 MAX_WHEEL_BYTES: Final[int] = 1 * 1024 * 1024
 EXPECTED_DATA_PREFIX: Final[str] = "_ets2_realism_data/"
 EXPECTED_BUNDLED_FILE_COUNT: Final[int] = 240
-EXPECTED_VERSION: Final[str] = "1.1.0"
+
+
+def _load_expected_version() -> str:
+    raw = cast(
+        dict[str, object],
+        tomllib.loads((REPO_ROOT / "pyproject.toml").read_text("utf-8")),
+    )
+    project_obj = raw.get("project")
+    assert isinstance(project_obj, dict)
+    project = cast(dict[str, object], project_obj)
+    version_value = project.get("version")
+    assert isinstance(version_value, str)
+    assert bool(version_value.strip()), "[project].version must be non-empty"
+    return version_value
+
+
+EXPECTED_VERSION: Final[str] = _load_expected_version()
 
 
 def _write_deterministic_zip(path: Path, entries: dict[str, bytes]) -> Path:

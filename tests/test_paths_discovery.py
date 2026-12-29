@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import ctypes
 import importlib.metadata
 import importlib.resources
 import sys
+import tomllib
 import types
 from collections.abc import Callable, Generator
 from pathlib import Path
@@ -39,10 +41,47 @@ from ets2_realism.paths import (
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
+def _pyproject_version() -> str:
+    raw = cast(
+        dict[str, object],
+        tomllib.loads((REPO_ROOT / "pyproject.toml").read_text("utf-8")),
+    )
+    project_obj = raw.get("project")
+    assert isinstance(project_obj, dict)
+    project = cast(dict[str, object], project_obj)
+    version_value = project.get("version")
+    assert isinstance(version_value, str)
+    assert bool(version_value.strip()), "[project].version must be non-empty"
+    return version_value
+
+
+def _init_fallback_version() -> str:
+    init_path = REPO_ROOT / "src" / "ets2_realism" / "__init__.py"
+    tree = ast.parse(init_path.read_text("utf-8"), filename=str(init_path))
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.ExceptHandler):
+            continue
+        if isinstance(node.type, ast.Name) and node.type.id == "PackageNotFoundError":
+            for stmt in node.body:
+                if (
+                    isinstance(stmt, ast.Assign)
+                    and len(stmt.targets) == 1
+                    and isinstance(stmt.targets[0], ast.Name)
+                    and stmt.targets[0].id == "__version__"
+                    and isinstance(stmt.value, ast.Constant)
+                    and isinstance(stmt.value.value, str)
+                ):
+                    assert bool(stmt.value.value.strip()), "Fallback __version__ must be non-empty"
+                    return stmt.value.value
+    raise AssertionError(
+        "Could not locate PackageNotFoundError __version__ fallback in __init__.py"
+    )
+
+
 def _make_fake_checkout(root: Path, *, project_name: str = "ets2-country-realism") -> Path:
     root.mkdir(parents=True, exist_ok=True)
     (root / "pyproject.toml").write_text(
-        f'[project]\nname = "{project_name}"\nversion = "1.1.0"\n',
+        f'[project]\nname = "{project_name}"\nversion = "{_pyproject_version()}"\n',
         encoding="utf-8",
     )
     mappings_dir = root / "data" / "mappings"
@@ -71,9 +110,11 @@ class _FakeTraversable:
         return self._backing
 
 
-def test_version_single_sourced_1_1_0() -> None:
-    assert ets2_realism.__version__ == "1.1.0"
-    assert importlib.metadata.version("ets2-country-realism") == "1.1.0"
+def test_version_single_sourced_from_pyproject() -> None:
+    expected = _pyproject_version()
+    assert ets2_realism.__version__ == expected
+    assert importlib.metadata.version("ets2-country-realism") == expected
+    assert _init_fallback_version() == expected
 
 
 def test_default_rel_constants_resolve_in_live_repo() -> None:

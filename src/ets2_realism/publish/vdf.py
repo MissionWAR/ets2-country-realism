@@ -41,7 +41,7 @@ _MD_BLOCKQUOTE_RE: Final[re.Pattern[str]] = re.compile(r"^\s*>\s?")
 _MD_BULLET_RE: Final[re.Pattern[str]] = re.compile(r"^\s*[*+]\s+")
 _MD_BOLD_UNDERSCORE_RE: Final[re.Pattern[str]] = re.compile(r"__(?=\S)(.+?)(?<=\S)__")
 _MD_ITALIC_ASTERISK_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?<![\w/\\*])\*(?=\S)([^*\n]+?)(?<=\S)\*(?![\w/*])"
+    r"(?<![\w/\\*])\*(?![\s.])([^*\n]+?)(?<=[^\s/\\*])\*(?![\w/\\*]|\.\w)"
 )
 _EXCESS_BLANK_LINES_RE: Final[re.Pattern[str]] = re.compile(r"\n{3,}")
 

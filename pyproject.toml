@@ -88,8 +88,7 @@ markers = [
 
 [tool.coverage.run]
 source = ["ets2_realism"]
-branch = false
-core = "sysmon"
+branch = true
 omit = ["*/__main__.py"]
 
 [tool.coverage.report]

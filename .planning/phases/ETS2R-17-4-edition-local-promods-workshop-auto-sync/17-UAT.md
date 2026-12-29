@@ -3,7 +3,7 @@ status: complete
 phase: ETS2R-17-4-edition-local-promods-workshop-auto-sync
 source: [17-01-SUMMARY.md, 17-02-SUMMARY.md, 17-03-SUMMARY.md, 17-04-SUMMARY.md, 17-05-SUMMARY.md]
 started: 2026-12-29T00:35:00Z
-updated: 2026-12-28T21:38:26.759Z
+updated: 2026-12-29T20:26:00Z
 ---
 
 ## Current Test
@@ -118,12 +118,24 @@ coverage_id: 17-05-D3
 expected: All 17 Phase 17 deliverables across Plans 17-01..17-05 are covered by passing automated tests; confirm they match expectations or report any issue to investigate.
 result: pass
 
+### 19. Run `scripts\local_workshop_sync.cmd -ProModsOnly -DryRun` against the maintainer's real local `<Documents>\Euro Truck Simulator 2\mod` ProMods archives (`EU + TGS + ME + MA`) and authenticated `gh` CLI.
+expected: Downloads `snapshots-latest` verified fail-closed via `SHA256SUMS.txt`, builds ProMods Summer & Winter (`require_all_packs=True`), passes Offline SCS Workshop Validation under `profile='promods'` (`0` errors, `0` warnings), emits leak-free plain-text changenotes (`EU, TGS, ME, MA`), performs zero SteamCMD uploads / smoke-probe HTTP / ledger writes, and leaves `git status` clean.
+result: [pending]
+
+### 20. Explicitly review and sign off all 5 ADR-550 D4 judgment-tier `must_haves.prohibitions` (`17-01` Option C public Git IP boundary, `17-02` zero local path/username/archive leakage after `WR-03`/`CR-01` fixes, `17-03` `require_all_packs=True` safety default & strict 4-key VDF metadata preservation after `WR-05` fix, `17-04` strictly opt-in ambient `STEAM_PROMODS_*` env vars, `17-05` zero stored secrets in local JSON/launcher).
+expected: Maintainer explicitly confirms all 5 judgment-tier prohibitions hold (`unverified-prohibition — human review recommended`; `17-UAT.md` confirmed the 17 auto-covered deliverables but did not yet record explicit sign-off per prohibition).
+result: [pending]
+
+### 21. Confirm `docs/WORKSHOP_PUBLISHING.md` Windows Task Scheduler runbook (`-IncludeProMods -NoPause` under interactive user account, never `SYSTEM`, ~`07:00 UTC` Friday) and interactive `steamcmd.exe +login <user> +quit` cached-session recovery ergonomics match the maintainer's workstation workflow.
+expected: Scheduled/double-click invocation aligns with local timezone and SteamCMD cached-login expiry recovery.
+result: [pending]
+
 ## Summary
 
-total: 18
+total: 21
 passed: 18
 issues: 0
-pending: 0
+pending: 3
 skipped: 0
 blocked: 0
 

@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Sierra Leone Road Traffic Act (SLRSA): 50 urban, 80 highway."
+    "Sierra Leone Road Traffic Act (SLRSA): 50 urban, 80 highway.",
+    "Coach (bus): Sierra Leone Road Traffic Act sets passenger buses at 50 km/h urban, 60 km/h rural, and 70 km/h highways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

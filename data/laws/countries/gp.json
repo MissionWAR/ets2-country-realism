@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "French Code de la Route (Overseas Department of Guadeloupe): 50 urban, 80 rural, 110 dual carriageway."
+    "French Code de la Route (Overseas Department of Guadeloupe): 50 urban, 80 rural, 110 dual carriageway.",
+    "Coach (bus): Guadeloupe (French DOM) applies French Code de la Route Art. R413-10 sovereign parity for M3 >10t belted touring coaches at 50 km/h urban, 80 km/h rural, 90 km/h expressway, and 100 km/h motorway (matching metropolitan FR; year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,
@@ -31,8 +32,8 @@
         },
         {
           "lane_speed_class": "expressway",
-          "limit": 100,
-          "max_limit": 100,
+          "limit": 90,
+          "max_limit": 90,
           "uncommon": null,
           "urban_limit": 50
         },
@@ -105,8 +106,8 @@
         },
         {
           "lane_speed_class": "expressway",
-          "limit": 100,
-          "max_limit": 100,
+          "limit": 90,
+          "max_limit": 90,
           "uncommon": null,
           "urban_limit": 50
         },

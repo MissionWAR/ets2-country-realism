@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Cameroon CEMAC Road Traffic Code: 60 urban, 110 highway cars / 80 heavy cargo."
+    "Cameroon CEMAC Road Traffic Code: 60 urban, 110 highway cars / 80 heavy cargo.",
+    "Coach (bus): Cameroon Code de la Route (CEMAC) sets intercity coaches at 50 km/h urban and 90 km/h national highways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

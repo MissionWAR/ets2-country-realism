@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Sudan Traffic Act: 50 urban, 90-100 highway cars / 80 heavy cargo."
+    "Sudan Traffic Act: 50 urban, 90-100 highway cars / 80 heavy cargo.",
+    "Coach (bus): Sudan Traffic Act sets intercity passenger buses at 50 km/h urban and 80 km/h highways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

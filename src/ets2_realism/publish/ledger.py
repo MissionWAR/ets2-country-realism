@@ -8,7 +8,7 @@ import os
 from collections.abc import Collection, Mapping, Sequence
 from datetime import date
 from pathlib import Path
-from typing import Final, Literal
+from typing import Final, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -143,8 +143,18 @@ def compute_workshop_canonical_sha256(workshop_dir: Path) -> str:
     return hasher.hexdigest()
 
 
+class _VersionedEditionState(Protocol):
+    """Structural protocol for versioned edition state models (Core or local ProMods)."""
+
+    @property
+    def payload_sha256(self) -> str: ...
+
+    @property
+    def package_version(self) -> str: ...
+
+
 def resolve_next_package_version(
-    previous: PublishedEditionState | None,
+    previous: _VersionedEditionState | None,
     canonical_sha256: str,
     build_date: date,
     *,

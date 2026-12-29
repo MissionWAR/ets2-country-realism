@@ -32,8 +32,10 @@ from ets2_realism.publish import (
     PhaseAReleaseSummary,
     PublishedEditionState,
     PublishedLedger,
+    SmokeProbeResult,
     SteamCmdPublishReceipt,
     render_fetch_step_summary_markdown,
+    render_publish_receipt_step_summary_markdown,
     render_release_github_outputs,
     render_release_pr_body_markdown,
 )
@@ -1522,6 +1524,7 @@ def _sample_publish_receipt(
     auth_failure_reason: str | None = None,
     error_summary: str | None = None,
     diagnostics: list[str] | None = None,
+    smoke_probe: SmokeProbeResult | None = None,
 ) -> SteamCmdPublishReceipt:
     if ok:
         return SteamCmdPublishReceipt(
@@ -1538,6 +1541,7 @@ def _sample_publish_receipt(
             payload_sha256="a" * 64,
             package_version="1.62-2026.51",
             diagnostics=[] if diagnostics is None else diagnostics,
+            smoke_probe=smoke_probe,
         )
     return SteamCmdPublishReceipt(
         edition=edition,
@@ -1555,6 +1559,7 @@ def _sample_publish_receipt(
         payload_sha256="b" * 64,
         package_version="1.62-2026.51",
         diagnostics=[] if diagnostics is None else diagnostics,
+        smoke_probe=smoke_probe,
     )
 
 
@@ -2000,3 +2005,350 @@ def test_pr_body_pre_receipt_job_failure_uses_fallback_and_truncates_at_max_char
     assert "Cloud Workshop publish succeeded" not in cap.out
     assert "### Maintainer Fallback Checklist" in cap.out
     assert len(cap.out) <= 1200
+
+
+def test_render_publish_receipt_step_summary_smoke_probe_and_v20_omission_parity() -> None:
+    """D-15: receipt-summary renders compact smoke_probe telemetry and omits it when None."""
+    receipt_none = _sample_publish_receipt(
+        edition="summer",
+        ok=True,
+        diagnostics=["Committing update...Success."],
+        smoke_probe=None,
+    )
+    rendered_none = render_publish_receipt_step_summary_markdown(receipt_none)
+    assert "\r" not in rendered_none
+    assert rendered_none.endswith("\n")
+    assert "Smoke Probe" not in rendered_none
+    assert rendered_none == (
+        "### SteamCMD Workshop Publish Receipt (Summer)\n"
+        "\n"
+        "- **Status:** `PASS`\n"
+        "- **Edition / Layout / Auth Mode:** `summer` / `dir` / `totp`\n"
+        "- **PublishedFileID:** `3400000001`\n"
+        "- **Exit Codes (Bootstrap / Upload):** `0` / `0`\n"
+        "- **Proof Checks:** `success_confirmed=true`, `publishedfileid_confirmed=true`, "
+        "`vdf_publishedfileid_matched=true`\n"
+        "- **Package Version:** `1.62-2026.51`\n"
+        "- **Payload SHA-256:** `" + ("a" * 64) + "`\n"
+        "\n"
+        "#### Allowlisted Diagnostics\n"
+        "- Committing update...Success.\n"
+    )
+
+    verified_probe = SmokeProbeResult(
+        publishedfileid=3400000001,
+        status="verified",
+        verified=True,
+        strict=False,
+        pre_time_updated=1_700_000_000,
+        post_time_updated=1_700_000_120,
+        attempts=2,
+        http_status=200,
+        steam_result=1,
+        detail=None,
+    )
+    rendered_verified = render_publish_receipt_step_summary_markdown(
+        _sample_publish_receipt(
+            edition="summer",
+            ok=True,
+            diagnostics=["Committing update...Success."],
+            smoke_probe=verified_probe,
+        )
+    )
+    assert "\r" not in rendered_verified
+    assert "- **Smoke Probe:** " in rendered_verified
+    assert "`verified`" in rendered_verified
+    assert "pre=`1700000000` -> post=`1700000120`" in rendered_verified
+    assert "attempts=`2`" in rendered_verified
+    assert "strict=`false`" in rendered_verified
+    assert rendered_verified.index("- **Smoke Probe:**") < rendered_verified.index(
+        "#### Allowlisted Diagnostics"
+    )
+
+    stale_probe = SmokeProbeResult(
+        publishedfileid=3400000001,
+        status="stale_timestamp",
+        verified=False,
+        strict=False,
+        pre_time_updated=1_700_000_000,
+        post_time_updated=1_700_000_000,
+        attempts=5,
+        http_status=200,
+        steam_result=1,
+        detail="Steam Web API time_updated remained unchanged after 5 attempts",
+    )
+    rendered_stale = render_publish_receipt_step_summary_markdown(
+        _sample_publish_receipt(edition="summer", ok=True, smoke_probe=stale_probe)
+    )
+    assert "`stale_timestamp`" in rendered_stale
+    assert "pre=`1700000000` -> post=`1700000000`" in rendered_stale
+    assert "attempts=`5`" in rendered_stale
+    assert "Steam Web API time_updated remained unchanged after 5 attempts" in rendered_stale
+
+    inaccessible_probe = SmokeProbeResult(
+        publishedfileid=3400000002,
+        status="inaccessible_or_private",
+        verified=False,
+        strict=False,
+        pre_time_updated=None,
+        post_time_updated=None,
+        attempts=1,
+        http_status=200,
+        steam_result=9,
+        detail="Steam Web API returned result=9 (item hidden, private, or not found)",
+    )
+    rendered_inaccessible = render_publish_receipt_step_summary_markdown(
+        _sample_publish_receipt(
+            edition="winter",
+            ok=True,
+            publishedfileid=3400000002,
+            smoke_probe=inaccessible_probe,
+        )
+    )
+    assert "`inaccessible_or_private`" in rendered_inaccessible
+    assert "pre=`none` -> post=`none`" in rendered_inaccessible
+    assert "attempts=`1`" in rendered_inaccessible
+    assert "result=9" in rendered_inaccessible
+
+    skipped_probe = SmokeProbeResult(
+        publishedfileid=3400000002,
+        status="skipped",
+        verified=False,
+        strict=True,
+        pre_time_updated=1_700_000_050,
+        post_time_updated=None,
+        attempts=0,
+        http_status=None,
+        steam_result=None,
+        detail="Skipped post-upload smoke probe because SteamCMD upload did not succeed.",
+    )
+    rendered_skipped = render_publish_receipt_step_summary_markdown(
+        _sample_publish_receipt(
+            edition="winter",
+            ok=False,
+            publishedfileid=3400000002,
+            smoke_probe=skipped_probe,
+        )
+    )
+    assert "`skipped`" in rendered_skipped
+    assert "pre=`1700000050` -> post=`none`" in rendered_skipped
+    assert "attempts=`0`" in rendered_skipped
+    assert "strict=`true`" in rendered_skipped
+    assert "Skipped post-upload smoke probe" in rendered_skipped
+
+
+def test_render_pr_body_and_alert_issue_smoke_probe_telemetry_and_omission_parity() -> None:
+    """D-15: pr-body and alert-issue bullets render smoke_probe metadata and omit when None."""
+    receipt_none = _sample_publish_receipt(
+        edition="summer",
+        ok=True,
+        publishedfileid=3400000001,
+        smoke_probe=None,
+    )
+    pr_without_probe = render_release_pr_body_markdown(
+        None,
+        gate_report=_sample_gate_report(allow=True),
+        receipts=[receipt_none],
+        cloud_phase_b_enabled=True,
+    )
+    alert_without_probe = publish_ws.render_publish_alert_issue_markdown(
+        gate_report=_sample_gate_report(allow=False),
+        receipts=[receipt_none],
+        cloud_phase_b_enabled=True,
+    )
+    assert "smoke_probe=" not in pr_without_probe
+    assert "smoke_probe=" not in alert_without_probe
+
+    summer_verified = _sample_publish_receipt(
+        edition="summer",
+        ok=True,
+        publishedfileid=3400000001,
+        diagnostics=["RAW_SUMMER_DIAG_NEVER_LEAK"],
+        smoke_probe=SmokeProbeResult(
+            publishedfileid=3400000001,
+            status="verified",
+            verified=True,
+            strict=False,
+            pre_time_updated=1_700_000_000,
+            post_time_updated=1_700_000_090,
+            attempts=2,
+            http_status=200,
+            steam_result=1,
+            detail=None,
+        ),
+    )
+    winter_strict_stale = SteamCmdPublishReceipt(
+        edition="winter",
+        auth_mode="totp",
+        layout="dir",
+        publishedfileid=3400000002,
+        ok=False,
+        exit_code=0,
+        bootstrap_exit_code=0,
+        success_confirmed=True,
+        publishedfileid_confirmed=True,
+        vdf_publishedfileid_matched=True,
+        error_summary="Strict smoke probe failed (stale_timestamp)",
+        payload_sha256="b" * 64,
+        package_version="1.62-2026.51",
+        diagnostics=["RAW_WINTER_DIAG_NEVER_LEAK"],
+        smoke_probe=SmokeProbeResult(
+            publishedfileid=3400000002,
+            status="stale_timestamp",
+            verified=False,
+            strict=True,
+            pre_time_updated=1_700_000_100,
+            post_time_updated=1_700_000_100,
+            attempts=5,
+            http_status=200,
+            steam_result=1,
+            detail="time_updated remained stale",
+        ),
+    )
+    winter_inaccessible = _sample_publish_receipt(
+        edition="winter",
+        ok=True,
+        publishedfileid=3400000002,
+        smoke_probe=SmokeProbeResult(
+            publishedfileid=3400000002,
+            status="inaccessible_or_private",
+            verified=False,
+            strict=False,
+            pre_time_updated=None,
+            post_time_updated=None,
+            attempts=1,
+            http_status=200,
+            steam_result=9,
+            detail="result=9 hidden item",
+        ),
+    )
+    winter_skipped = _sample_publish_receipt(
+        edition="winter",
+        ok=False,
+        publishedfileid=3400000002,
+        smoke_probe=SmokeProbeResult(
+            publishedfileid=3400000002,
+            status="skipped",
+            verified=False,
+            strict=False,
+            pre_time_updated=1_700_000_010,
+            post_time_updated=None,
+            attempts=0,
+            http_status=None,
+            steam_result=None,
+            detail="Skipped after upload failure",
+        ),
+    )
+
+    pr_body = render_release_pr_body_markdown(
+        None,
+        gate_report=_sample_gate_report(allow=True),
+        receipts=[summer_verified, winter_strict_stale],
+        cloud_phase_b_enabled=True,
+    )
+    assert "smoke_probe=`verified`" in pr_body
+    assert "pre=`1700000000` -> post=`1700000090`" in pr_body
+    assert "smoke_probe=`stale_timestamp`" in pr_body
+    assert "pre=`1700000100` -> post=`1700000100`" in pr_body
+    assert "time_updated remained stale" in pr_body
+    assert "RAW_SUMMER_DIAG_NEVER_LEAK" not in pr_body
+    assert "RAW_WINTER_DIAG_NEVER_LEAK" not in pr_body
+    assert "\r" not in pr_body
+
+    alert_body = publish_ws.render_publish_alert_issue_markdown(
+        gate_report=_sample_gate_report(allow=True),
+        receipts=[summer_verified, winter_inaccessible, winter_skipped],
+        cloud_phase_b_enabled=True,
+    )
+    assert "smoke_probe=`verified`" in alert_body
+    assert "smoke_probe=`inaccessible_or_private`" in alert_body
+    assert "pre=`none` -> post=`none`" in alert_body
+    assert "result=9 hidden item" in alert_body
+    assert "smoke_probe=`skipped`" in alert_body
+    assert "pre=`1700000010` -> post=`none`" in alert_body
+    assert "Skipped after upload failure" in alert_body
+    assert "RAW_SUMMER_DIAG_NEVER_LEAK" not in alert_body
+    assert "\r" not in alert_body
+
+
+def test_workflow_summary_smoke_probe_sanitization_and_length_bounds() -> None:
+    """PROBE-03 encoding/sanitization edge: neutralize HTML/Markdown/CR/LF and cap lengths."""
+    adversarial_detail = "`backticks` <script>alert(1)</script> | [link](x) \r\n newline"
+    probe = SmokeProbeResult(
+        publishedfileid=3400000001,
+        status="api_error",
+        verified=False,
+        strict=False,
+        pre_time_updated=1_700_000_000,
+        post_time_updated=None,
+        attempts=3,
+        http_status=503,
+        steam_result=None,
+        detail=adversarial_detail,
+    )
+    receipt = _sample_publish_receipt(edition="summer", ok=True, smoke_probe=probe)
+
+    step_md = render_publish_receipt_step_summary_markdown(receipt)
+    pr_md = render_release_pr_body_markdown(
+        None,
+        gate_report=_sample_gate_report(allow=True),
+        receipts=[receipt],
+        cloud_phase_b_enabled=True,
+    )
+    alert_md = publish_ws.render_publish_alert_issue_markdown(
+        gate_report=_sample_gate_report(allow=True),
+        receipts=[receipt],
+        cloud_phase_b_enabled=True,
+    )
+
+    for surface in (step_md, pr_md, alert_md):
+        assert "\r" not in surface
+        assert "<script>" not in surface
+        assert "&lt;script&gt;alert(1)&lt;/script&gt;" in surface
+        assert "'backticks'" in surface
+        assert "\\|" in surface
+        assert "\\[link\\](x)" in surface
+        assert "[link](x)" not in surface
+        probe_lines = [
+            line for line in surface.splitlines() if "Smoke Probe" in line or "smoke_probe=" in line
+        ]
+        assert len(probe_lines) == 1
+        assert "newline" in probe_lines[0]
+
+    # Verify explicit 160-char status cap and 240-char detail cap via forged model_construct
+    forged_probe = SmokeProbeResult.model_construct(
+        publishedfileid=3400000001,
+        status=cast(object, "S" * 220),
+        verified=False,
+        strict=False,
+        pre_time_updated=None,
+        post_time_updated=None,
+        attempts=1,
+        http_status=500,
+        steam_result=None,
+        detail="D" * 350,
+    )
+    forged_receipt = SteamCmdPublishReceipt.model_construct(
+        schema_version=1,
+        edition="summer",
+        auth_mode="totp",
+        layout="dir",
+        publishedfileid=3400000001,
+        ok=True,
+        exit_code=0,
+        bootstrap_exit_code=0,
+        success_confirmed=True,
+        publishedfileid_confirmed=True,
+        vdf_publishedfileid_matched=True,
+        auth_failure_reason=None,
+        error_summary=None,
+        payload_sha256="a" * 64,
+        package_version="1.62-2026.51",
+        diagnostics=[],
+        smoke_probe=forged_probe,
+    )
+    forged_step = render_publish_receipt_step_summary_markdown(forged_receipt)
+    assert ("S" * 160) in forged_step
+    assert ("S" * 161) not in forged_step
+    assert ("D" * 240) in forged_step
+    assert ("D" * 241) not in forged_step

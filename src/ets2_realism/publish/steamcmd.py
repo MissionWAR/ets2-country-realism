@@ -21,6 +21,13 @@ from typing import Final, Literal, Protocol, cast
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ets2_realism.publish._io import write_bytes_atomic
+from ets2_realism.publish.smoke_probe import (
+    DEFAULT_SMOKE_PROBE_TIMEOUT_SECONDS,
+    SmokeProbeResult,
+    SteamWebApiPostTransport,
+    query_published_file_details,
+    run_post_upload_smoke_probe,
+)
 from ets2_realism.publish.totp import (
     DEFAULT_MIN_REMAINING_SECONDS,
     decode_shared_secret,
@@ -221,6 +228,7 @@ class SteamCmdPublishReceipt(BaseModel):
     payload_sha256: str | None = Field(default=None, pattern=_SHA256_PATTERN)
     package_version: str | None = Field(default=None, min_length=1)
     diagnostics: list[str] = Field(default_factory=list)
+    smoke_probe: SmokeProbeResult | None = None
 
     @model_validator(mode="after")
     def _validate_ok_invariants(self) -> SteamCmdPublishReceipt:
@@ -235,6 +243,24 @@ class SteamCmdPublishReceipt(BaseModel):
             raise ValueError(
                 "SteamCmdPublishReceipt with ok=True requires zero exit codes, "
                 "all proof flags True, and auth_failure_reason=None"
+            )
+        if (
+            self.ok
+            and self.smoke_probe is not None
+            and self.smoke_probe.strict
+            and not self.smoke_probe.verified
+        ):
+            raise ValueError(
+                "SteamCmdPublishReceipt with ok=True cannot have a strict unverified smoke_probe"
+            )
+        if (
+            self.smoke_probe is not None
+            and self.smoke_probe.publishedfileid != self.publishedfileid
+        ):
+            raise ValueError(
+                f"SteamCmdPublishReceipt.smoke_probe.publishedfileid "
+                f"({self.smoke_probe.publishedfileid}) does not match "
+                f"receipt.publishedfileid ({self.publishedfileid})"
             )
         return self
 
@@ -583,6 +609,26 @@ def _invoke_runner(
     )
 
 
+def _make_skipped_smoke_probe(
+    publishedfileid: int,
+    *,
+    strict: bool,
+    pre_time_updated: int | None,
+) -> SmokeProbeResult:
+    return SmokeProbeResult(
+        publishedfileid=publishedfileid,
+        status="skipped",
+        verified=False,
+        strict=strict,
+        pre_time_updated=pre_time_updated,
+        post_time_updated=None,
+        attempts=0,
+        http_status=None,
+        steam_result=None,
+        detail="Skipped post-upload smoke probe because SteamCMD upload did not succeed.",
+    )
+
+
 def run_steamcmd_publish(
     *,
     steamcmd_executable: Path,
@@ -603,8 +649,13 @@ def run_steamcmd_publish(
     runner: SubprocessRunner | SubprocessRunnerWithCwd = subprocess.run,
     clock: Callable[[], float] = time.time,
     sleeper: Callable[[float], None] = time.sleep,
+    smoke_probe: bool = False,
+    strict_smoke_probe: bool = False,
+    smoke_probe_transport: SteamWebApiPostTransport | None = None,
 ) -> SteamCmdPublishReceipt:
     """Execute sanitized SteamCMD upload (bootstrap ``+quit`` -> auth -> ``+runscript``)."""
+    if strict_smoke_probe and not smoke_probe:
+        raise ValueError("strict_smoke_probe=True requires smoke_probe=True")
     if isinstance(publishedfileid, bool) or publishedfileid <= 0:
         raise ValueError(f"publishedfileid must be a positive integer, got {publishedfileid!r}")
     validated_bootstrap_timeout = _validate_positive_timeout(
@@ -667,6 +718,27 @@ def run_steamcmd_publish(
             f"Pre-run VDF publishedfileid {pre_vdf_id} does not match expected {publishedfileid}"
         )
 
+    pre_time_updated: int | None = None
+    upload_started_epoch: int | None = None
+    if smoke_probe:
+        pre_probe = query_published_file_details(
+            publishedfileid,
+            timeout_seconds=DEFAULT_SMOKE_PROBE_TIMEOUT_SECONDS,
+            transport=smoke_probe_transport,
+        )
+        pre_time_updated = pre_probe.post_time_updated if pre_probe.verified else None
+        upload_started_epoch = int(clock())
+
+    skipped_probe: SmokeProbeResult | None = (
+        _make_skipped_smoke_probe(
+            publishedfileid,
+            strict=strict_smoke_probe,
+            pre_time_updated=pre_time_updated,
+        )
+        if smoke_probe
+        else None
+    )
+
     base_temp = _resolve_temp_base(temp_root)
     base_temp.mkdir(parents=True, exist_ok=True)
     work_dir = Path(tempfile.mkdtemp(prefix="ets2r-steamcmd-", dir=base_temp))
@@ -675,6 +747,16 @@ def run_steamcmd_publish(
 
     shred_targets: list[Path] = []
     child_env = dict(os.environ)
+
+    upload_exit_code = -1
+    bootstrap_exit_code = -1
+    success_confirmed = False
+    publishedfileid_confirmed = False
+    vdf_matched = False
+    auth_failure_reason: str | None = None
+    error_summary: str | None = None
+    steamcmd_ok = False
+    diagnostics: list[str] = []
 
     try:
         if auth_mode == "config_vdf" and config_vdf_bytes is not None:
@@ -725,6 +807,7 @@ def run_steamcmd_publish(
                 payload_sha256=payload_sha256,
                 package_version=package_version,
                 diagnostics=extract_allowlisted_diagnostics(partial_out),
+                smoke_probe=skipped_probe,
             )
         except OSError as exc:
             msg = scrub_steamcmd_output(
@@ -748,6 +831,7 @@ def run_steamcmd_publish(
                 payload_sha256=payload_sha256,
                 package_version=package_version,
                 diagnostics=[],
+                smoke_probe=skipped_probe,
             )
 
         if bootstrap_proc.returncode != 0:
@@ -778,6 +862,7 @@ def run_steamcmd_publish(
                 payload_sha256=payload_sha256,
                 package_version=package_version,
                 diagnostics=extract_allowlisted_diagnostics(boot_combined),
+                smoke_probe=skipped_probe,
             )
 
         totp_code: str | None = None
@@ -835,6 +920,7 @@ def run_steamcmd_publish(
                 payload_sha256=payload_sha256,
                 package_version=package_version,
                 diagnostics=extract_allowlisted_diagnostics(partial_out),
+                smoke_probe=skipped_probe,
             )
         except OSError as exc:
             msg = scrub_steamcmd_output(
@@ -858,6 +944,7 @@ def run_steamcmd_publish(
                 payload_sha256=payload_sha256,
                 package_version=package_version,
                 diagnostics=[],
+                smoke_probe=skipped_probe,
             )
 
         scrubbed_stdout = scrub_steamcmd_output(
@@ -895,34 +982,64 @@ def run_steamcmd_publish(
             assert error_summary is not None
             error_summary = f"{error_summary}. {_CACHED_LOGIN_REFRESH_HINT}"
 
-        ok = (
-            bootstrap_proc.returncode == 0
-            and upload_proc.returncode == 0
+        upload_exit_code = upload_proc.returncode
+        bootstrap_exit_code = bootstrap_proc.returncode
+        steamcmd_ok = (
+            bootstrap_exit_code == 0
+            and upload_exit_code == 0
             and success_confirmed
             and publishedfileid_confirmed
             and vdf_matched
             and auth_failure_reason is None
         )
         diagnostics = extract_allowlisted_diagnostics(f"{scrubbed_stdout}\n{scrubbed_stderr}")
-        return SteamCmdPublishReceipt(
-            edition=edition,
-            auth_mode=auth_mode,
-            layout=layout,
-            publishedfileid=publishedfileid,
-            ok=ok,
-            exit_code=upload_proc.returncode,
-            bootstrap_exit_code=bootstrap_proc.returncode,
-            success_confirmed=success_confirmed,
-            publishedfileid_confirmed=publishedfileid_confirmed,
-            vdf_publishedfileid_matched=vdf_matched,
-            auth_failure_reason=auth_failure_reason,
-            error_summary=error_summary,
-            payload_sha256=payload_sha256,
-            package_version=package_version,
-            diagnostics=diagnostics,
-        )
     finally:
         for target in shred_targets:
             with contextlib.suppress(OSError):
                 secure_shred_file(target)
         shutil.rmtree(work_dir, ignore_errors=True)
+
+    probe_result: SmokeProbeResult | None = None
+    final_ok = steamcmd_ok
+    final_error_summary = error_summary
+
+    if smoke_probe:
+        if not steamcmd_ok:
+            probe_result = skipped_probe
+        else:
+            probe_result = run_post_upload_smoke_probe(
+                publishedfileid,
+                pre_time_updated=pre_time_updated,
+                upload_started_epoch=upload_started_epoch,
+                strict=strict_smoke_probe,
+                transport=smoke_probe_transport,
+                clock=clock,
+                sleeper=sleeper,
+            )
+            if strict_smoke_probe and not probe_result.verified:
+                final_ok = False
+                if probe_result.detail:
+                    final_error_summary = (
+                        f"Strict smoke probe failed ({probe_result.status}): {probe_result.detail}"
+                    )
+                else:
+                    final_error_summary = f"Strict smoke probe failed ({probe_result.status})"
+
+    return SteamCmdPublishReceipt(
+        edition=edition,
+        auth_mode=auth_mode,
+        layout=layout,
+        publishedfileid=publishedfileid,
+        ok=final_ok,
+        exit_code=upload_exit_code,
+        bootstrap_exit_code=bootstrap_exit_code,
+        success_confirmed=success_confirmed,
+        publishedfileid_confirmed=publishedfileid_confirmed,
+        vdf_publishedfileid_matched=vdf_matched,
+        auth_failure_reason=auth_failure_reason,
+        error_summary=final_error_summary,
+        payload_sha256=payload_sha256,
+        package_version=package_version,
+        diagnostics=diagnostics,
+        smoke_probe=probe_result,
+    )

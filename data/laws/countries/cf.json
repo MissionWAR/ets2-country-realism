@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Central African Republic Code de la Route (CEMAC): 50 urban, 90 interurban."
+    "Central African Republic Code de la Route (CEMAC): 50 urban, 90 interurban.",
+    "Coach (bus): Central African Republic Code de la Route (CEMAC) applies heavy-vehicle fallback at 50 km/h urban and 70 km/h open highways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

@@ -263,12 +263,12 @@ def test_taint_catches_multiline_underscore_changelogs_and_enforces_size_cap_md0
     assert "error: audit taint failed:" in cap.err
 
 
-def test_coach_allowlist_and_audited_european_laws_pass_license_taint_gate() -> None:
-    """D-09/D-12: Bus allowlist entries and all 55 audited European law files have zero taint."""
+def test_all_225_country_laws_and_global_allowlist_pass_license_taint_gate() -> None:
+    """COACH-07: All 225 country law JSONs (incl. 55 audited EU) and allowlist have zero taint."""
     allowlist_path = LAWS_DIR / "speed_audit_allowlist.json"
     allowlist = load_speed_audit_allowlist(allowlist_path)
     bus_entries = [entry for entry in allowlist.entries if entry.vehicle_class == "bus"]
-    assert len(bus_entries) >= 33
+    assert len(bus_entries) > 33
 
     collector = ValidationCollector()
     check_license_taint_bytes(
@@ -277,16 +277,20 @@ def test_coach_allowlist_and_audited_european_laws_pass_license_taint_gate() -> 
         collector,
     )
 
+    country_files = sorted((LAWS_DIR / "countries").glob("*.json"))
+    assert len(country_files) == 225, f"Expected 225 country JSONs, found {len(country_files)}"
+    scanned_iso2s = {law_file.stem.upper() for law_file in country_files}
     assert len(AUDITED_EUROPEAN_ISO2S) == 55
-    for iso2 in sorted(AUDITED_EUROPEAN_ISO2S):
-        law_file = LAWS_DIR / "countries" / f"{iso2.lower()}.json"
-        assert law_file.is_file(), f"Missing audited European law file: {law_file}"
+    assert scanned_iso2s >= AUDITED_EUROPEAN_ISO2S, (
+        f"Missing audited European law files: {sorted(AUDITED_EUROPEAN_ISO2S - scanned_iso2s)}"
+    )
+    for law_file in country_files:
         check_license_taint_bytes(
             law_file.read_bytes(),
-            f"data/laws/countries/{iso2.lower()}.json",
+            f"data/laws/countries/{law_file.name}",
             collector,
         )
 
-    report = collector.build_report("coach-clean-room", "workshop")
+    report = collector.build_report("global-225-coach-clean-room", "workshop")
     assert report.ok is True, report.issues
     assert not any(issue.code == "ETS2R-INV-LICENSE-TAINT" for issue in report.issues)

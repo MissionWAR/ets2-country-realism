@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Uruguay Ley 18.191 UNASEV: mandatory 24h low-beam lights; 45 urban, 90-110 routes, 80 trucks."
+    "Uruguay Ley 18.191 UNASEV: mandatory 24h low-beam lights; 45 urban, 90-110 routes, 80 trucks.",
+    "Coach (bus): Uruguay Reglamento Nacional de Circulacion Vial (Decreto 118/984) sets licensed intercity omnibus limits at 45 km/h urban and 90 km/h national highways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": true,

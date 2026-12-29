@@ -1,10 +1,11 @@
-"""Regression tests keeping user and contributor documentation synced with v2.0 code."""
+"""Regression tests keeping user and contributor documentation synced with v2.1 code."""
 
 from __future__ import annotations
 
 import argparse
 import pathlib
 import re
+import tomllib
 from typing import cast
 
 import pytest
@@ -27,6 +28,7 @@ USER_DOCS: tuple[pathlib.Path, ...] = (
 
 _STALE_TOKEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("legacy version 0.1.0", re.compile(r"\b0\.1\.0\b")),
+    ("legacy version 1.1.0", re.compile(r"\b1\.1\.0\b")),
     ("monolithic cli.py reference", re.compile(r"(?<![A-Za-z0-9_])cli\.py\b")),
     ("Windows D:\\ workstation path", re.compile(r"(?<![A-Za-z0-9])D:\\", re.IGNORECASE)),
     ("ETS2Data workstation folder", re.compile(r"\bETS2Data\b", re.IGNORECASE)),
@@ -393,7 +395,7 @@ def test_docs_document_v1_1_ci_coverage_summary_helpers_and_ast_quarantine() -> 
 
     for name, text in (("CONTRIBUTING.md", contributing), ("docs/ARCHITECTURE.md", arch)):
         for required in (
-            "branch = false",
+            "branch = true",
             "test_live_canaries.py",
             "test_zero_gpl_dependencies_in_lockfile_and_metadata",
             "cli/audit_cmd.py",
@@ -475,12 +477,22 @@ def test_docs_document_coach_bus_speed_limit_policy_and_stay_taint_free() -> Non
         "Latvia",
         "motorway.urban_limit",
         "data/laws/countries/",
+        "225",
+        "170",
+        "ADR 65/00",
+        "ProMods",
+        "non-EU",
+        "zero invented",
+        "winter",
+        "GL",
+        "PS",
+        "no-motorway",
     ):
         assert token in section_body, f"Missing Coach policy token {token!r} in USER_GUIDE.md §7"
 
     table_rows = [line for line in section_body.splitlines() if line.startswith("| ")]
-    assert len(table_rows) <= 15, (
-        f"USER_GUIDE.md §7 must not duplicate a 55/56-row lookup table ({len(table_rows)} rows)"
+    assert len(table_rows) <= 20, (
+        f"USER_GUIDE.md §7 must not duplicate a 225-row lookup table ({len(table_rows)} rows)"
     )
 
     cap_heading = "### Key Technical Capabilities"
@@ -498,6 +510,8 @@ def test_docs_document_coach_bus_speed_limit_policy_and_stay_taint_free() -> Non
         "60 mph",
         "Finland",
         "Estonia",
+        "225/225",
+        "non-EU",
         "docs/USER_GUIDE.md#7-coach-bus-speed-limit-policy",
     ):
         assert token in coach_bullet, f"Missing Coach policy token {token!r} in README.md bullet"
@@ -589,3 +603,60 @@ def test_docs_document_v2_0_publishing_baseline_and_structural_architecture() ->
         f"License taint detected in docs/WORKSHOP_PUBLISHING.md: {report.issues}"
     )
     assert report.issues == []
+
+
+def test_docs_document_v2_1_sysmon_branch_coverage_promods_sync_and_version_parity() -> None:
+    """Verify v2.1 live version parity, Python 3.14 sysmon branch coverage, ProMods sync & taint."""
+    raw_pyproject = cast(
+        dict[str, object],
+        tomllib.loads((REPO_ROOT / "pyproject.toml").read_text("utf-8")),
+    )
+    project_obj = raw_pyproject.get("project")
+    assert isinstance(project_obj, dict)
+    project = cast(dict[str, object], project_obj)
+    live_version = project.get("version")
+    assert isinstance(live_version, str)
+    assert bool(live_version.strip()), "[project].version must be non-empty"
+    assert live_version == ets2_realism.__version__
+
+    # Verify adjacency boundary of the legacy 1.1.0 stale-token regex.
+    legacy_110_pattern = dict(_STALE_TOKEN_PATTERNS)["legacy version 1.1.0"]
+    assert legacy_110_pattern.search("version 1.1.0") is not None
+    assert legacy_110_pattern.search("ets2_country_realism-1.1.0-py3-none-any.whl") is not None
+    assert legacy_110_pattern.search(f"version {live_version}") is None
+    assert legacy_110_pattern.search("version 11.1.0") is None
+
+    readme = (REPO_ROOT / "README.md").read_text("utf-8")
+    contributing = (REPO_ROOT / "CONTRIBUTING.md").read_text("utf-8")
+    user_guide = (REPO_ROOT / "docs" / "USER_GUIDE.md").read_text("utf-8")
+    cli_ref = (REPO_ROOT / "docs" / "CLI_REFERENCE.md").read_text("utf-8")
+    arch = (REPO_ROOT / "docs" / "ARCHITECTURE.md").read_text("utf-8")
+
+    expected_wheel = f"ets2_country_realism-{live_version}-py3-none-any.whl"
+    for name, text in (
+        ("README.md", readme),
+        ("docs/USER_GUIDE.md", user_guide),
+        ("docs/CLI_REFERENCE.md", cli_ref),
+    ):
+        assert expected_wheel in text, f"{name} missing live wheel filename {expected_wheel!r}"
+    assert live_version in arch, f"docs/ARCHITECTURE.md missing live version {live_version!r}"
+
+    for name, text in (
+        ("README.md", readme),
+        ("CONTRIBUTING.md", contributing),
+        ("docs/ARCHITECTURE.md", arch),
+    ):
+        for token in ("Python 3.14", "--cov-branch", "compat-py312"):
+            assert token in text, f"{name} missing v2.1 coverage/compat token {token!r}"
+
+    for name, text in (("README.md", readme), ("docs/ARCHITECTURE.md", arch)):
+        for token in ("publish/smoke_probe.py", "publish/promods_sync.py", "publish local-sync"):
+            assert token in text, f"{name} missing v2.1 publishing module/CLI token {token!r}"
+
+    for rel_path in ("docs/USER_GUIDE.md", "docs/WORKSHOP_PUBLISHING.md"):
+        doc_path = REPO_ROOT / rel_path
+        collector = ValidationCollector()
+        check_license_taint_bytes(doc_path.read_bytes(), rel_path, collector)
+        report = collector.build_report(rel_path, "workshop")
+        assert report.ok is True, f"License taint detected in {rel_path}: {report.issues}"
+        assert report.issues == []

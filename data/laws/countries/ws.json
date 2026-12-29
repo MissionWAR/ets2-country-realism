@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Samoa Road Traffic Ordinance (metric km/h signage): 40 Apia urban, 56 rural highway."
+    "Samoa Road Traffic Ordinance (metric km/h signage): 40 Apia urban, 56 rural highway.",
+    "Coach (bus): Samoa Road Traffic Ordinance applies island heavy-vehicle fallback at 40 km/h urban and 45 km/h open roads (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

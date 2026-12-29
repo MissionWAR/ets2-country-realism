@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Rwanda Road Traffic Regulations (RNP): 40 urban, 60-80 highway cars / 60 speed-governed commercial vehicles."
+    "Rwanda Road Traffic Regulations (RNP): 40 urban, 60-80 highway cars / 60 speed-governed commercial vehicles.",
+    "Coach (bus): Rwanda Presidential Order and RURA/RNP regulations mandate a tamper-proof 60 km/h PSV hardware speed governor on passenger buses (40 km/h urban, 60 km/h open roads; year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

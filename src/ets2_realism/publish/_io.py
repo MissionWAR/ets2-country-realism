@@ -16,8 +16,7 @@ __all__ = [
 
 def is_dir_junction(path: Path) -> bool:
     """Return True if ``path`` is a directory junction (Windows NTFS) without following it."""
-    is_junction = getattr(path, "is_junction", None)
-    return bool(is_junction()) if callable(is_junction) else False
+    return path.is_junction()
 
 
 def read_utf8_no_bom(path: Path, *, label: str) -> str:

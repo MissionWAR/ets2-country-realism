@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Bahrain Traffic Law No. 23/2014: 60 urban, 100-120 highway cars, 80 heavy vehicles."
+    "Bahrain Traffic Law No. 23/2014: 60 urban, 100-120 highway cars, 80 heavy vehicles.",
+    "Coach (bus): Bahrain Traffic Law No. 23/2014 caps heavy passenger buses at 60 km/h urban and 80 km/h across rural roads, expressways, and motorways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "DR Congo Code de la Route: 60 urban, 90 rural cars / 60-70 heavy goods vehicles."
+    "DR Congo Code de la Route: 60 urban, 90 rural cars / 60-70 heavy goods vehicles.",
+    "Coach (bus): Democratic Republic of the Congo Code de la Route sets passenger coaches at 50 km/h urban, 70 km/h rural, and 80 km/h interurban highways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

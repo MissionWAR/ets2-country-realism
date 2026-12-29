@@ -23,12 +23,12 @@ ETS2 Country Realism updates country-level speed limits, axle mass ladders, dyna
 
 - **Standalone Wheel Distribution & Cross-Platform Auto-Discovery:** Bundled clean-room registries, ETS2 `1.62` baselines, icons, and read-only `prices.lock.json` ship inside `_ets2_realism_data`, while Steam/ETS2 directories auto-discover across Windows, Linux, and macOS — so `ets2-realism` runs cleanly from any working directory.
 - **Dynamic Seasonal DST Timezones:** Resolves `Summer` and `Winter` UTC offsets via Python `zoneinfo` + `tzdata`, honoring ETS2's 12 built-in `@@tz_*@@` localization keys and emitting plain abbreviations (`"CET"`, `"WET"`, `"AST"`, etc.) elsewhere.
-- **Verified Touring-Coach (`bus`) Speed-Limit Policy:** Models M3 Class III belted touring coaches across all **36** Vanilla + DLC countries and **20** European ProMods territories with Tempo-100 recognition where statutory, EU Directive `2002/85/EC` `100 km/h` speed-limiter enforcement, UK `>12m` `60 mph` motorway ceiling, and seasonal Summer/Winter reductions in Finland and Estonia — see [Coach (`bus`) Speed-Limit Policy](docs/USER_GUIDE.md#7-coach-bus-speed-limit-policy).
+- **Verified Touring-Coach (`bus`) Speed-Limit Policy:** Models M3 Class III belted touring coaches across all **225/225** canonical global territories (**55** European + **170** non-European) with Tempo-100 recognition where statutory, EU Directive `2002/85/EC` `100 km/h` speed-limiter enforcement, UK `>12m` `60 mph` motorway ceiling, seasonal Summer/Winter reductions in Finland and Estonia, regional non-EU speed-limiter regimes (no artificial `100 km/h` cap outside Europe), and zero invented non-EU winter drops — see [Coach (`bus`) Speed-Limit Policy](docs/USER_GUIDE.md#7-coach-bus-speed-limit-policy).
 - **Option 4b Zero-DDS Fuel Totems:** Rewrites all **460** single-text `1.62` `def/sign/board/*.sii` boards to namespaced `@@fp_*_ets2r@@` tokens backed by synchronized `locale/<lang>/local_module.ets2r_fuel.sii` files across all **43** active ETS2 `1.62` locales (`fr_ca` included, dead `fr_qc` excluded) with **zero `.dds`/`.tobj` texture baking**.
 - **Independent Offline SCS Workshop Validator:** Checks generated packages against SCS error codes `00001`–`00010`, warnings `WARN 00001`/`00002`, `276x162` RGB JPEG icons, `mp_mod_optional: true`, Zero-DDS purity, 43-locale parity, and license-taint invariants (`ETS2R-INV-*`).
 - **Conflict-Free Map Combo Merging (`FieldOwnershipPolicy`):** Preserves map-owned identity and geometry (`country_id`, `pos`, `regions[]` including UK `scotland`/`wales`, `train`/`tram`, `leftside_traffic`, `imperial_units`), applies `max_of_map_and_real` axle ladders (never downgrading heavy-haul maps), skips single-TZ shifts on multi-TZ definitions (`patch_if_single_tz`), transparently reports protected `AEM!`/`3nK`/encrypted ZIP archives with `--unpacked-defs` support (zero cracking or decryption), and supports opt-in `--patch-hardcoded-totems`.
 - **ETS2 Patch Drift Detection & Atomic Baseline Refresh (`baseline diff` / `baseline refresh`):** Compares a local ETS2 installation against bundled clean-room baselines across 6 domains (countries, speed limits, fuel boards, locales, axle ladders, and regions) and atomically refreshes `data/baselines/` for future ETS2 `1.63+` patches and map DLCs.
-- **Local-First Workshop Publishing & Opt-In Cloud Phase B:** Supports zero-cloud-secret Friday Workshop syncs via `ets2-realism publish local-sync` and Windows launchers (`scripts/local_workshop_sync.{ps1,cmd}` using native `cached_login` or **SCS Workshop Uploader** `421800`), plus strictly opt-in Cloud Phase B automation gated behind repository variable `vars.ENABLE_CLOUD_PHASE_B` — see [Workshop Publishing & Local Sync Runbook](docs/WORKSHOP_PUBLISHING.md).
+- **Local-First 4-Edition Workshop Publishing, Smoke Probing & Opt-In Cloud Phase B:** Supports zero-cloud-secret Friday 2-edition (Core) or 4-edition (Core + ProMods Summer/Winter) Workshop syncs via `ets2-realism publish local-sync` (`--include-promods` / `--promods-only`, backed by `publish/promods_sync.py` and gitignored `state/promods_published.local.json`) and Windows launchers (`scripts/local_workshop_sync.{ps1,cmd}` using native `cached_login` or **SCS Workshop Uploader** `421800`), read-only post-upload Steam Web API verification (`publish smoke-probe` / `--smoke-probe`, backed by stdlib `publish/smoke_probe.py`), plus strictly opt-in Cloud Phase B automation gated behind repository variable `vars.ENABLE_CLOUD_PHASE_B` — see [Workshop Publishing & Local Sync Runbook](docs/WORKSHOP_PUBLISHING.md).
 
 ---
 
@@ -65,8 +65,8 @@ uv tool install git+https://github.com/MissionWAR/ets2-country-realism.git
 pip install git+https://github.com/MissionWAR/ets2-country-realism.git
 
 # Alternative: install from a prebuilt local wheel (.whl)
-uv tool install dist-wheel/ets2_country_realism-1.1.0-py3-none-any.whl
-# or: pip install dist-wheel/ets2_country_realism-1.1.0-py3-none-any.whl
+uv tool install dist-wheel/ets2_country_realism-2.1.0-py3-none-any.whl
+# or: pip install dist-wheel/ets2_country_realism-2.1.0-py3-none-any.whl
 
 # Verify standalone installation from any directory
 ets2-realism --version
@@ -197,20 +197,20 @@ GitHub Actions drives the weekly release cadence with strict supply-chain, clean
 - **Weekly Release Schedule ([`.github/workflows/phase-a-release.yml`](.github/workflows/phase-a-release.yml)):** Runs automatically every **Friday at `06:00 UTC`** (plus manual `workflow_dispatch`). It executes all offline quality gates, fetches live multi-tier FX & fuel prices into `state/prices.lock.json`, runs diff-gated `ets2-realism publish release`, and verifies all staged packages and `SHA256SUMS.txt` manifests offline.
 - **Rolling Public `snapshots-latest` Release:** Whenever canonical payloads or snapshots change, CI automatically updates the public `snapshots-latest` GitHub Release with verified `schema_version=1` `realism-snapshot-summer.json`, `realism-snapshot-winter.json`, and `SHA256SUMS.txt` assets for offline `compose-local` and ProMods Companion builds.
 - **Zero ProMods Files in Git:** Neither the repository nor CI ever stores or redistributes proprietary ProMods `.scs`, `.sii`, or `.sui` files.
-- **Local-First Workshop Publishing & Opt-In Cloud Phase B:** By default (`vars.ENABLE_CLOUD_PHASE_B` unset), CI requires zero Steam secrets — it uploads the validated `phase-a-release-bundle` artifact and opens/updates a persistent `release/phase-a-weekly` PR, while the maintainer runs passwordless Friday uploads locally via `ets2-realism publish local-sync` (`scripts/local_workshop_sync.{ps1,cmd}` using native `cached_login`) or **SCS Workshop Uploader** (AppID `421800`). Strictly opt-in Cloud Phase B automation can be enabled via repository variable `vars.ENABLE_CLOUD_PHASE_B` after validating the dormant `workshop-spike.yml` sandbox — see [**docs/WORKSHOP_PUBLISHING.md**](docs/WORKSHOP_PUBLISHING.md).
+- **Local-First 4-Edition Workshop Publishing, Post-Upload Smoke Probe & Opt-In Cloud Phase B:** By default (`vars.ENABLE_CLOUD_PHASE_B` unset), CI requires zero Steam secrets — it uploads the validated `phase-a-release-bundle` artifact and opens/updates a persistent `release/phase-a-weekly` PR, while the maintainer runs passwordless Friday 2-edition (Core) or 4-edition (Core + ProMods Summer/Winter) uploads locally via `ets2-realism publish local-sync` (`--include-promods` / `--promods-only` via `publish/promods_sync.py` with gitignored `state/promods_published.local.json`, `scripts/local_workshop_sync.{ps1,cmd}` using native `cached_login`) or **SCS Workshop Uploader** (AppID `421800`), with read-only post-upload Steam Web API verification (`publish smoke-probe` / `--smoke-probe` via stdlib `publish/smoke_probe.py`). Strictly opt-in Cloud Phase B automation can be enabled via repository variable `vars.ENABLE_CLOUD_PHASE_B` after validating the dormant `workshop-spike.yml` sandbox — see [**docs/WORKSHOP_PUBLISHING.md**](docs/WORKSHOP_PUBLISHING.md).
 - **Quarantined Monthly OSM Speed-Limit Audit ([`.github/workflows/osm-speed-audit.yml`](.github/workflows/osm-speed-audit.yml)):** Runs read-only on the first Monday of each month (`07:00 UTC`) to flag potential statutory speed-limit drift for human verification against official government statutes — with zero automated Git writes and never used as an input to mod builds, keeping `data/laws/` strictly free of ODbL taint.
 
 ---
 
 ## Development & Quality Gates
 
-All pull requests and pushes to `master`/`main` are gated by [`.github/workflows/ci.yml`](.github/workflows/ci.yml). Run the full offline check suite locally from a source checkout before opening a PR:
+All pull requests and pushes to `master`/`main` are gated by [`.github/workflows/ci.yml`](.github/workflows/ci.yml): the primary `quality` job runs on **Python 3.14** with `COVERAGE_CORE=sysmon --cov-branch --cov-fail-under=85` and Python `3.14` wheel smoke testing, while the parallel un-instrumented `compat-py312` job guards Python `3.12` runtime and wheel compatibility. Run the full offline check suite locally from a source checkout before opening a PR:
 
 ```bash
 uv run --offline ruff check
 uv run --offline ruff format --check
 uv run --offline basedpyright
-COVERAGE_CORE=sysmon uv run --offline pytest -m "not live_network and not local_ets2 and not local_promods" --cov=ets2_realism --cov-report=term-missing:skip-covered --cov-fail-under=85 --no-cov-on-fail
+COVERAGE_CORE=sysmon uv run --offline pytest -m "not live_network and not local_ets2 and not local_promods" --cov=ets2_realism --cov-branch --cov-report=term-missing:skip-covered --cov-fail-under=85 --no-cov-on-fail
 uv run --offline ets2-realism audit taint --json
 uv build --wheel --no-build-isolation --offline --out-dir dist-wheel
 uv run --offline pytest tests/test_wheel_packaging.py

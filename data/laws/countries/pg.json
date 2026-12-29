@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Papua New Guinea Road Traffic Act (RTA): 60 urban, 75-80 highway cars / 60-65 heavy vehicles."
+    "Papua New Guinea Road Traffic Act (RTA): 60 urban, 75-80 highway cars / 60-65 heavy vehicles.",
+    "Coach (bus): Papua New Guinea Road Traffic Act applies heavy-vehicle and PMV bus fallback at 50 km/h urban, 60 km/h rural, and 65 km/h highways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

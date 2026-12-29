@@ -17,7 +17,8 @@
   ],
   "speed_unit": "mph",
   "statutory_notes": [
-    "Turks and Caicos Islands Road Traffic Ordinance: imperial mph limits."
+    "Turks and Caicos Islands Road Traffic Ordinance: imperial mph limits.",
+    "Coach (bus): Turks and Caicos Islands autonomous Road Traffic Ordinance enforces heavy-vehicle/bus parity at 20 mph urban and 30 mph rural/highway (autonomous local ordinance, strict heavy-vehicle fallback, imperial mph; year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

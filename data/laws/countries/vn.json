@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Vietnam Circular 38/2024/TT-BGTVT: 50-60 urban, 80-90 rural, 120 expressway cars / 90 heavy trucks."
+    "Vietnam Circular 38/2024/TT-BGTVT: 50-60 urban, 80-90 rural, 120 expressway cars / 90 heavy trucks.",
+    "Coach (bus): Vietnam Circular 38/2024/TT-BGTVT (eff. 2025-01-01) sets >28-seat passenger coach ceilings at 50 km/h urban, 70 km/h two-way rural roads, 80 km/h dual carriageways, and 100 km/h expressways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

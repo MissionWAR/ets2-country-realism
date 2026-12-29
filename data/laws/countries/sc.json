@@ -17,7 +17,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Seychelles Road Transport Act: 40 urban, 65 rural, 80 Providence Highway."
+    "Seychelles Road Transport Act: 40 urban, 65 rural, 80 Providence Highway.",
+    "Coach (bus): Seychelles Road Transport Act applies island heavy-vehicle fallback at 40 km/h urban, 50 km/h rural, and 65 km/h primary roads (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

@@ -866,7 +866,7 @@ def test_directory_archive_junction_pruning_and_get_meta_containment(
             return orig_resolve(outside_dir, strict=strict)
         return orig_resolve(self, strict=strict)
 
-    monkeypatch.setattr(pathlib.Path, "is_junction", fake_is_junction, raising=False)
+    monkeypatch.setattr(pathlib.Path, "is_junction", fake_is_junction)
     monkeypatch.setattr(pathlib.Path, "resolve", fake_resolve_junction)
     arc = DirectoryArchive(root)
     assert arc.list_paths() == ["def/ok.sui"]

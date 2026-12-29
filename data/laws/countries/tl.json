@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Timor-Leste Codigo da Estrada (DL 6/2003): 40 urban, 60-80 national roads."
+    "Timor-Leste Codigo da Estrada (DL 6/2003): 40 urban, 60-80 national roads.",
+    "Coach (bus): Timor-Leste Road Code (Decree-Law 6/2003) applies a strict heavy-vehicle fallback for passenger buses at 40 km/h urban, 50 km/h rural, and 60 km/h national highways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

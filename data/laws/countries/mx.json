@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Mexico Reglamento de Transito en Carreteras Federales (SICT): 110 cars / 80 trucks / 95 buses."
+    "Mexico Reglamento de Transito en Carreteras Federales (SICT): 110 cars / 80 trucks / 95 buses.",
+    "Coach (bus): Mexico Reglamento de Transito en Carreteras Federales Art. 134 permits daytime intercity autobuses up to 50 km/h urban, 90 km/h rural, and 95 km/h federal highways/autopistas (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

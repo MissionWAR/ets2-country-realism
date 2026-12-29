@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Bangladesh BRTA Speed Limit Guidelines 2024: 40 urban, 80 expressway cars/buses, 50 heavy trucks."
+    "Bangladesh BRTA Speed Limit Guidelines 2024: 40 urban, 80 expressway cars/buses, 50 heavy trucks.",
+    "Coach (bus): Bangladesh Road Transport Act 2018 and BRTA Speed Limit Guidelines 2024 cap intercity buses at 40 km/h urban and 80 km/h across national highways and expressways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

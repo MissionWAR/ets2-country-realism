@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Australian Road Rules (NTC): 50 built-up, 100 rural, 110 freeway cars / 100 speed-limited heavy vehicles."
+    "Australian Road Rules (NTC): 50 built-up, 100 rural, 110 freeway cars / 100 speed-limited heavy vehicles.",
+    "Coach (bus): Australia Federal ADR 65/00 mandates a 100 km/h hardware road speed limiter on heavy omnibuses >5t/>14.5t GVM (50 km/h urban, 100 km/h rural and freeways; year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

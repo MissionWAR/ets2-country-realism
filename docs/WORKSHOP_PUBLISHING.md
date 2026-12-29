@@ -1,11 +1,11 @@
 <!-- generated-by: gsd-doc-writer -->
 # ETS2 Country Realism — Steam Workshop Publishing Runbook
 
-This runbook documents how to publish **ETS2 Country Realism** Core editions (**Summer** and **Winter**) to Steam Workshop (`AppID 227300`), starting with the recommended zero-cloud-secret local Friday workflows (1-command `ets2-realism publish local-sync`, Windows double-click / Task Scheduler launchers, or `SCS Workshop Uploader` `421800` GUI), followed by the opt-in Cloud Phase B production cutover (`vars.ENABLE_CLOUD_PHASE_B`) and the retained dormant `workshop-sandbox` hidden-item spike.
+This runbook documents how to publish **ETS2 Country Realism** Core editions (**Summer** and **Winter**) — plus optional local **4-Edition** automation including **ProMods Summer (`3846827813`)** and **ProMods Winter (`3846828948`)** — to Steam Workshop (`AppID 227300`), starting with the recommended zero-cloud-secret local Friday workflows (1-command `ets2-realism publish local-sync`, Windows double-click / Task Scheduler launchers, or `SCS Workshop Uploader` `421800` GUI), followed by the opt-in Cloud Phase B production cutover (`vars.ENABLE_CLOUD_PHASE_B`) and the retained dormant `workshop-sandbox` hidden-item spike.
 
 | Publishing Mode | Cloud Secrets Required? | Tooling | Best For |
 | --- | --- | --- | --- |
-| **A. 1-Command Local SteamCMD Sync (`publish local-sync` + `cached_login`)** *(Recommended Automated Local Default)* | **None** | `ets2-realism publish local-sync` + `scripts/local_workshop_sync.{ps1,cmd}` + optional Windows Task Scheduler | Effortless, passwordless Friday uploads on your own PC using native SteamCMD cached login — zero cloud secrets, zero rotating runner IPs, zero second `$5+` Steam account |
+| **A. 1-Command 4-Edition Local SteamCMD Sync (`publish local-sync` + `cached_login`)** *(Recommended Automated Local Default)* | **None** | `ets2-realism publish local-sync` + `scripts/local_workshop_sync.{ps1,cmd}` + optional Windows Task Scheduler | Effortless, passwordless Friday 2-edition (Core) or 4-edition (Core + ProMods Summer/Winter) uploads and mid-week `--promods-only` syncs on your own PC using native SteamCMD cached login — zero cloud secrets, zero ProMods IP in Git, zero second `$5+` Steam account |
 | **B. Local `SCS Workshop Uploader` (`421800`) GUI or Manual SteamCMD Primitives** | **None** | Steam `SCS Workshop Uploader` (`421800`) or `publish` (`gate`, `steamcmd-prep`, `steamcmd-run`, `finalize-ledger`) | Interactive GUI uploads or step-by-step scripted local uploads |
 | **C. Opt-In Cloud Phase B Production Cutover (`phase-a-release.yml`)** | Opt-in (`workshop-summer` & `workshop-winter` environments) | `.github/workflows/phase-a-release.yml` (`vars.ENABLE_CLOUD_PHASE_B = 'true'`) | Dedicated publisher-account automated Friday `06:00 UTC` publishing with isolated per-edition jobs, persistent `release/phase-a-weekly` PR, and deduplicated `workshop-publish-alert` issue |
 | **D. Dormant Cloud `workshop-sandbox` Hidden-Item Spike** | Optional (`workshop-sandbox` environment only) | `.github/workflows/workshop-spike.yml` + Valve native `steamcmd_linux.tar.gz` | Maintainer-gated sandbox testing against a separate `visibility: 2` hidden test item before enabling live Cloud Phase B |
@@ -20,16 +20,18 @@ This runbook documents how to publish **ETS2 Country Realism** Core editions (**
 
 Phase A runs automatically every Friday at `06:00 UTC` via `.github/workflows/phase-a-release.yml`, compiling, offline-validating, anomaly-gating, and bundling both Core editions into the **`phase-a-release-bundle`** artifact with zero Steam credentials in GitHub Actions.
 
-### Option 1A: 1-Command Local SteamCMD Sync (`publish local-sync` + `cached_login`)
+### Option 1A: 1-Command 4-Edition Local SteamCMD Sync (`publish local-sync` + `cached_login`)
 
-`ets2-realism publish local-sync` downloads the latest green `phase-a-release-bundle` via authenticated `gh` CLI (or reads an already-downloaded `--bundle-dir`), re-runs fresh local Offline SCS Workshop validation and `publish gate`, skips already-synced editions idempotently against local `state/published.json` (unless `--force` is passed), uploads changed editions sequentially (`summer` then `winter`) using passwordless native `cached_login`, and selectively promotes `state/published.json`, `state/prices.lock.json`, and `CHANGELOG_{EDITION}.md` for confirmed `ok == true` editions only.
+`ets2-realism publish local-sync` defaults to Core-only (`--sync-scope core`), downloading the latest green `phase-a-release-bundle` via authenticated `gh` CLI (or reading an already-downloaded `--bundle-dir`), re-running fresh local Offline SCS Workshop validation and `publish gate`, skipping already-synced editions idempotently against local `state/published.json` (unless `--force` is passed), uploading changed editions sequentially (`summer` then `winter`) using passwordless native `cached_login`, and selectively promoting `state/published.json`, `state/prices.lock.json`, and `CHANGELOG_{EDITION}.md` for confirmed `ok == true` editions only.
+
+To enable **4-Edition Local Sync** (Core Summer/Winter + **ProMods Summer `3846827813`** & **ProMods Winter `3846828948`**) or a standalone mid-week **ProMods-only** sync, opt in explicitly via `-IncludeProMods` / `-SyncScope all` (or `"sync_scope": "all"` in your gitignored JSON config) or `-ProModsOnly` / `-SyncScope promods`. ProMods sync is strictly opt-in: ambient `STEAM_PROMODS_SUMMER_ITEM_ID` / `STEAM_PROMODS_WINTER_ITEM_ID` environment variables alone never trigger ProMods builds on Core-only runs. When enabled, each ProMods edition compiles locally from your installed ProMods `.scs` archives (`require_all_packs=True` by default across EU, TGS, ME, and MA), validates under Offline SCS Workshop `profile="promods"` (`0` errors, `0` warnings), diff-gates and advances strictly inside gitignored `state/promods_published.local.json`, and inherits the read-only post-upload Steam Web API smoke probe (warn-only by default, or hard-fail with `-StrictSmokeProbe`).
 
 #### 1. One-Time Native SteamCMD Login Setup (Zero Stored Passwords)
 
 Run SteamCMD interactively **once** on your Windows PC under your normal desktop user account so SteamCMD writes its native cached login token into its own `config/` folder:
 
 ```powershell
-# Authenticate gh CLI once (needed only when omitting --bundle-dir)
+# Authenticate gh CLI once (needed when omitting --bundle-dir or running standalone -ProModsOnly)
 gh auth login
 
 # Authenticate SteamCMD interactively once (enter password + Steam Guard prompt interactively)
@@ -37,11 +39,13 @@ Set-Location "C:\steamcmd"
 .\steamcmd.exe +login <your_steam_username> +quit
 ```
 
-If SteamCMD's cached session expires later, `publish local-sync` fails fast with a clear diagnostic instructing you to repeat that single interactive `steamcmd.exe +login <user>` refresh — no passwords, TOTP shared secrets, or `config.vdf` blobs are ever stored in scripts, JSON configs, or GitHub secrets.
+If SteamCMD's cached session expires later on an unattended PC, `publish local-sync` fails fast with a clear diagnostic instructing you to repeat that single interactive `steamcmd.exe +login <user>` refresh — no passwords, TOTP shared secrets, `config.vdf` blobs, or Steam Web API keys are ever stored in scripts, JSON configs, or GitHub secrets.
 
 #### 2. Optional Gitignored Local Config (`scripts/local_workshop_sync.local.json`)
 
-Create **`scripts/local_workshop_sync.local.json`** (protected by `.gitignore`; parsed strictly via `ConvertFrom-Json` with explicit rejection of any password, TOTP, or `config_vdf` keys):
+Create **`scripts/local_workshop_sync.local.json`** (protected by `.gitignore`; parsed strictly via `ConvertFrom-Json` with strict boolean validation and pre-flight pairwise-distinct positive-integer 4-ID checking). The launcher explicitly rejects all 8 forbidden secret keys case-insensitively before spawning `uv`: `steam_password`, `password`, `shared_secret`, `steam_shared_secret`, `config_vdf`, `steam_config_vdf`, `steam_web_api_key`, and `web_api_key`.
+
+Complete 4-edition template (using placeholder Core IDs and the public ProMods Companion Workshop IDs `3846827813` / `3846828948`):
 
 ```json
 {
@@ -49,35 +53,57 @@ Create **`scripts/local_workshop_sync.local.json`** (protected by `.gitignore`; 
   "steam_username": "<your_steam_username>",
   "summer_item_id": "3123456789",
   "winter_item_id": "3123456790",
+  "sync_scope": "all",
+  "promods_summer_item_id": "3846827813",
+  "promods_winter_item_id": "3846828948",
+  "mod_dir": "C:\\Users\\<your_windows_user>\\Documents\\Euro Truck Simulator 2\\mod",
   "target_edition": "all",
-  "layout": "dir"
+  "layout": "dir",
+  "smoke_probe": true,
+  "strict_smoke_probe": false
 }
 ```
 
-Precedence inside `scripts/local_workshop_sync.ps1` is strictly **CLI parameters > environment variables (`ETS2R_STEAMCMD`, `STEAM_USERNAME`, `STEAM_SUMMER_ITEM_ID`, `STEAM_WINTER_ITEM_ID`) > `scripts/local_workshop_sync.local.json`**.
+*(For Core-only runs, omit `sync_scope` or set `"sync_scope": "core"`. You may also set `"include_promods": true` instead of `"sync_scope": "all"`, and optionally add `"snapshots_dir"`, `"promods_state"`, or `"allow_partial_packs": false`.)*
+
+Precedence inside `scripts/local_workshop_sync.ps1` is strictly **CLI parameters > environment variables (`ETS2R_STEAMCMD`, `STEAM_USERNAME`, `STEAM_SUMMER_ITEM_ID`, `STEAM_WINTER_ITEM_ID`, `STEAM_PROMODS_SUMMER_ITEM_ID`, `STEAM_PROMODS_WINTER_ITEM_ID`, `ETS2_MOD_DIR`) > `scripts/local_workshop_sync.local.json` > defaults**. All non-empty configured Workshop item IDs are validated pre-flight as pairwise-distinct positive integers so editions can never cross-overwrite each other.
 
 #### 3. Run Locally via Double-Click Launcher, PowerShell, or CLI
 
-- **Double-click:** Run **`scripts/local_workshop_sync.cmd`** (thin wrapper that delegates to `scripts/local_workshop_sync.ps1` via `pwsh.exe` or `powershell.exe` 5.1 and pauses at the end when interactive).
-- **Dry-run preview first (zero uploads, zero local ledger writes):**
+- **Double-click:** Run **`scripts/local_workshop_sync.cmd`** (thin wrapper that forwards `%*` to `scripts/local_workshop_sync.ps1` via `pwsh.exe` or Windows PowerShell `5.1` and pauses at the end when interactive).
+- **Dry-run 4-edition preview first (zero uploads, zero ledger writes, zero smoke-probe HTTP):**
 
 ```powershell
-pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\local_workshop_sync.ps1 -DryRun
+pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\local_workshop_sync.ps1 -IncludeProMods -DryRun
 ```
 
-- **Live local sync (default updates local `state/published.json`, `state/prices.lock.json`, and promoted `CHANGELOG_{EDITION}.md` without mutating Git history):**
+- **Live 4-edition Friday sync (updates local Core `state/published.json`, `state/prices.lock.json`, `CHANGELOG_{EDITION}.md`, and gitignored `state/promods_published.local.json` without mutating Git history):**
 
 ```powershell
-pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\local_workshop_sync.ps1
+pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\local_workshop_sync.ps1 -IncludeProMods
 ```
 
-- **Opt-in local Git commit & plain push** (stages strictly `state/published.json`, `state/prices.lock.json`, `CHANGELOG_SUMMER.md`, `CHANGELOG_WINTER.md`; never force-pushes):
+- **Opt-in local Git commit & plain push** (stages strictly Core allowlisted files `state/published.json`, `state/prices.lock.json`, `CHANGELOG_SUMMER.md`, `CHANGELOG_WINTER.md`; **never** stages `state/promods_published.local.json`, never force-pushes, and Core finalizes independently even if a ProMods upload fails after the Core gate passes):
 
 ```powershell
-pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\local_workshop_sync.ps1 -GitCommit -GitPush
+pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\local_workshop_sync.ps1 -IncludeProMods -GitCommit -GitPush
 ```
 
-- **Direct CLI invocation against an already-downloaded bundle directory:**
+- **Mid-week ProMods-only update runbook** (use after installing a new ProMods Europe / TGS / ME / MA release between Friday CI runs):
+
+```powershell
+# 1. Dry-run preview first (downloads rolling snapshots-latest verified via SHA256SUMS.txt)
+scripts\local_workshop_sync.cmd -ProModsOnly -DryRun
+
+# 2. Live ProMods-only upload (Core state/published.json, CHANGELOG_*.md, and Git stay untouched)
+scripts\local_workshop_sync.cmd -ProModsOnly
+```
+
+  - When neither `-SnapshotsDir` nor `-BundleDir` is supplied in `-ProModsOnly` mode, `publish local-sync` automatically runs Tier 3 snapshot resolution (`gh release download snapshots-latest` with fail-closed `SHA256SUMS.txt` + `verify_snapshot_file()` verification).
+  - By default, ProMods Workshop sync enforces `require_all_packs=True` (all 4 packs: EU, TGS, ME, MA) so a temporarily removed pack cannot accidentally publish a degraded ProMods edition; pass `-AllowPartialPacks` (`--allow-partial-packs`) only if you intentionally want to build with a subset of packs.
+  - Even if your shared launcher invocation includes `-GitCommit` / `-GitPush`, `-ProModsOnly` treats Git operations as a clean no-op and never modifies Core `state/published.json`, `state/prices.lock.json`, or `CHANGELOG_{SUMMER,WINTER}.md`.
+
+- **Direct CLI invocation against an already-downloaded bundle directory (4-edition sync):**
 
 ```bash
 ets2-realism publish local-sync \
@@ -86,20 +112,23 @@ ets2-realism publish local-sync \
   --steam-username "<your_steam_username>" \
   --summer-item-id 3123456789 \
   --winter-item-id 3123456790 \
+  --include-promods \
+  --promods-summer-item-id 3846827813 \
+  --promods-winter-item-id 3846828948 \
   --layout dir \
   --json
 ```
 
-#### 4. Optional Windows Task Scheduler Automation (Unattended Friday Sync)
+#### 4. Optional Windows Task Scheduler Automation (Unattended Friday 4-Edition Sync)
 
-Because `publish local-sync` compares canonical SHA-256 hashes against local `state/published.json`, scheduled re-runs are **idempotent** and skip already-uploaded editions automatically.
+Because `publish local-sync` compares canonical SHA-256 hashes against local `state/published.json` (Core) and gitignored `state/promods_published.local.json` (ProMods), scheduled re-runs are **idempotent** and skip already-uploaded editions automatically. On `-IncludeProMods` / `sync_scope: "all"`, if the Core anomaly gate pauses (`exit 2`), **none** of the 4 editions uploads.
 
 > **Security & Reliability Rules for Windows Task Scheduler:**
-> 1. **Run strictly under your own interactive Windows user account — NEVER `NT AUTHORITY\SYSTEM`.** SteamCMD's cached session and `gh` CLI credentials live under your personal user profile; running as `SYSTEM` both fails cached login and violates least privilege.
+> 1. **Run strictly under your own interactive Windows user account — NEVER `NT AUTHORITY\SYSTEM`.** SteamCMD's cached session, `gh` CLI credentials, and your `<Documents>\Euro Truck Simulator 2\mod` ProMods folder live under your personal user profile; running as `SYSTEM` fails cached login and violates least privilege.
 > 2. **Set "Start in" (`-WorkingDirectory`) to your SteamCMD directory** (for example `C:\steamcmd`) so SteamCMD resolves its relative `config\` cache cleanly. (`scripts/local_workshop_sync.ps1` automatically `Push-Location`s into the repository root when invoking `uv`, while `publish local-sync` passes `cwd=<steamcmd-dir>` to `steamcmd.exe`.)
-> 3. **Always pass `-NoPause`** so the scheduled task exits cleanly without waiting on `Read-Host`.
+> 3. **Always pass `-NoPause`** so the scheduled task exits cleanly without waiting on `Read-Host`. (Check Task Scheduler's Last Run Result: `0` = clean sync/skip, `2` = paused by Core anomaly gate, `1` = runtime/auth error — if SteamCMD's cached token expired, re-run `.\steamcmd.exe +login <user> +quit` interactively once.)
 
-Copy-paste PowerShell registration snippet (adjust the repository path, SteamCMD directory, and local Friday trigger time corresponding to ~`07:00 UTC`, 1 hour after the `06:00 UTC` CI build):
+Copy-paste PowerShell registration snippet for Friday 4-edition automation (pass `-IncludeProMods -NoPause`, or set `"sync_scope": "all"` in `scripts/local_workshop_sync.local.json`; adjust the repository path, SteamCMD directory, and local Friday trigger time corresponding to ~`07:00 UTC`, 1 hour after the `06:00 UTC` CI build):
 
 ```powershell
 $repoRoot    = "C:\path\to\ets2-country-realism"
@@ -109,7 +138,7 @@ $pwshExe     = if ($pwshCmd) { $pwshCmd.Source } else { "$env:SystemRoot\System3
 
 $action = New-ScheduledTaskAction `
   -Execute $pwshExe `
-  -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$repoRoot\scripts\local_workshop_sync.ps1`" -NoPause" `
+  -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$repoRoot\scripts\local_workshop_sync.ps1`" -IncludeProMods -NoPause" `
   -WorkingDirectory $steamCmdDir
 
 # Weekly Friday schedule (adjust 07:00 to your local equivalent of 07:00 UTC)
@@ -132,8 +161,20 @@ Register-ScheduledTask `
   -Trigger $trigger `
   -Principal $principal `
   -Settings $settings `
-  -Description "Zero-cloud-secret weekly ETS2 Country Realism Steam Workshop sync via cached_login"
+  -Description "Zero-cloud-secret weekly 4-edition ETS2 Country Realism Steam Workshop sync via cached_login"
 ```
+
+#### 5. Gitignored Local ProMods Ledger (`state/promods_published.local.json`) Isolation & Recovery
+
+To uphold the Option C ProMods IP boundary, ProMods sync state is stored exclusively in **`state/promods_published.local.json`** (listed in `.gitignore` and strictly excluded from `LOCAL_SYNC_ALLOWLISTED_GIT_FILES`). Public **`state/published.json`** (`schema_version: 1`) and public **`CHANGELOG_{SUMMER,WINTER}.md`** remain 100% Vanilla+DLC Core-only, and `publish local-sync` refuses `--promods-state` pointing at `state/published.json` or any filename named `published.json`.
+
+- **Selective advancement:** Each ProMods edition (`summer` `3846827813`, `winter` `3846828948`) advances its entry in `state/promods_published.local.json` independently on confirmed `ok == true` upload (so if Summer succeeds and Winter fails, Summer is recorded and the next run uploads only Winter).
+- **Inspection:** Read `state/promods_published.local.json` directly as UTF-8 JSON to verify recorded `package_version`, `payload_sha256`, `snapshot_sha256`, and canonical `packs_discovered` (never contains local filesystem paths or `.scs` filenames).
+- **Recovery (corrupt file, manual upload outside CLI, or migrating to a new PC):**
+  1. Delete or move the broken `state/promods_published.local.json` file (it is purely local and never tracked in Git).
+  2. Run a preview first: `scripts\local_workshop_sync.cmd -ProModsOnly -DryRun`.
+  3. Re-seed both ProMods editions cleanly and synchronize live Workshop state: `scripts\local_workshop_sync.cmd -ProModsOnly -Force`.
+  4. Subsequent Friday and mid-week runs resume normal SHA-256 diff-gating automatically.
 
 ---
 

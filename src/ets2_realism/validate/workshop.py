@@ -82,13 +82,8 @@ def _load_optional_baselines(
     return bl_countries, bl_speeds, bl_locales, bl_fuel_boards
 
 
-def _is_dir_junction(path: Path) -> bool:
-    is_junction = getattr(path, "is_junction", None)
-    return bool(is_junction()) if callable(is_junction) else False
-
-
 def _is_unsafe_root_link(path: Path, resolved_root: Path) -> bool:
-    if path.is_symlink() or _is_dir_junction(path):
+    if path.is_symlink() or path.is_junction():
         return True
     try:
         resolved = path.resolve()
@@ -191,7 +186,7 @@ def _validate_versions_sii(
 ) -> list[SiiUnitBlock] | None:
     """Validate root ``versions.sii`` and return its ``package_version_info`` units."""
     versions_path = workshop_dir / "versions.sii"
-    if versions_path.is_symlink() or _is_dir_junction(versions_path):
+    if versions_path.is_symlink() or versions_path.is_junction():
         collector.error(
             "00003",
             "versions.sii",
@@ -273,8 +268,8 @@ def _validate_declared_package_target(
     """Mount and validate one declared Workshop target (``<pkg>/`` directory or ``<pkg>.zip``)."""
     pkg_dir = workshop_dir / pkg_name
     pkg_zip = workshop_dir / f"{pkg_name}.zip"
-    pkg_dir_link = pkg_dir.is_symlink() or _is_dir_junction(pkg_dir)
-    pkg_zip_link = pkg_zip.is_symlink() or _is_dir_junction(pkg_zip)
+    pkg_dir_link = pkg_dir.is_symlink() or pkg_dir.is_junction()
+    pkg_zip_link = pkg_zip.is_symlink() or pkg_zip.is_junction()
     pkg_dir_present = pkg_dir.exists() or pkg_dir_link
     pkg_zip_present = pkg_zip.exists() or pkg_zip_link
 

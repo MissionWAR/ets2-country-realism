@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import subprocess
 import sys
 import time
+import zipfile
+import zlib
 from collections.abc import Callable
 from pathlib import Path
 from typing import cast
@@ -25,17 +28,23 @@ from ets2_realism.cli._common import (
     add_prices_lock_arg,
     add_registry_path_args,
 )
+from ets2_realism.merge import build_promods_edition
 from ets2_realism.publish import (
     DEFAULT_ALERT_ISSUE_MAX_CHARS,
     DEFAULT_BOOTSTRAP_TIMEOUT_SECONDS,
     DEFAULT_MAX_CORE_FALLBACKS,
     DEFAULT_PHASE_A_BRANCH,
+    DEFAULT_PROMODS_STATE_PATH,
+    DEFAULT_SMOKE_PROBE_MAX_ATTEMPTS,
+    DEFAULT_SMOKE_PROBE_TIMEOUT_SECONDS,
     DEFAULT_UPLOAD_TIMEOUT_SECONDS,
     GATE_EXIT_ERROR,
     AnomalyGateReport,
     LedgerFinalizationResult,
+    LocalSyncScope,
     LocalSyncTarget,
     PhaseAReleaseSummary,
+    ProModsBuildOutput,
     PublishedEditionState,
     StagingLayout,
     SteamAuthMode,
@@ -47,6 +56,7 @@ from ets2_realism.publish import (
     load_published_ledger,
     load_release_summary_json,
     prepare_steamcmd_upload,
+    query_published_file_details,
     render_fetch_step_summary_markdown,
     render_gate_report_text,
     render_local_sync_summary_text,
@@ -54,14 +64,17 @@ from ets2_realism.publish import (
     render_publish_receipt_step_summary_markdown,
     render_release_github_outputs,
     render_release_pr_body_markdown,
+    render_smoke_probe_result_text,
     resolve_steamcmd_executable,
     run_local_workshop_sync,
     run_phase_a_release,
+    run_post_upload_smoke_probe,
     run_steamcmd_publish,
     serialize_finalization_result_bytes,
     serialize_gate_report_bytes,
     serialize_local_sync_summary_bytes,
     serialize_receipt_bytes,
+    serialize_smoke_probe_result_bytes,
     write_publish_receipt,
 )
 from ets2_realism.registry import (
@@ -69,6 +82,8 @@ from ets2_realism.registry import (
     Season,
     load_realism_snapshot,
 )
+from ets2_realism.validate.models import PackageProfile
+from ets2_realism.vfs.types import ProtectedPayloadError, UnsupportedCompressionError
 
 
 def _handle_publish_release(args: argparse.Namespace) -> int:
@@ -347,6 +362,7 @@ def _read_steamcmd_credentials_from_env(auth_mode: SteamAuthMode) -> SteamCmdCre
 
 def _handle_publish_steamcmd_prep(args: argparse.Namespace) -> int:
     edition = cast(Season, args.edition)
+    profile = cast(PackageProfile, args.profile)
     publishedfileid = cast(int, args.publishedfileid)
     source_dir = cast(Path, args.source_dir)
     staging_dir = cast(Path, args.staging_dir)
@@ -372,6 +388,7 @@ def _handle_publish_steamcmd_prep(args: argparse.Namespace) -> int:
             changenote_markdown=changenote_markdown,
             layout=layout,
             baseline_dir=baseline_dir,
+            profile=profile,
         )
         if as_json:
             payload: object = prepared.model_dump(mode="json")
@@ -379,6 +396,7 @@ def _handle_publish_steamcmd_prep(args: argparse.Namespace) -> int:
         else:
             rendered = (
                 f"Prepared SteamCMD upload ({prepared.edition}): "
+                f"profile={prepared.profile}, "
                 f"publishedfileid={prepared.publishedfileid}, "
                 f"layout={prepared.layout}, "
                 f"staged_files={prepared.staged_file_count}, "
@@ -391,6 +409,71 @@ def _handle_publish_steamcmd_prep(args: argparse.Namespace) -> int:
         return 1
 
     return 0
+
+
+def _resolve_smoke_probe_flags(
+    raw_smoke_probe: bool | None,
+    strict_smoke_probe: bool,
+    *,
+    default_enabled: bool,
+) -> tuple[bool, bool]:
+    """Resolve tri-state ``--smoke-probe`` / ``--no-smoke-probe`` + ``--strict-smoke-probe``."""
+    if raw_smoke_probe is False and strict_smoke_probe:
+        raise ValueError("--no-smoke-probe cannot be combined with --strict-smoke-probe")
+    if strict_smoke_probe:
+        return True, True
+    if raw_smoke_probe is None:
+        return default_enabled, False
+    return raw_smoke_probe, False
+
+
+def _handle_publish_smoke_probe(args: argparse.Namespace) -> int:
+    publishedfileid = cast(int, args.publishedfileid)
+    pre_time_updated = cast(int | None, args.pre_time_updated)
+    max_attempts = cast(int, args.max_attempts)
+    timeout = cast(float, args.timeout)
+    out_path = cast(Path | None, args.out)
+    as_json = cast(bool, args.json)
+
+    try:
+        if isinstance(publishedfileid, bool) or publishedfileid <= 0:
+            raise ValueError(
+                f"--publishedfileid must be a positive integer, got {publishedfileid!r}"
+            )
+        if isinstance(max_attempts, bool) or max_attempts <= 0:
+            raise ValueError(f"--max-attempts must be a positive integer, got {max_attempts!r}")
+        if isinstance(timeout, bool) or not math.isfinite(timeout) or timeout <= 0.0:
+            raise ValueError(f"--timeout must be a positive finite number, got {timeout!r}")
+        if pre_time_updated is not None and (
+            isinstance(pre_time_updated, bool) or pre_time_updated < 0
+        ):
+            raise ValueError(
+                f"--pre-time-updated must be a non-negative integer, got {pre_time_updated!r}"
+            )
+
+        if pre_time_updated is None:
+            result = query_published_file_details(
+                publishedfileid,
+                timeout_seconds=timeout,
+            )
+        else:
+            result = run_post_upload_smoke_probe(
+                publishedfileid,
+                pre_time_updated=pre_time_updated,
+                max_attempts=max_attempts,
+                timeout_seconds=timeout,
+            )
+
+        if as_json:
+            rendered = serialize_smoke_probe_result_bytes(result).decode("utf-8")
+        else:
+            rendered = render_smoke_probe_result_text(result)
+        _emit_text_output(rendered, out_path=out_path, append=False)
+    except (OSError, ValueError, ValidationError) as exc:
+        print(f"error: publish smoke-probe failed: {exc}", file=sys.stderr)
+        return 1
+
+    return 0 if result.verified else 1
 
 
 def _handle_publish_steamcmd_run(args: argparse.Namespace) -> int:
@@ -407,9 +490,17 @@ def _handle_publish_steamcmd_run(args: argparse.Namespace) -> int:
     package_version = cast(str | None, args.package_version)
     bootstrap_timeout = cast(float, args.bootstrap_timeout)
     upload_timeout = cast(float, args.upload_timeout)
+    raw_smoke_probe = cast(bool | None, args.smoke_probe)
+    raw_strict_smoke_probe = cast(bool, args.strict_smoke_probe)
     as_json = cast(bool, args.json)
 
     try:
+        smoke_probe_enabled, strict_smoke_probe = _resolve_smoke_probe_flags(
+            raw_smoke_probe,
+            raw_strict_smoke_probe,
+            default_enabled=False,
+        )
+
         in_github_actions = os.environ.get("GITHUB_ACTIONS", "").strip().lower() == "true"
         if in_github_actions and as_json and auth_mode == "totp":
             raise ValueError(
@@ -458,6 +549,8 @@ def _handle_publish_steamcmd_run(args: argparse.Namespace) -> int:
             package_version=package_version,
             bootstrap_timeout_seconds=bootstrap_timeout,
             upload_timeout_seconds=upload_timeout,
+            smoke_probe=smoke_probe_enabled,
+            strict_smoke_probe=strict_smoke_probe,
             on_dynamic_secret=on_dynamic_secret,
             runner=subprocess.run,
             clock=time.time,
@@ -474,11 +567,16 @@ def _handle_publish_steamcmd_run(args: argparse.Namespace) -> int:
                 if receipt.auth_failure_reason is not None
                 else ""
             )
+            smoke_probe_suffix = (
+                f", smoke_probe={receipt.smoke_probe.status}"
+                if receipt.smoke_probe is not None
+                else ""
+            )
             print(
                 f"SteamCMD publish {status}: edition={receipt.edition}, "
                 f"publishedfileid={receipt.publishedfileid}, "
                 f"auth_mode={receipt.auth_mode}, "
-                f"exit_code={receipt.exit_code}{reason_suffix}, "
+                f"exit_code={receipt.exit_code}{reason_suffix}{smoke_probe_suffix}, "
                 f"receipt={receipt_out}"
             )
     except (OSError, ValueError, ValidationError) as exc:
@@ -548,6 +646,71 @@ def _handle_publish_finalize_ledger(args: argparse.Namespace) -> int:
     return 0
 
 
+def _resolve_sync_scope(
+    raw_sync_scope: LocalSyncScope | None,
+    *,
+    include_promods: bool,
+    promods_only: bool,
+) -> LocalSyncScope:
+    """Resolve ``--sync-scope`` plus ``--include-promods`` / ``--promods-only`` aliases."""
+    if include_promods and promods_only:
+        raise ValueError("--include-promods cannot be combined with --promods-only")
+    if raw_sync_scope == "core" and (include_promods or promods_only):
+        conflict_flag = "--include-promods" if include_promods else "--promods-only"
+        raise ValueError(f"--sync-scope core cannot be combined with {conflict_flag}")
+    if raw_sync_scope == "all" and promods_only:
+        raise ValueError("--sync-scope all cannot be combined with --promods-only")
+    if raw_sync_scope == "promods" and include_promods:
+        raise ValueError("--sync-scope promods cannot be combined with --include-promods")
+    if promods_only:
+        return "promods"
+    if include_promods:
+        return "all"
+    if raw_sync_scope is not None:
+        return raw_sync_scope
+    return "core"
+
+
+def _build_promods_for_local_sync(
+    edition: Season,
+    *,
+    out_dir: Path,
+    mod_dir: Path | None = None,
+    snapshot_path: Path | None = None,
+    checksums_path: Path | None = None,
+    require_all_packs: bool = True,
+    baseline_dir: Path | None = None,
+    package_version: str | None = None,
+) -> ProModsBuildOutput:
+    """Top-of-DAG CLI DI adapter wrapping ``merge.build_promods_edition`` for ``publish/``."""
+    report = build_promods_edition(
+        edition,
+        out_dir,
+        mod_dir=mod_dir,
+        snapshot_path=snapshot_path,
+        checksums_path=checksums_path,
+        require_all_packs=require_all_packs,
+        baseline_dir=baseline_dir,
+        package_version=package_version,
+    )
+    if not report.validation_ok:
+        raise ValueError(
+            f"ProMods {edition} edition build failed offline validation (validation_ok=False)"
+        )
+    return ProModsBuildOutput(
+        edition=report.edition,
+        package_version=report.package_version,
+        packs_discovered=list(report.packs_discovered),
+        countries_patched=report.countries_patched,
+        vanilla_countries_emitted=report.vanilla_countries_emitted,
+        promods_countries_emitted=report.promods_countries_emitted,
+        pm_fuel_modules_emitted=list(report.pm_fuel_modules_emitted),
+        workshop_dir=report.workshop_dir,
+        workshop_file_count=report.workshop_file_count,
+        validation_ok=True,
+    )
+
+
 def _handle_publish_local_sync(args: argparse.Namespace) -> int:
     bundle_dir = cast(Path | None, args.bundle_dir)
     branch = cast(str, args.branch)
@@ -555,6 +718,15 @@ def _handle_publish_local_sync(args: argparse.Namespace) -> int:
     raw_username = cast(str | None, args.steam_username)
     summer_item_id = cast(int | None, args.summer_item_id)
     winter_item_id = cast(int | None, args.winter_item_id)
+    raw_sync_scope = cast(LocalSyncScope | None, args.sync_scope)
+    include_promods = cast(bool, args.include_promods)
+    promods_only = cast(bool, args.promods_only)
+    promods_summer_item_id = cast(int | None, args.promods_summer_item_id)
+    promods_winter_item_id = cast(int | None, args.promods_winter_item_id)
+    mod_dir = cast(Path | None, args.mod_dir)
+    snapshots_dir = cast(Path | None, args.snapshots_dir)
+    promods_state_path = cast(Path, args.promods_state)
+    allow_partial_packs = cast(bool, args.allow_partial_packs)
     target_edition = cast(LocalSyncTarget, args.target_edition)
     layout = cast(StagingLayout, args.layout)
     state_path = cast(Path, args.state)
@@ -567,10 +739,24 @@ def _handle_publish_local_sync(args: argparse.Namespace) -> int:
     dry_run = cast(bool, args.dry_run)
     git_commit = cast(bool, args.git_commit)
     git_push = cast(bool, args.git_push)
+    raw_smoke_probe = cast(bool | None, args.smoke_probe)
+    raw_strict_smoke_probe = cast(bool, args.strict_smoke_probe)
     out_path = cast(Path | None, args.out)
     as_json = cast(bool, args.json)
 
     try:
+        sync_scope = _resolve_sync_scope(
+            raw_sync_scope,
+            include_promods=include_promods,
+            promods_only=promods_only,
+        )
+        smoke_probe_enabled, strict_smoke_probe = _resolve_smoke_probe_flags(
+            raw_smoke_probe,
+            raw_strict_smoke_probe,
+            default_enabled=True,
+        )
+        promods_enabled = sync_scope in {"promods", "all"}
+
         resolved_username = (
             raw_username.strip()
             if raw_username is not None and raw_username.strip()
@@ -586,26 +772,58 @@ def _handle_publish_local_sync(args: argparse.Namespace) -> int:
             if winter_item_id is not None
             else _parse_optional_positive_int_env("STEAM_WINTER_ITEM_ID")
         )
+        resolved_promods_summer_id = (
+            promods_summer_item_id
+            if promods_summer_item_id is not None
+            else (
+                _parse_optional_positive_int_env("STEAM_PROMODS_SUMMER_ITEM_ID")
+                if promods_enabled
+                else None
+            )
+        )
+        resolved_promods_winter_id = (
+            promods_winter_item_id
+            if promods_winter_item_id is not None
+            else (
+                _parse_optional_positive_int_env("STEAM_PROMODS_WINTER_ITEM_ID")
+                if promods_enabled
+                else None
+            )
+        )
+        env_mod_dir = os.environ.get("ETS2_MOD_DIR", "").strip() if promods_enabled else ""
+        resolved_mod_dir = (
+            mod_dir if mod_dir is not None else (Path(env_mod_dir) if env_mod_dir else None)
+        )
 
         summary = run_local_workshop_sync(
             steamcmd_executable=steamcmd_executable,
             steam_username=resolved_username,
             summer_item_id=resolved_summer_id,
             winter_item_id=resolved_winter_id,
+            promods_summer_item_id=resolved_promods_summer_id,
+            promods_winter_item_id=resolved_promods_winter_id,
+            sync_scope=sync_scope,
             bundle_dir=bundle_dir,
             branch=branch,
             target_edition=target_edition,
             layout=layout,
             state_path=state_path,
+            promods_state_path=promods_state_path,
             prices_lock_out_path=prices_lock_out_path,
             changelogs_out_dir=changelogs_out_dir,
             receipts_dir=receipts_dir,
             baseline_dir=baseline_dir,
+            mod_dir=resolved_mod_dir,
+            snapshots_dir=snapshots_dir,
             allow_core_anomalies=allow_core_anomalies,
+            allow_partial_packs=allow_partial_packs,
             force=force,
             dry_run=dry_run,
             git_commit=git_commit,
             git_push=git_push,
+            smoke_probe=smoke_probe_enabled,
+            strict_smoke_probe=strict_smoke_probe,
+            promods_builder=_build_promods_for_local_sync if promods_enabled else None,
             runner=subprocess.run,
         )
         if as_json:
@@ -613,7 +831,15 @@ def _handle_publish_local_sync(args: argparse.Namespace) -> int:
         else:
             rendered = render_local_sync_summary_text(summary)
         _emit_text_output(rendered, out_path=out_path, append=False)
-    except (OSError, ValueError, ValidationError) as exc:
+    except (
+        OSError,
+        ValueError,
+        ValidationError,
+        ProtectedPayloadError,
+        UnsupportedCompressionError,
+        zlib.error,
+        zipfile.BadZipFile,
+    ) as exc:
         print(f"error: publish local-sync failed: {exc}", file=sys.stderr)
         return 1
 
@@ -857,7 +1083,13 @@ def register_publish_parser(subparsers: _SubparsersRegistrar) -> None:
         "--edition",
         choices=("summer", "winter"),
         required=True,
-        help="Seasonal Core edition to stage (summer or winter).",
+        help="Seasonal edition to stage (summer or winter).",
+    )
+    publish_steamcmd_prep.add_argument(
+        "--profile",
+        choices=("core", "promods"),
+        default="core",
+        help="Offline SCS Workshop Validator profile: core (default) or promods.",
     )
     publish_steamcmd_prep.add_argument(
         "--publishedfileid",
@@ -1002,6 +1234,25 @@ def register_publish_parser(subparsers: _SubparsersRegistrar) -> None:
             f"(default: {DEFAULT_UPLOAD_TIMEOUT_SECONDS})."
         ),
     )
+    publish_steamcmd_run.add_argument(
+        "--smoke-probe",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help=(
+            "Run read-only Steam Web API post-upload smoke probe confirming time_updated "
+            "advanced (default: disabled on steamcmd-run; pass --no-smoke-probe to explicitly "
+            "disable)."
+        ),
+    )
+    publish_steamcmd_run.add_argument(
+        "--strict-smoke-probe",
+        action="store_true",
+        help=(
+            "Hard-fail the publish receipt (ok=False, exit 1) if the post-upload smoke probe "
+            "is not verified (implicitly enables --smoke-probe; incompatible with "
+            "--no-smoke-probe)."
+        ),
+    )
     add_json_arg(publish_steamcmd_run, "Print sanitized SteamCmdPublishReceipt as JSON to stdout.")
     publish_steamcmd_run.set_defaults(handler=_handle_publish_steamcmd_run)
 
@@ -1124,6 +1375,78 @@ def register_publish_parser(subparsers: _SubparsersRegistrar) -> None:
         help="Winter Workshop PublishedFileID (falls back to STEAM_WINTER_ITEM_ID env var).",
     )
     publish_local_sync.add_argument(
+        "--sync-scope",
+        choices=("core", "promods", "all"),
+        default=None,
+        help=(
+            "Edition sync scope: core (default), promods (standalone ProMods only), "
+            "or all (Core + ProMods 4-edition sync)."
+        ),
+    )
+    publish_local_sync.add_argument(
+        "--include-promods",
+        action="store_true",
+        help="Convenience alias for --sync-scope all (syncs Core + ProMods editions).",
+    )
+    publish_local_sync.add_argument(
+        "--promods-only",
+        action="store_true",
+        help="Convenience alias for --sync-scope promods (syncs ProMods editions only).",
+    )
+    publish_local_sync.add_argument(
+        "--promods-summer-item-id",
+        type=int,
+        default=None,
+        help=(
+            "ProMods Summer Workshop PublishedFileID "
+            "(falls back to STEAM_PROMODS_SUMMER_ITEM_ID env var when ProMods sync is enabled)."
+        ),
+    )
+    publish_local_sync.add_argument(
+        "--promods-winter-item-id",
+        type=int,
+        default=None,
+        help=(
+            "ProMods Winter Workshop PublishedFileID "
+            "(falls back to STEAM_PROMODS_WINTER_ITEM_ID env var when ProMods sync is enabled)."
+        ),
+    )
+    publish_local_sync.add_argument(
+        "--mod-dir",
+        type=Path,
+        default=None,
+        help=(
+            "Directory containing local ProMods .scs archives "
+            "(falls back to ETS2_MOD_DIR env var when ProMods sync is enabled)."
+        ),
+    )
+    publish_local_sync.add_argument(
+        "--snapshots-dir",
+        type=Path,
+        default=None,
+        help=(
+            "Optional directory containing realism-snapshot-{summer,winter}.json and "
+            "SHA256SUMS.txt for ProMods builds (overrides bundle dist/snapshots/)."
+        ),
+    )
+    publish_local_sync.add_argument(
+        "--promods-state",
+        type=Path,
+        default=DEFAULT_PROMODS_STATE_PATH,
+        help=(
+            "Gitignored local ProMods release ledger path "
+            f"(default: {DEFAULT_PROMODS_STATE_PATH.as_posix()})."
+        ),
+    )
+    publish_local_sync.add_argument(
+        "--allow-partial-packs",
+        action="store_true",
+        help=(
+            "Allow ProMods sync to proceed when fewer than all 4 ProMods packs "
+            "(EU, TGS, ME, MA) are installed (unsafe default is require_all_packs=True)."
+        ),
+    )
+    publish_local_sync.add_argument(
         "--target-edition",
         choices=("all", "summer", "winter"),
         default="all",
@@ -1195,6 +1518,25 @@ def register_publish_parser(subparsers: _SubparsersRegistrar) -> None:
         ),
     )
     publish_local_sync.add_argument(
+        "--smoke-probe",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help=(
+            "Run read-only Steam Web API post-upload smoke probe confirming time_updated "
+            "advanced after confirmed uploads (default: enabled warn-only on local-sync; "
+            "pass --no-smoke-probe to disable)."
+        ),
+    )
+    publish_local_sync.add_argument(
+        "--strict-smoke-probe",
+        action="store_true",
+        help=(
+            "Hard-fail each edition (exit 1, blocking ledger advancement) if its post-upload "
+            "smoke probe is not verified (implicitly enables --smoke-probe; incompatible with "
+            "--no-smoke-probe)."
+        ),
+    )
+    publish_local_sync.add_argument(
         "--out",
         type=Path,
         default=None,
@@ -1202,6 +1544,61 @@ def register_publish_parser(subparsers: _SubparsersRegistrar) -> None:
     )
     add_json_arg(publish_local_sync, "Emit LocalSyncSummary as deterministic sorted JSON.")
     publish_local_sync.set_defaults(handler=_handle_publish_local_sync)
+
+    publish_smoke_probe = publish_subparsers.add_parser(
+        "smoke-probe",
+        help=(
+            "Run a read-only unauthenticated Steam Web API Workshop lookup or bounded "
+            "post-upload time_updated confirmation probe (zero credentials required)."
+        ),
+    )
+    publish_smoke_probe.add_argument(
+        "--publishedfileid",
+        type=int,
+        required=True,
+        help="Target Steam Workshop PublishedFileID to query (positive integer).",
+    )
+    publish_smoke_probe.add_argument(
+        "--pre-time-updated",
+        type=int,
+        default=None,
+        help=(
+            "Optional pre-upload Unix epoch time_updated baseline; when supplied, polls with "
+            "bounded backoff until post_time_updated > pre_time_updated."
+        ),
+    )
+    publish_smoke_probe.add_argument(
+        "--max-attempts",
+        type=int,
+        default=DEFAULT_SMOKE_PROBE_MAX_ATTEMPTS,
+        help=(
+            "Maximum Steam Web API probe attempts when polling with --pre-time-updated "
+            f"(default: {DEFAULT_SMOKE_PROBE_MAX_ATTEMPTS})."
+        ),
+    )
+    publish_smoke_probe.add_argument(
+        "--timeout",
+        type=float,
+        default=DEFAULT_SMOKE_PROBE_TIMEOUT_SECONDS,
+        help=(
+            "Per-request HTTPS timeout in seconds for Steam Web API calls "
+            f"(default: {DEFAULT_SMOKE_PROBE_TIMEOUT_SECONDS})."
+        ),
+    )
+    publish_smoke_probe.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help=(
+            "Optional atomic output file path for probe summary or --json payload "
+            "(default: stdout)."
+        ),
+    )
+    add_json_arg(
+        publish_smoke_probe,
+        "Emit SmokeProbeResult as deterministic sorted JSON.",
+    )
+    publish_smoke_probe.set_defaults(handler=_handle_publish_smoke_probe)
 
 
 __all__ = ["register_publish_parser"]

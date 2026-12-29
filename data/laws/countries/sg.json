@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Singapore Road Traffic Act (LTA): 50 default urban, 90 expressway cars, 60 heavy goods vehicles."
+    "Singapore Road Traffic Act (LTA): 50 default urban, 90 expressway cars, 60 heavy goods vehicles.",
+    "Coach (bus): Singapore Road Traffic Act / LTA and SPF mandatory bus speed limiter enforces a strict 60 km/h vehicle ceiling (50 km/h urban, 60 km/h across rural roads, expressways, and motorways; year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

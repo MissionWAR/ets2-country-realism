@@ -804,7 +804,7 @@ def test_hi03_pkg_zip_mount_errors_root_links_and_duplicate_noncanonical_zip_ent
     def _fake_univ_junction(self: pathlib.Path) -> bool:
         return self.exists() and self.resolve() == univ_dir
 
-    monkeypatch.setattr(pathlib.Path, "is_junction", _fake_univ_junction, raising=False)
+    monkeypatch.setattr(pathlib.Path, "is_junction", _fake_univ_junction)
     r_dir_junc = validate_workshop_package(ws_link)
     assert r_dir_junc.ok is False
     assert "00003" in _issue_codes(r_dir_junc)
@@ -1592,3 +1592,117 @@ def test_extraneous_root_scs_symlink_is_not_opened_for_magic_peek(
     evil_codes = {issue.code for issue in report.issues if issue.path == "evil.scs"}
     assert "00003" in evil_codes
     assert "00007" not in evil_codes
+
+
+def test_validate_helper_path_magic_text_and_versions_sii_edge_branches(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Cover unsafe path, description, image magic, text hygiene, and versions.sii guards."""
+    from ets2_realism.sii.country import CountryDataModel
+    from ets2_realism.validate import _contents as contents_mod  # pyright: ignore[reportPrivateUsage]
+    from ets2_realism.validate import _manifest as manifest_mod  # pyright: ignore[reportPrivateUsage]
+    from ets2_realism.validate.models import ValidationCollector
+
+    has_unsafe = contents_mod._has_unsafe_raw_path  # pyright: ignore[reportPrivateUsage]
+    assert has_unsafe("a\x00b") is not None
+    assert has_unsafe("a\\b") is not None
+    assert has_unsafe("/abs/path") is not None
+    assert has_unsafe("C:drive/path") is not None
+    assert has_unsafe("a/../b") is not None
+    assert has_unsafe("def/country/germany.sui") is None
+
+    is_valid_desc = contents_mod._is_valid_localized_description  # pyright: ignore[reportPrivateUsage]
+    assert is_valid_desc("sub/description.txt", "description.txt", None) is False
+    assert is_valid_desc("description.md", "description.txt", None) is False
+    assert is_valid_desc("other.de_de.txt", "description.txt", None) is False
+    assert is_valid_desc("description.de_de.txt", "description.txt", None) is True
+    assert is_valid_desc("description.invalid.txt", "description.txt", None) is False
+
+    # Country required fields error branches across core and combo profiles
+    bad_country = CountryDataModel(
+        unit_name="country.data.testland",
+        country_id=0,
+        name="",
+        country_code="",
+        iso_country_code="",
+        fuel_price=1.5,
+        lights_mandatory=None,
+        driving_tired_offence=True,
+        time_zone=60,
+        time_zone_name=None,
+        mass_limit_per_axle_count=[],
+    )
+    col_core = ValidationCollector()
+    contents_mod._validate_country_required_fields(  # pyright: ignore[reportPrivateUsage]
+        bad_country, "def/country/testland.sui", col_core, profile="core"
+    )
+    assert len(col_core.build_report("testland", "workshop").issues) >= 6
+
+    col_combo = ValidationCollector()
+    contents_mod._validate_country_required_fields(  # pyright: ignore[reportPrivateUsage]
+        bad_country, "def/country/testland.sui", col_combo, profile="combo"
+    )
+    combo_issues = col_combo.build_report("testland", "workshop").issues
+    assert any("both be present or both omitted" in issue.detail for issue in combo_issues)
+
+    # Binary magic & non-JPEG image format helpers
+    detect_magic = manifest_mod._detect_unsupported_binary_magic  # pyright: ignore[reportPrivateUsage]
+    assert detect_magic(b"SCS#\x02") is not None
+    assert detect_magic(b"AEM!\x00") is not None
+    assert detect_magic(b"PK\x03\x04") is None
+
+    detect_img = manifest_mod._detect_non_jpeg_image_format  # pyright: ignore[reportPrivateUsage]
+    assert detect_img(b"\x89PNG\r\n\x1a\nxxxx") == "PNG"
+    assert detect_img(b"GIF89axxxx") == "GIF"
+    assert detect_img(b"RIFF\x00\x00\x00\x00WEBP") == "WEBP"
+    assert detect_img(b"BMxxxxxx") == "BMP"
+    assert detect_img(b"II*\x00xxxx") == "TIFF"
+    assert detect_img(b"\xff\xd8\xff\xe0") is None
+
+    # UTF-8 / LF / 3nK / size bounds text validation
+    for raw_payload, expected_code in (
+        (b"A" * 20, "00009"),
+        (b"3nK\x01payload", "00004"),
+        (b"\xef\xbb\xbfhello\r\n", "00004"),
+        (b"\xff\xfe", "00004"),
+    ):
+        col_txt = ValidationCollector()
+        manifest_mod._validate_utf8_lf_text(  # pyright: ignore[reportPrivateUsage]
+            raw_payload, "description.txt", col_txt, max_bytes=16
+        )
+        txt_issues = col_txt.build_report("description.txt", "workshop").issues
+        assert expected_code in {issue.code for issue in txt_issues}
+
+    # validate_workshop_package missing root & malformed package_name in versions.sii
+    missing_report = validate_workshop_package(tmp_path / "missing_root")
+    assert missing_report.ok is False
+    assert "00002" in _issue_codes(missing_report)
+
+    for idx, (versions_body, expected_code) in enumerate(
+        (
+            ("SiiNunit\n{\npackage_version_info : .u {\n}\n}\n", "00005"),
+            (
+                "SiiNunit\n{\npackage_version_info : .u {\n\tpackage_name: universal\n}\n}\n",
+                "00004",
+            ),
+            ('SiiNunit\n{\npackage_version_info : .u {\n\tpackage_name: ""\n}\n}\n', "00005"),
+            (
+                'SiiNunit\n{\npackage_version_info : .u {\n\tpackage_name: "Bad-Name"\n}\n}\n',
+                "00003",
+            ),
+            (
+                "SiiNunit\n{\n"
+                'package_version_info : .u1 { package_name: "universal" }\n'
+                'package_version_info : .u2 { package_name: "universal" '
+                'compatible_versions[]: "1.62.*" }\n'
+                "}\n",
+                "00003",
+            ),
+        )
+    ):
+        ws_case = tmp_path / f"ws_versions_{idx}"
+        ws_case.mkdir()
+        (ws_case / "versions.sii").write_text(versions_body, encoding="utf-8", newline="\n")
+        rep = validate_workshop_package(ws_case)
+        assert rep.ok is False
+        assert expected_code in _issue_codes(rep)

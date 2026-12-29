@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Belize Motor Vehicles and Road Traffic Act: metricated km/h equivalent limits (40 urban / 88 highway)."
+    "Belize Motor Vehicles and Road Traffic Act: metricated km/h equivalent limits (40 urban / 88 highway).",
+    "Coach (bus): Belize Motor Vehicles and Road Traffic Act permits passenger buses up to 80 km/h (50 mph statutory ceiling metricated in km/h registry, 40 km/h urban; year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Palau National Code Title 42: 40 Koror urban, 65 Compact Road."
+    "Palau National Code Title 42: 40 Koror urban, 65 Compact Road.",
+    "Coach (bus): Palau National Code Title 42 applies island heavy-vehicle fallback at 40 km/h urban and 55 km/h open roads (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

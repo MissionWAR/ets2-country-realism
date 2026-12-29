@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Bolivia Codigo Nacional de Transito: 40 km/h urban, 80 km/h highway."
+    "Bolivia Codigo Nacional de Transito: 40 km/h urban, 80 km/h highway.",
+    "Coach (bus): Bolivia Codigo Nacional de Transito enforces heavy-vehicle and interdepartmental bus parity at 40 km/h urban and 70 km/h highways (strict heavy-vehicle fallback; year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

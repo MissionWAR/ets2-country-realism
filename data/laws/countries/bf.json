@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Burkina Faso Code de la Route (UEMOA): 50 urban, 90 interurban cars / 70 heavy trucks."
+    "Burkina Faso Code de la Route (UEMOA): 50 urban, 90 interurban cars / 70 heavy trucks.",
+    "Coach (bus): Burkina Faso Code de la Route (UEMOA) sets intercity touring coaches at 50 km/h urban and 80 km/h outside urban areas (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

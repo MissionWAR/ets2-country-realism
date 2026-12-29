@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Senegal Code de la Route: 50 urban, 90 national road, 110 Autoroute a Peage cars / 80 trucks."
+    "Senegal Code de la Route: 50 urban, 90 national road, 110 Autoroute a Peage cars / 80 trucks.",
+    "Coach (bus): Senegal Code de la Route (UEMOA) sets intercity coaches at 50 km/h urban, 80 km/h national roads, and 90 km/h autoroutes (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

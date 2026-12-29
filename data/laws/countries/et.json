@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Ethiopia Road Transport Traffic Control Regulations: 50 urban, 120 Addis-Adama expressway cars / 80 trucks."
+    "Ethiopia Road Transport Traffic Control Regulations: 50 urban, 120 Addis-Adama expressway cars / 80 trucks.",
+    "Coach (bus): Ethiopia Road Transport Regulation and Addis-Adama Expressway rules set passenger coaches at 40 km/h urban, 70 km/h rural, 80 km/h highway, and 90 km/h expressway/motorway (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

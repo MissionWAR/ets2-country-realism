@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Republic of the Congo Code de la Route (CEMAC): 50 urban, 90-110 RN1 cars / 80 trucks."
+    "Republic of the Congo Code de la Route (CEMAC): 50 urban, 90-110 RN1 cars / 80 trucks.",
+    "Coach (bus): Republic of the Congo Code de la Route (CEMAC) sets intercity coaches at 50 km/h urban, 80 km/h rural, and 90 km/h expressways/motorways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

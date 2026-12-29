@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Japan Road Traffic Act (2024 revision): 60 general roads, 100 expressways cars, 90 heavy trucks >8t."
+    "Japan Road Traffic Act (2024 revision): 60 general roads, 100 expressways cars, 90 heavy trucks >8t.",
+    "Coach (bus): Japan Road Traffic Act Enforcement Order permits large passenger buses up to 40 km/h urban, 60 km/h general rural roads, 80 km/h expressways, and 100 km/h national expressways (vs 90 km/h heavy trucks; year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

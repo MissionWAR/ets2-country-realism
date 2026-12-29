@@ -40,6 +40,8 @@ jobs:
   build-and-validate:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      UV_PYTHON: "3.14"
     outputs:
       effective_dry_run: ${{ steps.inputs.outputs.effective_dry_run }}
       target_edition: ${{ steps.inputs.outputs.target_edition }}
@@ -58,11 +60,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up uv and Python 3.12
+      - name: Set up uv and Python 3.14
         uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
         with:
           enable-cache: true
-          python-version: "3.12"
+          python-version: "3.14"
 
       - name: Install locked dependencies
         run: uv sync --locked
@@ -258,6 +260,8 @@ jobs:
     timeout-minutes: 15
     needs: [build-and-validate]
     environment: workshop-summer
+    env:
+      UV_PYTHON: "3.14"
     if: >-
       vars.ENABLE_CLOUD_PHASE_B == 'true' &&
       needs.build-and-validate.outputs.gate_allowed == 'true' &&
@@ -269,11 +273,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up uv and Python 3.12
+      - name: Set up uv and Python 3.14
         uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
         with:
           enable-cache: true
-          python-version: "3.12"
+          python-version: "3.14"
 
       - name: Install locked dependencies
         run: uv sync --locked
@@ -338,7 +342,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends lib32gcc-s1
           mkdir -p "$RUNNER_TEMP/steamcmd"
-          curl -fsSL -o "$RUNNER_TEMP/steamcmd/steamcmd_linux.tar.gz" "https://client-update.steamstatic.com/installer/steamcmd_linux.tar.gz"
+          curl -fsSL --retry 3 --retry-delay 5 --max-time 60 -o "$RUNNER_TEMP/steamcmd/steamcmd_linux.tar.gz" "https://client-update.steamstatic.com/installer/steamcmd_linux.tar.gz"
           tar -xzf "$RUNNER_TEMP/steamcmd/steamcmd_linux.tar.gz" -C "$RUNNER_TEMP/steamcmd"
 
       - name: Run sanitized SteamCMD Summer Workshop upload
@@ -381,7 +385,8 @@ jobs:
             --layout "$WORKSHOP_LAYOUT" \
             --release-summary dist/release_summary.json \
             --receipt-out dist/receipts/summer-receipt.json \
-            --temp-root "$RUNNER_TEMP"
+            --temp-root "$RUNNER_TEMP" \
+            --smoke-probe
 
       - name: Publish sanitized Summer receipt summary to step summary
         if: always()
@@ -409,6 +414,8 @@ jobs:
     timeout-minutes: 15
     needs: [build-and-validate, publish-workshop-summer]
     environment: workshop-winter
+    env:
+      UV_PYTHON: "3.14"
     if: >-
       !cancelled() &&
       needs.build-and-validate.result == 'success' &&
@@ -422,11 +429,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up uv and Python 3.12
+      - name: Set up uv and Python 3.14
         uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
         with:
           enable-cache: true
-          python-version: "3.12"
+          python-version: "3.14"
 
       - name: Install locked dependencies
         run: uv sync --locked
@@ -491,7 +498,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends lib32gcc-s1
           mkdir -p "$RUNNER_TEMP/steamcmd"
-          curl -fsSL -o "$RUNNER_TEMP/steamcmd/steamcmd_linux.tar.gz" "https://client-update.steamstatic.com/installer/steamcmd_linux.tar.gz"
+          curl -fsSL --retry 3 --retry-delay 5 --max-time 60 -o "$RUNNER_TEMP/steamcmd/steamcmd_linux.tar.gz" "https://client-update.steamstatic.com/installer/steamcmd_linux.tar.gz"
           tar -xzf "$RUNNER_TEMP/steamcmd/steamcmd_linux.tar.gz" -C "$RUNNER_TEMP/steamcmd"
 
       - name: Run sanitized SteamCMD Winter Workshop upload
@@ -534,7 +541,8 @@ jobs:
             --layout "$WORKSHOP_LAYOUT" \
             --release-summary dist/release_summary.json \
             --receipt-out dist/receipts/winter-receipt.json \
-            --temp-root "$RUNNER_TEMP"
+            --temp-root "$RUNNER_TEMP" \
+            --smoke-probe
 
       - name: Publish sanitized Winter receipt summary to step summary
         if: always()
@@ -569,15 +577,17 @@ jobs:
       contents: write
       pull-requests: write
       issues: write
+    env:
+      UV_PYTHON: "3.14"
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Set up uv and Python 3.12
+      - name: Set up uv and Python 3.14
         uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
         with:
           enable-cache: true
-          python-version: "3.12"
+          python-version: "3.14"
 
       - name: Install locked dependencies
         run: uv sync --locked

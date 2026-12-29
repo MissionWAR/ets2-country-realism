@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Kenya Traffic Act (NTSA): 50 urban, 100-110 highway cars, 80 speed-governed commercial trucks and buses."
+    "Kenya Traffic Act (NTSA): 50 urban, 100-110 highway cars, 80 speed-governed commercial trucks and buses.",
+    "Coach (bus): Kenya Traffic Act and NTSA/KEBS KS 2295 mandate a tamper-evident 80 km/h PSV hardware speed governor for touring coaches (50 km/h urban, 80 km/h open roads and highways; year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Greenland Traffic Act: year-round DRL, 50 km/h urban, 80 km/h cars, 70 km/h trucks; America/Nuuk WGT/WGST."
+    "Greenland Traffic Act: year-round DRL, 50 km/h urban, 80 km/h cars, 70 km/h trucks; America/Nuuk WGT/WGST.",
+    "Coach (bus): Faerdselslov for Gronland (LBK 995/2009) applies uniform 50 km/h urban and 80 km/h non-urban limits to touring coaches (year-round, winter == summer); no motorways exist so motorway.urban_limit remains 50 km/h across car/truck/bus."
   ],
   "summer": {
     "lights_mandatory": true,

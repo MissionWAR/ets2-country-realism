@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Guatemala Ley y Reglamento de Transito: 60 urban, 80-100 highway."
+    "Guatemala Ley y Reglamento de Transito: 60 urban, 80-100 highway.",
+    "Coach (bus): Guatemala Ley de Transito (Decreto 132-96) enforces heavy-vehicle/bus parity at 60 km/h urban, 70 km/h rural, and 80 km/h expressway/highway (strict heavy-vehicle fallback; year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

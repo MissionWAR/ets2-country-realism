@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Honduras Ley de Transito: 50 urban, 80-100 highway."
+    "Honduras Ley de Transito: 50 urban, 80-100 highway.",
+    "Coach (bus): Honduras Ley de Transito (Decreto 205-2005) sets passenger coach ceilings at 50 km/h urban, 70 km/h rural/highway, and 80 km/h divided highway (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

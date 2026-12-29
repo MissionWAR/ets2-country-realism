@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Oman Royal Oman Police Traffic Law: 60 urban, 120 expressway cars / 80 trucks."
+    "Oman Royal Oman Police Traffic Law: 60 urban, 120 expressway cars / 80 trucks.",
+    "Coach (bus): Royal Oman Police Traffic Law sets a 100 km/h heavy bus highway ceiling with mandatory speed limiter (60 km/h urban, 80 km/h rural, 100 km/h expressway/motorway; year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

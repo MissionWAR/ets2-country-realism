@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Lesotho Road Traffic Act: 50 urban, 80-100 open road."
+    "Lesotho Road Traffic Act: 50 urban, 80-100 open road.",
+    "Coach (bus): Lesotho Road Traffic Act sets public passenger buses at 50 km/h urban and 80 km/h highways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

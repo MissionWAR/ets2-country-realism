@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Comoros Code de la Route: 50 urban, 80 coastal highway."
+    "Comoros Code de la Route: 50 urban, 80 coastal highway.",
+    "Coach (bus): Comoros Code de la Route applies island heavy-vehicle fallback at 50 km/h urban and 60 km/h open roads (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Federated States of Micronesia state traffic regulations: 40 urban, 55 island ring road."
+    "Federated States of Micronesia state traffic regulations: 40 urban, 55 island ring road.",
+    "Coach (bus): Federated States of Micronesia state traffic codes apply island heavy-vehicle fallback at 40 km/h urban and 45 km/h open roads (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

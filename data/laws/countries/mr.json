@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Mauritania Code de la Route: 50 urban, 90-100 highway."
+    "Mauritania Code de la Route: 50 urban, 90-100 highway.",
+    "Coach (bus): Mauritania Code de la Route sets passenger coaches at 50 km/h urban and 80 km/h highways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

@@ -18,7 +18,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Uzbekistan Road Traffic Rules: 60 km/h urban, 100 km/h rural cars, 70/80 km/h trucks; Asia/Tashkent UTC+5 (+300) UZT."
+    "Uzbekistan Road Traffic Rules: 60 km/h urban, 100 km/h rural cars, 70/80 km/h trucks; Asia/Tashkent UTC+5 (+300) UZT.",
+    "Coach (bus): Uzbekistan Road Traffic Rules (Cabinet Resolution No. 172/2022) sets 60 km/h urban and 90 km/h outside built-up areas and on highways for intercity touring buses (year-round, winter == summer); motorway.urban_limit aligned to motorway.limit across car/truck/bus (100/80/90 km/h)."
   ],
   "summer": {
     "lights_mandatory": false,
@@ -26,24 +27,24 @@
       "bus": [
         {
           "lane_speed_class": "local_road",
-          "limit": 80,
-          "max_limit": 80,
+          "limit": 90,
+          "max_limit": 90,
           "uncommon": null,
           "urban_limit": 60
         },
         {
           "lane_speed_class": "expressway",
-          "limit": 80,
-          "max_limit": 80,
+          "limit": 90,
+          "max_limit": 90,
           "uncommon": null,
           "urban_limit": 60
         },
         {
           "lane_speed_class": "motorway",
-          "limit": 80,
-          "max_limit": 80,
+          "limit": 90,
+          "max_limit": 90,
           "uncommon": null,
-          "urban_limit": 60
+          "urban_limit": 90
         }
       ],
       "car": [
@@ -66,7 +67,7 @@
           "limit": 100,
           "max_limit": null,
           "uncommon": null,
-          "urban_limit": 60
+          "urban_limit": 100
         }
       ],
       "truck": [
@@ -89,7 +90,7 @@
           "limit": 80,
           "max_limit": 80,
           "uncommon": null,
-          "urban_limit": 60
+          "urban_limit": 80
         }
       ]
     }
@@ -100,24 +101,24 @@
       "bus": [
         {
           "lane_speed_class": "local_road",
-          "limit": 80,
-          "max_limit": 80,
+          "limit": 90,
+          "max_limit": 90,
           "uncommon": null,
           "urban_limit": 60
         },
         {
           "lane_speed_class": "expressway",
-          "limit": 80,
-          "max_limit": 80,
+          "limit": 90,
+          "max_limit": 90,
           "uncommon": null,
           "urban_limit": 60
         },
         {
           "lane_speed_class": "motorway",
-          "limit": 80,
-          "max_limit": 80,
+          "limit": 90,
+          "max_limit": 90,
           "uncommon": null,
-          "urban_limit": 60
+          "urban_limit": 90
         }
       ],
       "car": [
@@ -140,7 +141,7 @@
           "limit": 100,
           "max_limit": null,
           "uncommon": null,
-          "urban_limit": 60
+          "urban_limit": 100
         }
       ],
       "truck": [
@@ -163,7 +164,7 @@
           "limit": 80,
           "max_limit": 80,
           "uncommon": null,
-          "urban_limit": 60
+          "urban_limit": 80
         }
       ]
     }

@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Code de la Route de Polynesie francaise: 50 urban, 80-90 Tahiti expressway."
+    "Code de la Route de Polynesie francaise: 50 urban, 80-90 Tahiti expressway.",
+    "Coach (bus): French Polynesia autonomous Code de la Route de la Polynesie francaise sets touring coaches at 50 km/h urban, 70 km/h rural, and 80 km/h expressways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

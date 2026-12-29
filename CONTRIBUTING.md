@@ -22,7 +22,7 @@ uv run --offline ets2-realism --version
 
 ## Coding Standards & Mandatory Quality Gates
 
-All pull requests are checked by [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on pushes to `master`/`main` and on pull requests (`ruff check`, `ruff format --check`, `basedpyright`, Python 3.12 `COVERAGE_CORE=sysmon` pytest with `--cov=ets2_realism --cov-fail-under=85 --no-cov-on-fail`, `ets2-realism audit taint`, and offline standalone wheel build + isolated external-CWD smoke test). Run the full local gate suite before opening a PR:
+All pull requests are checked by [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on pushes to `master`/`main` and on pull requests: the primary `quality` job runs on **Python 3.14** (`ruff check`, `ruff format --check`, `basedpyright`, `COVERAGE_CORE=sysmon` pytest with `--cov=ets2_realism --cov-branch --cov-fail-under=85 --no-cov-on-fail`, `ets2-realism audit taint`, and offline standalone wheel build + isolated external-CWD smoke test on Python `3.14`), while the parallel lightweight `compat-py312` job guards **Python 3.12** compatibility with un-instrumented offline pytest and Python `3.12` wheel smoke testing. Run the full local gate suite before opening a PR:
 
 - **Linting (`ruff`, `line-length = 100`, rules `E`, `F`, `I`, `UP`, `B`, `SIM`, `RUF` in `pyproject.toml`):**
   ```bash
@@ -36,13 +36,13 @@ All pull requests are checked by [`.github/workflows/ci.yml`](.github/workflows/
   ```bash
   uv run --offline basedpyright
   ```
-- **Test suite & line-coverage gate (`pytest` with `--strict-markers` and Python 3.12 PEP 669 `sysmon`):**
+- **Test suite & combined line+branch coverage gate (`pytest` with `--strict-markers` and Python 3.14 PEP 669 `sysmon`):**
   ```bash
-  # Default offline / CI-safe suite with >=85% line coverage gate
-  COVERAGE_CORE=sysmon uv run --offline pytest -m "not live_network and not local_ets2 and not local_promods" --cov=ets2_realism --cov-report=term-missing:skip-covered --cov-fail-under=85 --no-cov-on-fail
+  # Default offline / CI-safe suite with >=85% combined line+branch coverage gate (Python 3.14+)
+  COVERAGE_CORE=sysmon uv run --offline pytest -m "not live_network and not local_ets2 and not local_promods" --cov=ets2_realism --cov-branch --cov-report=term-missing:skip-covered --cov-fail-under=85 --no-cov-on-fail
   ```
   - Passing `-m` on the CLI overrides `pyproject.toml`'s `[tool.pytest.ini_options].addopts` (`-m "not live_network"`), so `not live_network` **must** remain in the `-m` expression to keep CI and local gate runs strictly offline.
-  - `[tool.coverage.run]` sets `branch = false` and `core = "sysmon"` for fast, warning-free Python 3.12 PEP 669 line coverage (branch coverage under `sysmon` is deferred to Python 3.14+).
+  - `[tool.coverage.run]` sets `branch = true` and omits hardcoded `core` so `coverage` auto-selects native `sysmon` branch coverage on Python `3.14+` without triggering `no-sysmon` warnings on Python `3.12`, while CI pins `COVERAGE_CORE=sysmon` on the Python `3.14` `quality` job and runs un-instrumented offline pytest on the parallel `compat-py312` job.
   - Custom `pytest` markers declared in `pyproject.toml`:
     - `local_ets2`: tests requiring local ETS2 `1.62.3.3s` archives.
     - `local_promods`: tests requiring local ProMods or user map-combo archives.
@@ -148,7 +148,7 @@ When a verified national statute intentionally differs from OSM's single-season 
   - `uv run --offline ruff check`
   - `uv run --offline ruff format --check`
   - `uv run --offline basedpyright`
-  - `COVERAGE_CORE=sysmon uv run --offline pytest -m "not live_network and not local_ets2 and not local_promods" --cov=ets2_realism --cov-report=term-missing:skip-covered --cov-fail-under=85 --no-cov-on-fail`
+  - `COVERAGE_CORE=sysmon uv run --offline pytest -m "not live_network and not local_ets2 and not local_promods" --cov=ets2_realism --cov-branch --cov-report=term-missing:skip-covered --cov-fail-under=85 --no-cov-on-fail`
   - `uv run --offline ets2-realism registry validate`
   - `uv run --offline ets2-realism audit taint`
   - When touching packaging, `paths.py`, or bundled data paths: `uv build --wheel --no-build-isolation --offline --out-dir dist-wheel` and `uv run --offline pytest tests/test_wheel_packaging.py`
@@ -191,13 +191,12 @@ Under **Settings → Actions → General → Workflow permissions**, enable **Re
    - Manual GUI path: upload `dist/workshop/summer/` and/or `dist/workshop/winter/` for whichever editions changed via **SCS Workshop Uploader** (`AppID 421800`), attaching a `640x360` Workshop preview JPG (max 1 MB) in the UI (`mod_icon.jpg` inside each bundle is the `276x162` in-game Mod Manager icon).
 4. **Merge the persistent Release PR:** Merge the `release/phase-a-weekly` PR into `master` **only after** Workshop uploads succeed so `state/published.json`, `state/prices.lock.json`, `CHANGELOG_SUMMER.md`, and `CHANGELOG_WINTER.md` advance atomically on `master`.
 5. **Locally compile & upload ProMods Editions from `snapshots-latest`:**
-   - Download `realism-snapshot-summer.json`, `realism-snapshot-winter.json`, and `SHA256SUMS.txt` from the rolling `snapshots-latest` GitHub Release (e.g., `gh release download snapshots-latest --dir dist/snapshots --clobber`).
-   - Compile both seasonal ProMods Editions offline against your local ProMods archives (omit `--snapshot` to use `--anchor-year` in `1970..2100`, default current UTC year):
+   - **Recommended automated 4-edition path:** Pass `--include-promods` (or `-IncludeProMods` in `scripts/local_workshop_sync.{ps1,cmd}`) during step 3 — or run `ets2-realism publish local-sync --promods-only` mid-week — to compile, validate, diff-gate against gitignored `state/promods_published.local.json`, and upload ProMods Summer & Winter automatically via `cached_login` (see [docs/WORKSHOP_PUBLISHING.md](docs/WORKSHOP_PUBLISHING.md)).
+   - **Manual compile + GUI path:** Download `realism-snapshot-summer.json`, `realism-snapshot-winter.json`, and `SHA256SUMS.txt` from the rolling `snapshots-latest` GitHub Release (e.g., `gh release download snapshots-latest --dir dist/snapshots --clobber`), compile both seasonal ProMods Editions offline against your local ProMods archives (omit `--snapshot` to use `--anchor-year` in `1970..2100`, default current UTC year), and upload via **SCS Workshop Uploader** (`AppID 421800`):
      ```bash
      ets2-realism package promods --edition summer --mod-dir "<ETS2_MOD_DIR>" --snapshot dist/snapshots/realism-snapshot-summer.json --checksums dist/snapshots/SHA256SUMS.txt --out-dir dist
      ets2-realism package promods --edition winter --mod-dir "<ETS2_MOD_DIR>" --snapshot dist/snapshots/realism-snapshot-winter.json --checksums dist/snapshots/SHA256SUMS.txt --out-dir dist
      ```
-   - Upload `dist/workshop/promods-summer/` and `dist/workshop/promods-winter/` via **SCS Workshop Uploader** (`AppID 421800`).
 
 ### Reviewing Monthly `osm-audit` GitHub Issues
 

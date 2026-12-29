@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Paraguay Ley 5016 Nacional de Transito: daytime headlights mandatory on routes; 110 cars / 80 trucks."
+    "Paraguay Ley 5016 Nacional de Transito: daytime headlights mandatory on routes; 110 cars / 80 trucks.",
+    "Coach (bus): Paraguay Ley 5016/2014 de Transito y Seguridad Vial sets intercity passenger bus ceilings at 50 km/h urban and 90 km/h national routes/highways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": true,

@@ -21,11 +21,6 @@ from ets2_realism.vfs.types import (
 MAX_DIR_ENTRY_BYTES: Final[int] = 128 * 1024 * 1024
 
 
-def _is_dir_junction(path: Path) -> bool:
-    is_junction = getattr(path, "is_junction", None)
-    return bool(is_junction()) if callable(is_junction) else False
-
-
 class DirectoryArchive:
     """Read-only unpacked mod directory reader enforcing archive-root containment."""
 
@@ -100,7 +95,7 @@ class DirectoryArchive:
                 ):
                     continue
                 dpath = cur_dir / dname
-                is_junction = _is_dir_junction(dpath)
+                is_junction = dpath.is_junction()
                 if dpath.is_symlink() or is_junction:
                     resolved_dir = self._is_within_root(dpath)
                     if resolved_dir is None:

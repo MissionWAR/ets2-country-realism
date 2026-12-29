@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Mali Code de la Route (UEMOA): 50 urban, 90 interurban cars / 70 heavy trucks."
+    "Mali Code de la Route (UEMOA): 50 urban, 90 interurban cars / 70 heavy trucks.",
+    "Coach (bus): Mali Code de la Route (UEMOA) sets passenger coaches at 50 km/h urban and 80 km/h highways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

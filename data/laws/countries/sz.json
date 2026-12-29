@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Eswatini Road Traffic Act: 60 urban, 80-120 MR3 freeway cars / 80 heavy goods."
+    "Eswatini Road Traffic Act: 60 urban, 80-120 MR3 freeway cars / 80 heavy goods.",
+    "Coach (bus): Eswatini Road Traffic Act (SADC-aligned) sets passenger buses at 60 km/h urban, 80 km/h rural, and 100 km/h highways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Nepal Motor Vehicles and Transport Management Act: 40 urban, 80 highway cars / 50 heavy vehicles."
+    "Nepal Motor Vehicles and Transport Management Act: 40 urban, 80 highway cars / 50 heavy vehicles.",
+    "Coach (bus): Nepal Motor Vehicles and Transport Management Act applies strict heavy-vehicle parity capping passenger buses at 40 km/h urban and 50 km/h across highways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

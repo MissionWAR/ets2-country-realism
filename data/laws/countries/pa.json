@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Panama Reglamento de Transito (ATTT): 50 urban, 80 rural, 100 highway."
+    "Panama Reglamento de Transito (ATTT): 50 urban, 80 rural, 100 highway.",
+    "Coach (bus): Panama Reglamento de Transito (Decreto Ejecutivo 640/2006) sets intercity passenger bus ceilings at 50 km/h urban and 80 km/h rural/highway/motorway (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

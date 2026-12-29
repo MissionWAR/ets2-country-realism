@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Chile Ley de Transito 18.290: 50 urban, 120 motorway cars, 90 trucks, interurban DRL mandatory."
+    "Chile Ley de Transito 18.290: 50 urban, 120 motorway cars, 90 trucks, interurban DRL mandatory.",
+    "Coach (bus): Chile Ley 18.290 de Transito permits interurban passenger buses up to 50 km/h urban and 100 km/h on rural roads, expressways, and motorways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": true,

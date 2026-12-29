@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Malaysia Road Transport Act 1987 (JPJ): 60 urban, 90 federal, 110 expressway cars / 80-90 heavy vehicles."
+    "Malaysia Road Transport Act 1987 (JPJ): 60 urban, 90 federal, 110 expressway cars / 80-90 heavy vehicles.",
+    "Coach (bus): Malaysia JPJ mandatory UN R89 Speed Limitation Device (SLD) caps express and tour buses at 90 km/h (60 km/h urban, 80 km/h rural, 90 km/h expressways and motorways; year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

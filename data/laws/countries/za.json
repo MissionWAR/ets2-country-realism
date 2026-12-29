@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "South Africa National Road Traffic Act 93/1996: 60 urban, 100 rural, 120 freeway cars / 80 trucks >9t / 100 buses."
+    "South Africa National Road Traffic Act 93/1996: 60 urban, 100 rural, 120 freeway cars / 80 trucks >9t / 100 buses.",
+    "Coach (bus): South Africa National Road Traffic Act Reg. 293 sets buses at 60 km/h urban and 100 km/h general rural and freeway ceiling (vs 80 km/h heavy goods vehicles >9t; year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

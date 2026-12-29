@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "India MoRTH S.O. 1522(E) National Speed Limits: 100 NH / 120 expressway cars, 80 heavy goods vehicles."
+    "India MoRTH S.O. 1522(E) National Speed Limits: 100 NH / 120 expressway cars, 80 heavy goods vehicles.",
+    "Coach (bus): India MoRTH Notification S.O. 1522(E) under Motor Vehicles Act 1988 s. 112 sets M3 category bus ceilings at 50 km/h urban (<= car 50), 60 km/h other roads, 90 km/h 4-lane divided highways, and 100 km/h access-controlled expressways (year-round, winter == summer; bus.motorway.urban_limit aligned in lockstep at 100 km/h)."
   ],
   "summer": {
     "lights_mandatory": false,
@@ -24,8 +25,8 @@
       "bus": [
         {
           "lane_speed_class": "local_road",
-          "limit": 70,
-          "max_limit": 70,
+          "limit": 60,
+          "max_limit": 60,
           "uncommon": null,
           "urban_limit": 50
         },
@@ -38,10 +39,10 @@
         },
         {
           "lane_speed_class": "motorway",
-          "limit": 90,
-          "max_limit": 90,
+          "limit": 100,
+          "max_limit": 100,
           "uncommon": null,
-          "urban_limit": 90
+          "urban_limit": 100
         }
       ],
       "car": [
@@ -98,8 +99,8 @@
       "bus": [
         {
           "lane_speed_class": "local_road",
-          "limit": 70,
-          "max_limit": 70,
+          "limit": 60,
+          "max_limit": 60,
           "uncommon": null,
           "urban_limit": 50
         },
@@ -112,10 +113,10 @@
         },
         {
           "lane_speed_class": "motorway",
-          "limit": 90,
-          "max_limit": 90,
+          "limit": 100,
+          "max_limit": 100,
           "uncommon": null,
-          "urban_limit": 90
+          "urban_limit": 100
         }
       ],
       "car": [

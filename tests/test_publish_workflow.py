@@ -463,6 +463,11 @@ def test_phase_a_workflow_jobs2_and_3_workshop_publish_isolation_and_chaining() 
         )
         assert "lib32gcc-s1" in block
         assert "https://client-update.steamstatic.com/installer/steamcmd_linux.tar.gz" in block
+        assert (
+            "curl -fsSL --retry 3 --retry-delay 5 --max-time 60 -o "
+            '"$RUNNER_TEMP/steamcmd/steamcmd_linux.tar.gz" '
+            '"https://client-update.steamstatic.com/installer/steamcmd_linux.tar.gz"'
+        ) in block
         assert "--release-summary dist/release_summary.json" in block
         assert f"--receipt-out dist/receipts/{edition}-receipt.json" in block
         assert f"dist/workshop/{edition}" in block
@@ -985,3 +990,144 @@ def test_workshop_publishing_runbook_exists_hygiene_sections_and_zero_taint() ->
         report = collector.build_report(label, "workshop")
         assert report.ok is True, f"License taint detected in {label}: {report.issues}"
         assert report.issues == []
+
+
+def test_phase_a_and_spike_workflows_forward_warn_only_smoke_probe_without_alert_spam() -> None:
+    """Verify warn-only --smoke-probe forwarding and alert-issue isolation (D-16, D-17)."""
+    phase_a_text = WORKFLOW_PATH.read_text("utf-8")
+    spike_text = WORKSHOP_SPIKE_WORKFLOW_PATH.read_text("utf-8")
+
+    # D-17 / T-16-12 / T-16-13: Both Cloud Phase B jobs forward warn-only --smoke-probe
+    for job_name in ("publish-workshop-summer", "publish-workshop-winter"):
+        job_block = _extract_job_block(phase_a_text, job_name)
+        steamcmd_run_blocks = [
+            block
+            for block in _extract_run_blocks(job_block)
+            if "ets2-realism publish steamcmd-run" in block
+        ]
+        assert len(steamcmd_run_blocks) == 1, (
+            f"Expected one publish steamcmd-run step in {job_name!r}"
+        )
+        assert "--smoke-probe" in steamcmd_run_blocks[0], (
+            f"{job_name!r} must forward warn-only --smoke-probe to publish steamcmd-run"
+        )
+        assert "--strict-smoke-probe" not in job_block, (
+            f"{job_name!r} must NOT pass --strict-smoke-probe (warn-only per D-17)"
+        )
+        assert "STEAM_WEB_API_KEY" not in job_block, (
+            f"{job_name!r} must NOT reference STEAM_WEB_API_KEY (T-16-13)"
+        )
+
+    # D-17 / T-16-12 / T-16-13: Hidden-item spike job forwards warn-only --smoke-probe
+    sandbox_block = _extract_job_block(spike_text, "publish-sandbox")
+    sandbox_steamcmd_blocks = [
+        block
+        for block in _extract_run_blocks(sandbox_block)
+        if "ets2-realism publish steamcmd-run" in block
+    ]
+    assert len(sandbox_steamcmd_blocks) == 1, (
+        "Expected one publish steamcmd-run step in 'publish-sandbox'"
+    )
+    assert "--smoke-probe" in sandbox_steamcmd_blocks[0], (
+        "'publish-sandbox' must forward warn-only --smoke-probe to publish steamcmd-run"
+    )
+    assert "--strict-smoke-probe" not in sandbox_block, (
+        "'publish-sandbox' must NOT pass --strict-smoke-probe (warn-only per D-17)"
+    )
+    assert "STEAM_WEB_API_KEY" not in sandbox_block, (
+        "'publish-sandbox' must NOT reference STEAM_WEB_API_KEY (T-16-13)"
+    )
+    assert "STEAM_WEB_API_KEY" not in phase_a_text
+    assert "STEAM_WEB_API_KEY" not in spike_text
+
+    # D-16: finalize-release alert-issue gating stays strictly bound to hard failures
+    finalize_block = _extract_job_block(phase_a_text, "finalize-release")
+    upsert_start = finalize_block.index(
+        "- name: Upsert deduplicated workshop-publish-alert GitHub Issue on failure"
+    )
+    upsert_env = finalize_block.index("env:", upsert_start)
+    upsert_if_slice = finalize_block[upsert_start:upsert_env]
+    for required_gate in (
+        "needs.build-and-validate.outputs.gate_allowed != 'true'",
+        "needs.publish-workshop-summer.result == 'failure'",
+        "needs.publish-workshop-winter.result == 'failure'",
+    ):
+        assert required_gate in upsert_if_slice, (
+            f"Missing hard-failure alert trigger {required_gate!r} in finalize-release"
+        )
+    assert "smoke_probe" not in upsert_if_slice.lower()
+    assert "smoke-probe" not in upsert_if_slice.lower()
+
+    close_start = finalize_block.index(
+        "- name: Close deduplicated workshop-publish-alert GitHub Issue on clean unfiltered run"
+    )
+    close_env = finalize_block.index("env:", close_start)
+    close_if_slice = finalize_block[close_start:close_env]
+    assert "smoke_probe" not in close_if_slice.lower()
+    assert "smoke-probe" not in close_if_slice.lower()
+
+
+def test_all_workflows_pin_python_3_14_and_ci_compat_py312_guard() -> None:
+    """Enforce uniform Python 3.14 rollout across all workflows and ci.yml compat-py312 (D-01)."""
+    uniform_py314_workflows: tuple[tuple[Path, tuple[str, ...]], ...] = (
+        (
+            WORKFLOW_PATH,
+            (
+                "build-and-validate",
+                "publish-workshop-summer",
+                "publish-workshop-winter",
+                "finalize-release",
+            ),
+        ),
+        (
+            OSM_AUDIT_WORKFLOW_PATH,
+            ("osm-speed-audit",),
+        ),
+        (
+            WORKSHOP_SPIKE_WORKFLOW_PATH,
+            ("build-and-validate", "publish-sandbox"),
+        ),
+    )
+
+    for wf_path, job_names in uniform_py314_workflows:
+        wf_text = wf_path.read_text("utf-8")
+        assert "3.12" not in wf_text, (
+            f"Found leaked Python 3.12 reference in {wf_path.name}; all jobs must pin Python 3.14"
+        )
+        for job_name in job_names:
+            job_block = _extract_job_block(wf_text, job_name)
+            assert 'python-version: "3.14"' in job_block, (
+                f'Job {job_name!r} in {wf_path.name} must pin python-version: "3.14"'
+            )
+            assert 'UV_PYTHON: "3.14"' in job_block, (
+                f'Job {job_name!r} in {wf_path.name} must set UV_PYTHON: "3.14"'
+            )
+
+    ci_text = CI_WORKFLOW_PATH.read_text("utf-8")
+    quality_block = _extract_job_block(ci_text, "quality")
+    for required_quality in (
+        'python-version: "3.14"',
+        'UV_PYTHON: "3.14"',
+        "COVERAGE_CORE: sysmon",
+        "--cov-branch",
+        "--cov-fail-under=85",
+        '--python "$UV_PYTHON"',
+    ):
+        assert required_quality in quality_block, (
+            f"Missing required Python 3.14 quality token {required_quality!r} in ci.yml"
+        )
+    assert "3.12" not in quality_block
+
+    compat_block = _extract_job_block(ci_text, "compat-py312")
+    for required_compat in (
+        'python-version: "3.12"',
+        'UV_PYTHON: "3.12"',
+        '--python "$UV_PYTHON"',
+    ):
+        assert required_compat in compat_block, (
+            f"Missing required Python 3.12 compat token {required_compat!r} in ci.yml compat-py312"
+        )
+    for forbidden_compat in ("--cov", "--cov-branch", "COVERAGE_CORE"):
+        assert forbidden_compat not in compat_block, (
+            f"Forbidden coverage token {forbidden_compat!r} in ci.yml compat-py312"
+        )

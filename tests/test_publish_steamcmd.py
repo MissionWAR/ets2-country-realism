@@ -6,6 +6,7 @@ import ast
 import base64
 import concurrent.futures
 import hashlib
+import http.client
 import math
 import os
 import re
@@ -3749,3 +3750,1748 @@ def test_run_steamcmd_publish_totp_threads_auth_mode_for_invalid_password(
     assert receipt.auth_failure_reason == "invalid_password"
     assert receipt.error_summary is not None
     assert "steamcmd.exe +login <user>" not in receipt.error_summary
+
+
+# ---------------------------------------------------------------------------
+# Phase 16 (Plan 16-02): SteamCmdPublishReceipt smoke_probe & barrel exports
+# ---------------------------------------------------------------------------
+
+
+def test_receipt_v20_backward_compat_omitting_smoke_probe(tmp_path: Path) -> None:
+    """D-11/D-12: Legacy v2.0 receipt JSON lacking 'smoke_probe' loads with smoke_probe=None."""
+    import json
+
+    from ets2_realism.publish.smoke_probe import SmokeProbeResult
+
+    legacy_payload = {
+        "auth_failure_reason": None,
+        "auth_mode": "totp",
+        "bootstrap_exit_code": 0,
+        "diagnostics": ["Committing update...Success."],
+        "edition": "summer",
+        "error_summary": None,
+        "exit_code": 0,
+        "layout": "dir",
+        "ok": True,
+        "package_version": "1.62-2026.51",
+        "payload_sha256": "a" * 64,
+        "publishedfileid": 3123456789,
+        "publishedfileid_confirmed": True,
+        "schema_version": 1,
+        "success_confirmed": True,
+        "vdf_publishedfileid_matched": True,
+    }
+    raw_json = json.dumps(legacy_payload, indent=2, sort_keys=True) + "\n"
+
+    parsed = SteamCmdPublishReceipt.model_validate_json(raw_json)
+    assert parsed.schema_version == 1
+    assert parsed.ok is True
+    assert parsed.smoke_probe is None
+
+    legacy_path = tmp_path / "legacy_v20_receipt.json"
+    legacy_path.write_bytes(raw_json.encode("utf-8"))
+    loaded = load_publish_receipt(legacy_path)
+    assert loaded == parsed
+    assert loaded.smoke_probe is None
+
+    probe = SmokeProbeResult(
+        publishedfileid=3123456789,
+        status="verified",
+        verified=True,
+        strict=False,
+        pre_time_updated=1700000000,
+        post_time_updated=1700000120,
+        attempts=2,
+        http_status=200,
+        steam_result=1,
+        detail=None,
+    )
+    with_probe = SteamCmdPublishReceipt(
+        edition="summer",
+        auth_mode="totp",
+        layout="dir",
+        publishedfileid=3123456789,
+        ok=True,
+        exit_code=0,
+        bootstrap_exit_code=0,
+        success_confirmed=True,
+        publishedfileid_confirmed=True,
+        vdf_publishedfileid_matched=True,
+        smoke_probe=probe,
+    )
+    probe_path = tmp_path / "receipt_with_probe.json"
+    write_publish_receipt(with_probe, probe_path)
+    assert load_publish_receipt(probe_path) == with_probe
+
+
+def test_receipt_strict_smoke_probe_ok_invariants(tmp_path: Path) -> None:
+    """D-13/D-14: Strict unverified smoke_probe rejects ok=True while warn-only allows ok=True."""
+    import json
+
+    from ets2_realism.publish.smoke_probe import SmokeProbeResult, SmokeProbeStatus
+
+    non_verified_statuses: tuple[SmokeProbeStatus, ...] = (
+        "stale_timestamp",
+        "inaccessible_or_private",
+        "baseline_unavailable",
+        "api_error",
+        "skipped",
+    )
+
+    for status in non_verified_statuses:
+        strict_failed_probe = SmokeProbeResult(
+            publishedfileid=3123456789,
+            status=status,
+            verified=False,
+            strict=True,
+            pre_time_updated=1700000000,
+            post_time_updated=1700000000 if status == "stale_timestamp" else None,
+            attempts=0 if status == "skipped" else 5,
+            http_status=None if status == "skipped" else 200,
+            steam_result=1 if status == "stale_timestamp" else None,
+            detail=f"probe status {status}",
+        )
+        # Direct construction with ok=True MUST fail.
+        with pytest.raises(ValidationError, match="smoke_probe"):
+            SteamCmdPublishReceipt(
+                edition="summer",
+                auth_mode="totp",
+                layout="dir",
+                publishedfileid=3123456789,
+                ok=True,
+                exit_code=0,
+                bootstrap_exit_code=0,
+                success_confirmed=True,
+                publishedfileid_confirmed=True,
+                vdf_publishedfileid_matched=True,
+                smoke_probe=strict_failed_probe,
+            )
+
+        # Forged JSON on disk with ok=True MUST also fail via load_publish_receipt().
+        forged_payload: dict[str, object] = {
+            "auth_failure_reason": None,
+            "auth_mode": "totp",
+            "bootstrap_exit_code": 0,
+            "diagnostics": [],
+            "edition": "summer",
+            "error_summary": None,
+            "exit_code": 0,
+            "layout": "dir",
+            "ok": True,
+            "package_version": "1.62-2026.51",
+            "payload_sha256": "b" * 64,
+            "publishedfileid": 3123456789,
+            "publishedfileid_confirmed": True,
+            "schema_version": 1,
+            "smoke_probe": strict_failed_probe.model_dump(mode="json"),
+            "success_confirmed": True,
+            "vdf_publishedfileid_matched": True,
+        }
+        forged_path = tmp_path / f"forged_{status}.json"
+        forged_path.write_bytes((json.dumps(forged_payload, indent=2) + "\n").encode("utf-8"))
+        with pytest.raises(ValidationError, match="smoke_probe"):
+            load_publish_receipt(forged_path)
+
+        # Valid strict failure receipt: ok=False with all 5 SteamCMD proof flags True.
+        strict_fail_receipt = SteamCmdPublishReceipt(
+            edition="summer",
+            auth_mode="totp",
+            layout="dir",
+            publishedfileid=3123456789,
+            ok=False,
+            exit_code=0,
+            bootstrap_exit_code=0,
+            success_confirmed=True,
+            publishedfileid_confirmed=True,
+            vdf_publishedfileid_matched=True,
+            auth_failure_reason=None,
+            error_summary=f"Strict smoke probe failed ({status}): probe status {status}",
+            smoke_probe=strict_failed_probe,
+        )
+        assert strict_fail_receipt.ok is False
+        assert strict_fail_receipt.success_confirmed is True
+        assert strict_fail_receipt.publishedfileid_confirmed is True
+        assert strict_fail_receipt.vdf_publishedfileid_matched is True
+
+        # Warn-only mode: strict=False with verified=False keeps ok=True valid (D-13).
+        warn_probe = strict_failed_probe.model_copy(update={"strict": False})
+        warn_receipt = SteamCmdPublishReceipt(
+            edition="summer",
+            auth_mode="totp",
+            layout="dir",
+            publishedfileid=3123456789,
+            ok=True,
+            exit_code=0,
+            bootstrap_exit_code=0,
+            success_confirmed=True,
+            publishedfileid_confirmed=True,
+            vdf_publishedfileid_matched=True,
+            smoke_probe=warn_probe,
+        )
+        assert warn_receipt.ok is True
+        assert warn_receipt.smoke_probe == warn_probe
+
+    # Strict + verified=True keeps ok=True valid.
+    strict_ok_probe = SmokeProbeResult(
+        publishedfileid=3123456789,
+        status="verified",
+        verified=True,
+        strict=True,
+        pre_time_updated=1700000000,
+        post_time_updated=1700000050,
+        attempts=1,
+        http_status=200,
+        steam_result=1,
+        detail=None,
+    )
+    strict_ok_receipt = SteamCmdPublishReceipt(
+        edition="winter",
+        auth_mode="cached_login",
+        layout="dir",
+        publishedfileid=3123456789,
+        ok=True,
+        exit_code=0,
+        bootstrap_exit_code=0,
+        success_confirmed=True,
+        publishedfileid_confirmed=True,
+        vdf_publishedfileid_matched=True,
+        smoke_probe=strict_ok_probe,
+    )
+    assert strict_ok_receipt.ok is True
+    assert strict_ok_receipt.smoke_probe == strict_ok_probe
+
+
+def test_publish_barrel_exports_phase16_smoke_probe_symbols_in_ruf022_order() -> None:
+    """Verify ets2_realism.publish exports all 15 smoke_probe symbols in strict RUF022 order."""
+    import ets2_realism.publish as publish_pkg
+    from ets2_realism.publish import smoke_probe as smoke_probe_module
+
+    expected_phase16 = {
+        "DEFAULT_SMOKE_PROBE_BACKOFF_SECONDS",
+        "DEFAULT_SMOKE_PROBE_CLOCK_SKEW_SECONDS",
+        "DEFAULT_SMOKE_PROBE_MAX_ATTEMPTS",
+        "DEFAULT_SMOKE_PROBE_TIMEOUT_SECONDS",
+        "MAX_SMOKE_PROBE_DETAIL_LEN",
+        "MAX_SMOKE_PROBE_RESPONSE_BYTES",
+        "STEAM_WEB_API_PUBLISHED_FILE_DETAILS_URL",
+        "SmokeProbeResult",
+        "SmokeProbeStatus",
+        "SteamWebApiPostTransport",
+        "SteamWebApiResponse",
+        "query_published_file_details",
+        "render_smoke_probe_result_text",
+        "run_post_upload_smoke_probe",
+        "serialize_smoke_probe_result_bytes",
+    }
+    assert expected_phase16 == set(smoke_probe_module.__all__)
+    assert expected_phase16 <= set(publish_pkg.__all__)
+    assert len(publish_pkg.__all__) == len(set(publish_pkg.__all__))
+    assert publish_pkg.__all__ == sorted(
+        publish_pkg.__all__,
+        key=lambda name: (0 if name.isupper() else (1 if name[:1].isupper() else 2), name),
+    )
+    for name in expected_phase16:
+        assert hasattr(publish_pkg, name), f"Missing barrel attribute {name!r}"
+        assert getattr(publish_pkg, name) is getattr(smoke_probe_module, name)
+    assert steamcmd_module.__all__ == sorted(steamcmd_module.__all__)
+
+
+# ---------------------------------------------------------------------------
+# Phase 16 (Plan 16-02 Task 2): run_steamcmd_publish pre-TOTP & post-shred probe
+# ---------------------------------------------------------------------------
+
+
+def _steam_api_item_json(
+    publishedfileid: int,
+    *,
+    result: int = 1,
+    time_updated: int | None = 1700000000,
+) -> bytes:
+    import json
+
+    entry: dict[str, object] = {
+        "publishedfileid": str(publishedfileid),
+        "result": result,
+    }
+    if time_updated is not None:
+        entry["time_updated"] = time_updated
+    return json.dumps({"response": {"publishedfiledetails": [entry]}}).encode("utf-8")
+
+
+def test_run_steamcmd_publish_smoke_probe_pre_totp_and_post_shred_order(
+    tmp_path: Path,
+) -> None:
+    """D-10/T-16-05/06: pre-probe before +quit/TOTP, secret shred & rmtree before post-probe."""
+    from ets2_realism.publish.smoke_probe import SteamWebApiResponse
+
+    vdf_path = _write_minimal_test_vdf(tmp_path, 3123456789)
+    fake_steamcmd = tmp_path / "steamcmd.sh"
+    fake_steamcmd.write_text("#!/bin/sh\n", encoding="utf-8")
+    temp_root = tmp_path / "rt_order"
+    temp_root.mkdir()
+
+    events: list[str] = []
+    sleeps: list[float] = []
+    captured_work_dir: list[Path] = []
+    captured_runscript: list[Path] = []
+    probe_call_count = 0
+
+    def _transport(
+        url: str,
+        body: bytes,
+        headers: Mapping[str, str],
+        timeout_seconds: float,
+    ) -> SteamWebApiResponse:
+        nonlocal probe_call_count
+        _ = (url, body, headers, timeout_seconds)
+        probe_call_count += 1
+        if probe_call_count == 1:
+            events.append("pre_probe")
+            assert list(temp_root.iterdir()) == []
+            return SteamWebApiResponse(
+                status_code=200,
+                headers={},
+                body=_steam_api_item_json(3123456789, time_updated=1700000000),
+            )
+        events.append(f"post_probe:{probe_call_count - 1}")
+        # Ephemeral work_dir and 0600 runscript MUST already be shredded and removed.
+        assert captured_work_dir, "upload step must have run before post_probe"
+        assert not captured_runscript[0].exists()
+        assert not captured_work_dir[0].exists()
+        assert list(temp_root.iterdir()) == []
+        ts = 1700000000 if probe_call_count == 2 else 1700000120
+        return SteamWebApiResponse(
+            status_code=200,
+            headers={},
+            body=_steam_api_item_json(3123456789, time_updated=ts),
+        )
+
+    def _runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (capture_output, text, encoding, errors, timeout, env, check)
+        argv = list(args)
+        if argv == [str(fake_steamcmd), "+quit"]:
+            events.append("bootstrap:+quit")
+            return subprocess.CompletedProcess(args=argv, returncode=0, stdout="", stderr="")
+        events.append("upload:+runscript")
+        rs_path = Path(argv[2])
+        assert rs_path.is_file()
+        captured_runscript.append(rs_path)
+        captured_work_dir.append(rs_path.parent)
+        return subprocess.CompletedProcess(
+            args=argv,
+            returncode=0,
+            stdout="PublishedFileID: 3123456789\nCommitting update...Success.\n",
+            stderr="",
+        )
+
+    def _sleeper(seconds: float) -> None:
+        sleeps.append(seconds)
+        events.append(f"sleep:{seconds:.1f}")
+
+    receipt = run_steamcmd_publish(
+        steamcmd_executable=fake_steamcmd,
+        vdf_path=vdf_path,
+        edition="summer",
+        publishedfileid=3123456789,
+        auth_mode="totp",
+        credentials=SteamCmdCredentials(
+            username="order_user",
+            password="OrderPassword!1",
+            shared_secret_b64="MTIzNDU2Nzg5MDEyMzQ1Njc4OTA=",
+        ),
+        temp_root=temp_root,
+        min_totp_remaining_seconds=0.0,
+        on_dynamic_secret=lambda code: events.append(f"dynamic_secret:{code}"),
+        runner=_runner,
+        clock=lambda: 59.0,
+        sleeper=_sleeper,
+        smoke_probe=True,
+        strict_smoke_probe=False,
+        smoke_probe_transport=_transport,
+    )
+
+    assert events == [
+        "pre_probe",
+        "bootstrap:+quit",
+        "dynamic_secret:PV9M4",
+        "upload:+runscript",
+        "post_probe:1",
+        "sleep:3.0",
+        "post_probe:2",
+    ]
+    assert sleeps == [3.0]
+    assert receipt.ok is True
+    assert receipt.smoke_probe is not None
+    assert receipt.smoke_probe.status == "verified"
+    assert receipt.smoke_probe.verified is True
+    assert receipt.smoke_probe.strict is False
+    assert receipt.smoke_probe.pre_time_updated == 1700000000
+    assert receipt.smoke_probe.post_time_updated == 1700000120
+    assert receipt.smoke_probe.attempts == 2
+    assert receipt.smoke_probe.http_status == 200
+    assert receipt.smoke_probe.steam_result == 1
+
+    # Also prove config_vdf secret files are shredded & removed before post_probe runs.
+    cfg_temp_root = tmp_path / "rt_order_cfg"
+    cfg_temp_root.mkdir()
+    cfg_b64 = base64.b64encode(b'"InstallConfigStore" { "ConnectCache" { "u" "tok" } }\n').decode(
+        "ascii"
+    )
+    cfg_paths_seen: list[Path] = []
+    cfg_probe_calls = 0
+
+    def _cfg_transport(
+        url: str,
+        body: bytes,
+        headers: Mapping[str, str],
+        timeout_seconds: float,
+    ) -> SteamWebApiResponse:
+        nonlocal cfg_probe_calls
+        _ = (url, body, headers, timeout_seconds)
+        cfg_probe_calls += 1
+        if cfg_probe_calls == 1:
+            return SteamWebApiResponse(
+                status_code=200,
+                headers={},
+                body=_steam_api_item_json(3123456789, time_updated=1700000200),
+            )
+        assert cfg_paths_seen
+        for path in cfg_paths_seen:
+            assert not path.exists()
+        assert list(cfg_temp_root.iterdir()) == []
+        return SteamWebApiResponse(
+            status_code=200,
+            headers={},
+            body=_steam_api_item_json(3123456789, time_updated=1700000250),
+        )
+
+    def _cfg_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (capture_output, text, encoding, errors, timeout, check)
+        argv = list(args)
+        if argv == [str(fake_steamcmd), "+quit"]:
+            assert env is not None
+            home = Path(env["HOME"])
+            cfg1 = home / "Steam" / "config" / "config.vdf"
+            cfg2 = home / ".local" / "share" / "Steam" / "config" / "config.vdf"
+            assert cfg1.is_file() and cfg2.is_file()
+            cfg_paths_seen.extend([cfg1, cfg2, home.parent])
+            return subprocess.CompletedProcess(args=argv, returncode=0, stdout="", stderr="")
+        cfg_paths_seen.append(Path(argv[2]))
+        return subprocess.CompletedProcess(
+            args=argv,
+            returncode=0,
+            stdout="PublishedFileID: 3123456789\nCommitting update...Success.\n",
+            stderr="",
+        )
+
+    cfg_receipt = run_steamcmd_publish(
+        steamcmd_executable=fake_steamcmd,
+        vdf_path=vdf_path,
+        edition="winter",
+        publishedfileid=3123456789,
+        auth_mode="config_vdf",
+        credentials=SteamCmdCredentials(username="cfg_user", config_vdf_b64=cfg_b64),
+        temp_root=cfg_temp_root,
+        runner=_cfg_runner,
+        clock=lambda: 1700000210.0,
+        sleeper=lambda _: None,
+        smoke_probe=True,
+        smoke_probe_transport=_cfg_transport,
+    )
+    assert cfg_receipt.ok is True
+    assert cfg_receipt.smoke_probe is not None
+    assert cfg_receipt.smoke_probe.status == "verified"
+    assert cfg_probe_calls == 2
+
+
+@pytest.mark.parametrize(
+    "failure_mode",
+    [
+        "bootstrap_timeout",
+        "bootstrap_oserror",
+        "bootstrap_nonzero",
+        "upload_timeout",
+        "upload_oserror",
+        "upload_nonzero",
+        "missing_success",
+    ],
+)
+def test_run_steamcmd_publish_smoke_probe_disabled_vs_skipped_on_failure(
+    tmp_path: Path,
+    failure_mode: str,
+) -> None:
+    """D-01/D-12: smoke_probe=False skips all HTTP; smoke_probe=True skips post-probe on fail."""
+    from ets2_realism.publish.smoke_probe import SteamWebApiResponse
+
+    vdf_path = _write_minimal_test_vdf(tmp_path, 3123456789)
+    fake_steamcmd = tmp_path / "steamcmd.sh"
+    fake_steamcmd.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    def _make_failing_runner() -> Any:
+        def _runner(
+            args: Sequence[str],
+            *,
+            capture_output: bool = True,
+            text: bool = True,
+            encoding: str | None = "utf-8",
+            errors: str | None = "replace",
+            timeout: float | None = None,
+            env: Mapping[str, str] | None = None,
+            check: bool = False,
+        ) -> subprocess.CompletedProcess[str]:
+            _ = (capture_output, text, encoding, errors, timeout, env, check)
+            argv = list(args)
+            if argv == [str(fake_steamcmd), "+quit"]:
+                if failure_mode == "bootstrap_timeout":
+                    raise subprocess.TimeoutExpired(cmd=argv, timeout=1.0, output="", stderr="")
+                if failure_mode == "bootstrap_oserror":
+                    raise OSError("steamcmd missing")
+                if failure_mode == "bootstrap_nonzero":
+                    return subprocess.CompletedProcess(
+                        args=argv, returncode=7, stdout="ERROR! boot fail\n", stderr=""
+                    )
+                return subprocess.CompletedProcess(args=argv, returncode=0, stdout="", stderr="")
+            if failure_mode == "upload_timeout":
+                raise subprocess.TimeoutExpired(cmd=argv, timeout=1.0, output="", stderr="")
+            if failure_mode == "upload_oserror":
+                raise OSError("upload spawn failed")
+            if failure_mode == "upload_nonzero":
+                return subprocess.CompletedProcess(
+                    args=argv, returncode=5, stdout="ERROR! upload failed\n", stderr=""
+                )
+            return subprocess.CompletedProcess(
+                args=argv,
+                returncode=0,
+                stdout="PublishedFileID: 3123456789\nDone without marker\n",
+                stderr="",
+            )
+
+        return _runner
+
+    # 1. smoke_probe=False (default): zero HTTP calls, smoke_probe is None.
+    disabled_calls = 0
+
+    def _forbid_transport(
+        url: str,
+        body: bytes,
+        headers: Mapping[str, str],
+        timeout_seconds: float,
+    ) -> SteamWebApiResponse:
+        nonlocal disabled_calls
+        _ = (url, body, headers, timeout_seconds)
+        disabled_calls += 1
+        raise AssertionError("transport must not be invoked when smoke_probe=False")
+
+    disabled_receipt = run_steamcmd_publish(
+        steamcmd_executable=fake_steamcmd,
+        vdf_path=vdf_path,
+        edition="summer",
+        publishedfileid=3123456789,
+        auth_mode="cached_login",
+        credentials=SteamCmdCredentials(username="skip_user"),
+        temp_root=tmp_path / f"rt_dis_{failure_mode}",
+        runner=_make_failing_runner(),
+        smoke_probe=False,
+        smoke_probe_transport=_forbid_transport,
+    )
+    assert disabled_calls == 0
+    assert disabled_receipt.ok is False
+    assert disabled_receipt.smoke_probe is None
+
+    # 2. smoke_probe=True: pre-probe runs once; zero post-probe calls; status="skipped".
+    enabled_calls = 0
+
+    def _pre_only_transport(
+        url: str,
+        body: bytes,
+        headers: Mapping[str, str],
+        timeout_seconds: float,
+    ) -> SteamWebApiResponse:
+        nonlocal enabled_calls
+        _ = (url, body, headers, timeout_seconds)
+        enabled_calls += 1
+        return SteamWebApiResponse(
+            status_code=200,
+            headers={},
+            body=_steam_api_item_json(3123456789, time_updated=1700000333),
+        )
+
+    skipped_receipt = run_steamcmd_publish(
+        steamcmd_executable=fake_steamcmd,
+        vdf_path=vdf_path,
+        edition="summer",
+        publishedfileid=3123456789,
+        auth_mode="cached_login",
+        credentials=SteamCmdCredentials(username="skip_user"),
+        temp_root=tmp_path / f"rt_en_{failure_mode}",
+        runner=_make_failing_runner(),
+        clock=lambda: 1700000400.0,
+        smoke_probe=True,
+        strict_smoke_probe=True,
+        smoke_probe_transport=_pre_only_transport,
+    )
+    assert enabled_calls == 1
+    assert skipped_receipt.ok is False
+    assert skipped_receipt.smoke_probe is not None
+    assert skipped_receipt.smoke_probe.status == "skipped"
+    assert skipped_receipt.smoke_probe.verified is False
+    assert skipped_receipt.smoke_probe.strict is True
+    assert skipped_receipt.smoke_probe.attempts == 0
+    assert skipped_receipt.smoke_probe.pre_time_updated == 1700000333
+    assert skipped_receipt.smoke_probe.post_time_updated is None
+
+    # 3. Pre-probe failed (503) + failed upload -> status="skipped" with pre_time_updated=None.
+    pre_fail_calls = 0
+
+    def _pre_fail_transport(
+        url: str,
+        body: bytes,
+        headers: Mapping[str, str],
+        timeout_seconds: float,
+    ) -> SteamWebApiResponse:
+        nonlocal pre_fail_calls
+        _ = (url, body, headers, timeout_seconds)
+        pre_fail_calls += 1
+        return SteamWebApiResponse(status_code=503, headers={}, body=b"")
+
+    skipped_none_pre = run_steamcmd_publish(
+        steamcmd_executable=fake_steamcmd,
+        vdf_path=vdf_path,
+        edition="summer",
+        publishedfileid=3123456789,
+        auth_mode="cached_login",
+        credentials=SteamCmdCredentials(username="skip_user"),
+        temp_root=tmp_path / f"rt_prefail_{failure_mode}",
+        runner=_make_failing_runner(),
+        clock=lambda: 1700000400.0,
+        smoke_probe=True,
+        smoke_probe_transport=_pre_fail_transport,
+    )
+    assert pre_fail_calls == 1
+    assert skipped_none_pre.smoke_probe is not None
+    assert skipped_none_pre.smoke_probe.status == "skipped"
+    assert skipped_none_pre.smoke_probe.pre_time_updated is None
+
+
+def test_run_steamcmd_publish_smoke_probe_pre_failure_uses_clock_skew_fallback(
+    tmp_path: Path,
+) -> None:
+    """D-06/D-07: Pre-probe 503/timeout never aborts upload; post-probe uses upload_started-120."""
+    from ets2_realism.publish.smoke_probe import SteamWebApiResponse
+
+    vdf_path = _write_minimal_test_vdf(tmp_path, 3123456789)
+    fake_steamcmd = tmp_path / "steamcmd.sh"
+    fake_steamcmd.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    def _ok_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (capture_output, text, encoding, errors, timeout, env, check)
+        argv = list(args)
+        if argv == [str(fake_steamcmd), "+quit"]:
+            return subprocess.CompletedProcess(args=argv, returncode=0, stdout="", stderr="")
+        return subprocess.CompletedProcess(
+            args=argv,
+            returncode=0,
+            stdout="PublishedFileID: 3123456789\nCommitting update...Success.\n",
+            stderr="",
+        )
+
+    # Case 1: pre-probe returns HTTP 503; post returns exact inclusive boundary (start - 120).
+    calls_1 = 0
+
+    def _transport_boundary_ok(
+        url: str,
+        body: bytes,
+        headers: Mapping[str, str],
+        timeout_seconds: float,
+    ) -> SteamWebApiResponse:
+        nonlocal calls_1
+        _ = (url, body, headers, timeout_seconds)
+        calls_1 += 1
+        if calls_1 == 1:
+            return SteamWebApiResponse(status_code=503, headers={}, body=b"")
+        return SteamWebApiResponse(
+            status_code=200,
+            headers={},
+            body=_steam_api_item_json(3123456789, time_updated=1700001000 - 120),
+        )
+
+    receipt_ok = run_steamcmd_publish(
+        steamcmd_executable=fake_steamcmd,
+        vdf_path=vdf_path,
+        edition="summer",
+        publishedfileid=3123456789,
+        auth_mode="cached_login",
+        credentials=SteamCmdCredentials(username="skew_user"),
+        temp_root=tmp_path / "rt_skew_ok",
+        runner=_ok_runner,
+        clock=lambda: 1700001000.0,
+        sleeper=lambda _: None,
+        smoke_probe=True,
+        smoke_probe_transport=_transport_boundary_ok,
+    )
+    assert calls_1 == 2
+    assert receipt_ok.ok is True
+    assert receipt_ok.smoke_probe is not None
+    assert receipt_ok.smoke_probe.status == "verified"
+    assert receipt_ok.smoke_probe.verified is True
+    assert receipt_ok.smoke_probe.pre_time_updated is None
+    assert receipt_ok.smoke_probe.post_time_updated == 1700000880
+    assert receipt_ok.smoke_probe.attempts == 1
+
+    # Case 2: pre-probe raises TimeoutError; post returns start - 121 -> baseline_unavailable.
+    calls_2 = 0
+    sleeps_2: list[float] = []
+
+    def _transport_boundary_stale(
+        url: str,
+        body: bytes,
+        headers: Mapping[str, str],
+        timeout_seconds: float,
+    ) -> SteamWebApiResponse:
+        nonlocal calls_2
+        _ = (url, body, headers, timeout_seconds)
+        calls_2 += 1
+        if calls_2 == 1:
+            raise TimeoutError("pre-probe timed out")
+        return SteamWebApiResponse(
+            status_code=200,
+            headers={},
+            body=_steam_api_item_json(3123456789, time_updated=1700001000 - 121),
+        )
+
+    receipt_warn = run_steamcmd_publish(
+        steamcmd_executable=fake_steamcmd,
+        vdf_path=vdf_path,
+        edition="summer",
+        publishedfileid=3123456789,
+        auth_mode="cached_login",
+        credentials=SteamCmdCredentials(username="skew_user"),
+        temp_root=tmp_path / "rt_skew_warn",
+        runner=_ok_runner,
+        clock=lambda: 1700001000.0,
+        sleeper=sleeps_2.append,
+        smoke_probe=True,
+        strict_smoke_probe=False,
+        smoke_probe_transport=_transport_boundary_stale,
+    )
+    assert calls_2 == 6  # 1 pre + 5 post
+    assert sleeps_2 == [3.0, 6.0, 12.0, 24.0]
+    assert receipt_warn.ok is True
+    assert receipt_warn.smoke_probe is not None
+    assert receipt_warn.smoke_probe.status == "baseline_unavailable"
+    assert receipt_warn.smoke_probe.verified is False
+    assert receipt_warn.smoke_probe.pre_time_updated is None
+    assert receipt_warn.smoke_probe.post_time_updated == 1700000879
+    assert receipt_warn.smoke_probe.attempts == 5
+
+
+@pytest.mark.parametrize(
+    ("post_kind", "expected_status"),
+    [
+        ("stale_equal", "stale_timestamp"),
+        ("result_9", "inaccessible_or_private"),
+        ("http_400", "api_error"),
+    ],
+)
+def test_run_steamcmd_publish_smoke_probe_warn_vs_strict_and_ledger_finalization(
+    tmp_path: Path,
+    post_kind: str,
+    expected_status: str,
+) -> None:
+    """D-13/D-14: Warn-only advances ledger; strict-mode flips ok=False & blocks ledger."""
+    from ets2_realism.publish.ledger import (
+        PublishedEditionState,
+        PublishedLedger,
+        finalize_published_ledger,
+    )
+    from ets2_realism.publish.smoke_probe import SteamWebApiResponse
+
+    vdf_path = _write_minimal_test_vdf(tmp_path, 3123456789)
+    fake_steamcmd = tmp_path / "steamcmd.sh"
+    fake_steamcmd.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    prior_state = PublishedEditionState(
+        anchor_date="2026-12-20",
+        baseline_game_version="1.62",
+        country_count=35,
+        file_count=37,
+        package_version="1.62-2026.51",
+        payload_sha256="1" * 64,
+        snapshot_sha256="2" * 64,
+    )
+    candidate_state = PublishedEditionState(
+        anchor_date="2026-12-27",
+        baseline_game_version="1.62",
+        country_count=35,
+        file_count=37,
+        package_version="1.62-2026.52",
+        payload_sha256="3" * 64,
+        snapshot_sha256="4" * 64,
+    )
+    existing_ledger = PublishedLedger(editions={"summer": prior_state})
+
+    def _ok_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (capture_output, text, encoding, errors, timeout, env, check)
+        argv = list(args)
+        if argv == [str(fake_steamcmd), "+quit"]:
+            return subprocess.CompletedProcess(args=argv, returncode=0, stdout="", stderr="")
+        return subprocess.CompletedProcess(
+            args=argv,
+            returncode=0,
+            stdout="PublishedFileID: 3123456789\nCommitting update...Success.\n",
+            stderr="",
+        )
+
+    def _make_transport() -> Any:
+        call_idx = 0
+
+        def _transport(
+            url: str,
+            body: bytes,
+            headers: Mapping[str, str],
+            timeout_seconds: float,
+        ) -> SteamWebApiResponse:
+            nonlocal call_idx
+            _ = (url, body, headers, timeout_seconds)
+            call_idx += 1
+            if call_idx == 1:
+                return SteamWebApiResponse(
+                    status_code=200,
+                    headers={},
+                    body=_steam_api_item_json(3123456789, time_updated=1700000500),
+                )
+            if post_kind == "stale_equal":
+                return SteamWebApiResponse(
+                    status_code=200,
+                    headers={},
+                    body=_steam_api_item_json(3123456789, time_updated=1700000500),
+                )
+            if post_kind == "result_9":
+                return SteamWebApiResponse(
+                    status_code=200,
+                    headers={},
+                    body=_steam_api_item_json(3123456789, result=9, time_updated=None),
+                )
+            return SteamWebApiResponse(status_code=400, headers={}, body=b"bad request")
+
+        return _transport
+
+    # 1. Warn-by-default (strict_smoke_probe=False): receipt.ok=True -> ledger advances.
+    warn_receipt = run_steamcmd_publish(
+        steamcmd_executable=fake_steamcmd,
+        vdf_path=vdf_path,
+        edition="summer",
+        publishedfileid=3123456789,
+        auth_mode="cached_login",
+        credentials=SteamCmdCredentials(username="warn_user"),
+        temp_root=tmp_path / f"rt_warn_{post_kind}",
+        payload_sha256=candidate_state.payload_sha256,
+        package_version=candidate_state.package_version,
+        runner=_ok_runner,
+        clock=lambda: 1700000600.0,
+        sleeper=lambda _: None,
+        smoke_probe=True,
+        strict_smoke_probe=False,
+        smoke_probe_transport=_make_transport(),
+    )
+    assert warn_receipt.ok is True
+    assert warn_receipt.error_summary is None
+    assert warn_receipt.smoke_probe is not None
+    assert warn_receipt.smoke_probe.status == expected_status
+    assert warn_receipt.smoke_probe.verified is False
+    assert warn_receipt.smoke_probe.strict is False
+
+    warn_fin = finalize_published_ledger(
+        existing_ledger,
+        {"summer": candidate_state},
+        [warn_receipt],
+        changed_editions=["summer"],
+    )
+    assert warn_fin.advanced_editions == ["summer"]
+    assert warn_fin.failed_editions == []
+    assert warn_fin.ledger.editions["summer"] == candidate_state
+
+    # 2. Strict mode (strict_smoke_probe=True): receipt.ok=False with 5 proofs True -> blocked.
+    strict_receipt = run_steamcmd_publish(
+        steamcmd_executable=fake_steamcmd,
+        vdf_path=vdf_path,
+        edition="summer",
+        publishedfileid=3123456789,
+        auth_mode="cached_login",
+        credentials=SteamCmdCredentials(username="strict_user"),
+        temp_root=tmp_path / f"rt_strict_{post_kind}",
+        payload_sha256=candidate_state.payload_sha256,
+        package_version=candidate_state.package_version,
+        runner=_ok_runner,
+        clock=lambda: 1700000600.0,
+        sleeper=lambda _: None,
+        smoke_probe=True,
+        strict_smoke_probe=True,
+        smoke_probe_transport=_make_transport(),
+    )
+    assert strict_receipt.ok is False
+    assert strict_receipt.bootstrap_exit_code == 0
+    assert strict_receipt.exit_code == 0
+    assert strict_receipt.success_confirmed is True
+    assert strict_receipt.publishedfileid_confirmed is True
+    assert strict_receipt.vdf_publishedfileid_matched is True
+    assert strict_receipt.auth_failure_reason is None
+    assert strict_receipt.error_summary is not None
+    assert strict_receipt.error_summary.startswith("Strict smoke probe failed")
+    assert strict_receipt.smoke_probe is not None
+    assert strict_receipt.smoke_probe.status == expected_status
+    assert strict_receipt.smoke_probe.verified is False
+    assert strict_receipt.smoke_probe.strict is True
+
+    strict_fin = finalize_published_ledger(
+        existing_ledger,
+        {"summer": candidate_state},
+        [strict_receipt],
+        changed_editions=["summer"],
+    )
+    assert strict_fin.advanced_editions == []
+    assert strict_fin.failed_editions == ["summer"]
+    assert strict_fin.retained_editions == ["summer"]
+    assert strict_fin.ledger.editions["summer"] == prior_state
+
+
+def test_run_steamcmd_publish_rejects_strict_smoke_probe_when_disabled(tmp_path: Path) -> None:
+    """Reject strict_smoke_probe=True when smoke_probe=False before spawning SteamCMD."""
+    from ets2_realism.publish.smoke_probe import SteamWebApiResponse
+
+    vdf_path = _write_minimal_test_vdf(tmp_path, 3123456789)
+    fake_steamcmd = tmp_path / "steamcmd.sh"
+    fake_steamcmd.write_text("#!/bin/sh\n", encoding="utf-8")
+    temp_root = tmp_path / "rt_invalid_strict"
+    temp_root.mkdir()
+
+    def _forbid_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (args, capture_output, text, encoding, errors, timeout, env, check)
+        raise AssertionError("SteamCMD must not be invoked for invalid smoke_probe flags")
+
+    def _forbid_transport(
+        url: str,
+        body: bytes,
+        headers: Mapping[str, str],
+        timeout_seconds: float,
+    ) -> SteamWebApiResponse:
+        _ = (url, body, headers, timeout_seconds)
+        raise AssertionError("transport must not be invoked for invalid smoke_probe flags")
+
+    with pytest.raises(ValueError, match="strict_smoke_probe"):
+        run_steamcmd_publish(
+            steamcmd_executable=fake_steamcmd,
+            vdf_path=vdf_path,
+            edition="summer",
+            publishedfileid=3123456789,
+            auth_mode="cached_login",
+            credentials=SteamCmdCredentials(username="invalid_user"),
+            temp_root=temp_root,
+            runner=_forbid_runner,
+            smoke_probe=False,
+            strict_smoke_probe=True,
+            smoke_probe_transport=_forbid_transport,
+        )
+
+    assert list(temp_root.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "exc_factory",
+    [
+        lambda: http.client.IncompleteRead(b'{"response":'),
+        lambda: http.client.BadStatusLine("HTTP/1.1"),
+    ],
+)
+def test_run_steamcmd_publish_smoke_probe_handles_http_client_exceptions(
+    tmp_path: Path,
+    exc_factory: Any,
+) -> None:
+    """CR-01: Hook A never aborts on HTTPException; Hook B warn-only keeps ok=True & advances."""
+    from ets2_realism.publish.ledger import (
+        PublishedEditionState,
+        PublishedLedger,
+        finalize_published_ledger,
+    )
+    from ets2_realism.publish.smoke_probe import SteamWebApiResponse
+
+    vdf_path = _write_minimal_test_vdf(tmp_path, 3123456789)
+    fake_steamcmd = tmp_path / "steamcmd.sh"
+    fake_steamcmd.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    prior_state = PublishedEditionState(
+        anchor_date="2026-12-20",
+        baseline_game_version="1.62",
+        country_count=35,
+        file_count=37,
+        package_version="1.62-2026.51",
+        payload_sha256="1" * 64,
+        snapshot_sha256="2" * 64,
+    )
+    candidate_state = PublishedEditionState(
+        anchor_date="2026-12-27",
+        baseline_game_version="1.62",
+        country_count=35,
+        file_count=37,
+        package_version="1.62-2026.52",
+        payload_sha256="3" * 64,
+        snapshot_sha256="4" * 64,
+    )
+    existing_ledger = PublishedLedger(editions={"summer": prior_state})
+
+    def _ok_runner(
+        args: Sequence[str],
+        *,
+        capture_output: bool = True,
+        text: bool = True,
+        encoding: str | None = "utf-8",
+        errors: str | None = "replace",
+        timeout: float | None = None,
+        env: Mapping[str, str] | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (capture_output, text, encoding, errors, timeout, env, check)
+        argv = list(args)
+        if argv == [str(fake_steamcmd), "+quit"]:
+            return subprocess.CompletedProcess(args=argv, returncode=0, stdout="", stderr="")
+        return subprocess.CompletedProcess(
+            args=argv,
+            returncode=0,
+            stdout="PublishedFileID: 3123456789\nCommitting update...Success.\n",
+            stderr="",
+        )
+
+    # 1. Hook A raises HTTPException -> upload still runs and Hook B verifies via clock-skew
+    hook_a_calls = 0
+
+    def _hook_a_fail_transport(
+        url: str,
+        body: bytes,
+        headers: Mapping[str, str],
+        timeout_seconds: float,
+    ) -> SteamWebApiResponse:
+        nonlocal hook_a_calls
+        _ = (url, body, headers, timeout_seconds)
+        hook_a_calls += 1
+        if hook_a_calls == 1:
+            raise exc_factory()
+        return SteamWebApiResponse(
+            status_code=200,
+            headers={},
+            body=_steam_api_item_json(3123456789, time_updated=1700001000),
+        )
+
+    receipt_a = run_steamcmd_publish(
+        steamcmd_executable=fake_steamcmd,
+        vdf_path=vdf_path,
+        edition="summer",
+        publishedfileid=3123456789,
+        auth_mode="cached_login",
+        credentials=SteamCmdCredentials(username="hook_a_user"),
+        temp_root=tmp_path / "rt_http_exc_a",
+        payload_sha256=candidate_state.payload_sha256,
+        package_version=candidate_state.package_version,
+        runner=_ok_runner,
+        clock=lambda: 1700001000.0,
+        sleeper=lambda _: None,
+        smoke_probe=True,
+        strict_smoke_probe=False,
+        smoke_probe_transport=_hook_a_fail_transport,
+    )
+    assert hook_a_calls == 2
+    assert receipt_a.ok is True
+    assert receipt_a.smoke_probe is not None
+    assert receipt_a.smoke_probe.status == "verified"
+    assert receipt_a.smoke_probe.pre_time_updated is None
+
+    # 2. Hook B raises HTTPException on all attempts in warn-only -> ok=True & ledger advances
+    hook_b_calls = 0
+
+    def _hook_b_fail_transport(
+        url: str,
+        body: bytes,
+        headers: Mapping[str, str],
+        timeout_seconds: float,
+    ) -> SteamWebApiResponse:
+        nonlocal hook_b_calls
+        _ = (url, body, headers, timeout_seconds)
+        hook_b_calls += 1
+        if hook_b_calls == 1:
+            return SteamWebApiResponse(
+                status_code=200,
+                headers={},
+                body=_steam_api_item_json(3123456789, time_updated=1700000500),
+            )
+        raise exc_factory()
+
+    receipt_b = run_steamcmd_publish(
+        steamcmd_executable=fake_steamcmd,
+        vdf_path=vdf_path,
+        edition="summer",
+        publishedfileid=3123456789,
+        auth_mode="cached_login",
+        credentials=SteamCmdCredentials(username="hook_b_user"),
+        temp_root=tmp_path / "rt_http_exc_b",
+        payload_sha256=candidate_state.payload_sha256,
+        package_version=candidate_state.package_version,
+        runner=_ok_runner,
+        clock=lambda: 1700001000.0,
+        sleeper=lambda _: None,
+        smoke_probe=True,
+        strict_smoke_probe=False,
+        smoke_probe_transport=_hook_b_fail_transport,
+    )
+    assert hook_b_calls == 6  # 1 pre + 5 post
+    assert receipt_b.ok is True
+    assert receipt_b.smoke_probe is not None
+    assert receipt_b.smoke_probe.status == "api_error"
+    assert receipt_b.smoke_probe.verified is False
+    assert receipt_b.smoke_probe.attempts == 5
+
+    fin = finalize_published_ledger(
+        existing_ledger,
+        {"summer": candidate_state},
+        [receipt_b],
+        changed_editions=["summer"],
+    )
+    assert fin.advanced_editions == ["summer"]
+    assert fin.failed_editions == []
+    assert fin.ledger.editions["summer"] == candidate_state
+
+
+def test_steamcmd_publish_receipt_rejects_mismatched_smoke_probe_publishedfileid(
+    tmp_path: Path,
+) -> None:
+    """WR-04: SteamCmdPublishReceipt enforces smoke_probe.publishedfileid parity."""
+    from ets2_realism.publish.smoke_probe import SmokeProbeResult
+
+    mismatched_probe = SmokeProbeResult(
+        publishedfileid=3999999999,
+        status="verified",
+        verified=True,
+        strict=True,
+        pre_time_updated=1700000000,
+        post_time_updated=1700000100,
+        attempts=1,
+        http_status=200,
+        steam_result=1,
+    )
+
+    with pytest.raises(ValidationError, match="publishedfileid"):
+        SteamCmdPublishReceipt(
+            edition="summer",
+            auth_mode="cached_login",
+            layout="dir",
+            publishedfileid=3123456789,
+            ok=True,
+            exit_code=0,
+            bootstrap_exit_code=0,
+            success_confirmed=True,
+            publishedfileid_confirmed=True,
+            vdf_publishedfileid_matched=True,
+            smoke_probe=mismatched_probe,
+        )
+
+    # Also rejected for ok=False receipts and JSON deserialization via load_publish_receipt()
+    with pytest.raises(ValidationError, match="publishedfileid"):
+        SteamCmdPublishReceipt(
+            edition="winter",
+            auth_mode="cached_login",
+            layout="dir",
+            publishedfileid=3123456789,
+            ok=False,
+            exit_code=1,
+            bootstrap_exit_code=0,
+            success_confirmed=False,
+            publishedfileid_confirmed=False,
+            vdf_publishedfileid_matched=True,
+            smoke_probe=SmokeProbeResult(
+                publishedfileid=3999999999,
+                status="skipped",
+                verified=False,
+                strict=False,
+                attempts=0,
+            ),
+        )
+
+    tampered_path = tmp_path / "tampered_receipt.json"
+    tampered_path.write_bytes(
+        b"{\n"
+        b'  "auth_failure_reason": null,\n'
+        b'  "auth_mode": "cached_login",\n'
+        b'  "bootstrap_exit_code": 0,\n'
+        b'  "diagnostics": [],\n'
+        b'  "edition": "summer",\n'
+        b'  "error_summary": null,\n'
+        b'  "exit_code": 0,\n'
+        b'  "layout": "dir",\n'
+        b'  "ok": true,\n'
+        b'  "package_version": null,\n'
+        b'  "payload_sha256": null,\n'
+        b'  "publishedfileid": 3123456789,\n'
+        b'  "publishedfileid_confirmed": true,\n'
+        b'  "schema_version": 1,\n'
+        b'  "smoke_probe": {\n'
+        b'    "attempts": 1,\n'
+        b'    "detail": null,\n'
+        b'    "http_status": 200,\n'
+        b'    "post_time_updated": 1700000100,\n'
+        b'    "pre_time_updated": 1700000000,\n'
+        b'    "publishedfileid": 3999999999,\n'
+        b'    "status": "verified",\n'
+        b'    "steam_result": 1,\n'
+        b'    "strict": true,\n'
+        b'    "verified": true\n'
+        b"  },\n"
+        b'  "success_confirmed": true,\n'
+        b'  "vdf_publishedfileid_matched": true\n'
+        b"}\n"
+    )
+    with pytest.raises(ValidationError, match="publishedfileid"):
+        load_publish_receipt(tampered_path)
+
+
+# ---------------------------------------------------------------------------
+# Phase 17 (Plan 17-01, PMSYNC-01): Profile-aware VDF staging (profile="promods")
+# ---------------------------------------------------------------------------
+
+_PROMODS_SYNTHETIC_GEORGIA_SUI = (
+    "country_data : country.data.georgia\n"
+    "{\n"
+    "\tcountry_id: 245\n"
+    '\tname: "Georgia"\n'
+    '\tname_localized: "@@georgia@@"\n'
+    '\tcountry_code: "GE"\n'
+    '\tiso_country_code: "ge"\n'
+    "\tpos: (50000, 0, 20000)\n"
+    "\tfuel_price: 1.05\n"
+    "\tlights_mandatory: false\n"
+    "\timperial_units: false\n"
+    "\tdriving_tired_offence: true\n"
+    "\ttime_zone: 180\n"
+    '\ttime_zone_name: "@@tz_eest@@"\n'
+    "\tmass_limit_per_axle_count[]: 18000\n"
+    "\tmass_limit_per_axle_count[]: 26000\n"
+    "\tmass_limit_per_axle_count[]: 36000\n"
+    "\tmass_limit_per_axle_count[]: 40000\n"
+    "\tmass_limit_per_axle_count[]: 44000\n"
+    "}\n"
+)
+
+
+def _clone_as_synthetic_promods_workshop(
+    base_core_workshop: Path,
+    dest_dir: Path,
+) -> Path:
+    """Clone a Core Workshop root and add ProMods UK regions[] + synthetic Georgia."""
+    workshop_dir = clone_workshop(base_core_workshop, dest_dir)
+    country_dir = workshop_dir / "universal" / "def" / "country"
+    uk_path = country_dir / "uk.sui"
+    uk_text = uk_path.read_text("utf-8")
+    insert_idx = uk_text.rfind("}")
+    assert insert_idx > 0
+    uk_path.write_bytes(
+        (
+            uk_text[:insert_idx]
+            + '\tregions[]: "scotland"\n'
+            + '\tregions[]: "wales"\n'
+            + uk_text[insert_idx:]
+        ).encode()
+    )
+    (country_dir / "georgia.sui").write_bytes(_PROMODS_SYNTHETIC_GEORGIA_SUI.encode())
+    georgia_spd_dir = country_dir / "georgia"
+    georgia_spd_dir.mkdir(parents=True, exist_ok=True)
+    (georgia_spd_dir / "speed_limits.sii").write_bytes(
+        (country_dir / "germany" / "speed_limits.sii").read_bytes()
+    )
+    return workshop_dir
+
+
+def test_prepare_steamcmd_upload_promods_profile_dir_and_zip_idempotent(
+    session_core_editions: dict[str, BuiltEditionPaths],
+    tmp_path: Path,
+) -> None:
+    """PMSYNC-01: profile='promods' validates 0 err/0 warn, emits 4-key VDF, idempotent & safe."""
+    source_promods = _clone_as_synthetic_promods_workshop(
+        session_core_editions["summer"].workshop_dir,
+        tmp_path / "source_promods_summer",
+    )
+    changenote = "# ProMods Summer Update\n\n- Synced **EU, TGS, ME, MA** fuel prices.\n"
+
+    # 1. Dir layout + repeated idempotency with stale residue cleanup
+    staging_dir = tmp_path / "staged_promods_dir"
+    vdf_dir = tmp_path / "vdf_dir" / "promods_summer.vdf"
+    first_dir = prepare_steamcmd_upload(
+        edition="summer",
+        publishedfileid=3846827813,
+        source_workshop_dir=source_promods,
+        staging_dir=staging_dir,
+        vdf_path=vdf_dir,
+        changenote_markdown=changenote,
+        layout="dir",
+        baseline_dir=BASELINE_DIR,
+        profile="promods",
+    )
+    assert first_dir.profile == "promods"
+    assert first_dir.layout == "dir"
+    assert first_dir.validation_ok is True
+    assert first_dir.universal_zip_sha256 is None
+    assert not first_dir.vdf_path.is_relative_to(first_dir.contentfolder)
+
+    vdf_dir_bytes_first = vdf_dir.read_bytes()
+    vdf_dir_text = vdf_dir_bytes_first.decode("utf-8")
+    emitted_keys = [
+        match.group(1)
+        for line in vdf_dir_text.splitlines()
+        if (match := _VDF_KEY_RE.match(line)) is not None
+    ]
+    assert emitted_keys == ["appid", "publishedfileid", "contentfolder", "changenote"]
+    for forbidden in FORBIDDEN_UPDATE_VDF_KEYS:
+        assert f'"{forbidden}"' not in vdf_dir_text
+
+    (staging_dir / "stale_residue.tmp").write_bytes(b"stale")
+    second_dir = prepare_steamcmd_upload(
+        edition="summer",
+        publishedfileid=3846827813,
+        source_workshop_dir=source_promods,
+        staging_dir=staging_dir,
+        vdf_path=vdf_dir,
+        changenote_markdown=changenote,
+        layout="dir",
+        baseline_dir=BASELINE_DIR,
+        profile="promods",
+    )
+    assert second_dir == first_dir
+    assert vdf_dir.read_bytes() == vdf_dir_bytes_first
+    assert not (staging_dir / "stale_residue.tmp").exists()
+
+    # 2. Zip layout + repeated idempotency with stale residue cleanup
+    staging_zip = tmp_path / "staged_promods_zip"
+    vdf_zip = tmp_path / "vdf_zip" / "promods_summer_zip.vdf"
+    first_zip = prepare_steamcmd_upload(
+        edition="summer",
+        publishedfileid=3846827813,
+        source_workshop_dir=source_promods,
+        staging_dir=staging_zip,
+        vdf_path=vdf_zip,
+        changenote_markdown=changenote,
+        layout="zip",
+        baseline_dir=BASELINE_DIR,
+        profile="promods",
+    )
+    assert first_zip.profile == "promods"
+    assert first_zip.layout == "zip"
+    assert first_zip.staged_file_count == 2
+    assert first_zip.universal_zip_sha256 is not None
+    vdf_zip_bytes_first = vdf_zip.read_bytes()
+
+    (staging_zip / "stale_zip_residue.tmp").write_bytes(b"stale")
+    second_zip = prepare_steamcmd_upload(
+        edition="summer",
+        publishedfileid=3846827813,
+        source_workshop_dir=source_promods,
+        staging_dir=staging_zip,
+        vdf_path=vdf_zip,
+        changenote_markdown=changenote,
+        layout="zip",
+        baseline_dir=BASELINE_DIR,
+        profile="promods",
+    )
+    assert second_zip == first_zip
+    assert second_zip.universal_zip_sha256 == first_zip.universal_zip_sha256
+    assert vdf_zip.read_bytes() == vdf_zip_bytes_first
+    assert not (staging_zip / "stale_zip_residue.tmp").exists()
+
+    # 3. Concurrency edge: concurrent calls targeting distinct staging/VDF dirs never collide
+    def _stage_worker(item_id: int, tag: str) -> tuple[int, bytes, Path]:
+        worker_stage = tmp_path / f"concurrent_stage_{tag}"
+        worker_vdf = tmp_path / f"concurrent_vdf_{tag}" / f"{tag}.vdf"
+        res = prepare_steamcmd_upload(
+            edition="summer",
+            publishedfileid=item_id,
+            source_workshop_dir=source_promods,
+            staging_dir=worker_stage,
+            vdf_path=worker_vdf,
+            changenote_markdown=f"Concurrent ProMods build {tag}",
+            layout="dir",
+            baseline_dir=BASELINE_DIR,
+            profile="promods",
+        )
+        assert res.profile == "promods"
+        assert not res.vdf_path.is_relative_to(res.contentfolder)
+        return res.publishedfileid, worker_vdf.read_bytes(), res.contentfolder
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        fut_a = pool.submit(_stage_worker, 3846827813, "a")
+        fut_b = pool.submit(_stage_worker, 3846828948, "b")
+        id_a, bytes_a, content_a = fut_a.result()
+        id_b, bytes_b, content_b = fut_b.result()
+
+    assert id_a == 3846827813
+    assert id_b == 3846828948
+    assert content_a != content_b
+    assert parse_vdf_publishedfileid(bytes_a.decode("utf-8")) == 3846827813
+    assert parse_vdf_publishedfileid(bytes_b.decode("utf-8")) == 3846828948
+
+
+def test_prepare_steamcmd_upload_core_profile_rejects_promods_tree_and_invalid_profile(
+    session_core_editions: dict[str, BuiltEditionPaths],
+    tmp_path: Path,
+) -> None:
+    """PMSYNC-01: default profile='core' rejects ProMods trees; invalid profiles fail fast."""
+    source_promods = _clone_as_synthetic_promods_workshop(
+        session_core_editions["summer"].workshop_dir,
+        tmp_path / "source_promods_rejected",
+    )
+
+    with pytest.raises(ValueError, match="Offline SCS Validation"):
+        prepare_steamcmd_upload(
+            edition="summer",
+            publishedfileid=3846827813,
+            source_workshop_dir=source_promods,
+            staging_dir=tmp_path / "staged_core_fail",
+            vdf_path=tmp_path / "vdf_fail" / "core_fail.vdf",
+            changenote_markdown="ProMods package wrongly staged as core",
+            layout="dir",
+            baseline_dir=BASELINE_DIR,
+        )
+
+    with pytest.raises(ValueError, match="Unsupported package profile"):
+        prepare_steamcmd_upload(
+            edition="summer",
+            publishedfileid=3846827813,
+            source_workshop_dir=source_promods,
+            staging_dir=tmp_path / "staged_bad_profile",
+            vdf_path=tmp_path / "vdf_bad" / "bad_profile.vdf",
+            changenote_markdown="Invalid profile string",
+            layout="dir",
+            baseline_dir=BASELINE_DIR,
+            profile=cast(Any, "invalid_profile"),
+        )
+
+    with pytest.raises(ValueError, match="Unsupported package profile"):
+        prepare_steamcmd_upload(
+            edition="summer",
+            publishedfileid=3846827813,
+            source_workshop_dir=source_promods,
+            staging_dir=tmp_path / "staged_non_str_profile",
+            vdf_path=tmp_path / "vdf_non_str" / "non_str.vdf",
+            changenote_markdown="Non-string profile",
+            layout="dir",
+            baseline_dir=BASELINE_DIR,
+            profile=cast(Any, 123),
+        )
+
+    # Confirm default profile on Core package records profile == "core".
+    core_source = clone_workshop(
+        session_core_editions["summer"].workshop_dir,
+        tmp_path / "source_core_ok",
+    )
+    core_prepared = prepare_steamcmd_upload(
+        edition="summer",
+        publishedfileid=3123456789,
+        source_workshop_dir=core_source,
+        staging_dir=tmp_path / "staged_core_ok",
+        vdf_path=tmp_path / "vdf_core_ok" / "core.vdf",
+        changenote_markdown="Core package default profile check",
+        layout="dir",
+        baseline_dir=BASELINE_DIR,
+    )
+    assert core_prepared.profile == "core"
+    assert core_prepared.validation_ok is True
+
+
+def test_cli_publish_steamcmd_prep_profile_flag(
+    session_core_editions: dict[str, BuiltEditionPaths],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """PMSYNC-01 (D-03): CLI publish steamcmd-prep exposes --profile {core,promods}."""
+    import json
+
+    from ets2_realism.cli import main
+
+    source_promods = _clone_as_synthetic_promods_workshop(
+        session_core_editions["summer"].workshop_dir,
+        tmp_path / "cli_promods_src",
+    )
+    changelog_path = tmp_path / "PROMODS_CHANGELOG.md"
+    changelog_path.write_text("# ProMods Summer\n\n- Updated fuel prices.\n", encoding="utf-8")
+
+    # --profile promods succeeds with JSON output recording profile == "promods"
+    vdf_promods = tmp_path / "vdf_cli" / "promods_summer.vdf"
+    rc_pm = main(
+        [
+            "publish",
+            "steamcmd-prep",
+            "--edition",
+            "summer",
+            "--profile",
+            "promods",
+            "--publishedfileid",
+            "3846827813",
+            "--source-dir",
+            str(source_promods),
+            "--staging-dir",
+            str(tmp_path / "stage_pm_json"),
+            "--vdf-out",
+            str(vdf_promods),
+            "--changelog",
+            str(changelog_path),
+            "--baseline-dir",
+            str(BASELINE_DIR),
+            "--json",
+        ]
+    )
+    cap_pm = capsys.readouterr()
+    assert rc_pm == 0, cap_pm.err
+    payload = json.loads(cap_pm.out)
+    assert payload["profile"] == "promods"
+    assert payload["publishedfileid"] == 3846827813
+    assert payload["validation_ok"] is True
+
+    # Non-JSON text output also includes profile=promods
+    rc_text = main(
+        [
+            "publish",
+            "steamcmd-prep",
+            "--edition",
+            "summer",
+            "--profile",
+            "promods",
+            "--publishedfileid",
+            "3846827813",
+            "--source-dir",
+            str(source_promods),
+            "--staging-dir",
+            str(tmp_path / "stage_pm_text"),
+            "--vdf-out",
+            str(tmp_path / "vdf_cli" / "promods_text.vdf"),
+            "--changelog",
+            str(changelog_path),
+            "--baseline-dir",
+            str(BASELINE_DIR),
+        ]
+    )
+    cap_text = capsys.readouterr()
+    assert rc_text == 0, cap_text.err
+    assert "profile=promods" in cap_text.out
+
+    # Default --profile core rejects the ProMods tree with exit code 1
+    rc_default_core = main(
+        [
+            "publish",
+            "steamcmd-prep",
+            "--edition",
+            "summer",
+            "--publishedfileid",
+            "3846827813",
+            "--source-dir",
+            str(source_promods),
+            "--staging-dir",
+            str(tmp_path / "stage_core_reject"),
+            "--vdf-out",
+            str(tmp_path / "vdf_cli" / "core_reject.vdf"),
+            "--changelog",
+            str(changelog_path),
+            "--baseline-dir",
+            str(BASELINE_DIR),
+        ]
+    )
+    cap_reject = capsys.readouterr()
+    assert rc_default_core == 1
+    assert "Offline SCS Validation" in cap_reject.err
+
+
+def test_cli_publish_steamcmd_prep_profile_core_zip_out_and_invalid_choice(
+    session_core_editions: dict[str, BuiltEditionPaths],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """PMSYNC-01 (D-03): verify explicit --profile core/promods, --layout zip, --out, bad choice."""
+    import json
+
+    from ets2_realism.cli import main
+
+    source_core = clone_workshop(
+        session_core_editions["summer"].workshop_dir,
+        tmp_path / "cli_core_src",
+    )
+    source_promods = _clone_as_synthetic_promods_workshop(
+        session_core_editions["summer"].workshop_dir,
+        tmp_path / "cli_promods_zip_src",
+    )
+    changelog_path = tmp_path / "CHANGELOG.md"
+    changelog_path.write_text("# Update\n\n- Weekly fuel sync.\n", encoding="utf-8")
+
+    # 1. Explicit --profile core succeeds on Core tree (JSON + text)
+    out_core_json = tmp_path / "core_prep.json"
+    rc_core = main(
+        [
+            "publish",
+            "steamcmd-prep",
+            "--edition",
+            "summer",
+            "--profile",
+            "core",
+            "--publishedfileid",
+            "3123456789",
+            "--source-dir",
+            str(source_core),
+            "--staging-dir",
+            str(tmp_path / "stage_core_explicit"),
+            "--vdf-out",
+            str(tmp_path / "vdf_core" / "core.vdf"),
+            "--changelog",
+            str(changelog_path),
+            "--baseline-dir",
+            str(BASELINE_DIR),
+            "--out",
+            str(out_core_json),
+            "--json",
+        ]
+    )
+    cap_core = capsys.readouterr()
+    assert rc_core == 0, cap_core.err
+    core_payload = json.loads(out_core_json.read_text("utf-8"))
+    assert core_payload["profile"] == "core"
+    assert core_payload["validation_ok"] is True
+
+    # 2. Explicit --profile core rejects ProMods tree with exit 1
+    rc_core_on_pm = main(
+        [
+            "publish",
+            "steamcmd-prep",
+            "--edition",
+            "summer",
+            "--profile",
+            "core",
+            "--publishedfileid",
+            "3846827813",
+            "--source-dir",
+            str(source_promods),
+            "--staging-dir",
+            str(tmp_path / "stage_core_on_pm"),
+            "--vdf-out",
+            str(tmp_path / "vdf_core_on_pm" / "pm.vdf"),
+            "--changelog",
+            str(changelog_path),
+            "--baseline-dir",
+            str(BASELINE_DIR),
+        ]
+    )
+    cap_core_on_pm = capsys.readouterr()
+    assert rc_core_on_pm == 1
+    assert "Offline SCS Validation" in cap_core_on_pm.err
+
+    # 3. --profile promods with --layout zip succeeds and records profile="promods"
+    out_pm_zip_json = tmp_path / "pm_zip_prep.json"
+    rc_pm_zip = main(
+        [
+            "publish",
+            "steamcmd-prep",
+            "--edition",
+            "summer",
+            "--profile",
+            "promods",
+            "--layout",
+            "zip",
+            "--publishedfileid",
+            "3846827813",
+            "--source-dir",
+            str(source_promods),
+            "--staging-dir",
+            str(tmp_path / "stage_pm_zip"),
+            "--vdf-out",
+            str(tmp_path / "vdf_pm_zip" / "pm_zip.vdf"),
+            "--changelog",
+            str(changelog_path),
+            "--baseline-dir",
+            str(BASELINE_DIR),
+            "--out",
+            str(out_pm_zip_json),
+            "--json",
+        ]
+    )
+    cap_pm_zip = capsys.readouterr()
+    assert rc_pm_zip == 0, cap_pm_zip.err
+    pm_zip_payload = json.loads(out_pm_zip_json.read_text("utf-8"))
+    assert pm_zip_payload["profile"] == "promods"
+    assert pm_zip_payload["layout"] == "zip"
+    assert pm_zip_payload["staged_file_count"] == 2
+    assert pm_zip_payload["universal_zip_sha256"] is not None
+
+    # 4. Unsupported --profile choice is rejected by argparse with exit code 2
+    rc_invalid_choice = main(
+        [
+            "publish",
+            "steamcmd-prep",
+            "--edition",
+            "summer",
+            "--profile",
+            "combo",
+            "--publishedfileid",
+            "3846827813",
+            "--source-dir",
+            str(source_promods),
+            "--staging-dir",
+            str(tmp_path / "stage_invalid"),
+            "--vdf-out",
+            str(tmp_path / "vdf_invalid" / "invalid.vdf"),
+            "--changelog",
+            str(changelog_path),
+        ]
+    )
+    cap_invalid_choice = capsys.readouterr()
+    assert rc_invalid_choice == 2
+    assert "invalid choice" in cap_invalid_choice.err

@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Chad Code de la Route (CEMAC): 50 urban, 90 rural cars / 70 heavy trucks."
+    "Chad Code de la Route (CEMAC): 50 urban, 90 rural cars / 70 heavy trucks.",
+    "Coach (bus): Chad Code de la Route (CEMAC) sets passenger coaches at 50 km/h urban and 80 km/h highways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

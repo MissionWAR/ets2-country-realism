@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Bhutan Road Safety and Transport Regulations: 30 urban, 50-60 mountain highway."
+    "Bhutan Road Safety and Transport Regulations: 30 urban, 50-60 mountain highway.",
+    "Coach (bus): Bhutan Road Safety and Transport Regulations apply a strict mountain heavy-vehicle fallback for passenger buses at 30 km/h urban, 40 km/h rural, and 50 km/h highways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

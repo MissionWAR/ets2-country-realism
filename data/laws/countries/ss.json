@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "South Sudan Road Traffic Regulations: 50 urban, 80-90 highway."
+    "South Sudan Road Traffic Regulations: 50 urban, 80-90 highway.",
+    "Coach (bus): South Sudan Traffic Act sets passenger coaches at 50 km/h urban, 70 km/h rural, and 80 km/h highways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

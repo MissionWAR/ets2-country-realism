@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Cote d'Ivoire Code de la Route: 50 urban, 90 rural, 120 Autoroute du Nord cars / 80 trucks."
+    "Cote d'Ivoire Code de la Route: 50 urban, 90 rural, 120 Autoroute du Nord cars / 80 trucks.",
+    "Coach (bus): Cote d'Ivoire Code de la Route sets intercity coaches at 50 km/h urban, 80 km/h rural, and 90 km/h autoroutes/expressways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

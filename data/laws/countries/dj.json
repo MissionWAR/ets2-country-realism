@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Djibouti Code de la Route: 50 urban, 80-90 corridor routes."
+    "Djibouti Code de la Route: 50 urban, 80-90 corridor routes.",
+    "Coach (bus): Djibouti Code de la Route sets passenger coaches at 50 km/h urban, 70 km/h rural, and 80 km/h corridor highways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

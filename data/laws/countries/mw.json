@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Malawi Road Traffic Act: 50 urban, 80-100 highway cars / 80 trucks."
+    "Malawi Road Traffic Act: 50 urban, 80-100 highway cars / 80 trucks.",
+    "Coach (bus): Malawi Road Traffic Act sets passenger buses at 50 km/h urban and 80 km/h open highways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

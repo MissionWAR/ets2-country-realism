@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Curacao Wegenverkeersverordening: 40 built-up, 60-80 Schottegatweg/ring roads."
+    "Curacao Wegenverkeersverordening: 40 built-up, 60-80 Schottegatweg/ring roads.",
+    "Coach (bus): Curacao autonomous Wegenverkeersverordening enforces heavy-vehicle/bus parity at 40 km/h urban and 60 km/h outside built-up areas (autonomous local ordinance, strict heavy-vehicle fallback; year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

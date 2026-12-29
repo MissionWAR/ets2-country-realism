@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Suriname Rijbesluit: 40 urban, 80 highway cars / 60 trucks."
+    "Suriname Rijbesluit: 40 urban, 80 highway cars / 60 trucks.",
+    "Coach (bus): Suriname Rijbesluit enforces heavy-vehicle/bus parity at 40 km/h urban and 60 km/h outside built-up areas (strict heavy-vehicle fallback; year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

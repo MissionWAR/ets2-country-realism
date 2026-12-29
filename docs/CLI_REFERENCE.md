@@ -2,7 +2,7 @@
 
 # CLI Reference (`ets2-realism`)
 
-Complete reference for the `ets2-realism` command-line interface (`ets2_realism.cli:main`, version `1.1.0`, single-sourced from `pyproject.toml`), covering all top-level commands, subcommands, flags, defaults, exit codes, and environment variables.
+Complete reference for the `ets2-realism` command-line interface (`ets2_realism.cli:main`, version `2.1.0`, single-sourced from `pyproject.toml`), covering all top-level commands, subcommands, flags, defaults, exit codes, and environment variables.
 
 ## Table of Contents
 
@@ -34,6 +34,7 @@ Complete reference for the `ets2-realism` command-line interface (`ets2_realism.
   - [`publish steamcmd-run`](#publish-steamcmd-run)
   - [`publish finalize-ledger`](#publish-finalize-ledger)
   - [`publish local-sync`](#publish-local-sync)
+  - [`publish smoke-probe`](#publish-smoke-probe)
 - [`fetch`](#fetch)
 - [`compose-local`](#compose-local)
 - [`audit`](#audit)
@@ -56,7 +57,7 @@ uv tool install git+https://github.com/MissionWAR/ets2-country-realism.git
 
 # Alternative: install with pip or from a prebuilt local wheel (.whl)
 pip install git+https://github.com/MissionWAR/ets2-country-realism.git
-pip install ets2_country_realism-1.1.0-py3-none-any.whl
+pip install ets2_country_realism-2.1.0-py3-none-any.whl
 ```
 
 For source checkouts / contributors, run `uv sync --locked` once and invoke commands with `uv run --offline ets2-realism ...` (note: `--offline` restricts `uv` package resolution, not HTTPS requests made by Python in `fetch` or `audit osm-speeds`).
@@ -87,7 +88,7 @@ For source checkouts / contributors, run `uv sync --locked` once and invoke comm
 
 | Option | Description |
 | --- | --- |
-| `--version` | Print `ets2-realism 1.1.0` and exit `0`. |
+| `--version` | Print `ets2-realism 2.1.0` and exit `0`. |
 | `-h`, `--help` | Show root or subcommand help and exit `0`. |
 
 Invoking `ets2-realism` (or any command group without a subcommand) prints usage help and exits `0`.
@@ -111,7 +112,7 @@ Invoking `ets2-realism` (or any command group without a subcommand) prints usage
 | `registry` | `validate`, `snapshot`, `snapshot-verify` | Validate law registries and export/verify v1 realism snapshots | Offline |
 | `package` | `icons`, `promods-icons`, `build`, `promods` | Generate 276×162 icons and build Core or ProMods editions | Offline |
 | `validate` | `workshop`, `local` | Run Offline SCS Workshop Validator and 1.62 realism invariants | Offline |
-| `publish` | `release`, `format-summary`, `gate`, `steamcmd-prep`, `steamcmd-run`, `finalize-ledger`, `local-sync` | Build, validate, anomaly-gate, stage, publish via SteamCMD, locally sync bundles, finalize selective ledgers, and render workflow summaries | Offline (`steamcmd-run` / `local-sync` invoke local `steamcmd` and optional `gh`) |
+| `publish` | `release`, `format-summary`, `gate`, `steamcmd-prep`, `steamcmd-run`, `finalize-ledger`, `local-sync`, `smoke-probe` | Build, validate, anomaly-gate, stage, publish via SteamCMD, locally sync bundles, run read-only Steam Web API smoke probes, finalize selective ledgers, and render workflow summaries | Offline (`steamcmd-run` / `local-sync` invoke local `steamcmd` and optional `gh`; `smoke-probe` and optional `--smoke-probe` perform read-only unauthenticated HTTPS lookups against `api.steampowered.com`) |
 | `fetch` | *(direct)* | Collect multi-provider FX rates and Tier 1/Tier 2 fuel prices concurrently | Online (offline with `--seed-offline`) |
 | `compose-local` | *(direct)* | Compose an offline `zz_ETS2_Realism_ComboPatch_{Summer\|Winter}.scs` | Offline |
 | `audit` | `osm-speeds`, `taint`, `format-summary` | Run quarantined OSM speed-limit drift audits, taint scans, and audit workflow summaries | Online (`osm-speeds`) / Offline (`taint`, `format-summary`) |
@@ -672,7 +673,7 @@ ets2-realism publish gate \
 
 ### `publish steamcmd-prep`
 
-Stage a Workshop payload into `--staging-dir` (`dir` or `zip` layout), re-run Offline SCS Workshop Validation against the staged `contentfolder`, convert `--changelog` into a sanitized `<= 8,000`-byte plain-text changenote, and write a strict 4-key Steamworks update `workshop.vdf` (`appid "227300"`, positive `publishedfileid`, `contentfolder`, `changenote`; omitting `title`/`description`/`previewfile`/`visibility`) strictly outside `--staging-dir`.
+Stage a Workshop payload into `--staging-dir` (`dir` or `zip` layout), re-run Offline SCS Workshop Validation against the staged `contentfolder` under the selected `--profile` (`core` or `promods`, enforcing `0` errors and `0` warnings), convert `--changelog` into a sanitized `<= 8,000`-byte plain-text changenote, and write a strict 4-key Steamworks update `workshop.vdf` (`appid "227300"`, positive `publishedfileid`, `contentfolder`, `changenote`; omitting `title`/`description`/`previewfile`/`visibility`) strictly outside `--staging-dir`.
 
 ```bash
 ets2-realism publish steamcmd-prep --edition {summer,winter} --publishedfileid ID --source-dir PATH --staging-dir PATH --vdf-out PATH --changelog PATH [OPTIONS]
@@ -680,7 +681,8 @@ ets2-realism publish steamcmd-prep --edition {summer,winter} --publishedfileid I
 
 | Option | Type / Choices | Default | Description |
 | --- | --- | --- | --- |
-| `--edition` | `summer` \| `winter` | *(required)* | Seasonal Core edition to stage. |
+| `--edition` | `summer` \| `winter` | *(required)* | Seasonal edition to stage (`summer` or `winter`). |
+| `--profile` | `core` \| `promods` | `core` | Offline SCS Workshop Validator profile enforced on `--staging-dir` and recorded on `PreparedSteamCmdUpload` (`core` for Vanilla+DLC Core editions; `promods` for ProMods Companion editions). |
 | `--publishedfileid` | `int` (`> 0`) | *(required)* | Target Steam Workshop `PublishedFileID` (strictly rejects `<= 0`). |
 | `--source-dir` | `Path` | *(required)* | Source Workshop directory containing `versions.sii` and `universal/`. |
 | `--staging-dir` | `Path` | *(required)* | Clean target staging directory that becomes VDF `contentfolder`. |
@@ -691,19 +693,32 @@ ets2-realism publish steamcmd-prep --edition {summer,winter} --publishedfileid I
 | `--out` | `Path` | `None` *(stdout)* | Optional atomic output file path for prep summary or `--json` payload. |
 | `--json` | flag | `False` | Emit `PreparedSteamCmdUpload` as deterministic sorted JSON. |
 
-**Exit behavior:** Returns `0` on clean staging, validation, and VDF creation; returns `1` on `publishedfileid <= 0`, VDF path inside `--staging-dir`, symlinks/junctions, BOM/missing `--changelog`, Offline SCS Validation failure, or I/O errors.
+**Exit behavior:** Returns `0` on clean staging, validation, and VDF creation; returns `1` on `publishedfileid <= 0`, VDF path inside `--staging-dir`, symlinks/junctions, BOM/missing `--changelog`, Offline SCS Validation failure (including ProMods trees staged under `--profile core`), or I/O errors.
 
 **Examples:**
 
 ```bash
-# Stage unpacked universal/ layout and write workshop.vdf outside contentfolder
+# Stage unpacked Core universal/ layout and write workshop.vdf outside contentfolder
 ets2-realism publish steamcmd-prep \
   --edition summer \
+  --profile core \
   --publishedfileid 3123456789 \
   --source-dir dist/workshop/summer \
   --staging-dir dist/staging/summer \
   --vdf-out dist/vdf/summer.vdf \
   --changelog CHANGELOG_SUMMER.md \
+  --layout dir \
+  --json
+
+# Stage a locally compiled ProMods Companion edition under profile=promods
+ets2-realism publish steamcmd-prep \
+  --edition summer \
+  --profile promods \
+  --publishedfileid 3846827813 \
+  --source-dir dist/promods/summer/workshop \
+  --staging-dir dist/staging/promods-summer \
+  --vdf-out dist/vdf/promods-summer.vdf \
+  --changelog dist/promods/summer-changenote.txt \
   --layout dir \
   --json
 ```
@@ -733,9 +748,12 @@ ets2-realism publish steamcmd-run --steamcmd PATH --vdf PATH --edition {summer,w
 | `--package-version` | `str` | `None` | Optional `package_version` recorded on the receipt. |
 | `--bootstrap-timeout` | `float` | `180.0` | Timeout in seconds for `steamcmd +quit` self-update bootstrap. |
 | `--upload-timeout` | `float` | `300.0` | Timeout in seconds for `steamcmd +runscript` upload. |
+| `--smoke-probe` | flag | `False` *(disabled)* | Opt-in read-only unauthenticated Steam Web API post-upload smoke probe (`api.steampowered.com`) confirming live `time_updated` advanced after a confirmed upload (warn-only by default; zero API keys). |
+| `--no-smoke-probe` | flag | `True` *(default disabled)* | Explicitly disable the post-upload Steam Web API smoke probe (zero outbound HTTPS requests; incompatible with `--strict-smoke-probe`). |
+| `--strict-smoke-probe` | flag | `False` | Hard-fail the publish receipt (`ok=False`, exit `1`) if the post-upload smoke probe is not verified. Implicitly enables `--smoke-probe`; incompatible with `--no-smoke-probe`. |
 | `--json` | flag | `False` | Print sanitized `SteamCmdPublishReceipt` JSON to stdout. |
 
-**Exit behavior:** Returns `0` strictly when `receipt.ok is True` (`bootstrap_exit_code == 0`, `exit_code == 0`, explicit `Success.`, non-command-echo `publishedfileid` confirmation, and post-run VDF parity); returns `1` on missing required `STEAM_*` environment variables, invalid inputs, or any failed upload (while still persisting `--receipt-out` when SteamCMD was invoked).
+**Exit behavior:** Returns `0` strictly when `receipt.ok is True` (`bootstrap_exit_code == 0`, `exit_code == 0`, explicit `Success.`, non-command-echo `publishedfileid` confirmation, post-run VDF parity, and verified smoke probe when `--strict-smoke-probe` is active); returns `1` on missing required `STEAM_*` environment variables, invalid inputs (including combining `--no-smoke-probe` with `--strict-smoke-probe`), or any failed upload / strict smoke-probe failure (while still persisting `--receipt-out` when SteamCMD was invoked).
 
 **Examples:**
 
@@ -801,7 +819,9 @@ ets2-realism publish finalize-ledger \
 
 ### `publish local-sync`
 
-Zero-cloud-secret 1-command local SteamCMD Workshop updater (`src/ets2_realism/publish/local_sync.py`): downloads the latest green `phase-a-release-bundle` via `gh` CLI (or reads a local `--bundle-dir`), runs fresh local Offline SCS Workshop validation and the Core-vs-Extended anomaly gate, skips already-synced editions idempotently against local `state/published.json` (unless `--force` is passed), uploads targeted changed editions sequentially (`summer` then `winter`) using passwordless native `cached_login`, selectively updates `state/published.json`, `state/prices.lock.json`, and `CHANGELOG_{EDITION}.md`, and optionally stages/commits/pushes allowlisted release files only when `--git-commit` / `--git-push` are explicitly passed.
+Zero-cloud-secret 1-command local SteamCMD Workshop updater (`src/ets2_realism/publish/local_sync.py` + `src/ets2_realism/publish/promods_sync.py`): defaults to Core-only (`--sync-scope core`), downloading the latest green `phase-a-release-bundle` via `gh` CLI (or reading a local `--bundle-dir`), running fresh local Offline SCS Workshop validation and the Core-vs-Extended anomaly gate, skipping already-synced editions idempotently against local `state/published.json` (unless `--force` is passed), uploading targeted changed editions sequentially (`summer` then `winter`) using passwordless native `cached_login`, selectively updating `state/published.json`, `state/prices.lock.json`, and `CHANGELOG_{EDITION}.md`, and optionally staging/commits/pushes strictly allowlisted Core release files only when `--git-commit` / `--git-push` are explicitly passed.
+
+When explicitly opted in via `--sync-scope all` / `--include-promods` (4-edition sync) or `--sync-scope promods` / `--promods-only` (standalone ProMods sync), compiles ProMods Summer (`3846827813`) and/or Winter (`3846828948`) locally from installed ProMods `.scs` archives using fail-closed `SHA256SUMS.txt`-verified snapshots (`--snapshots-dir` -> bundle `dist/snapshots/` -> `gh release download snapshots-latest` in standalone `--promods-only`), validates under `profile="promods"`, restamps ISO-week `package_version` surgically when changed, uploads via `cached_login` with the Phase 16 smoke probe, and selectively advances gitignored `state/promods_published.local.json` (never touching public `state/published.json`, `CHANGELOG_*.md`, or Git with ProMods data).
 
 ```bash
 ets2-realism publish local-sync [OPTIONS]
@@ -809,44 +829,106 @@ ets2-realism publish local-sync [OPTIONS]
 
 | Option | Type / Choices | Default | Description |
 | --- | --- | --- | --- |
-| `--bundle-dir` | `Path` | `None` | Optional local directory containing an extracted `phase-a-release-bundle` (supports both Phase 14 `dist/` and legacy root layouts). Downloads the latest green workflow artifact via `gh` CLI when omitted. |
+| `--bundle-dir` | `Path` | `None` | Optional local directory containing an extracted `phase-a-release-bundle` (supports both Phase 14 `dist/` and legacy root layouts). Downloads the latest green workflow artifact via `gh` CLI when omitted on `core` / `all` runs; optional in `--promods-only` mode. |
 | `--branch` | `str` | `master` | Git branch filter passed to `gh run list --branch` when downloading the latest green workflow artifact (prevents non-`master` feature-branch `dry_run` artifacts from being downloaded). |
 | `--steamcmd` | `Path` | `None` | Path to native local `steamcmd` executable (e.g., `C:\steamcmd\steamcmd.exe`). Required unless `--dry-run` is set or no editions need upload. |
-| `--steam-username` | `str` | `None` | Steam account username for passwordless `cached_login` (falls back to `STEAM_USERNAME` env var). Zero passwords, TOTP secrets, or `config.vdf` blobs are ever read or stored. |
-| `--summer-item-id` | `int` (`> 0`) | `None` | Live Summer Workshop `PublishedFileID` (falls back to `STEAM_SUMMER_ITEM_ID` env var). |
-| `--winter-item-id` | `int` (`> 0`) | `None` | Live Winter Workshop `PublishedFileID` (falls back to `STEAM_WINTER_ITEM_ID` env var). |
+| `--steam-username` | `str` | `None` | Steam account username for passwordless `cached_login` (falls back to `STEAM_USERNAME` env var). Zero passwords, TOTP secrets, `config.vdf` blobs, or Steam Web API keys are ever read or stored. |
+| `--summer-item-id` | `int` (`> 0`) | `None` | Live Core Summer Workshop `PublishedFileID` (falls back to `STEAM_SUMMER_ITEM_ID` env var). |
+| `--winter-item-id` | `int` (`> 0`) | `None` | Live Core Winter Workshop `PublishedFileID` (falls back to `STEAM_WINTER_ITEM_ID` env var). |
+| `--sync-scope` | `core` \| `promods` \| `all` | `core` | Edition sync scope: `core` (default Vanilla+DLC Core only), `promods` (standalone ProMods editions only; Core ledger/Git untouched), or `all` (4-edition Core + ProMods sync). Contradictory combinations with `--include-promods` or `--promods-only` fail fast with exit `1`. |
+| `--include-promods` | flag | `False` | Convenience alias for `--sync-scope all` (enables 4-edition Core + ProMods sync). Incompatible with `--promods-only` or `--sync-scope core` / `--sync-scope promods`. |
+| `--promods-only` | flag | `False` | Convenience alias for `--sync-scope promods` (syncs ProMods editions only; treats `--git-commit` / `--git-push` as a clean no-op). Incompatible with `--include-promods` or `--sync-scope core` / `--sync-scope all`. |
+| `--promods-summer-item-id` | `int` (`> 0`) | `None` | ProMods Companion Summer Workshop `PublishedFileID` (e.g., `3846827813`; falls back to `STEAM_PROMODS_SUMMER_ITEM_ID` strictly when ProMods sync is enabled; must be pairwise distinct from all other configured item IDs). |
+| `--promods-winter-item-id` | `int` (`> 0`) | `None` | ProMods Companion Winter Workshop `PublishedFileID` (e.g., `3846828948`; falls back to `STEAM_PROMODS_WINTER_ITEM_ID` strictly when ProMods sync is enabled; must be pairwise distinct from all other configured item IDs). |
+| `--mod-dir` | `Path` | `None` | Directory containing local ProMods `.scs` archives (falls back to `ETS2_MOD_DIR` env var and `paths.py` auto-discovery strictly when ProMods sync is enabled). |
+| `--snapshots-dir` | `Path` | `None` | Optional directory containing `realism-snapshot-{summer,winter}.json` and `SHA256SUMS.txt` for ProMods builds (Tier 1 precedence, overriding Phase A bundle `dist/snapshots/` and `snapshots-latest`). |
+| `--promods-state` | `Path` | `state/promods_published.local.json` | Gitignored local v1 ProMods release ledger path updated selectively for confirmed `ok == True` ProMods editions (strictly refuses `state/published.json` or any `published.json` filename). |
+| `--allow-partial-packs` | flag | `False` | Escape hatch allowing ProMods builds when fewer than all 4 ProMods packs (`EU`, `TGS`, `ME`, `MA`) are installed locally (default enforces `require_all_packs=True` to prevent accidental partial-pack Workshop overwrites). |
 | `--target-edition` | `all` \| `summer` \| `winter` | `all` | Seasonal edition(s) to sync (`all` processes `summer` then `winter` sequentially, continuing to `winter` even if `summer` fails). |
 | `--layout` | `dir` \| `zip` | `dir` | Staged Workshop payload layout: `dir` (`versions.sii` + `universal/`, matching `SCS Workshop Uploader` `421800`) or `zip` (`versions.sii` + deterministic `universal.zip`). |
-| `--state` | `Path` | `state/published.json` | Local v1 published release ledger path updated selectively for confirmed `ok == True` editions. |
-| `--prices-lock` | `Path` | `state/prices.lock.json` | Local destination path atomically updated from bundle `prices.lock.json` (skipped in `--dry-run`). |
-| `--changelogs-out-dir` | `Path` | `.` | Destination directory for selectively promoted `CHANGELOG_SUMMER.md` / `CHANGELOG_WINTER.md`. |
-| `--receipts-dir` | `Path` | `None` | Optional directory to write sanitized `{summer,winter}-receipt.json` files. |
+| `--state` | `Path` | `state/published.json` | Local v1 published Core release ledger path updated selectively for confirmed `ok == True` Core editions. |
+| `--prices-lock` | `Path` | `state/prices.lock.json` | Local destination path atomically updated from bundle `prices.lock.json` (skipped in `--dry-run` and `--promods-only`). |
+| `--changelogs-out-dir` | `Path` | `.` | Destination directory for selectively promoted Core `CHANGELOG_SUMMER.md` / `CHANGELOG_WINTER.md`. |
+| `--receipts-dir` | `Path` | `None` | Optional directory to write sanitized `{summer,winter}-receipt.json` and `promods-{summer,winter}-receipt.json` files. |
 | `--baseline-dir` | `Path` | `None` *(bundled `data/baselines/ets2_1.62_def`)* | Directory containing clean-room ETS2 baseline JSON files for fresh local Offline SCS Validation. |
 | `--allow-core-anomalies` | flag | `False` | Override Core fetch/price anomaly gate blocks **ONLY** (never bypasses Offline SCS Workshop Validator errors/warnings or `ETS2R-INV-LICENSE-TAINT`). |
-| `--force` | flag | `False` | Upload targeted editions even when local `state/published.json` canonical SHA-256 already matches. |
+| `--force` | flag | `False` | Upload targeted editions even when local `state/published.json` / `state/promods_published.local.json` canonical SHA-256 already matches. |
 | `--dry-run` | flag | `False` | Run fresh local Offline SCS Validation, anomaly gate, and (when item IDs are supplied) `steamcmd-prep` staging preview without invoking SteamCMD upload, writing local state/changelogs, or running git commands. |
-| `--git-commit` | flag | `False` | Opt-in: stage strictly allowlisted release files (`state/published.json`, `state/prices.lock.json`, `CHANGELOG_SUMMER.md`, `CHANGELOG_WINTER.md`) and create a local git commit. |
-| `--git-push` | flag | `False` | Opt-in: run plain `git push` (never `--force`) after `--git-commit`. **Requires `--git-commit`.** |
+| `--git-commit` | flag | `False` | Opt-in: stage strictly allowlisted Core release files (`state/published.json`, `state/prices.lock.json`, `CHANGELOG_SUMMER.md`, `CHANGELOG_WINTER.md`) and create a local git commit (never stages `state/promods_published.local.json`; clean no-op on `--promods-only`). |
+| `--git-push` | flag | `False` | Opt-in: run plain `git push` (never `--force`) after `--git-commit`. **Requires `--git-commit`.** Clean no-op on `--promods-only`. |
+| `--smoke-probe` | flag | `True` *(enabled warn-only)* | Run read-only unauthenticated Steam Web API post-upload smoke probe confirming live `time_updated` advanced after confirmed uploads (warn-only by default; zero HTTP requests on `--dry-run`, blocked gate, or skipped editions). |
+| `--no-smoke-probe` | flag | `False` | Disable the post-upload Steam Web API smoke probe (zero Steam Web API HTTPS requests; incompatible with `--strict-smoke-probe`). |
+| `--strict-smoke-probe` | flag | `False` | Hard-fail each edition (exit `1` and block advancing its ledger entry) if its post-upload smoke probe is not verified. Implicitly enables `--smoke-probe`; incompatible with `--no-smoke-probe`. |
 | `--out` | `Path` | `None` *(stdout)* | Optional atomic output file path for text summary or `--json` payload. |
 | `--json` | flag | `False` | Emit `LocalSyncSummary` as deterministic sorted JSON. |
 
-**Exit behavior:** Returns `0` when all targeted editions succeed, skip idempotently, or pass `--dry-run`; returns `2` when paused by `publish gate` (zero uploads and zero state mutations); returns `1` on `gh` auth/download failures, missing credentials/IDs, invalid flag combinations (`--git-push` without `--git-commit`), SteamCMD auth/upload failure, or git failure.
+**Exit behavior:** Returns `0` when all targeted editions succeed, skip idempotently, or pass `--dry-run`; returns `2` when paused by `publish gate` (blocks **all** 4 editions on `--sync-scope all`, zero uploads and zero state mutations); returns `1` on `gh` auth/download failures, missing credentials/IDs, duplicate Workshop item IDs, invalid flag combinations (`--git-push` without `--git-commit`, contradictory `--sync-scope`/`--include-promods`/`--promods-only` flags, or `--no-smoke-probe` with `--strict-smoke-probe`), missing/corrupt `SHA256SUMS.txt` snapshots, SteamCMD auth/upload failure, strict smoke-probe failure, or git failure. Once the Core anomaly gate allows upload on `--sync-scope all`, Core and ProMods finalize independently (Core advances `state/published.json` and opt-in Git strictly on `core_ok`, while each ProMods edition advances `state/promods_published.local.json` selectively).
 
 **Examples:**
 
 ```bash
-# Dry-run preview against the latest green Friday GitHub Actions bundle
+# Dry-run preview against the latest green Friday GitHub Actions bundle (Core only)
 ets2-realism publish local-sync --dry-run
 
-# Sync both Summer and Winter from an already-downloaded bundle using cached_login
+# 4-edition Friday sync (Core + ProMods Summer/Winter) from a downloaded bundle
 ets2-realism publish local-sync \
   --bundle-dir release-bundle \
   --steamcmd "C:\steamcmd\steamcmd.exe" \
   --steam-username "<steam_account>" \
   --summer-item-id 3123456789 \
   --winter-item-id 3123456790 \
+  --include-promods \
+  --promods-summer-item-id 3846827813 \
+  --promods-winter-item-id 3846828948 \
   --receipts-dir dist/receipts \
   --json
+
+# Mid-week ProMods-only sync using rolling snapshots-latest (Core ledger & Git untouched)
+ets2-realism publish local-sync \
+  --promods-only \
+  --steamcmd "C:\steamcmd\steamcmd.exe" \
+  --steam-username "<steam_account>" \
+  --promods-summer-item-id 3846827813 \
+  --promods-winter-item-id 3846828948 \
+  --json
+```
+
+### `publish smoke-probe`
+
+Run a read-only, zero-credential Steam Web API Workshop lookup (`POST https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/` using Python stdlib `urllib.request` with TLS verification, strict endpoint allowlist, no-redirect enforcement, and a `<= 256 KiB` bounded response cap) to verify live Workshop visibility and optionally poll with bounded exponential backoff until `post_time_updated > pre_time_updated`.
+
+**Security contract:** This subcommand requires **zero Steam credentials or Web API keys** and defines zero secret CLI flags; only sanitized allowlisted fields (`publishedfileid`, `status`, `verified`, `pre_time_updated`, `post_time_updated`, `attempts`, `http_status`, `steam_result`, and bounded sanitized `detail`) are emitted.
+
+```bash
+ets2-realism publish smoke-probe --publishedfileid ID [OPTIONS]
+```
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--publishedfileid` | `int` (`> 0`) | *(required)* | Target Steam Workshop `PublishedFileID` to query. |
+| `--pre-time-updated` | `int` (`>= 0`) | `None` | Optional pre-upload Unix epoch `time_updated` baseline. When omitted, performs a one-shot lookup (`result == 1` and `time_updated > 0`); when supplied, polls with bounded backoff until `post_time_updated > pre_time_updated`. |
+| `--max-attempts` | `int` (`> 0`) | `5` | Maximum Steam Web API probe attempts when polling with `--pre-time-updated` (default backoff schedule: `3s`, `6s`, `12s`, `24s` = `45s` total sleep budget). |
+| `--timeout` | `float` (`> 0.0`) | `10.0` | Per-request HTTPS socket timeout in seconds (must be finite and positive). |
+| `--out` | `Path` | `None` *(stdout)* | Optional atomic output file path for probe text summary or `--json` payload (UTF-8 no-BOM LF). |
+| `--json` | flag | `False` | Emit `SmokeProbeResult` as deterministic sorted JSON. |
+
+**Exit behavior:** Returns `0` when verified (`result == 1` and `time_updated > 0` in one-shot mode, or `post_time_updated > pre_time_updated` when `--pre-time-updated` is supplied); returns `1` on stale timestamp (`stale_timestamp`), hidden/private/not-found item (`result == 9` -> `inaccessible_or_private`), API/network/redirect/oversized-response errors (`api_error`), or invalid CLI arguments (`--publishedfileid <= 0`, `--max-attempts <= 0`, non-positive/non-finite `--timeout`, or `--pre-time-updated < 0`).
+
+**Examples:**
+
+```bash
+# One-shot read-only visibility check writing canonical sorted JSON
+ets2-realism publish smoke-probe \
+  --publishedfileid 3123456789 \
+  --json \
+  --out dist/receipts/summer-smoke-probe.json
+
+# Bounded post-upload polling confirming live time_updated advanced past a baseline
+ets2-realism publish smoke-probe \
+  --publishedfileid 3123456789 \
+  --pre-time-updated 1770000000 \
+  --max-attempts 5 \
+  --timeout 10.0
 ```
 
 ---
@@ -1135,19 +1217,19 @@ These secrets are also wired into `.github/workflows/phase-a-release.yml` for au
 | `OPINET_API_KEY` | South Korea (`KR`) KNOC Opinet daily national averages | Skipped silently; retains lockfile / Tier 3 baseline (`kr_opinet`). | `src/ets2_realism/fetch/global_tier1.py` |
 | `CNE_API_TOKEN` | Chile (`CL`) CNE Bencina en Línea v4/v3 station medians | Skipped silently; retains lockfile / Tier 3 baseline (`cl_cne`). | `src/ets2_realism/fetch/global_tier1.py` |
 
-### Local ETS2 Path Overrides (`baseline`, `package promods`, `compose-local`)
+### Local ETS2 Path Overrides (`baseline`, `package promods`, `compose-local`, `publish local-sync`)
 
 All three variables follow the canonical `src/ets2_realism/paths.py` precedence: **`explicit CLI flag > ETS2_*_DIR env var > cross-platform auto-discovery > canonical platform default`**.
 
 | Variable | Overridden By | Auto-Discovery & Fallback When Unset | Source Module |
 | --- | --- | --- | --- |
 | `ETS2_GAME_DIR` | `--game-dir` | Discovers Steam roots (Windows `winreg` + `Program Files`; Linux `$XDG_DATA_HOME`, `~/.local/share/Steam`, `~/.steam/{steam,root}`, Flatpak, Snap; macOS `~/Library/Application Support/Steam`) and parses `libraryfolders.vdf` (bounded `1 MiB`, UNC-rejecting, AppID `227300` priority) for `steamapps/common/Euro Truck Simulator 2` containing `def.scs`, falling back to canonical Steam root. | `src/ets2_realism/paths.py` (`resolve_game_dir`) |
-| `ETS2_MOD_DIR` | `--mod-dir` | Windows: `SHGetKnownFolderPath(FOLDERID_Documents)` -> `<Documents>\Euro Truck Simulator 2\mod`. Linux: `$XDG_DATA_HOME/Euro Truck Simulator 2/mod` (or `~/.local/share/...`), then Proton `compatdata/227300/.../Documents/Euro Truck Simulator 2/mod` across discovered Steam libraries. macOS: `~/Library/Application Support/Euro Truck Simulator 2/mod`. | `src/ets2_realism/paths.py` (`resolve_mod_dir`) |
+| `ETS2_MOD_DIR` | `--mod-dir` | Windows: `SHGetKnownFolderPath(FOLDERID_Documents)` -> `<Documents>\Euro Truck Simulator 2\mod`. Linux: `$XDG_DATA_HOME/Euro Truck Simulator 2/mod` (or `~/.local/share/...`), then Proton `compatdata/227300/.../Documents/Euro Truck Simulator 2/mod` across discovered Steam libraries. macOS: `~/Library/Application Support/Euro Truck Simulator 2/mod`. Also consumed by `publish local-sync` and `scripts/local_workshop_sync.ps1` strictly when ProMods sync is enabled (`--include-promods` / `--promods-only`). | `src/ets2_realism/paths.py` (`resolve_mod_dir`), `src/ets2_realism/cli/publish_cmd.py` |
 | `ETS2_WORKSHOP_DIR` | `--workshop-dir` | Checks sibling `../../workshop/content/227300` next to `--game-dir`, then probes Steam libraries discovered via `libraryfolders.vdf` (AppID `227300` priority), falling back to canonical Steam root `steamapps/workshop/content/227300`. | `src/ets2_realism/paths.py` (`resolve_workshop_dir`) |
 
 ### Steam Workshop Publishing Credentials & Local Sync (`ets2-realism publish steamcmd-run`, `publish local-sync`)
 
-`ets2-realism publish steamcmd-run` intentionally accepts **zero credential CLI argv flags** — all Steam credentials are read strictly from environment variables so secrets never appear in process argument lists (`ps`/`/proc`), shell histories, or CLI logs. In `cached_login` mode (`publish steamcmd-run --auth-mode cached_login` and `publish local-sync`), only `STEAM_USERNAME` is needed because authentication reuses the local PC's native SteamCMD cache with zero passwords, TOTP shared secrets, or `config.vdf` blobs.
+`ets2-realism publish steamcmd-run` intentionally accepts **zero credential CLI argv flags** — all Steam credentials are read strictly from environment variables so secrets never appear in process argument lists (`ps`/`/proc`), shell histories, or CLI logs. In `cached_login` mode (`publish steamcmd-run --auth-mode cached_login` and `publish local-sync`), only `STEAM_USERNAME` is needed because authentication reuses the local PC's native SteamCMD cache with zero passwords, TOTP shared secrets, `config.vdf` blobs, or Steam Web API keys.
 
 | Variable | Command / Auth Mode | When Unset | Source Module |
 | --- | --- | --- | --- |
@@ -1157,4 +1239,6 @@ All three variables follow the canonical `src/ets2_realism/paths.py` precedence:
 | `STEAM_CONFIG_VDF` | `steamcmd-run` (`config_vdf`) | Fails fast with exit `1` before invoking SteamCMD (base64 cached `config.vdf` written to isolated `0700` temp `HOME` and shredded in `finally:`). | `src/ets2_realism/cli/publish_cmd.py` |
 | `STEAM_SUMMER_ITEM_ID` | `local-sync`, `scripts/local_workshop_sync.ps1` | Falls back to `--summer-item-id` or `summer_item_id` in gitignored `scripts/local_workshop_sync.local.json`. | `src/ets2_realism/cli/publish_cmd.py` |
 | `STEAM_WINTER_ITEM_ID` | `local-sync`, `scripts/local_workshop_sync.ps1` | Falls back to `--winter-item-id` or `winter_item_id` in gitignored `scripts/local_workshop_sync.local.json`. | `src/ets2_realism/cli/publish_cmd.py` |
+| `STEAM_PROMODS_SUMMER_ITEM_ID` | `local-sync` (`--sync-scope all\|promods`), `scripts/local_workshop_sync.ps1` | Strictly opt-in (ignored on Core-only runs); falls back to `--promods-summer-item-id` or `promods_summer_item_id` in gitignored `scripts/local_workshop_sync.local.json`. | `src/ets2_realism/cli/publish_cmd.py`, `scripts/local_workshop_sync.ps1` |
+| `STEAM_PROMODS_WINTER_ITEM_ID` | `local-sync` (`--sync-scope all\|promods`), `scripts/local_workshop_sync.ps1` | Strictly opt-in (ignored on Core-only runs); falls back to `--promods-winter-item-id` or `promods_winter_item_id` in gitignored `scripts/local_workshop_sync.local.json`. | `src/ets2_realism/cli/publish_cmd.py`, `scripts/local_workshop_sync.ps1` |
 | `ETS2R_STEAMCMD` | `scripts/local_workshop_sync.ps1` | Falls back to `-SteamCmd` parameter or `steamcmd` key in gitignored `scripts/local_workshop_sync.local.json`. | `scripts/local_workshop_sync.ps1` |

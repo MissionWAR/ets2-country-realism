@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Sri Lanka Motor Traffic Act: 50 urban, 70 trunk, 100 expressway cars / 80 heavy vehicles."
+    "Sri Lanka Motor Traffic Act: 50 urban, 70 trunk, 100 expressway cars / 80 heavy vehicles.",
+    "Coach (bus): Sri Lanka Motor Traffic Act (Speed Limit Regulations) applies strict heavy-vehicle parity for passenger buses at 50 km/h urban, 60 km/h non-urban, and 80 km/h expressways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

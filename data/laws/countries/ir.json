@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Iran Road Traffic Regulations (RMTO): 60 urban, 95 rural, 120 freeway cars / 100 trucks."
+    "Iran Road Traffic Regulations (RMTO): 60 urban, 95 rural, 120 freeway cars / 100 trucks.",
+    "Coach (bus): Iran Driving Regulations Art. 126 sets daytime intercity bus ceilings at 60 km/h urban, 95 km/h rural, 100 km/h multi-lane highways, and 110 km/h freeways (year-round, winter == summer; honors national statutory ceiling outside the EU)."
   ],
   "summer": {
     "lights_mandatory": false,

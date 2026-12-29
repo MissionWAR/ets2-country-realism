@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Madagascar Code de la Route: 50 urban, 80 national routes cars / 60 trucks."
+    "Madagascar Code de la Route: 50 urban, 80 national routes cars / 60 trucks.",
+    "Coach (bus): Madagascar Code de la Route sets intercity passenger coaches at 50 km/h urban and 70 km/h highways (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

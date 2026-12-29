@@ -16,7 +16,8 @@
   ],
   "speed_unit": "mph",
   "statutory_notes": [
-    "Bahamas Road Traffic Act: imperial mph limits (25 urban / 45 highway)."
+    "Bahamas Road Traffic Act: imperial mph limits (25 urban / 45 highway).",
+    "Coach (bus): Bahamas Road Traffic Act (Ch. 220) enforces heavy-vehicle/bus parity at 25 mph urban and 40 mph rural/highway (strict heavy-vehicle fallback, imperial mph; year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

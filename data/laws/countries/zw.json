@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Zimbabwe Road Traffic Act: 60 urban, 120 highway cars / 80 heavy vehicles and buses."
+    "Zimbabwe Road Traffic Act: 60 urban, 120 highway cars / 80 heavy vehicles and buses.",
+    "Coach (bus): Zimbabwe Road Traffic Act caps wide-tar PSV buses and heavy vehicles >4.6t at 60 km/h urban and 80 km/h open roads (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

@@ -7,7 +7,8 @@ import os
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Mapping, Sequence
+import time
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Literal, cast
@@ -30,6 +31,15 @@ from ets2_realism.publish.ledger import (
     finalize_published_ledger,
     load_published_ledger,
 )
+from ets2_realism.publish.promods_sync import (
+    DEFAULT_PROMODS_STATE_PATH,
+    LocalProModsFinalizationResult,
+    LocalSyncProModsEditionOutcome,
+    ProModsBuildCallback,
+    assert_promods_state_isolated,
+    run_local_promods_sync,
+)
+from ets2_realism.publish.smoke_probe import SteamWebApiPostTransport
 from ets2_realism.publish.steamcmd import (
     SteamCmdCredentials,
     SteamCmdPublishReceipt,
@@ -45,6 +55,7 @@ from ets2_realism.registry.models import Season
 from ets2_realism.validate.models import ValidationReport
 from ets2_realism.validate.workshop import validate_workshop_package
 
+LocalSyncScope = Literal["core", "promods", "all"]
 LocalSyncTarget = Literal["all", "summer", "winter"]
 LocalSyncEditionStatus = Literal[
     "uploaded",
@@ -75,6 +86,7 @@ __all__ = [
     "LOCAL_SYNC_ALLOWLISTED_GIT_FILES",
     "LocalSyncEditionOutcome",
     "LocalSyncEditionStatus",
+    "LocalSyncScope",
     "LocalSyncSummary",
     "LocalSyncTarget",
     "render_local_sync_summary_text",
@@ -102,16 +114,21 @@ class LocalSyncSummary(BaseModel):
 
     model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
 
-    bundle_dir: Path
+    bundle_dir: Path | None = None
     downloaded_run_id: int | None = Field(default=None, gt=0)
+    sync_scope: LocalSyncScope = "core"
     target_edition: LocalSyncTarget
     layout: StagingLayout
     dry_run: bool
     force: bool
     allow_core_anomalies: bool
-    gate_report: AnomalyGateReport
+    smoke_probe: bool = False
+    strict_smoke_probe: bool = False
+    gate_report: AnomalyGateReport | None = None
     editions: dict[Season, LocalSyncEditionOutcome]
     finalization: LedgerFinalizationResult | None = None
+    promods_editions: dict[Season, LocalSyncProModsEditionOutcome] = Field(default_factory=dict)
+    promods_finalization: LocalProModsFinalizationResult | None = None
     prices_lock_updated: bool = False
     git_committed: bool = False
     git_pushed: bool = False
@@ -128,6 +145,7 @@ class _ResolvedBundlePaths:
     workshop_dirs: dict[Season, Path]
     changelogs_dir: Path | None
     prices_lock_path: Path | None
+    snapshots_dir: Path | None
 
 
 def _invoke_command(
@@ -168,6 +186,29 @@ def _validate_positive_item_id(value: int | None, *, edition: Season) -> int:
             f"A positive integer PublishedFileID is required for targeted edition {edition!r}"
         )
     return value
+
+
+def _validate_optional_positive_item_id(value: int | None, *, label: str) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or value <= 0:
+        raise ValueError(f"A positive integer PublishedFileID is required for {label}")
+    return value
+
+
+def _assert_pairwise_distinct_item_ids(configured: Sequence[tuple[str, int | None]]) -> None:
+    """Reject equal PublishedFileIDs across any pair of configured editions (D-06, D-15)."""
+    seen: dict[int, str] = {}
+    for label, item_id in configured:
+        if item_id is None:
+            continue
+        prev_label = seen.get(item_id)
+        if prev_label is not None:
+            raise ValueError(
+                f"Configured Workshop item IDs must be pairwise distinct: "
+                f"{prev_label} and {label} both specify {item_id}"
+            )
+        seen[item_id] = label
 
 
 def _is_symlink_or_junction(path: Path) -> bool:
@@ -273,6 +314,23 @@ def _resolve_bundle_paths(bundle_dir: Path) -> _ResolvedBundlePaths:
             prices_lock_path = candidate_lock
             break
 
+    snapshots_dir: Path | None = None
+    for candidate_snapshots in dict.fromkeys(
+        (root / "snapshots", resolved_bundle_root / "snapshots")
+    ):
+        if _is_symlink_or_junction(candidate_snapshots):
+            raise ValueError(
+                f"Symlinked or junctioned Snapshots directory is not allowed: {candidate_snapshots}"
+            )
+        if candidate_snapshots.is_dir():
+            _assert_safe_bundle_path(
+                candidate_snapshots,
+                resolved_bundle_root,
+                label="Snapshots directory",
+            )
+            snapshots_dir = candidate_snapshots
+            break
+
     return _ResolvedBundlePaths(
         bundle_base_dir=resolved_bundle_root,
         bundle_root=root,
@@ -281,6 +339,7 @@ def _resolve_bundle_paths(bundle_dir: Path) -> _ResolvedBundlePaths:
         workshop_dirs=workshop_dirs,
         changelogs_dir=changelogs_dir,
         prices_lock_path=prices_lock_path,
+        snapshots_dir=snapshots_dir,
     )
 
 
@@ -460,14 +519,20 @@ def run_local_workshop_sync(
     steam_username: str | None = None,
     summer_item_id: int | None = None,
     winter_item_id: int | None = None,
+    promods_summer_item_id: int | None = None,
+    promods_winter_item_id: int | None = None,
+    sync_scope: LocalSyncScope = "core",
     bundle_dir: Path | None = None,
     target_edition: LocalSyncTarget = "all",
     layout: StagingLayout = "dir",
     state_path: Path = Path("state/published.json"),
+    promods_state_path: Path = DEFAULT_PROMODS_STATE_PATH,
     prices_lock_out_path: Path = Path("state/prices.lock.json"),
     changelogs_out_dir: Path = Path("."),
     receipts_dir: Path | None = None,
     baseline_dir: Path | None = None,
+    mod_dir: Path | None = None,
+    snapshots_dir: Path | None = None,
     repo_root: Path | None = None,
     workflow_name: str = DEFAULT_PHASE_A_WORKFLOW,
     branch: str = DEFAULT_PHASE_A_BRANCH,
@@ -476,16 +541,27 @@ def run_local_workshop_sync(
     git_executable: str = "git",
     max_core_fallbacks: int = DEFAULT_MAX_CORE_FALLBACKS,
     allow_core_anomalies: bool = False,
+    allow_partial_packs: bool = False,
     force: bool = False,
     dry_run: bool = False,
     git_commit: bool = False,
     git_push: bool = False,
+    smoke_probe: bool = False,
+    strict_smoke_probe: bool = False,
+    smoke_probe_transport: SteamWebApiPostTransport | None = None,
+    promods_builder: ProModsBuildCallback | None = None,
     temp_root: Path | None = None,
     runner: SubprocessRunner | SubprocessRunnerWithCwd = subprocess.run,
+    clock: Callable[[], float] = time.time,
+    sleeper: Callable[[float], None] = time.sleep,
 ) -> LocalSyncSummary:
     """Acquire a Phase A bundle, validate/gate it locally, and sync via SteamCMD cached_login."""
+    if sync_scope not in {"core", "promods", "all"}:
+        raise ValueError(f"Unsupported sync_scope: {sync_scope!r}")
     if git_push and not git_commit:
         raise ValueError("git_push=True requires git_commit=True")
+    if strict_smoke_probe and not smoke_probe:
+        raise ValueError("strict_smoke_probe=True requires smoke_probe=True")
     if target_edition not in {"all", "summer", "winter"}:
         raise ValueError(f"Unsupported target_edition: {target_edition!r}")
     if layout not in {"dir", "zip"}:
@@ -509,17 +585,121 @@ def run_local_workshop_sync(
             else None
         ),
     }
+    promods_item_ids: dict[Season, int | None] = {
+        "summer": _validate_optional_positive_item_id(
+            promods_summer_item_id,
+            label="ProMods edition 'summer'",
+        ),
+        "winter": _validate_optional_positive_item_id(
+            promods_winter_item_id,
+            label="ProMods edition 'winter'",
+        ),
+    }
+    _assert_pairwise_distinct_item_ids(
+        (
+            ("core summer", item_ids["summer"]),
+            ("core winter", item_ids["winter"]),
+            ("promods summer", promods_item_ids["summer"]),
+            ("promods winter", promods_item_ids["winter"]),
+        )
+    )
+    if sync_scope in {"promods", "all"}:
+        assert_promods_state_isolated(promods_state_path, core_state_path=state_path)
+        if promods_builder is None:
+            raise ValueError(f"promods_builder callback is required when sync_scope={sync_scope!r}")
 
     clean_username: str | None = (
         steam_username.strip() if steam_username is not None and steam_username.strip() else None
     )
 
     resolved_baseline_dir = resolve_bundled_path(DEFAULT_BASELINE_REL, explicit=baseline_dir)
+    resolved_repo_root = repo_root.resolve() if repo_root is not None else None
     base_temp = _resolve_temp_base(temp_root)
     base_temp.mkdir(parents=True, exist_ok=True)
     ephemeral_root = Path(tempfile.mkdtemp(prefix="ets2r-local-sync-", dir=base_temp))
 
     try:
+        if sync_scope == "promods":
+            assert promods_builder is not None
+            skipped_core_editions: dict[Season, LocalSyncEditionOutcome] = {
+                edition: LocalSyncEditionOutcome(
+                    edition=edition,
+                    status="skipped_not_targeted",
+                    publishedfileid=item_ids[edition],
+                )
+                for edition in _CANONICAL_EDITIONS
+            }
+            effective_promods_bundle_dir: Path | None = None
+            promods_bundle_snapshots_dir: Path | None = None
+            promods_bundle_changelogs_dir: Path | None = None
+            promods_release_build_date: str | None = None
+            if bundle_dir is not None:
+                effective_promods_bundle_dir = bundle_dir.resolve()
+                promods_bundle_paths = _resolve_bundle_paths(effective_promods_bundle_dir)
+                promods_release_summary = load_release_summary_json(
+                    promods_bundle_paths.release_summary_path
+                )
+                promods_bundle_snapshots_dir = promods_bundle_paths.snapshots_dir
+                promods_bundle_changelogs_dir = promods_bundle_paths.changelogs_dir
+                promods_release_build_date = promods_release_summary.build_date
+
+            allow_gh_fallback = (bundle_dir is None) and (snapshots_dir is None)
+            promods_only_outcomes, promods_only_finalization = run_local_promods_sync(
+                ephemeral_root=ephemeral_root / "promods",
+                targeted_editions=targeted_editions,
+                promods_builder=promods_builder,
+                item_ids=promods_item_ids,
+                allow_gh_snapshot_fallback=allow_gh_fallback,
+                snapshots_dir=snapshots_dir,
+                bundle_snapshots_dir=promods_bundle_snapshots_dir,
+                bundle_changelogs_dir=promods_bundle_changelogs_dir,
+                release_summary_build_date=promods_release_build_date,
+                mod_dir=mod_dir,
+                promods_state_path=promods_state_path,
+                core_state_path=state_path,
+                receipts_dir=receipts_dir,
+                baseline_dir=resolved_baseline_dir,
+                steamcmd_executable=steamcmd_executable,
+                steam_username=clean_username,
+                layout=layout,
+                require_all_packs=not allow_partial_packs,
+                force=force,
+                dry_run=dry_run,
+                smoke_probe=smoke_probe,
+                strict_smoke_probe=strict_smoke_probe,
+                smoke_probe_transport=smoke_probe_transport,
+                gh_executable=gh_executable,
+                repo_root=resolved_repo_root,
+                runner=runner,
+                clock=clock,
+                sleeper=sleeper,
+            )
+            promods_only_ok = all(
+                outcome.status != "failed" for outcome in promods_only_outcomes.values()
+            )
+            return LocalSyncSummary(
+                bundle_dir=effective_promods_bundle_dir,
+                downloaded_run_id=None,
+                sync_scope="promods",
+                target_edition=target_edition,
+                layout=layout,
+                dry_run=dry_run,
+                force=force,
+                allow_core_anomalies=allow_core_anomalies,
+                smoke_probe=smoke_probe,
+                strict_smoke_probe=strict_smoke_probe,
+                gate_report=None,
+                editions=skipped_core_editions,
+                finalization=None,
+                promods_editions=promods_only_outcomes,
+                promods_finalization=promods_only_finalization,
+                prices_lock_updated=False,
+                git_committed=False,
+                git_pushed=False,
+                ok=promods_only_ok,
+                exit_code=0 if promods_only_ok else 1,
+            )
+
         downloaded_run_id: int | None = None
         if bundle_dir is not None:
             effective_bundle_dir = bundle_dir.resolve()
@@ -532,7 +712,7 @@ def run_local_workshop_sync(
                 artifact_name=artifact_name,
                 gh_executable=gh_executable,
                 runner=runner,
-                cwd=repo_root.resolve() if repo_root is not None else None,
+                cwd=resolved_repo_root,
             )
 
         bundle_paths = _resolve_bundle_paths(effective_bundle_dir)
@@ -605,17 +785,38 @@ def run_local_workshop_sync(
                         ),
                         error_summary="Blocked by publish anomaly gate (exit_code=2)",
                     )
+            blocked_promods_editions: dict[Season, LocalSyncProModsEditionOutcome] = {}
+            if sync_scope == "all":
+                for edition in _CANONICAL_EDITIONS:
+                    if edition not in targeted_editions:
+                        blocked_promods_editions[edition] = LocalSyncProModsEditionOutcome(
+                            edition=edition,
+                            status="skipped_not_targeted",
+                            publishedfileid=promods_item_ids[edition],
+                        )
+                    else:
+                        blocked_promods_editions[edition] = LocalSyncProModsEditionOutcome(
+                            edition=edition,
+                            status="failed",
+                            publishedfileid=promods_item_ids[edition],
+                            error_summary="Blocked by Core publish anomaly gate (exit_code=2)",
+                        )
             return LocalSyncSummary(
                 bundle_dir=effective_bundle_dir,
                 downloaded_run_id=downloaded_run_id,
+                sync_scope=sync_scope,
                 target_edition=target_edition,
                 layout=layout,
                 dry_run=dry_run,
                 force=force,
                 allow_core_anomalies=allow_core_anomalies,
+                smoke_probe=smoke_probe,
+                strict_smoke_probe=strict_smoke_probe,
                 gate_report=gate_report,
                 editions=blocked_editions,
                 finalization=None,
+                promods_editions=blocked_promods_editions,
+                promods_finalization=None,
                 prices_lock_updated=False,
                 git_committed=False,
                 git_pushed=False,
@@ -741,6 +942,11 @@ def run_local_workshop_sync(
                 payload_sha256=edition_res.payload_sha256,
                 package_version=edition_res.package_version,
                 runner=runner,
+                clock=clock,
+                sleeper=sleeper,
+                smoke_probe=smoke_probe,
+                strict_smoke_probe=strict_smoke_probe,
+                smoke_probe_transport=smoke_probe_transport,
             )
             receipts.append(receipt)
             if receipts_dir is not None:
@@ -761,8 +967,7 @@ def run_local_workshop_sync(
         git_committed = False
         git_pushed = False
 
-        ok = all(outcome.status != "failed" for outcome in editions_outcomes.values())
-        exit_code: Literal[0, 1, 2] = 0 if ok else 1
+        core_ok = all(outcome.status != "failed" for outcome in editions_outcomes.values())
 
         if not dry_run:
             any_upload_succeeded = any(r.ok for r in receipts)
@@ -820,28 +1025,75 @@ def run_local_workshop_sync(
 
                 if git_commit and updated_paths:
                     effective_repo_root = (
-                        repo_root.resolve() if repo_root is not None else Path.cwd().resolve()
+                        resolved_repo_root
+                        if resolved_repo_root is not None
+                        else Path.cwd().resolve()
                     )
                     git_committed, git_pushed = _run_opt_in_git_sync(
                         repo_root=effective_repo_root,
                         build_date=release_summary.build_date,
                         updated_paths=updated_paths,
                         git_executable=git_executable,
-                        git_push=git_push and ok,
+                        git_push=git_push and core_ok,
                         runner=runner,
                     )
+
+        promods_outcomes: dict[Season, LocalSyncProModsEditionOutcome] = {}
+        promods_finalization: LocalProModsFinalizationResult | None = None
+        promods_ok = True
+        if sync_scope == "all":
+            assert promods_builder is not None
+            promods_outcomes, promods_finalization = run_local_promods_sync(
+                ephemeral_root=ephemeral_root / "promods",
+                targeted_editions=targeted_editions,
+                promods_builder=promods_builder,
+                item_ids=promods_item_ids,
+                allow_gh_snapshot_fallback=False,
+                snapshots_dir=snapshots_dir,
+                bundle_snapshots_dir=bundle_paths.snapshots_dir,
+                bundle_changelogs_dir=bundle_paths.changelogs_dir,
+                release_summary_build_date=release_summary.build_date,
+                mod_dir=mod_dir,
+                promods_state_path=promods_state_path,
+                core_state_path=state_path,
+                receipts_dir=receipts_dir,
+                baseline_dir=resolved_baseline_dir,
+                steamcmd_executable=steamcmd_executable,
+                steam_username=clean_username,
+                layout=layout,
+                require_all_packs=not allow_partial_packs,
+                force=force,
+                dry_run=dry_run,
+                smoke_probe=smoke_probe,
+                strict_smoke_probe=strict_smoke_probe,
+                smoke_probe_transport=smoke_probe_transport,
+                gh_executable=gh_executable,
+                repo_root=resolved_repo_root,
+                runner=runner,
+                clock=clock,
+                sleeper=sleeper,
+            )
+            promods_ok = all(outcome.status != "failed" for outcome in promods_outcomes.values())
+
+        ok = core_ok and promods_ok
+        exit_code: Literal[0, 1, 2] = 0 if ok else 1
 
         return LocalSyncSummary(
             bundle_dir=effective_bundle_dir,
             downloaded_run_id=downloaded_run_id,
+            sync_scope=sync_scope,
             target_edition=target_edition,
             layout=layout,
             dry_run=dry_run,
             force=force,
             allow_core_anomalies=allow_core_anomalies,
+            smoke_probe=smoke_probe,
+            strict_smoke_probe=strict_smoke_probe,
             gate_report=gate_report,
             editions=editions_outcomes,
             finalization=finalization,
+            promods_editions=promods_outcomes,
+            promods_finalization=promods_finalization,
             prices_lock_updated=prices_lock_updated,
             git_committed=git_committed,
             git_pushed=git_pushed,
@@ -859,16 +1111,31 @@ def serialize_local_sync_summary_bytes(summary: LocalSyncSummary) -> bytes:
     return text.encode("utf-8")
 
 
+def _format_smoke_probe_part(receipt: SteamCmdPublishReceipt | None) -> str:
+    if receipt is None or receipt.smoke_probe is None:
+        return ""
+    probe = receipt.smoke_probe
+    pre_str = str(probe.pre_time_updated) if probe.pre_time_updated is not None else "none"
+    post_str = str(probe.post_time_updated) if probe.post_time_updated is not None else "none"
+    clean_status = " ".join(probe.status.split())
+    return f" smoke_probe={clean_status}({pre_str}->{post_str}, attempts={probe.attempts})"
+
+
 def render_local_sync_summary_text(summary: LocalSyncSummary) -> str:
     """Render a deterministic human-readable text summary of ``LocalSyncSummary``."""
     verdict = "OK" if summary.ok else ("BLOCKED" if summary.exit_code == 2 else "FAILED")
+    if summary.gate_report is not None:
+        gate_verdict = "ALLOW" if summary.gate_report.allow else "BLOCKED"
+    else:
+        gate_verdict = "SKIPPED (promods-only)"
+    scope_prefix = f"Scope: {summary.sync_scope} | " if summary.sync_scope != "core" else ""
     lines: list[str] = [
         f"Local Workshop sync: {verdict} (exit_code={summary.exit_code})",
         (
-            f"Target: {summary.target_edition} | Layout: {summary.layout} | "
+            f"{scope_prefix}Target: {summary.target_edition} | Layout: {summary.layout} | "
             f"Dry-run: {str(summary.dry_run).lower()} | Force: {str(summary.force).lower()}"
         ),
-        f"Gate verdict: {'ALLOW' if summary.gate_report.allow else 'BLOCKED'}",
+        f"Gate verdict: {gate_verdict}",
     ]
     if summary.downloaded_run_id is not None:
         lines.append(f"Downloaded GitHub Actions run ID: {summary.downloaded_run_id}")
@@ -881,8 +1148,9 @@ def render_local_sync_summary_text(summary: LocalSyncSummary) -> str:
             f" item={outcome.publishedfileid}" if outcome.publishedfileid is not None else ""
         )
         ver_part = f" version={outcome.package_version}" if outcome.package_version else ""
+        probe_part = _format_smoke_probe_part(outcome.receipt)
         err_part = f" error={outcome.error_summary}" if outcome.error_summary else ""
-        lines.append(f"  - {edition}: {outcome.status}{item_part}{ver_part}{err_part}")
+        lines.append(f"  - {edition}: {outcome.status}{item_part}{ver_part}{probe_part}{err_part}")
 
     if summary.finalization is not None:
         advanced = ", ".join(summary.finalization.advanced_editions) or "none"
@@ -892,6 +1160,46 @@ def render_local_sync_summary_text(summary: LocalSyncSummary) -> str:
             f"Ledger: wrote={str(summary.finalization.wrote_ledger).lower()} "
             f"advanced=[{advanced}] retained=[{retained}] failed=[{failed}]"
         )
+
+    if summary.sync_scope != "core" or summary.promods_editions:
+        lines.append("ProMods Editions:")
+        for edition in _CANONICAL_EDITIONS:
+            pm_outcome = summary.promods_editions.get(edition)
+            if pm_outcome is None:
+                continue
+            item_part = (
+                f" item={pm_outcome.publishedfileid}"
+                if pm_outcome.publishedfileid is not None
+                else ""
+            )
+            ver_part = (
+                f" version={pm_outcome.package_version}" if pm_outcome.package_version else ""
+            )
+            packs_part = (
+                f" packs={','.join(pm_outcome.packs_discovered)}"
+                if pm_outcome.packs_discovered
+                else ""
+            )
+            countries_part = (
+                f" countries={pm_outcome.countries_patched}"
+                if pm_outcome.countries_patched is not None
+                else ""
+            )
+            probe_part = _format_smoke_probe_part(pm_outcome.receipt)
+            err_part = f" error={pm_outcome.error_summary}" if pm_outcome.error_summary else ""
+            lines.append(
+                f"  - {edition}: {pm_outcome.status}{item_part}{ver_part}"
+                f"{packs_part}{countries_part}{probe_part}{err_part}"
+            )
+        if summary.promods_finalization is not None:
+            pm_adv = ", ".join(summary.promods_finalization.advanced_editions) or "none"
+            pm_ret = ", ".join(summary.promods_finalization.retained_editions) or "none"
+            pm_fail = ", ".join(summary.promods_finalization.failed_editions) or "none"
+            lines.append(
+                f"ProMods Ledger: wrote={str(summary.promods_finalization.wrote_ledger).lower()} "
+                f"advanced=[{pm_adv}] retained=[{pm_ret}] failed=[{pm_fail}]"
+            )
+
     lines.append(
         f"Prices lock updated: {str(summary.prices_lock_updated).lower()} | "
         f"Git committed: {str(summary.git_committed).lower()} | "

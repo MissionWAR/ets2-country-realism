@@ -16,7 +16,8 @@
   ],
   "speed_unit": "mph",
   "statutory_notes": [
-    "Liberia Vehicle and Traffic Law: imperial mph statutory limits (25 urban / 45-55 highway)."
+    "Liberia Vehicle and Traffic Law: imperial mph statutory limits (25 urban / 45-55 highway).",
+    "Coach (bus): Liberia Vehicle and Traffic Law applies imperial heavy-vehicle fallback at 25 mph urban, 40 mph rural, and 45 mph highways (speed_unit preserved as mph <= 75; year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

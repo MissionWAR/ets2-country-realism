@@ -16,7 +16,8 @@
   ],
   "speed_unit": "kmh",
   "statutory_notes": [
-    "Kiribati Traffic Act: 40 village, 60 causeway/main road."
+    "Kiribati Traffic Act: 40 village, 60 causeway/main road.",
+    "Coach (bus): Kiribati Traffic Ordinance applies island heavy-vehicle fallback at 40 km/h urban and 50 km/h open roads (year-round, winter == summer)."
   ],
   "summer": {
     "lights_mandatory": false,

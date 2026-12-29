@@ -463,6 +463,11 @@ def test_phase_a_workflow_jobs2_and_3_workshop_publish_isolation_and_chaining() 
         )
         assert "lib32gcc-s1" in block
         assert "https://client-update.steamstatic.com/installer/steamcmd_linux.tar.gz" in block
+        assert (
+            "curl -fsSL --retry 3 --retry-delay 5 --max-time 60 -o "
+            '"$RUNNER_TEMP/steamcmd/steamcmd_linux.tar.gz" '
+            '"https://client-update.steamstatic.com/installer/steamcmd_linux.tar.gz"'
+        ) in block
         assert "--release-summary dist/release_summary.json" in block
         assert f"--receipt-out dist/receipts/{edition}-receipt.json" in block
         assert f"dist/workshop/{edition}" in block

@@ -6,6 +6,7 @@ import ast
 import hashlib
 import json
 import subprocess
+import zlib
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import cast
@@ -22,6 +23,7 @@ from ets2_realism.publish.ledger import (
 )
 from ets2_realism.publish.release import EditionReleaseResult, PhaseAReleaseSummary
 from ets2_realism.registry.models import Season
+from ets2_realism.vfs.types import ProtectedPayloadError, UnsupportedCompressionError
 from tests._fixtures import (
     BASELINE_DIR,
     LOCK_PATH,
@@ -5127,3 +5129,274 @@ def test_cli_publish_local_sync_matching_combos_env_precedence_and_option_forwar
     assert rc_smoke_conflict == 1
     assert "--no-smoke-probe" in cap_smoke_conflict.err
     assert captured_kwargs == {}
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        ProtectedPayloadError("encrypted"),
+        UnsupportedCompressionError("unsupported"),
+        zlib.error("corrupt stream"),
+    ],
+)
+def test_cli_publish_local_sync_cr01_catches_vfs_and_zlib_errors_cleanly(
+    exc: Exception,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """CR-01 CLI catch (D-05): publish local-sync catches VFS/zlib errors cleanly with exit 1."""
+    import ets2_realism.cli.publish_cmd as publish_cmd_mod
+    from ets2_realism.cli import main
+
+    def _raise_vfs_error(**kwargs: object) -> object:
+        del kwargs
+        raise exc
+
+    monkeypatch.setattr(publish_cmd_mod, "run_local_workshop_sync", _raise_vfs_error)
+    rc = main(
+        [
+            "publish",
+            "local-sync",
+            "--include-promods",
+            "--dry-run",
+            "--summer-item-id",
+            "111",
+            "--winter-item-id",
+            "222",
+            "--promods-summer-item-id",
+            "333",
+            "--promods-winter-item-id",
+            "444",
+        ]
+    )
+    captured = capsys.readouterr()
+    assert rc == 1
+    assert captured.err.strip() != ""
+    assert "publish local-sync failed" in captured.err
+    assert str(exc) in captured.err
+
+
+def test_windows_local_sync_ps1_wr04_wr05_case_normalization_contradictions_and_false_overrides(
+    tmp_path: Path,
+) -> None:
+    """WR-04 & WR-05 (D-05): enum lowercase forwarding, JSON contradictions, and :$false flags."""
+    import os
+    import shutil
+
+    ps1_path = REPO_ROOT / "scripts" / "local_workshop_sync.ps1"
+    pwsh_bin = shutil.which("pwsh") or shutil.which("powershell")
+    if pwsh_bin is None:
+        pytest.skip("pwsh/powershell not installed on host")
+
+    stub_bin = tmp_path / "stub_bin"
+    _write_stub_uv_cmd(stub_bin)
+
+    base_env = dict(os.environ)
+    for var in (
+        "ETS2R_STEAMCMD",
+        "STEAM_USERNAME",
+        "STEAM_SUMMER_ITEM_ID",
+        "STEAM_WINTER_ITEM_ID",
+        "STEAM_PROMODS_SUMMER_ITEM_ID",
+        "STEAM_PROMODS_WINTER_ITEM_ID",
+        "ETS2_MOD_DIR",
+    ):
+        base_env.pop(var, None)
+    base_env["PATH"] = f"{stub_bin}{os.pathsep}{base_env.get('PATH', '')}"
+
+    # Configs for WR-04a, WR-04b, WR-05a (x2), and WR-05b (x2)
+    wr04a_cfg = tmp_path / "wr04a_base.json"
+    wr04a_cfg.write_text(
+        json.dumps(
+            {
+                "steamcmd": r"C:\steamcmd\steamcmd.exe",
+                "steam_username": "local_user",
+                "summer_item_id": "111",
+                "winter_item_id": "222",
+                "promods_summer_item_id": "333",
+                "promods_winter_item_id": "444",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    wr04b_cfg = tmp_path / "wr04b_mixed_json.json"
+    wr04b_cfg.write_text(
+        json.dumps(
+            {
+                "steamcmd": r"C:\steamcmd\steamcmd.exe",
+                "steam_username": "local_user",
+                "summer_item_id": "111",
+                "winter_item_id": "222",
+                "promods_summer_item_id": "333",
+                "promods_winter_item_id": "444",
+                "sync_scope": "ProMods",
+                "target_edition": "Winter",
+                "layout": "Zip",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    wr05a_scope_cfg = tmp_path / "wr05a_bad_scope.json"
+    wr05a_scope_cfg.write_text(
+        json.dumps({"sync_scope": "all", "include_promods": False}) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    wr05a_smoke_cfg = tmp_path / "wr05a_bad_smoke.json"
+    wr05a_smoke_cfg.write_text(
+        json.dumps({"smoke_probe": False, "strict_smoke_probe": True}) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    wr05b_false_cfg = tmp_path / "wr05b_json_true.json"
+    wr05b_false_cfg.write_text(
+        json.dumps(
+            {
+                "include_promods": True,
+                "allow_partial_packs": True,
+                "strict_smoke_probe": True,
+                "summer_item_id": "111",
+                "winter_item_id": "222",
+                "promods_summer_item_id": "333",
+                "promods_winter_item_id": "444",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    wr05b_nosmoke_cfg = tmp_path / "wr05b_smoke_false.json"
+    wr05b_nosmoke_cfg.write_text(
+        json.dumps(
+            {
+                "smoke_probe": False,
+                "summer_item_id": "111",
+                "winter_item_id": "222",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    harness_out = tmp_path / "wr04_wr05_harness.json"
+    harness_ps1 = tmp_path / "wr04_wr05_harness.ps1"
+    harness_ps1.write_text(
+        "$ErrorActionPreference = 'Stop'\n"
+        f"$ps1 = '{ps1_path.as_posix()}'\n"
+        f"$tmp = '{tmp_path.as_posix()}'\n"
+        "$results = @()\n"
+        "function Invoke-Case([string]$Name, [scriptblock]$Invoke) {\n"
+        "  $uvFile = Join-Path $tmp ('uv_' + $Name + '.txt')\n"
+        "  if (Test-Path -LiteralPath $uvFile) { Remove-Item -LiteralPath $uvFile -Force }\n"
+        "  $env:ETS2R_STUB_UV_OUT = $uvFile\n"
+        "  $out = (& $Invoke 6>&1 | Out-String)\n"
+        "  $rc = [int]$LASTEXITCODE\n"
+        "  $uvCalled = Test-Path -LiteralPath $uvFile\n"
+        "  $uvLines = if ($uvCalled) { @(Get-Content -LiteralPath $uvFile) } else { @() }\n"
+        "  return [PSCustomObject]@{\n"
+        "    name = $Name; rc = $rc; uv_called = $uvCalled;\n"
+        "    uv_args = $uvLines; output = $out\n"
+        "  }\n"
+        "}\n"
+        f"$wr04aCfg = '{wr04a_cfg.as_posix()}'\n"
+        f"$wr04bCfg = '{wr04b_cfg.as_posix()}'\n"
+        f"$wr05aScopeCfg = '{wr05a_scope_cfg.as_posix()}'\n"
+        f"$wr05aSmokeCfg = '{wr05a_smoke_cfg.as_posix()}'\n"
+        f"$wr05bFalseCfg = '{wr05b_false_cfg.as_posix()}'\n"
+        f"$wr05bNoSmokeCfg = '{wr05b_nosmoke_cfg.as_posix()}'\n"
+        "$results += Invoke-Case 'wr04_cli_upper' {\n"
+        "  & $ps1 -ConfigPath $wr04aCfg -SyncScope ALL -TargetEdition SUMMER -Layout ZIP -NoPause\n"
+        "}\n"
+        "$results += Invoke-Case 'wr04_json_mixed' {\n"
+        "  & $ps1 -ConfigPath $wr04bCfg -NoPause\n"
+        "}\n"
+        "$results += Invoke-Case 'wr05_contra_scope' {\n"
+        "  & $ps1 -ConfigPath $wr05aScopeCfg -ProModsOnly -NoPause\n"
+        "}\n"
+        "$results += Invoke-Case 'wr05_contra_smoke' {\n"
+        "  & $ps1 -ConfigPath $wr05aSmokeCfg -NoSmokeProbe -NoPause\n"
+        "}\n"
+        "$results += Invoke-Case 'wr05_false_overrides' {\n"
+        "  & $ps1 -ConfigPath $wr05bFalseCfg -IncludeProMods:$false "
+        "-AllowPartialPacks:$false -StrictSmokeProbe:$false -NoPause\n"
+        "}\n"
+        "$results += Invoke-Case 'wr05_nosmoke_false' {\n"
+        "  & $ps1 -ConfigPath $wr05bNoSmokeCfg -NoSmokeProbe:$false -NoPause\n"
+        "}\n"
+        "$jsonOut = $results | ConvertTo-Json -Depth 5\n"
+        f"Set-Content -LiteralPath '{harness_out.as_posix()}' -Value $jsonOut -Encoding UTF8\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    proc = _run_pwsh_redirected(
+        pwsh_bin,
+        ["-ExecutionPolicy", "Bypass", "-File", str(harness_ps1)],
+        tmp_dir=tmp_path,
+        label="wr04_wr05_harness",
+        timeout=45.0,
+        env=base_env,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    cases = {entry["name"]: entry for entry in json.loads(harness_out.read_text("utf-8-sig"))}
+
+    # WR-04a: CLI uppercase enums normalized strictly lowercase
+    cli_upper = cases["wr04_cli_upper"]
+    assert cli_upper["rc"] == 0, cli_upper["output"]
+    assert cli_upper["uv_called"] is True
+    cli_upper_args = [str(item) for item in cli_upper["uv_args"]]
+    assert cli_upper_args[cli_upper_args.index("--sync-scope") + 1] == "all"
+    assert cli_upper_args[cli_upper_args.index("--target-edition") + 1] == "summer"
+    assert cli_upper_args[cli_upper_args.index("--layout") + 1] == "zip"
+
+    # WR-04b: JSON mixed-case enums normalized strictly lowercase
+    json_mixed = cases["wr04_json_mixed"]
+    assert json_mixed["rc"] == 0, json_mixed["output"]
+    assert json_mixed["uv_called"] is True
+    json_mixed_args = [str(item) for item in json_mixed["uv_args"]]
+    assert json_mixed_args[json_mixed_args.index("--sync-scope") + 1] == "promods"
+    assert json_mixed_args[json_mixed_args.index("--target-edition") + 1] == "winter"
+    assert json_mixed_args[json_mixed_args.index("--layout") + 1] == "zip"
+
+    # WR-05a: upfront JSON contradictions fail fast with rc=1 and zero uv invocation
+    for contra_name in ("wr05_contra_scope", "wr05_contra_smoke"):
+        contra = cases[contra_name]
+        assert contra["rc"] == 1, f"{contra_name} expected rc=1, got {contra}"
+        assert contra["uv_called"] is False, f"{contra_name} must not invoke uv"
+
+    # WR-05b (1): explicit -$Switch:$false overrides beat JSON true values
+    false_ov = cases["wr05_false_overrides"]
+    assert false_ov["rc"] == 0, false_ov["output"]
+    assert false_ov["uv_called"] is True
+    false_ov_args = [str(item) for item in false_ov["uv_args"]]
+    assert "--summer-item-id" in false_ov_args
+    assert "--winter-item-id" in false_ov_args
+    for excluded_flag in (
+        "--sync-scope",
+        "--include-promods",
+        "--promods-only",
+        "--promods-summer-item-id",
+        "--promods-winter-item-id",
+        "--allow-partial-packs",
+        "--strict-smoke-probe",
+    ):
+        assert excluded_flag not in false_ov_args, (
+            f"Explicit :$false override must suppress {excluded_flag}: {false_ov_args}"
+        )
+
+    # WR-05b (2): explicit -NoSmokeProbe:$false beats JSON {"smoke_probe": false}
+    nosmoke_false = cases["wr05_nosmoke_false"]
+    assert nosmoke_false["rc"] == 0, nosmoke_false["output"]
+    assert nosmoke_false["uv_called"] is True
+    nosmoke_false_args = [str(item) for item in nosmoke_false["uv_args"]]
+    assert "--no-smoke-probe" not in nosmoke_false_args
